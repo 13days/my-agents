@@ -5,16 +5,18 @@ const source = html.slice(html.indexOf('let stopChatHistoryFollow ='), html.inde
 const user = text => ({ role: 'user', text }), answer = text => ({ role: 'assistant', text });
 function setup(messages = [user('first'), answer('first reply')]) {
   const timers = [], calls = [], box = { scrollHeight: 300, scrollTop: 12, clientHeight: 30, paints: 0, replaceChildren() { this.paints++; } };
+  const summary = {}, list = { replaceChildren(...items) { this.items = items; } };
+  const queue = { dataset: {}, querySelector: selector => selector === 'ul' ? list : summary };
   const view = { sessionId: 'original-thread', messages };
   let incoming = { messages: [...messages, user('CLI second'), answer('CLI reply')], messageCount: 4, revision: 'next' };
   const context = vm.createContext({ chatView: view, state: { type: 'sessions' }, expandedWindow: null,
-    getSelection: () => null, $: () => box, document: { hidden: false, createElement: () => ({ childNodes: [], append() {} }) },
+    getSelection: () => null, $: selector => selector === '#chat-native-queue' ? queue : box, document: { hidden: false, createElement: () => ({ childNodes: [], append() {} }) },
     api: async (...args) => { calls.push(args); return typeof incoming === 'function' ? incoming() : incoming; },
     setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
     rt: text => text, appendChatMessage: () => ({}), paintChatImages() {}, paintChatReasoning() {}, paintChatTool() {}, loadOlderChat() {},
   });
   vm.runInContext(source, context); context.startChatHistoryFollow(view);
-  return { view, box, calls, context, next: async () => { assert.ok(timers.length); await timers.shift()(); }, incoming: value => { incoming = value; } };
+  return { view, box, calls, context, queue, summary, list, next: async () => { assert.ok(timers.length); await timers.shift()(); }, incoming: value => { incoming = value; } };
 }
 test('an open web page follows later CLI turns without replacing the composer or changing the session', async () => {
   const s = setup(); await s.next();
@@ -50,4 +52,26 @@ test('a later native turn resumes following after a web request failed before de
   s.view.historyPendingTurn = { finished: true, user: { ...user('not delivered'), timestamp: '2026-11-16T00:00:00Z' }, answer: answer('delivery failed'), transcriptText: '' };
   s.incoming({ messages: [{ ...user('back in CLI'), timestamp: '2026-11-16T00:01:00Z' }, answer('CLI continues')], messageCount: 2 });
   await s.next(); assert.equal(s.view.messages.at(-1).text, 'CLI continues'); assert.equal(s.view.historyPendingTurn, null);
+});
+
+test('an attached Claude run follows the native timeline while unreceived panel inputs stay in the queue', async () => {
+  const s = setup();
+  const turns = new Map([
+    ['accepted', { id: 'accepted', nativeConfirmed: true, user: { text: 'same' } }],
+    ['waiting', { id: 'waiting', user: { text: 'same', images: [{}] } }],
+  ]);
+  s.view.run = { engine: 'claude', nativeAttached: true, activeId: 'accepted', replayed: true, turns };
+  s.view.historyPendingTurn = turns.get('waiting');
+  s.incoming({ messages: [{ ...user('same'), relayMessageId: 'accepted' }, answer('earlier'), user('done yet?'), answer('sheet updated')], revision: 'cli-turn' });
+  await s.next();
+  assert.deepEqual(Array.from(s.view.messages, m => m.text), ['same','earlier','done yet?','sheet updated']);
+  assert.equal(s.view.run.terminalContinued, true);
+  assert.match(s.summary.textContent, /1 条/);
+  assert.match(s.list.items[0].textContent, /same.*1 张图片/);
+  assert.equal(s.calls[0][0], 'GET');
+  turns.get('waiting').nativeConfirmed = true;
+  s.incoming({ messages: [...s.view.messages, { ...user('same'), relayMessageId: 'waiting' }], revision: 'delivered' });
+  await s.next();
+  assert.equal(s.queue.hidden, true);
+  assert.equal(s.view.messages.at(-1).images.length, 1);
 });

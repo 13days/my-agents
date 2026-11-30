@@ -3,7 +3,7 @@ const ID = /^[\w-]{8,100}$/;
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'unknown']);
 function createRunStore({ dir, now = Date.now }) {
   const root = path.join(dir, 'runs'), records = new Map(), journals = new Map(), unreadable = [];
-  const previousSessions = new Map();
+  const previousSessions = new Map(), detachedCache = new Map();
   function indexHandoff(row) {
     const previous = row.jobMeta?.handoff?.previousSessionId;
     if (previous && row.sessionId && previous !== row.sessionId) previousSessions.set(row.sessionId, previous);
@@ -41,7 +41,7 @@ function createRunStore({ dir, now = Date.now }) {
         if (['input','done','error','stopped','end'].includes(event) || ['input','done','error'].includes(data.event)) fs.fsyncSync(fd);
       } finally { fs.closeSync(fd); }
       const current = records.get(id);
-      const doneState = data.isError ? 'failed' : data.terminalInterrupted ? 'cancelled' : 'completed';
+      const doneState = data.isError ? 'failed' : data.terminalInterrupted ? 'cancelled' : data.terminalTakeover ? 'unknown' : 'completed';
       const state = event === 'input' || event === 'turn' ? 'running' : event === 'done' ? doneState : event === 'error' ? 'failed' : event === 'stopped' ? 'cancelled' : event === 'end' && !TERMINAL.has(current.state) ? 'unknown' : current.state;
       if (state !== current.state) update(id, { state });
       return row.seq;
@@ -57,6 +57,27 @@ function createRunStore({ dir, now = Date.now }) {
     },
     update, journal, previousSession: id => previousSessions.get(id),
     status: () => ({ records: records.size, unreadable: [...unreadable] }),
+    detachedInputs(sessionId) {
+      const inputs = [];
+      for (const record of records.values()) {
+        if (record.sessionId !== sessionId || !record.jobMeta?.nativeAttached || !['cancelled', 'unknown', 'failed'].includes(record.state)) continue;
+        let missing = detachedCache.get(record.id);
+        if (!missing) {
+          const entries = journal(record.id).read();
+          if (!entries.some(row => row.event === 'end' || row.event === 'stopped')) continue;
+          const pending = new Map();
+          for (const { event, data } of entries) {
+            if (event === 'input') pending.set(data.id, { id: data.id, prompt: data.prompt, imageCount: data.images?.length || 0 });
+            if (event === 'turn' || event === 'done') pending.delete(data.messageId || data.id);
+          }
+          missing = [...pending.values()];
+          detachedCache.set(record.id, missing);
+          if (detachedCache.size > 128) detachedCache.delete(detachedCache.keys().next().value);
+        }
+        inputs.push(...missing);
+      }
+      return inputs;
+    },
     acceptedInputs(sessionId, ids) {
       const inputs = new Map();
       for (const record of records.values()) {

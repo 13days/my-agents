@@ -416,6 +416,9 @@ body:has(.chat-shell) #toBottom { display: none !important; }
 @keyframes chat-cursor { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .chat-activity-dots i, .chat-message.is-streaming .chat-message-body::after, .chat-tool[data-state="running"] summary { animation: none; } }
 .chat-compose { flex: none; padding: 14px 24px 16px; border-top: 1px solid var(--border); background: #16181b; }
+.chat-native-queue { margin-bottom:6px; font-size:.8rem; color:var(--muted); }
+.chat-native-queue summary { cursor:pointer; }
+.chat-native-queue ul { max-height:18vh; overflow:auto; margin:4px 0; padding-inline-start:1.5em; overflow-wrap:anywhere; }
 .chat-compose textarea { display: block; width: 100%; min-height: 72px; resize: vertical; padding: 12px 13px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 0.8125rem; }
 .chat-compose-footer { display: flex; justify-content: flex-end; align-items: center; gap: 9px; margin-top: 10px; }
 .chat-compose-footer #chat-status { margin-right: auto; color: var(--muted); font-size: 0.625rem; }

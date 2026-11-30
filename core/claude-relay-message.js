@@ -5,13 +5,13 @@ function claudeRelayMessage(row) {
   const content = row.message?.content;
   const text = typeof content === 'string' ? content : Array.isArray(content)
     ? content.filter(block => block?.type === 'text').map(block => block.text || '').join('\n') : '';
-  const match = /^Another Claude session sent a message:\r?\n\[来自飞书 · my-agents-im:([\w-]+)\]\r?\n/.exec(text);
+  const match = /^Another Claude session sent a message:\r?\n\[来自(飞书|my-agents) · my-agents-im:([\w-]+)\]\r?\n/.exec(text);
   if (!match) return null;
   const footer = text.lastIndexOf('\n\nThis came from another Claude session');
   if (footer < match[0].length) return null;
   let body = text.slice(match[0].length, footer).trim();
   body = visibleRelayText(body);
-  return body ? { text: body, relayMessageId: match[1], source: 'feishu' } : null;
+  return body ? { text: body, relayMessageId: match[2], source: match[1] === '飞书' ? 'feishu' : 'panel' } : null;
 }
 function visibleRelayText(body) {
   const context = /^\[(my-agents|Claude Panel) 飞书发送上下文，本轮有效\]\r?\n/.exec(body);

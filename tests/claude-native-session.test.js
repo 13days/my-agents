@@ -232,6 +232,9 @@ test('Esc in the original terminal ends only the matching foreground prompt and 
   await until(() => f.frames.some(frame => frame.type === 'user'));
   f.append({ type: 'user', promptId: 'native-id', origin: { kind: 'peer' }, message: f.frames.find(frame => frame.type === 'user').message });
   const interrupted = { type: 'user', promptId: 'native-id', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } };
+  f.append({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'my-shell', name: 'Bash', input: {} }] } });
+  f.append({ type: 'user', toolUseResult: { backgroundTaskId: 'still-running' }, message: { content: [{ type: 'tool_result', tool_use_id: 'my-shell' }] } });
+  await until(() => events.some(row => row.data.kind === 'native_background'));
   f.append({ ...interrupted, promptId: 'unrelated' });
   f.append({ ...interrupted, origin: { kind: 'human' } });
   await until(() => events.some(row => row.event === 'turn'));
@@ -243,4 +246,18 @@ test('Esc in the original terminal ends only the matching foreground prompt and 
   ]);
   session.submit('next-web-turn', { prompt: 'continue in the original window' });
   await until(() => f.frames.filter(frame => frame.type === 'user').length === 2);
+});
+
+test('a later human terminal turn owns its answer when the attached prompt has no completion marker', async t => {
+  const f = await fixture(t, { ignore: true }), events = [];
+  const session = f.native.open({ record: f.row, sessionId: f.row.sessionId, emit: (event, data) => events.push({ event, data }), onIdle() {}, onClosed() {} });
+  t.after(() => session.close());
+  session.submit('web-takeover', { prompt: 'first turn' });
+  await until(() => f.frames.some(frame => frame.type === 'user'));
+  f.append({ type: 'user', promptId: 'peer-id', turnPosition: { turnIndex: 4 }, origin: { kind: 'peer' }, message: f.frames.find(frame => frame.type === 'user').message });
+  f.append({ type: 'user', promptId: 'human-id', turnPosition: { turnIndex: 5 }, origin: { kind: 'human' }, turnOrigin: 'human', message: { content: 'typed in the terminal' } });
+  f.append({ type: 'assistant', message: { content: [{ type: 'text', text: 'separate answer' }], stop_reason: 'end_turn' } });
+  await until(() => !session.busy);
+  assert.ok(events.some(row => row.event === 'done' && row.data.terminalTakeover));
+  assert.ok(!events.some(row => row.event === 'text'));
 });

@@ -2951,7 +2951,7 @@ const server = http.createServer(async (req, res) => {
         const id = decodeURIComponent(parts[2]), following = url.searchParams.get('source') === 'transcript', running = following ? null : manager.current(id);
         // Passive CLI followers read the current transcript, even while an idle
         // panel connection retains its launch-time baseHistory for SSE replay.
-        if (running && !running.stopped && !running.job.closed && Array.isArray(running.baseMessages) && !url.searchParams.has('before')) return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, messages: running.baseMessages, liveReplay: true, jobId: running.job.meta.jobId });
+        if (running && !running.stopped && !running.job.closed && Array.isArray(running.baseMessages) && !url.searchParams.has('before')) return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, messages: running.baseMessages, detachedInputs: runStore.detachedInputs(id), liveReplay: true, jobId: running.job.meta.jobId });
         let directoryItem = sessionDirectory.findCached(id);
         const metadata = sessionStore.read()[id];
         const saved = conversations.get(id);
@@ -2972,7 +2972,7 @@ const server = http.createServer(async (req, res) => {
           const failure = state.lastCodexLoginFailure(diagnosticRun.job.events, r.messages);
           if (failure) lastLoginFailure = { at: failure.timestamp, hint: state.codexLoginHint(failure.error, codexLoginSource(diagnosticRun)) };
         }
-        return sendJSON(res, 200, { ...r, engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, worktree: metadata?.worktree || null, lastLoginFailure });
+        return sendJSON(res, 200, { ...r, engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, worktree: metadata?.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'replay') {
         const r = sessionReplay(decodeURIComponent(parts[2]));

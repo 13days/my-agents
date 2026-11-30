@@ -21,3 +21,17 @@ test('one corrupt task does not prevent the proxy and control service from start
  const dir=fixture(t),record=path.join(dir,'runs','broken-task');fs.mkdirSync(record,{recursive:true});fs.writeFileSync(path.join(record,'meta.json'),'{broken');
  const store=createRunStore({dir});assert.equal(store.status().unreadable.length,1);assert.ok(fs.existsSync(path.join(record,'meta.json')));assert.equal(store.begin({}, {messageId:'new-message'}).state,'preparing');
 });
+
+test('detached terminal attachments retain outstanding inputs without requeueing acknowledged turns', t => {
+  const dir = fixture(t), store = createRunStore({ dir });
+  const row = store.begin({}, { messageId: 'accepted-id' });
+  store.update(row.id, { sessionId: 'native-thread', jobMeta: { nativeAttached: true } });
+  const journal = store.journal(row.id);
+  journal.append('input', { id: 'accepted-id', prompt: 'same' });
+  journal.append('turn', { id: 'accepted-id' });
+  journal.append('input', { id: 'waiting-id', prompt: 'same', images: [{}] });
+  journal.append('stopped', {}); journal.append('end', {});
+  const restored = createRunStore({ dir });
+  assert.deepEqual(restored.detachedInputs('native-thread'), [{ id: 'waiting-id', prompt: 'same', imageCount: 1 }]);
+  assert.deepEqual(restored.detachedInputs('another-thread'), []);
+});

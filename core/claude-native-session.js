@@ -111,16 +111,21 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         emit('warning', { messageId: active.id, kind: 'native_approval', warning: '消息已到达原终端，正在等待原窗口的接收授权。请在原窗口确认；IM 会继续跟踪，批准后的回答仍会同步到这里。无需重新提交。' });
       }
       if (!active.confirmed && row.type === 'user' && textOf(message).includes(active.marker)) {
-        active.confirmed = true; active.promptId = row.promptId; emit('turn', { id: active.id, messageId: active.id });
+        active.confirmed = true; active.promptId = row.promptId; active.turnIndex = row.turnPosition?.turnIndex; emit('turn', { id: active.id, messageId: active.id });
       }
       if (!active.confirmed) return;
       // Esc writes a synthetic user record tagged with the interrupted prompt's ID.
-      // Quoted notices, another terminal turn and outstanding background work
-      // must not finish this attachment.
+      // The marker ends the foreground reply even if tools launched background work.
       if (row.type === 'user' && active.promptId && row.promptId === active.promptId && !row.origin && !row.turnOrigin
-          && !active.background.size && Array.isArray(message.content) && message.content.length === 1
+          && Array.isArray(message.content) && message.content.length === 1
           && message.content[0]?.type === 'text' && /^\[Request interrupted by user(?: for tool use)?\]$/.test(message.content[0].text)) {
         finishTurn({ interrupted: true, terminalInterrupted: true });
+        return;
+      }
+      if (row.type === 'user' && row.origin?.kind === 'human' && row.turnOrigin === 'human'
+          && active.promptId && row.promptId && row.promptId !== active.promptId && row.turnPosition?.turnIndex > active.turnIndex) {
+        // The human started a separate turn. Its output belongs to the terminal transcript.
+        finishTurn(active.turnEnded && active.endCandidate ? {} : { terminalTakeover: true });
         return;
       }
       if (row.type === 'user' || row.type === 'api-request') active.answerEndedAt = null;
@@ -220,10 +225,11 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         }
         const files = saveImages(sessionId, id, input.images);
         const attached = files.length ? `\n\n附带 ${files.length} 张图片，已保存为本机文件，请用 Read 工具查看：\n${files.map((file, i) => `${i + 1}. ${file}`).join('\n')}` : '';
-        const marker = `my-agents-im:${id}`, body = `[来自飞书 · ${marker}]\n${context}\n\n${input.prompt || ''}${attached}`;
+        const source = context.startsWith(prefix) ? '飞书' : 'my-agents';
+        const marker = `my-agents-im:${id}`, body = `[来自${source} · ${marker}]\n${context}\n\n${input.prompt || ''}${attached}`;
         if (Buffer.byteLength(body) > 512 * 1024) throw new Error('发送给原终端的消息过长');
         seen.add(id); pending.push({ id, marker, body, text: new Map(), tools: new Set(), background: new Map(), results: new Set(), endCandidate: false, turnEnded: false }); accept?.();
-        emit('warning', { messageId: id, kind: 'native_attachment', nativeSession: { id: sessionId, name: record.name || '', pid: record.pid }, warning: '已连接原来打开的 Claude Code 窗口。飞书消息会由这个窗口处理，回到终端可以直接接着聊；断开 IM 同步不会关闭原窗口。' });
+        emit('warning', { messageId: id, kind: 'native_attachment', nativeSession: { id: sessionId, name: record.name || '', pid: record.pid }, warning: '已连接原 Claude Code 窗口，消息将在同一会话中处理。' });
         if (!timer && !polling) { timer = setTimeout(poll, 0); timer.unref?.(); }
       },
       stop: close, close,

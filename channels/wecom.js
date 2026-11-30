@@ -173,6 +173,7 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
         let result = content || '任务已完成。';
         if (event === 'error' || data.isError) result = '执行失败。' + (data.error || '请打开面板查看详情。');
         else if (event === 'stopped' || data.interrupted) result = '本轮已停止。';
+        else if (data.terminalTakeover) result = content || '已由原终端接手。';
         else if (event === 'end') result = '会话连接已结束，请打开面板核对结果。';
         send(result, true);
       });
