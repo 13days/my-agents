@@ -2409,8 +2409,13 @@ _toBottom.onclick = () => _lastScrolled.scrollTo({ top: _lastScrolled.scrollHeig
 // ---------- 轻量 Markdown 渲染 ----------
 function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 function previewUrl(value, fromAddress = false) {
-  const raw = String(value || '').trim();
+  let raw = String(value || '').trim();
   if (!raw || /[\s\\]/.test(raw)) return null;
+  if (fromAddress) {
+    // A missing colon previously turned "https/www.example.com" into a visit to the host "https".
+    raw = raw.replace(/^https?:\/\/(https?)(?=:\/|\/+[^/?#:.]+\.)/i, '$1')
+      .replace(/^(https?):?\/+/i, '$1://');
+  }
   try {
     const absolute = /^https?:\/\//i.test(raw) ? raw : fromAddress && !raw.includes('://') ? 'https://' + raw : '';
     const url = new URL(absolute);
@@ -3373,7 +3378,7 @@ function closeChatBrowser() {
   dialog.querySelector('iframe')?.remove();
   dialog.close(); dialog.remove();
 }
-function openChatBrowser(url) {
+function openChatBrowser(url, mode) {
   if (!chatBrowser) {
     const dialog = document.createElement('dialog');
     dialog.className = 'chat-browser'; dialog.setAttribute('aria-labelledby', 'chat-browser-title');
@@ -3382,23 +3387,31 @@ function openChatBrowser(url) {
       <div class="web-content"></div><footer><span role="status">${esc(rt('输入网址，或点击对话里的链接。', 'Enter an address or click a conversation link.'))}</span><div class="web-actions" hidden><button type="button" class="btn" data-retry>${esc(rt('重试', 'Retry', '再読み込み'))}</button><a class="btn" target="_blank" rel="noopener noreferrer">${esc(rt('独立窗口打开 ↗', 'Open in a window ↗', '別ウィンドウで開く ↗'))}</a></div></footer>`;
     dialog.querySelector('[data-close]').onclick = closeChatBrowser;
     dialog.oncancel = event => { event.preventDefault(); closeChatBrowser(); };
-    dialog.querySelector('form').onsubmit = event => {
-      event.preventDefault();
-      const address = event.currentTarget.elements;
-      const next = previewUrl(address.namedItem('address').value, true);
-      if (next) openChatBrowser(next);
-      else { const field = address.namedItem('address'); field.setCustomValidity(rt('请输入有效的 HTTP 或 HTTPS 网址', 'Enter a valid HTTP or HTTPS address')); field.reportValidity(); }
-    };
-    dialog.querySelector('input').oninput = event => event.target.setCustomValidity('');
+    const field = dialog.querySelector('input');
     const original = dialog.querySelector('footer a');
-    dialog.querySelector('[data-retry]').onclick = () => openChatBrowser(new URL(original.href));
+    const submit = mode => {
+      const next = previewUrl(field.value, true);
+      if (next) return openChatBrowser(next, mode);
+      field.setCustomValidity(rt('请输入有效的 HTTP 或 HTTPS 网址', 'Enter a valid HTTP or HTTPS address'));
+      field.reportValidity();
+    };
+    dialog.querySelector('form').onsubmit = event => { event.preventDefault(); submit(); };
+    dialog.querySelector('[data-retry]').onclick = () => submit('embed');
+    field.oninput = () => {
+      field.setCustomValidity('');
+      const next = previewUrl(field.value, true);
+      if (next) original.href = next.href; else original.removeAttribute('href');
+      dialog.querySelector('.web-actions').hidden = !next;
+      const content = dialog.querySelector('.web-content');
+      const changed = next?.href !== content.dataset.address;
+      if (changed) content.dataset.pending = rt('按回车或点「打开」预览这个地址。', 'Press Enter or Open to preview this address.', 'Enter キーまたは「開く」でこのアドレスを表示します。');
+      else delete content.dataset.pending;
+      dialog.querySelector('[role="status"]').textContent = changed ? rt('地址已更改', 'Address changed', 'アドレスを変更しました') : next?.host || '';
+    };
     original.onclick = event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      const width = Math.min(1100, innerWidth), height = Math.min(800, innerHeight);
-      const left = Math.round(window.screenX + (outerWidth - width) / 2);
-      const top = Math.round(window.screenY + (outerHeight - height) / 2);
-      window.open(original.href, '_blank', `popup,noopener,noreferrer,width=${width},height=${height},left=${left},top=${top}`);
+      submit('window');
     };
     chatBrowser = dialog; document.body.append(dialog); dialog.showModal(); dialog.querySelector('input').focus();
   }
@@ -3407,12 +3420,33 @@ function openChatBrowser(url) {
   field.value = url.href; field.setCustomValidity('');
   dialog.querySelector('footer a').href = url.href;
   dialog.querySelector('.web-actions').hidden = false;
-  const status = dialog.querySelector('[role="status"]');
-  status.textContent = rt(`正在加载 ${url.host}…`, `Loading ${url.host}…`, `${url.host} を読み込み中…`);
+  const status = dialog.querySelector('[role="status"]'), content = dialog.querySelector('.web-content');
+  content.dataset.address = url.href;
+  delete content.dataset.pending;
   clearTimeout(chatBrowserTimer);
+  const preference = 'panel-preview-window:' + url.origin;
+  let preferWindow = false;
+  try { preferWindow = localStorage.getItem(preference) === '1'; } catch {}
+  const standalone = mode === 'window' || (!mode && preferWindow);
+  dialog.querySelector('[data-retry]').textContent = standalone ? rt('在此预览', 'Preview here', 'ここでプレビュー') : rt('重试', 'Retry', '再読み込み');
+  if (standalone) {
+    const width = Math.min(1100, innerWidth), height = Math.min(800, innerHeight);
+    const left = Math.round(window.screenX + (outerWidth - width) / 2);
+    const top = Math.round(window.screenY + (outerHeight - height) / 2);
+    window.open(url.href, '_blank', `popup,noopener,noreferrer,width=${width},height=${height},left=${left},top=${top}`);
+    content.innerHTML = `<div class="web-standalone"><strong>${esc(url.host)}</strong><a class="btn" href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(rt('打开原网页 ↗', 'Open original page ↗', '元のページを開く ↗'))}</a><label><input type="checkbox"> ${esc(rt('此网站下次直接用独立窗口打开', 'Always open this site in a separate window', '次回からこのサイトを別ウィンドウで開く'))}</label></div>`;
+    const remember = content.querySelector('input');
+    remember.checked = preferWindow;
+    remember.onchange = () => {
+      try { if (remember.checked) localStorage.setItem(preference, '1'); else localStorage.removeItem(preference); } catch { remember.checked = preferWindow; }
+    };
+    status.textContent = rt('如果浏览器拦截了弹窗，点击「打开原网页」。', 'If the popup was blocked, use Open original page.', 'ポップアップがブロックされた場合は「元のページを開く」を選んでください。');
+    return;
+  }
+  status.textContent = rt(`正在加载 ${url.host}…`, `Loading ${url.host}…`, `${url.host} を読み込み中…`);
   const frame = document.createElement('iframe');
   const report = message => {
-    if (!frame.isConnected || chatBrowser !== dialog) return;
+    if (!frame.isConnected || chatBrowser !== dialog || previewUrl(field.value, true)?.href !== url.href) return;
     clearTimeout(chatBrowserTimer);
     status.textContent = message;
   };
@@ -3422,7 +3456,7 @@ function openChatBrowser(url) {
   chatBrowserTimer = setTimeout(() => report(rt('加载时间较长，可重试或在独立窗口打开。', 'Taking longer to load. Retry or open it in a separate window.', '読み込みに時間がかかっています。再読み込みするか、別ウィンドウで開いてください。')), 8000);
   frame.title = url.host; frame.referrerPolicy = 'no-referrer';
   frame.setAttribute('sandbox', 'allow-scripts allow-forms');
-  frame.src = url.href; dialog.querySelector('.web-content').replaceChildren(frame);
+  frame.src = url.href; content.replaceChildren(frame);
 }
 document.addEventListener('click', event => {
   if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
