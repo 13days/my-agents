@@ -3364,10 +3364,12 @@ function syncChatPicker(select) { panelSelects.get(select)?.sync(); }
 function enhanceChatPicker(select) { enhancePanelSelect(select); }
 document.addEventListener('pointerdown', e => { document.querySelectorAll('.session-menu[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }); });
 let chatBrowser = null;
+let chatBrowserTimer;
 function closeChatBrowser() {
   if (!chatBrowser) return;
   const dialog = chatBrowser;
   chatBrowser = null;
+  clearTimeout(chatBrowserTimer);
   dialog.querySelector('iframe')?.remove();
   dialog.close(); dialog.remove();
 }
@@ -3377,7 +3379,7 @@ function openChatBrowser(url) {
     dialog.className = 'chat-browser'; dialog.setAttribute('aria-labelledby', 'chat-browser-title');
     dialog.innerHTML = `<header><h2 id="chat-browser-title">${icon('web')}${esc(rt('网页预览', 'Web preview'))}</h2><button type="button" class="btn" data-close>${esc(rt('关闭', 'Close'))}</button></header>
       <form><input name="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${esc(rt('网址', 'Web address'))}" placeholder="https://example.com" required><button class="btn primary">${esc(rt('打开', 'Open'))}</button></form>
-      <div class="web-content"></div><footer><span role="status">${esc(rt('输入网址，或点击对话里的链接。', 'Enter an address or click a conversation link.'))}</span><a target="_blank" rel="noopener noreferrer" hidden>${esc(rt('打开原网页 ↗', 'Open original ↗'))}</a></footer>`;
+      <div class="web-content"></div><footer><span role="status">${esc(rt('输入网址，或点击对话里的链接。', 'Enter an address or click a conversation link.'))}</span><div class="web-actions" hidden><button type="button" class="btn" data-retry>${esc(rt('重试', 'Retry', '再読み込み'))}</button><a class="btn" target="_blank" rel="noopener noreferrer">${esc(rt('独立窗口打开 ↗', 'Open in a window ↗', '別ウィンドウで開く ↗'))}</a></div></footer>`;
     dialog.querySelector('[data-close]').onclick = closeChatBrowser;
     dialog.oncancel = event => { event.preventDefault(); closeChatBrowser(); };
     dialog.querySelector('form').onsubmit = event => {
@@ -3388,14 +3390,36 @@ function openChatBrowser(url) {
       else { const field = address.namedItem('address'); field.setCustomValidity(rt('请输入有效的 HTTP 或 HTTPS 网址', 'Enter a valid HTTP or HTTPS address')); field.reportValidity(); }
     };
     dialog.querySelector('input').oninput = event => event.target.setCustomValidity('');
+    const original = dialog.querySelector('footer a');
+    dialog.querySelector('[data-retry]').onclick = () => openChatBrowser(new URL(original.href));
+    original.onclick = event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const width = Math.min(1100, innerWidth), height = Math.min(800, innerHeight);
+      const left = Math.round(window.screenX + (outerWidth - width) / 2);
+      const top = Math.round(window.screenY + (outerHeight - height) / 2);
+      window.open(original.href, '_blank', `popup,noopener,noreferrer,width=${width},height=${height},left=${left},top=${top}`);
+    };
     chatBrowser = dialog; document.body.append(dialog); dialog.showModal(); dialog.querySelector('input').focus();
   }
   if (!url) return;
   const dialog = chatBrowser, field = dialog.querySelector('input');
   field.value = url.href; field.setCustomValidity('');
-  const original = dialog.querySelector('footer a'); original.href = url.href; original.hidden = false;
-  dialog.querySelector('[role="status"]').textContent = rt('若网站限制嵌入，可打开原网页。', 'If this site restricts embedding, open the original page.');
+  dialog.querySelector('footer a').href = url.href;
+  dialog.querySelector('.web-actions').hidden = false;
+  const status = dialog.querySelector('[role="status"]');
+  status.textContent = rt(`正在加载 ${url.host}…`, `Loading ${url.host}…`, `${url.host} を読み込み中…`);
+  clearTimeout(chatBrowserTimer);
   const frame = document.createElement('iframe');
+  const report = message => {
+    if (!frame.isConnected || chatBrowser !== dialog) return;
+    clearTimeout(chatBrowserTimer);
+    status.textContent = message;
+  };
+  // A cross-origin frame may fire load even when the browser rejected the embed.
+  frame.onload = () => report(rt('页面空白或无法登录？可在独立窗口打开。', 'Blank page or trouble signing in? Open it in a separate window.', '空白のまま、またはログインできない場合は別ウィンドウで開けます。'));
+  frame.onerror = () => report(rt('网页未能载入，可重试或在独立窗口打开。', 'Could not load the page. Retry or open it in a separate window.', '読み込みに失敗しました。再読み込みするか、別ウィンドウで開いてください。'));
+  chatBrowserTimer = setTimeout(() => report(rt('加载时间较长，可重试或在独立窗口打开。', 'Taking longer to load. Retry or open it in a separate window.', '読み込みに時間がかかっています。再読み込みするか、別ウィンドウで開いてください。')), 8000);
   frame.title = url.host; frame.referrerPolicy = 'no-referrer';
   frame.setAttribute('sandbox', 'allow-scripts allow-forms');
   frame.src = url.href; dialog.querySelector('.web-content').replaceChildren(frame);
