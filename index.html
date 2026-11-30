@@ -15,6 +15,15 @@ function applyTheme(preference) {
 }
 try { themePreference = localStorage.getItem('panel-theme'); } catch {}
 applyTheme(themePreference);
+const fontScales = [85, 90, 100, 110, 125, 150];
+let fontScale;
+function applyFontScale(value) {
+  fontScale = fontScales.includes(Number(value)) ? Number(value) : 100;
+  document.documentElement.style.fontSize = fontScale + '%';
+}
+let savedFontScale;
+try { savedFontScale = localStorage.getItem('panel-font-scale'); } catch {}
+applyFontScale(savedFontScale);
 </script>
 <link rel="stylesheet" href="/panel.css">
 </head>
@@ -70,8 +79,14 @@ applyTheme(themePreference);
     <button class="btn primary" id="saveBtn" style="display:none">保存</button>
     <button class="btn" id="cancelBtn" style="display:none">取消</button>
     <button class="btn danger" id="delBtn" disabled>删除</button>
-    <select id="themeSelect" aria-label="主题"><option value="">跟随系统</option></select>
-    <select id="langSel" title="Language"><option value="zh">中文</option></select>
+    <button type="button" id="displayToggle" popovertarget="displayPanel"><span aria-hidden="true">Aa</span><span id="displayLabel">显示</span></button>
+    <div id="displayPanel" popover="auto" role="group" aria-labelledby="displayLabel">
+      <div class="display-row"><span id="fontScaleLabel">全局字号</span><div id="fontScaleControls" role="group" aria-labelledby="fontScaleLabel">
+        <button type="button" id="fontSmaller" aria-label="缩小字号">−</button><output id="fontScaleValue" aria-live="polite">100%</output><button type="button" id="fontLarger" aria-label="放大字号">＋</button>
+      </div></div>
+      <div class="display-row"><label for="themeSelect">主题</label><select id="themeSelect" aria-label="主题"><option value="">跟随系统</option></select></div>
+      <div class="display-row"><label for="langSel">语言</label><select id="langSel" title="Language"><option value="zh">中文</option></select></div>
+    </div>
   </div>
   <div id="content">
     <div id="empty">← 从左侧选择一个资源，或点击「新建」</div>
@@ -654,6 +669,7 @@ function updateBrowserTitle() {
   const section = t('tabs')[state.type];
   const heading = state.type === 'sessions' && $('#title').firstChild.textContent.trim();
   const label = heading || section;
+  $('#title').title = heading || '';
   document.title = label ? 'my-agents｜' + label : 'my-agents';
 }
 function updateWorkspaceChrome() {
@@ -1041,7 +1057,7 @@ async function renderProductPage(type) {
       body=`<div class="product-grid">${tile('config','偏好与指令','管理个人偏好及项目约定。')}${tile('connections','连接管理','聊天软件、电脑和 AI 账号。')}${tile('guide','帮助与使用指南','了解如何开始对话和协作。')}</div><section class="product-advanced"><h3>工具与记录</h3><p class="product-muted">需要排查问题或查看详细运行数据时使用。</p><div class="product-grid">${tile('inspector','请求诊断','查看模型请求、上下文和响应。')}${tile('stats','使用统计','查看用量、成本与运行情况。')}${tile('voyage','工作回顾','按时间回看历史活动；当前基于 Claude 记录。')}</div></section>`;
     }
     if(state.type!==type)return;
-    root.innerHTML=`<section class="product-page"><header><h1>${titles[type]}</h1></header>${body}</section>`;
+    root.innerHTML=`<section class="product-page"><header><h1>${titles[type]}</h1>${type === 'settings' ? `<button type="button" class="btn" popovertarget="displayPanel">${esc(ui('字号与外观', 'Text size & appearance', '文字サイズと外観'))}</button>` : ''}</header>${body}</section>`;
     root.querySelectorAll('[data-product-target]').forEach(b=>b.onclick=()=>switchType(b.dataset.productTarget));
     if($('#product-capability-engine'))$('#product-capability-engine').onchange=e=>{state.resourceEngine=e.target.value;localStorage.setItem('panel-resource-engine',state.resourceEngine);renderResourceEngines();renderProductPage(type);};
   }catch(e){if(state.type===type)root.innerHTML=`<p role="alert">${esc(e.message)}</p>`;}
@@ -1255,7 +1271,8 @@ function renderList({ revealCurrent = false } = {}) {
         menu.append(summary, actions); row.append(div, menu);
         if (it.stages) {
           const stages = document.createElement('button'); stages.type = 'button'; stages.className = 'session-stages-link';
-          stages.textContent = rt('接续记录', 'History') + ' · ' + it.stages.length + ' ›';
+          stages.textContent = rt(`对话历史 · ${it.stages.length} 段`, `History · ${it.stages.length} parts`, `履歴 · ${it.stages.length} 件`);
+          stages.title = rt('查看这次对话接续前后的消息', 'View messages before and after this conversation continued', '引き継ぎ前後のメッセージを見る');
           stages.onclick = () => showSessionStages(it); row.append(stages);
         }
         fragment.append(row);
@@ -1291,7 +1308,7 @@ function showSessionStages(group) {
   const dialog = document.createElement('dialog');
   dialog.className = 'session-dialog session-stages';
   dialog.setAttribute('aria-labelledby', 'stages-title');
-  dialog.innerHTML = `<header><h2 id="stages-title">${esc(rt('接续记录', 'Conversation history'))}</h2><button class="btn" type="button" data-dismiss>${esc(rt('关闭', 'Close'))}</button></header>
+  dialog.innerHTML = `<header><h2 id="stages-title">${esc(rt('对话历史', 'Conversation history', '会話履歴'))}</h2><button class="btn" type="button" data-dismiss>${esc(rt('关闭', 'Close'))}</button></header>
     <select aria-label="${esc(rt('选择一段记录', 'Choose a stage'))}"></select>
     <div class="stages-scroll"><button type="button" class="btn" data-older hidden>${esc(rt('更早的消息','Earlier messages'))}</button><div class="stages-messages"></div></div>`;
   const select = dialog.querySelector('select'), box = dialog.querySelector('.stages-messages');
@@ -1417,14 +1434,14 @@ async function openItem(key, displayName) {
       box.style.cssText = 'margin:0 0 18px;padding:14px 16px;border:1px solid rgba(217,123,79,.4);border-radius:12px;background:rgba(217,123,79,.08)';
       const rb = document.createElement('button');
       rb.className = 'btn primary';
-      rb.style.fontSize = '14px';
+      rb.style.fontSize = '.875rem';
       rb.textContent = t('replayBtn');
       rb.onclick = () => loadReplay(key);
       const sub = document.createElement('div');
-      sub.style.cssText = 'font-size:12px;color:var(--muted);margin-top:8px';
+      sub.style.cssText = 'font-size:0.75rem;color:var(--muted);margin-top:8px';
       sub.textContent = t('replaySub');
       const back = document.createElement('button');
-      back.className = 'btn'; back.style.cssText = 'font-size:14px;margin-left:8px';
+      back.className = 'btn'; back.style.cssText = 'font-size:0.875rem;margin-left:8px';
       back.textContent = ui('接续对话', 'Continue chat', '会話を続ける');
       back.onclick = () => openSessionChat(key);
       box.append(rb, back, sub);
@@ -1584,12 +1601,12 @@ async function loadReplay(id) {
     // 抓包关联：系统提示词 + 客户端版本（transcript 没有，来自 Inspector 代理）
     if (r.captured) {
       const banner = document.createElement('div');
-      banner.style.cssText = 'margin-bottom:14px;padding:10px 14px;border:1px solid rgba(144,133,233,.4);border-radius:10px;background:rgba(144,133,233,.08);font-size:12px;color:var(--accent2)';
+      banner.style.cssText = 'margin-bottom:14px;padding:10px 14px;border:1px solid rgba(144,133,233,.4);border-radius:10px;background:rgba(144,133,233,.08);font-size:0.75rem;color:var(--accent2)';
       banner.textContent = engineCopy(r.engine, 'replayCaptured') || '🕵️ ' + fmt(t('replayCaptured'), { v: r.clientVersion || '?' });
       wrap.appendChild(banner);
     } else {
       const note = document.createElement('div');
-      note.style.cssText = 'margin-bottom:14px;padding:12px 16px;border:1px dashed var(--border);border-radius:10px;background:var(--panel);font-size:12.5px;color:var(--muted);line-height:1.6';
+      note.style.cssText = 'margin-bottom:14px;padding:12px 16px;border:1px dashed var(--border);border-radius:10px;background:var(--panel);font-size:0.78125rem;color:var(--muted);line-height:1.6';
       if (engineCopy(r.engine, 'replayNotCaptured')) {
         note.textContent = engineCopy(r.engine, 'replayNotCaptured');
         wrap.appendChild(note);
@@ -1600,7 +1617,7 @@ async function loadReplay(id) {
       } else {
         // 真没装：给开启方法
         const cmd = `npx @wuchupeng/my-agents install-proxy`;
-        note.innerHTML = `${esc(t('replayNoCapTitle'))}<br><br><code style="background:var(--code-bg);border:1px solid var(--border);padding:2px 8px;border-radius:6px;font-family:ui-monospace,monospace;color:var(--accent2)">${esc(cmd)}</code> <button class="btn" id="ncCopy" style="padding:3px 10px;font-size:11.5px;margin-left:6px">${esc(t('insCopy'))}</button><br><br>${esc(t('replayNoCapHint'))}`;
+        note.innerHTML = `${esc(t('replayNoCapTitle'))}<br><br><code style="background:var(--code-bg);border:1px solid var(--border);padding:2px 8px;border-radius:6px;font-family:ui-monospace,monospace;color:var(--accent2)">${esc(cmd)}</code> <button class="btn" id="ncCopy" style="padding:3px 10px;font-size:0.71875rem;margin-left:6px">${esc(t('insCopy'))}</button><br><br>${esc(t('replayNoCapHint'))}`;
         wrap.appendChild(note);
         setTimeout(() => { const b = $('#ncCopy'); if (b) b.onclick = () => { navigator.clipboard.writeText(cmd); toast('✓'); }; }, 0);
       }
@@ -1610,9 +1627,9 @@ async function loadReplay(id) {
       det.style.marginBottom = '14px';
       const sum = document.createElement('summary');
       sum.textContent = t('insSystem') + ' (' + (r.systemPrompt.length/1000).toFixed(1) + 'k chars)';
-      sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:14px;color:var(--accent2);padding:6px 0';
+      sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:0.875rem;color:var(--accent2);padding:6px 0';
       const pre = document.createElement('pre');
-      pre.style.cssText = 'background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow:auto;margin-top:8px';
+      pre.style.cssText = 'background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:0.75rem;white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow:auto;margin-top:8px';
       pre.textContent = r.systemPrompt;
       det.append(sum, pre);
       wrap.appendChild(det);
@@ -1623,7 +1640,7 @@ async function loadReplay(id) {
       det.style.marginBottom = '14px';
       const sum = document.createElement('summary');
       sum.textContent = t('insTools') + ' (' + r.toolDefs.length + ')';
-      sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:14px;color:var(--accent2);padding:6px 0';
+      sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:0.875rem;color:var(--accent2);padding:6px 0';
       det.appendChild(sum);
       const box = document.createElement('div');
       box.style.cssText = 'margin-top:8px;display:flex;flex-direction:column;gap:6px';
@@ -1631,10 +1648,10 @@ async function loadReplay(id) {
         const item = document.createElement('details');
         item.style.cssText = 'background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px';
         const s2 = document.createElement('summary');
-        s2.style.cssText = 'cursor:pointer;font-family:ui-monospace,monospace;font-size:12.5px;color:var(--text)';
+        s2.style.cssText = 'cursor:pointer;font-family:ui-monospace,monospace;font-size:0.78125rem;color:var(--text)';
         s2.textContent = td.name;
         const d2 = document.createElement('div');
-        d2.style.cssText = 'font-size:12px;color:var(--muted);margin-top:6px;white-space:pre-wrap;line-height:1.5';
+        d2.style.cssText = 'font-size:0.75rem;color:var(--muted);margin-top:6px;white-space:pre-wrap;line-height:1.5';
         d2.textContent = td.description || '(无描述)';
         item.append(s2, d2);
         box.appendChild(item);
@@ -1679,18 +1696,18 @@ async function loadReplay(id) {
         const outer = document.createElement('details');
         outer.style.cssText = 'margin-top:8px;border-top:1px solid rgba(217,123,79,.3);padding-top:6px';
         const osum = document.createElement('summary');
-        osum.style.cssText = 'cursor:pointer;font-size:12px;color:var(--accent2);font-weight:600';
+        osum.style.cssText = 'cursor:pointer;font-size:0.75rem;color:var(--accent2);font-weight:600';
         osum.textContent = fmt(t('queryRounds'), { n: turn.rounds.length });
         outer.appendChild(osum);
         turn.rounds.forEach((rd, i) => {
           const det = document.createElement('details');
           det.style.cssText = 'margin:6px 0 0 8px;border-left:2px solid var(--border);padding-left:10px';
           const sum = document.createElement('summary');
-          sum.style.cssText = 'cursor:pointer;font-size:11.5px;font-family:ui-monospace,monospace;color:var(--text)';
+          sum.style.cssText = 'cursor:pointer;font-size:0.71875rem;font-family:ui-monospace,monospace;color:var(--text)';
           sum.textContent = `#${i + 1} · ${rd.model} · ${rd.messagesCount} msgs · ${Math.round(rd.durationMs / 1000)}s · ${rd.toolCount} tools${rd.hasThinking ? ' · 💭' : ''}`;
           det.appendChild(sum);
           const body = document.createElement('div');
-          body.style.cssText = 'padding:6px 0;font-size:11.5px;color:var(--muted)';
+          body.style.cssText = 'padding:6px 0;font-size:0.71875rem;color:var(--muted)';
           body.textContent = t('roundsLoading');
           det.appendChild(body);
           let loaded = false;
@@ -1735,7 +1752,7 @@ async function loadReplay(id) {
     }
     if (r.truncated) {
       const n = document.createElement('div');
-      n.style.cssText = 'color:var(--muted);font-size:12px;margin:10px 0';
+      n.style.cssText = 'color:var(--muted);font-size:0.75rem;margin:10px 0';
       n.textContent = t('replayTruncated');
       wrap.appendChild(n);
     }
@@ -1794,14 +1811,14 @@ function voyageHTML(d) {
   let h = `<div class="voyage-hero">${fmt(t('voyageHero'), {
     days: `<b>${spanDays}</b>`, sessions: `<b>${d.totalSessions}</b>`,
     projects: `<b>${d.projects.length}</b>`, active: `<b>${d.activeDays}</b>`,
-  })}<br><span style="color:var(--muted);font-size:12.5px">${esc(d.span.from)} → ${esc(d.span.to)}</span></div>`;
+  })}<br><span style="color:var(--muted);font-size:0.78125rem">${esc(d.span.from)} → ${esc(d.span.to)}</span></div>`;
 
   // 项目图例
   h += '<div class="proj-legend">' + d.projects.slice(0, 12).map(p =>
     `<span><span class="legdot" style="background:${projColor(p, d.projects)}"></span>${esc(p)}</span>`).join('') + '</div>';
 
   // 时间之河：每天一列，堆叠该天各会话（按 prompt 数定高、按项目着色）
-  h += `<h3 style="font-size:13.5px;margin:6px 0 8px;color:var(--accent2)">🌊 ${esc(t('voyageRiver'))}</h3>`;
+  h += `<h3 style="font-size:0.84375rem;margin:6px 0 8px;color:var(--accent2)">🌊 ${esc(t('voyageRiver'))}</h3>`;
   h += '<div class="river" id="river">';
   for (const day of d.days) {
     let col = `<div class="daycol" title="${esc(day.date)} · ${day.sessions.length} ${t('voyageSessUnit')}">`;
@@ -1815,7 +1832,7 @@ function voyageHTML(d) {
   h += `<div class="river-axis"><span>${esc(d.span.from)}</span><span>${esc(d.span.to)} →</span></div>`;
 
   // 故事线（航段）
-  h += `<h3 style="font-size:13.5px;margin:22px 0 8px;color:var(--accent2)">🚩 ${esc(t('voyageLegs'))}</h3>`;
+  h += `<h3 style="font-size:0.84375rem;margin:22px 0 8px;color:var(--accent2)">🚩 ${esc(t('voyageLegs'))}</h3>`;
   for (const l of d.storylines) {
     h += `<details class="leg"><summary>
       <span class="legdot" style="background:${projColor(l.proj, d.projects)}"></span>
@@ -1870,10 +1887,10 @@ function renderInspectorEmpty() {
   $('#render').style.display = 'block';
   $('#render').classList.remove('wide');
   $('#render').innerHTML = viewHeading('inspector') + `<div class="chart"><h3>${esc(ui('开始捕获请求', 'Start capturing requests'))}</h3>
-    <p style="color:var(--muted);font-size:13.5px;margin-bottom:12px">${esc(t('insEmpty'))}</p>
-    <pre style="background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:14px;font-family:ui-monospace,monospace;font-size:13px">${esc(cmd)}</pre>
+    <p style="color:var(--muted);font-size:0.84375rem;margin-bottom:12px">${esc(t('insEmpty'))}</p>
+    <pre style="background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:14px;font-family:ui-monospace,monospace;font-size:0.8125rem">${esc(cmd)}</pre>
     <div style="margin-top:12px"><button class="btn primary" id="insCopyBtn">${esc(t('insCopy'))}</button></div>
-    <p style="color:var(--muted);font-size:11.5px;margin-top:12px">${esc(t('insHint'))}</p></div>${enginesWith('capture').filter(engine => engine.id !== LEGACY_ENGINE).map(engine => `<div class="chart"><h3>${esc(engine.label)}</h3><p class="route-muted">${esc(engineCopy(engine.id, 'captureSetup') || ui(`在接入页为 ${engine.label} 开启抓包。`, `Enable capture for ${engine.label} in Connections.`))}</p><button type="button" class="btn" data-capture-setup="${esc(engine.id)}">${esc(ui(`配置 ${engine.label} 接入`, `Configure ${engine.label}`))} →</button></div>`).join('')}`;
+    <p style="color:var(--muted);font-size:0.71875rem;margin-top:12px">${esc(t('insHint'))}</p></div>${enginesWith('capture').filter(engine => engine.id !== LEGACY_ENGINE).map(engine => `<div class="chart"><h3>${esc(engine.label)}</h3><p class="route-muted">${esc(engineCopy(engine.id, 'captureSetup') || ui(`在接入页为 ${engine.label} 开启抓包。`, `Enable capture for ${engine.label} in Connections.`))}</p><button type="button" class="btn" data-capture-setup="${esc(engine.id)}">${esc(ui(`配置 ${engine.label} 接入`, `Configure ${engine.label}`))} →</button></div>`).join('')}`;
   document.querySelectorAll('[data-capture-setup]').forEach(button => button.onclick = () => { localStorage.setItem('panel-connection-engine', button.dataset.captureSetup); switchType('proxy'); });
   const cb = $('#insCopyBtn');
   if (cb) cb.onclick = () => { navigator.clipboard.writeText(cmd); toast('✓'); };
@@ -1994,7 +2011,7 @@ function renderCaptureDetail(wrap, r) {
   const sec = (title, body, mono, open, payload = false) => {
     const det = document.createElement('details');
     const sum = document.createElement('summary'); sum.textContent = title;
-    sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:13.5px;padding:8px 0;color:var(--accent2)';
+    sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:0.84375rem;padding:8px 0;color:var(--accent2)';
     det.appendChild(sum);
     let rendered = false, mode = 'readable', cachedMode, cachedText;
     const sourceText = () => String(typeof body === 'function' ? body() : body);
@@ -2007,7 +2024,7 @@ function renderCaptureDetail(wrap, r) {
       if (rendered || !det.open) return;
       rendered = true;
       const pre = document.createElement('pre');
-      pre.style.cssText = 'background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:12px;font-size:11.5px;white-space:pre-wrap;word-break:break-word;max-height:55vh;overflow:auto;margin-top:6px' + (mono ? '' : ';font-family:inherit');
+      pre.style.cssText = 'background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:12px;font-size:0.71875rem;white-space:pre-wrap;word-break:break-word;max-height:55vh;overflow:auto;margin-top:6px' + (mono ? '' : ';font-family:inherit');
       pre.textContent = displayText();
       let controls = det;
       if (payload) {
@@ -2040,7 +2057,7 @@ function renderCaptureDetail(wrap, r) {
   if (r.usage) {
     const u = r.usage;
     const meta = document.createElement('div');
-    meta.style.cssText = 'display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:4px 0 10px;font-family:ui-monospace,monospace';
+    meta.style.cssText = 'display:flex;gap:14px;flex-wrap:wrap;font-size:0.75rem;color:var(--muted);margin:4px 0 10px;font-family:ui-monospace,monospace';
     meta.textContent = `${t('insUsage')}: in ${(u.input_tokens||0).toLocaleString()} · out ${(u.output_tokens||0).toLocaleString()} · cache-r ${(u.cache_read_input_tokens||0).toLocaleString()} · cache-w ${(u.cache_creation_input_tokens||0).toLocaleString()}`;
     wrap.appendChild(meta);
   }
@@ -2049,7 +2066,7 @@ function renderCaptureDetail(wrap, r) {
     const det = document.createElement('details');
     const sum = document.createElement('summary');
     sum.textContent = fmt(t('ctxTitle'), { n: r.messages.length });
-    sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:13.5px;padding:8px 0;color:var(--accent2)';
+    sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:0.84375rem;padding:8px 0;color:var(--accent2)';
     det.appendChild(sum);
     const box = document.createElement('div');
     box.className = 'capture-context';
@@ -2065,12 +2082,12 @@ function renderCaptureDetail(wrap, r) {
       const row = document.createElement('div');
       row.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--code-bg)';
       const rh = document.createElement('div');
-      rh.style.cssText = 'font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;color:' + (m.role === 'user' ? 'var(--accent2)' : 'var(--annotation, #7fa3d9)');
+      rh.style.cssText = 'font-size:0.65625rem;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px;color:' + (m.role === 'user' ? 'var(--accent2)' : 'var(--annotation, #7fa3d9)');
       rh.textContent = m.role;
       row.appendChild(rh);
       for (const part of (m.parts || [])) {
         const el = document.createElement('div');
-        el.style.cssText = 'font-size:11.5px;white-space:pre-wrap;word-break:break-word;line-height:1.5;margin:2px 0';
+        el.style.cssText = 'font-size:0.71875rem;white-space:pre-wrap;word-break:break-word;line-height:1.5;margin:2px 0';
         if (part.kind === 'tool_use' || part.kind === 'tool_result') { el.style.fontFamily = 'ui-monospace,monospace'; el.style.color = part.kind === 'tool_use' ? 'var(--accent2)' : 'var(--muted)'; }
         el.textContent = partText(part);
         parts[partIndex++].element = el;
@@ -2851,7 +2868,7 @@ function statsHTML(d) {
     h += `<tr class="total"><td>${esc(t('totalRow'))}</td><td></td>`
       + num(tt.input || 0) + num(tt.output || 0) + num(tt.cacheCreate || 0) + num(tt.cacheRead || 0) + num(tt.totalTokens || 0)
       + `<td class="num">$${(tt.cost || 0).toFixed(2)}${tt.costKnown ? '' : ' *'}</td></tr>`;
-    h += `</tbody></table></div><div style="font-size:11.5px;color:var(--muted);margin-top:10px">${esc(t('stCostNote'))}</div></div>`;
+    h += `</tbody></table></div><div style="font-size:0.71875rem;color:var(--muted);margin-top:10px">${esc(t('stCostNote'))}</div></div>`;
   }
   return h + '</div>';
 }
@@ -2866,6 +2883,21 @@ function syncThemeControl() {
   select.value = themePreference || '';
   syncChatPicker(select);
 }
+function syncFontControl() {
+  $('#fontScaleValue').value = fontScale + '%';
+  $('#fontSmaller').disabled = fontScale === fontScales[0];
+  $('#fontLarger').disabled = fontScale === fontScales.at(-1);
+}
+function changeFontScale(step) {
+  applyFontScale(fontScales[fontScales.indexOf(fontScale) + step]);
+  syncFontControl();
+  try { localStorage.setItem('panel-font-scale', String(fontScale)); } catch {}
+}
+$('#fontSmaller').onclick = () => changeFontScale(-1);
+$('#fontLarger').onclick = () => changeFontScale(1);
+$('#displayPanel').addEventListener('beforetoggle', event => {
+  if (event.newState === 'open') $('#displayPanel').style.top = ($('#displayToggle').getBoundingClientRect().bottom + 5) + 'px';
+});
 $('#themeSelect').onchange = event => {
   applyTheme(event.target.value);
   try { if (themePreference) localStorage.setItem('panel-theme', themePreference); else localStorage.removeItem('panel-theme'); } catch {}
@@ -2877,9 +2909,19 @@ window.addEventListener('storage', event => {
   if (event.storageArea === localStorage && (event.key === 'panel-theme' || event.key === null)) {
     applyTheme(event.newValue); syncThemeControl();
   }
+  if (event.storageArea === localStorage && (event.key === 'panel-font-scale' || event.key === null)) {
+    applyFontScale(event.newValue); syncFontControl();
+  }
 });
 function applyLang() {
   syncThemeControl();
+  syncFontControl();
+  $('#displayLabel').textContent = ui('显示', 'Display', '表示');
+  $('#fontScaleLabel').textContent = ui('全局字号', 'Text size', '文字サイズ');
+  $('#fontSmaller').setAttribute('aria-label', ui('缩小字号', 'Decrease text size', '文字を小さく'));
+  $('#fontLarger').setAttribute('aria-label', ui('放大字号', 'Increase text size', '文字を大きく'));
+  $('#displayPanel label[for="themeSelect"]').textContent = ui('主题', 'Theme', 'テーマ');
+  $('#displayPanel label[for="langSel"]').textContent = ui('语言', 'Language', '言語');
   document.documentElement.lang = lang;
   const sel = $('#langSel');
   if (sel.options.length !== LANGS.length) sel.replaceChildren(...LANGS.map(l => new Option(l.label, l.code)));
@@ -3207,7 +3249,7 @@ function enhancePanelSelect(select) {
   const currentCount = document.createElement('span'); currentCount.className = 'panel-select-count'; currentCount.hidden = true;
   const chevron = document.createElement('span'); chevron.className = 'panel-select-chevron'; chevron.setAttribute('aria-hidden', 'true'); chevron.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const menu = document.createElement('div'); menu.className = 'panel-select-menu'; menu.id = 'panel-select-' + ++panelSelectSequence;
-  if (select.id === 'chat-launch-engine') menu.classList.add('engine-choice-menu');
+  if (select.id === 'chat-engine-picker') menu.classList.add('engine-choice-menu');
   menu.setAttribute('popover', 'auto'); menu.setAttribute('role', 'listbox');
   trigger.setAttribute('aria-haspopup', 'listbox'); trigger.setAttribute('aria-controls', menu.id); trigger.setAttribute('aria-expanded', 'false');
   trigger.append(text, currentCount, chevron); select.before(wrapper); wrapper.append(select, trigger, menu);
@@ -3467,25 +3509,23 @@ function renderChat() {
   chatScrollObserver?.disconnect();
   chatModel = modelPreference(chatView.engine);
   const v = chatView, existing = !!v.sessionId, engineName = engineLabel(v.engine);
-  const engine = ENGINES.length < 2
-    ? `<span class="chat-engine-badge ${engineClass(v.engine)}" style="${esc(engineStyle(v.engine))}">${esc(engineName)}</span>`
-    : `<div class="chat-engine" role="group" aria-label="${esc(rt('引擎', 'Engine', 'エンジン'))}">${ENGINES.map(item => `<button type="button" data-engine="${esc(item.id)}" aria-pressed="${v.engine === item.id}">${esc(item.label)}</button>`).join('')}</div>`;
   const project =`<div class="chat-field chat-project"><span>${esc(rt('项目', 'Project'))}</span><div class="chat-project-current" title="${esc(v.cwd)}">${icon('folder')}<span>${esc((v.worktree?.repository || v.cwd).split('/').filter(Boolean).pop() || v.cwd || rt('未知', 'Unknown'))}</span><small>${esc(v.cwd.replace(/^\/Users\/[^/]+/, '~'))}</small></div></div>`;
   const launch = !existing && !v.messages.length;
-  const enginePicker = launch ? `<select id="chat-launch-engine" aria-label="${esc(rt('引擎', 'Engine'))}">${ENGINES.map(item => `<option value="${esc(item.id)}"${item.id === v.engine ? ' selected' : ''}>${esc(item.label)}</option>`).join('')}</select>` : '';
-  const actions = existing
-    ? `<button class="btn" id="chat-detail">${esc(rt('详情', 'Details'))}</button><button class="btn" id="chat-replay">${esc(replayLabel(v.engine))}</button>`
-    : '';
+  const enginePicker = `<select id="chat-engine-picker" aria-label="${esc(rt('引擎', 'Engine', 'エンジン'))}">${ENGINES.map(item => `<option value="${esc(item.id)}"${item.id === v.engine ? ' selected' : ''}>${esc(item.label)}</option>`).join('')}</select>`;
+  const engine = ENGINES.length > 1 ? enginePicker : `<span class="chat-engine-badge ${engineClass(v.engine)}" style="${esc(engineStyle(v.engine))}">${esc(engineName)}</span>`;
+  const detail = existing ? `<button type="button" class="btn" id="chat-detail">${esc(rt('详情', 'Details'))}</button>` : '';
+  const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel(v.engine))}</button>` : '';
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2>${esc(rt('今天想做点什么？', 'What would you like to work on?', '今日は何をしましょうか？'))}</h2></div>` : ''}
-    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-settings-bar"><div class="chat-project-group">${project}<div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div></div>${engine}<span class="chat-live" id="chat-live" hidden></span><div class="chat-top-actions">${actions}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button></div></div>
+    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-settings-bar"><div class="chat-project-group">${project}<div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div></div>${launch ? '' : engine}<span class="chat-live" id="chat-live" hidden></span><div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button></div></div>
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine">${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}</label><select id="chat-machine" aria-label="${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}"><option value="">${esc(rt('读取中…', 'Loading…'))}</option></select><small id="chat-execution-hint"></small></div><div class="chat-field"><label for="chat-project-map">${esc(rt('项目文件夹', 'Project folder', 'プロジェクトフォルダー'))}</label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory'))}</option></select></div>
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model">${esc(rt('模型', 'Model'))}</label>${can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh">${esc(rt('刷新', 'Refresh'))}</button>` : ''}</div>${can(v.engine, 'accounts') ? `<select id="chat-model" aria-label="${esc(rt('模型', 'Model'))}">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small><details class="chat-custom-model"><summary>${esc(rt('手动输入模型 ID', 'Enter a model ID'))}</summary><input id="chat-custom-model" type="text" aria-label="${esc(rt('自定义模型 ID', 'Custom model ID'))}" placeholder="model-id" value="${esc(chatModel)}"></details>` : `<input id="chat-model" type="text" placeholder="${esc(rt('默认', 'Default'))}" value="${esc(chatModel)}">`}</div>
       <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span>${esc(rt('代理账号', 'Proxy account'))}</span><select id="chat-route" aria-label="${esc(rt('代理账号', 'Proxy account'))}" title="${esc(rt('只影响这个会话；其他会话可以走不同账号', 'Only affects this session; other sessions can use other accounts'))}">${routeOptions(existing ? ((routeInfo && routeInfo.routes[v.sessionId.toLowerCase()]) || '') : (v.accountId || ''))}</select></div>
+      <div class="chat-settings-extra">${replay}</div>
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" title="${esc(rt('会话顶部', 'Top of conversation'))}" aria-label="${esc(rt('会话顶部', 'Top of conversation'))}">↑</button><button type="button" id="chat-scroll-bottom" title="${esc(rt('会话底部', 'Bottom of conversation'))}" aria-label="${esc(rt('会话底部', 'Bottom of conversation'))}">↓</button></div></div>
     <form class="chat-compose" id="chat-form">${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><textarea autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="3" placeholder="${esc(existing ? rt('在这个会话里继续… 可粘贴图片', 'Continue this session… Paste images here') : rt('描述你想完成的任务…', 'Describe what you’d like to get done…', '取り組みたいタスクを入力…'))}"></textarea>
-      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('打开网页预览', 'Open web preview'))}" aria-label="${esc(rt('打开网页预览', 'Open web preview'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${enginePicker}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button><button class="btn" type="button" id="chat-stop" hidden>${esc(rt('停止', 'Stop'))}</button></div>
+      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('打开网页预览', 'Open web preview'))}" aria-label="${esc(rt('打开网页预览', 'Open web preview'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button><button class="btn" type="button" id="chat-stop" hidden>${esc(rt('停止', 'Stop'))}</button></div>
     </form>
   </section>`;
   const settingsPanel = $('#chat-settings-panel'), settingsToggle = $('#chat-settings-toggle');
@@ -3495,11 +3535,6 @@ function renderChat() {
     $('.launch-more').append(settingsToggle);
     settingsPanel.prepend($('#chat-workspace'));
     const attach = $('#chat-attach'); attach.textContent = '＋'; attach.title = rt('添加图片', 'Attach images'); attach.setAttribute('aria-label', attach.title);
-    $('#chat-launch-engine').onchange = event => {
-      const draft = $('#chat-prompt').value;
-      v.engine = event.target.value; v.accountId = ''; localStorage.setItem('panel-chat-engine', v.engine);
-      renderChat(); $('#chat-prompt').value = draft; updateChatSendState(v);
-    };
   }
   const setSettingsCollapsed = collapsed => { settingsPanel.hidden = collapsed; settingsToggle.setAttribute('aria-expanded', String(!collapsed)); settingsToggle.textContent = rt(collapsed ? '设置 ⌄' : '收起 ⌃', collapsed ? 'Settings ⌄' : 'Collapse ⌃'); };
   setSettingsCollapsed(launch ? !v.launchSettings : localStorage.getItem('panel-chat-settings-collapsed') !== 'false');
@@ -3507,13 +3542,15 @@ function renderChat() {
   loadChatExecution(v);
   enhanceChatPicker($('#chat-route'));
   if ($('#chat-model').tagName === 'SELECT') enhanceChatPicker($('#chat-model'));
-  document.querySelectorAll('.chat-engine button').forEach(button => button.onclick = () => {
-    if (v.engine === button.dataset.engine) return;
+  const engineSelect = $('#chat-engine-picker');
+  if (engineSelect) engineSelect.onchange = () => {
+    if (v.engine === engineSelect.value) return;
     const draft = $('#chat-prompt').value;
     if (v.sessionId) v.switchMachine = true;
-    v.engine = button.dataset.engine; localStorage.setItem('panel-chat-engine', v.engine);
-    renderChat(); $('#chat-prompt').value = draft;
-  });
+    else v.accountId = '';
+    v.engine = engineSelect.value; localStorage.setItem('panel-chat-engine', v.engine);
+    renderChat(); $('#chat-prompt').value = draft; updateChatSendState(v);
+  };
   document.querySelectorAll('[data-workspace]').forEach(button => button.onclick = () => {
     v.worktreeEnabled = button.dataset.workspace === 'isolated';
     document.querySelectorAll('[data-workspace]').forEach(option => option.setAttribute('aria-pressed', String((option.dataset.workspace === 'isolated') === v.worktreeEnabled)));
@@ -3812,7 +3849,7 @@ async function sendChat(mode = 'auto') {
     try { previous.abort.abort(); await previous.finished; }
     finally { v.changingModel = false; }
   }
-  document.querySelectorAll('.chat-engine button').forEach(button => { button.disabled = true; });
+  if ($('#chat-engine-picker')) $('#chat-engine-picker').disabled = true;
   if (v.lastLoginFailure) {
     v.lastLoginFailure = null;
     $('#chat-login-failure')?.remove();
@@ -3910,12 +3947,13 @@ async function streamChat(v, { turn, prompt, images, reconnect = false }) {
       }
       v.liveId = payload.sessionId; v.lastReplayJobId = payload.jobId; resolveReady(); refreshRoutes();
       if (!shown) return;
-      const picker = document.querySelector('.chat-engine');
-      if (picker) picker.querySelectorAll('button').forEach(button => { button.disabled = false; button.setAttribute('aria-pressed', String(button.dataset.engine === v.engine)); });
+      const picker = $('#chat-engine-picker');
+      if (picker) { picker.disabled = false; picker.value = v.engine; syncChatPicker(picker); }
       if (!$('#chat-detail')) {
         const actions = $('.chat-top-actions'), settings = $('#chat-settings-toggle');
         for (const [id, text, action] of [['chat-detail', rt('详情', 'Details', '詳細'), () => { state.sessionDetail = true; openItem(v.sessionId); }], ['chat-replay', replayLabel(v.engine), () => loadReplay(v.sessionId)]]) {
-          const button = document.createElement('button'); button.type = 'button'; button.className = 'btn'; button.id = id; button.textContent = text; button.onclick = action; actions.insertBefore(button, settings);
+          const button = document.createElement('button'); button.type = 'button'; button.className = 'btn'; button.id = id; button.textContent = text; button.onclick = action;
+          if (id === 'chat-detail') actions.insertBefore(button, settings); else $('.chat-settings-extra').append(button);
         }
       }
       return;
