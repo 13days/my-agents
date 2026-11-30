@@ -519,6 +519,7 @@ const $ = s => document.querySelector(s);
 
 const ICONS = {im: '<path d="M4 4h16v12H9l-5 4V4Z"/>', "terminal": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "stats": "<path d=\"M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6\"/>", "proxy": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"6\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"18\" height=\"6\" rx=\"2\"/><path d=\"M7 7h.01M7 17h.01M12 10v4\"/>", "inspector": "<path d=\"M3 12h4l3-7 4 14 3-7h4\"/>", "sessions": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "voyage": "<path d=\"m3 17 9 4 9-4M5 15l7-3 7 3M12 3v9M12 3l7 6h-7M5 15v3m14-3v3\"/>", "commands": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "skills": "<path d=\"m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z\"/>", "agents": "<rect x=\"4\" y=\"7\" width=\"16\" height=\"14\" rx=\"3\"/><path d=\"M12 3v4M8 12h.01M16 12h.01M9 17h6M1 12v5m22-5v5\"/>", "plugins": "<path d=\"M9 3v4m6-4v4M7 7h10v5a5 5 0 0 1-10 0V7Zm5 10v4\"/>", "workflows": "<rect x=\"8\" y=\"2\" width=\"8\" height=\"5\" rx=\"1\"/><rect x=\"2\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><rect x=\"15\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><path d=\"M12 7v5M5.5 17v-5h13v5\"/>", "config": "<path d=\"M4 7h16M4 17h16M8 4v6m8 4v6\"/>", "chat": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "folder": "<path d=\"M3 8a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9H3V8Z\"/>", "arrow": "<path d=\"M5 12h14m-6-6 6 6-6 6\"/>"};
 ICONS.pin = '<path d="m15 3 6 6-3 1-4 4v3l-2 2-7-7 2-2h3l4-4 1-3ZM9 15l-6 6"/>';
+ICONS.more = '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>';
 ICONS.web = '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>';
 ICONS.plus = '<path d="M12 5v14M5 12h14"/>';
 ICONS.guide = '<path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/>';
@@ -1219,6 +1220,7 @@ function renderList({ revealCurrent = false } = {}) {
       const prefix = state.type === 'commands' ? '/' : '';
       div.innerHTML = `<div class="nm"></div><div class="ds"></div>`;
       div.querySelector('.nm').textContent = prefix + it.name;
+      div.querySelector('.ds').textContent = it.description || '';
       if (state.type === 'inspector') {
         div.classList.add('capture-item'); div.dataset.captureId = String(key);
         const sequence = document.createElement('span'); sequence.className = 'capture-sequence'; sequence.textContent = '#' + key;
@@ -1227,11 +1229,20 @@ function renderList({ revealCurrent = false } = {}) {
         div.querySelector('.nm').replaceChildren(sequence, name);
       }
       if (state.type === 'sessions') {
+        const heading = div.querySelector('.nm');
+        const title = document.createElement('span');
+        title.className = 'session-title'; title.textContent = title.title = it.name;
+        heading.replaceChildren(title);
         if (it.pinnedAt) {
           const pin = document.createElement('span'); pin.className = 'session-pin'; pin.title = rt('已置顶', 'Pinned'); pin.setAttribute('aria-label', pin.title);
-          pin.innerHTML = icon('pin'); div.querySelector('.nm').prepend(pin);
+          pin.innerHTML = icon('pin'); heading.append(pin);
         }
-        div.querySelector('.nm').appendChild(engineTag(it.engine || LEGACY_ENGINE));
+        const meta = document.createElement('span'); meta.className = 'session-meta';
+        meta.append(engineTag(it.engine || LEGACY_ENGINE)); heading.after(meta);
+        const details = div.querySelector('.ds'), path = it.repository || it.cwd || '';
+        const project = path.split(/[\\/]/).filter(Boolean).pop() || path;
+        details.textContent = [it.machineId, project, it.gitBranch].filter(Boolean).join(' · ') || it.description || '';
+        details.title = it.description || details.textContent;
       }
       if (state.type === 'skills' && state.resourceEngine !== defaultResourceEngine()) {
         const shared = resourceCopy('sharedSource') && it.source === resourceCopy('sharedSource');
@@ -1253,7 +1264,6 @@ function renderList({ revealCurrent = false } = {}) {
         utag.title = t('usesTip');
         div.querySelector('.nm').appendChild(utag);
       }
-      div.querySelector('.ds').textContent = it.description || '';
       if (state.type === 'inspector') {
         const engine = captureEngine(it); div.querySelector('.ds').prepend(engineTag(engine, engineLabel(engine)), document.createTextNode(' '));
       }
@@ -1261,7 +1271,8 @@ function renderList({ revealCurrent = false } = {}) {
       if (state.type === 'sessions') {
         const row = document.createElement('div'); row.className = 'session-row';
         const menu = document.createElement('details'); menu.className = 'session-menu';
-        const summary = document.createElement('summary'); summary.textContent = '···'; summary.setAttribute('aria-label', rt('会话操作', 'Session actions'));
+        const summary = document.createElement('summary'); summary.innerHTML = icon('more');
+        summary.title = rt('会话操作', 'Session actions'); summary.setAttribute('aria-label', summary.title);
         const actions = document.createElement('div'); actions.className = 'session-menu-actions';
         for (const [action, label] of [['pin', it.pinnedAt ? rt('取消置顶', 'Unpin') : rt('置顶', 'Pin')], ['rename', rt('重命名', 'Rename')], ['delete', rt('删除会话', 'Delete session')]]) {
           const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
@@ -1271,7 +1282,7 @@ function renderList({ revealCurrent = false } = {}) {
         menu.append(summary, actions); row.append(div, menu);
         if (it.stages) {
           const stages = document.createElement('button'); stages.type = 'button'; stages.className = 'session-stages-link';
-          stages.textContent = rt(`对话历史 · ${it.stages.length} 段`, `History · ${it.stages.length} parts`, `履歴 · ${it.stages.length} 件`);
+          stages.textContent = rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`);
           stages.title = rt('查看这次对话接续前后的消息', 'View messages before and after this conversation continued', '引き継ぎ前後のメッセージを見る');
           stages.onclick = () => showSessionStages(it); row.append(stages);
         }
@@ -3199,10 +3210,12 @@ function routeGlobalLabel() {
 function routeOf(id) {
   const r = routeInfo; if (!r || !id) return null;
   const sid = id.toLowerCase(), e = r.items.find(x => x.id === sid), pin = r.routes[sid] || '';
-  const pinName = pin && (r.accounts.find(a => a.id === pin) || {}).name;
+  const pinned = pin && r.accounts.find(a => a.id === pin);
+  const pinName = pinned?.email || pinned?.name;
   const lastAccount = r.codexRouting?.lastAccounts?.[sid];
-  const used = lastAccount && r.accounts.find(account => account.id === lastAccount);
-  return e || pin || used ? { accountName: used?.email || used?.name, ...(e || {}), pin, pinName } : null;
+  const accountId = e?.accountId || lastAccount;
+  const used = accountId && r.accounts.find(account => account.id === accountId);
+  return e || pin || used ? { ...e, accountName: used?.email || e?.accountName || used?.name, pin, pinName } : null;
 }
 function routeOptions(current) {
   const r = routeInfo, opts = [`<option value="">${esc(routeGlobalLabel())}</option>`];
@@ -3211,14 +3224,16 @@ function routeOptions(current) {
 }
 function paintRoutes() {
   document.querySelectorAll('#list .item[data-sid]').forEach(el => {
-    const info = routeOf(el.dataset.sid), nm = el.querySelector('.nm');
-    let badge = nm.querySelector('.route-badge');
+    const info = routeOf(el.dataset.sid), meta = el.querySelector('.session-meta');
+    let badge = meta.querySelector('.route-badge');
     if (!info || !(info.accountName || info.pinName)) { badge?.remove(); return; }
-    if (!badge) { badge = document.createElement('span'); nm.appendChild(badge); }
+    if (!badge) { badge = document.createElement('span'); meta.append(badge); }
     badge.className = 'route-badge' + (info.running ? ' running' : '') + (info.pin ? ' pinned' : '');
-    const name = document.createElement('span'); name.className = 'route-badge-name';
-    name.textContent = (info.pin ? '📌 ' : '') + (info.running ? (info.accountName || info.pinName) : (info.pinName || info.accountName)); badge.replaceChildren(name);
-    badge.title = info.running ? rt('正在通过此账号运行', 'Running on this account') : info.pin ? rt('已固定到此账号', 'Pinned to this account') : rt('最近一次使用的账号', 'Last used account');
+    const account = info.running ? (info.accountName || info.pinName) : (info.pinName || info.accountName);
+    const status = info.running ? rt('正在通过此账号运行', 'Running on this account') : info.pin ? rt('已固定到此账号', 'Pinned to this account') : rt('最近一次使用的账号', 'Last used account');
+    const label = (info.pin ? '📌 ' : '') + account;
+    if (badge.textContent !== label) badge.textContent = label;
+    badge.title = status + ' · ' + account;
   });
   const chip = $('#chat-live');
   if (chip && chatView) {
