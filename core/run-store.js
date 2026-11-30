@@ -41,7 +41,8 @@ function createRunStore({ dir, now = Date.now }) {
         if (['input','done','error','stopped','end'].includes(event) || ['input','done','error'].includes(data.event)) fs.fsyncSync(fd);
       } finally { fs.closeSync(fd); }
       const current = records.get(id);
-      const state = event === 'input' || event === 'turn' ? 'running' : event === 'done' ? data.isError ? 'failed' : 'completed' : event === 'error' ? 'failed' : event === 'stopped' ? 'cancelled' : event === 'end' && !TERMINAL.has(current.state) ? 'unknown' : current.state;
+      const doneState = data.isError ? 'failed' : data.terminalInterrupted ? 'cancelled' : 'completed';
+      const state = event === 'input' || event === 'turn' ? 'running' : event === 'done' ? doneState : event === 'error' ? 'failed' : event === 'stopped' ? 'cancelled' : event === 'end' && !TERMINAL.has(current.state) ? 'unknown' : current.state;
       if (state !== current.state) update(id, { state });
       return row.seq;
     } };

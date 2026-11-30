@@ -223,3 +223,24 @@ test('a fresh terminal idle transition completes a native reply without turn_dur
   assert.equal(f.session.busy, false);
   assert.equal(f.events.filter(e => e.event === 'done').length, 1);
 });
+
+test('Esc in the original terminal ends only the matching foreground prompt and leaves the attachment usable', async t => {
+  const f = await fixture(t, { ignore: true }), events = [];
+  const session = f.native.open({ record: f.row, sessionId: f.row.sessionId, emit: (event, data) => events.push({ event, data }), onIdle() {}, onClosed() {} });
+  t.after(() => session.close());
+  session.submit('first-web-turn', { prompt: 'test interruption' });
+  await until(() => f.frames.some(frame => frame.type === 'user'));
+  f.append({ type: 'user', promptId: 'native-id', origin: { kind: 'peer' }, message: f.frames.find(frame => frame.type === 'user').message });
+  const interrupted = { type: 'user', promptId: 'native-id', message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } };
+  f.append({ ...interrupted, promptId: 'unrelated' });
+  f.append({ ...interrupted, origin: { kind: 'human' } });
+  await until(() => events.some(row => row.event === 'turn'));
+  assert.equal(session.busy, true);
+  f.append(interrupted);
+  await until(() => !session.busy);
+  assert.deepEqual(events.filter(row => row.event === 'done').map(row => row.data), [
+    { messageId: 'first-web-turn', interrupted: true, terminalInterrupted: true },
+  ]);
+  session.submit('next-web-turn', { prompt: 'continue in the original window' });
+  await until(() => f.frames.filter(frame => frame.type === 'user').length === 2);
+});

@@ -4110,6 +4110,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false }) {
       run.activeId = '';
       run.lastStatus = kind === 'error' || payload.isError ? rt('请求失败', 'Request failed', 'リクエストに失敗しました') : rt('完成', 'Done', '完了') + (payload.cost ? ` · $${Number(payload.cost).toFixed(4)}` : '');
     }
+    if (kind === 'done' && payload.terminalInterrupted) run.lastStatus = rt('已在原终端中断', ...ConversationState.labels('已在原终端中断'));
     if (!current) { if (kind === 'done') { updateChatSendState(v); refreshSessionList(); } updateStatus(); return; }
     const answer = current.answer;
     if (['text', 'reasoning', 'tool'].includes(kind)) current.article.querySelector('.chat-upstream-retry')?.remove();
@@ -4132,7 +4133,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false }) {
     }
     if (kind === 'text') { answer.text += payload.text || ''; current.phase = rt('正在输出', 'Responding', '応答中'); current.paint(); }
     if (kind === 'done') {
-      current.finish(payload.continued ? rt('已与补充消息一同处理', 'Handled with the follow-up') : payload.interrupted ? rt('已按补充消息继续', 'Continued with follow-up input', '追加の入力で続行しました') : payload.isError ? '⚠ ' + (payload.error || rt('本轮执行失败', 'Turn failed', 'このターンは失敗しました')) : '', payload);
+      current.finish(payload.terminalInterrupted ? run.lastStatus : payload.continued ? rt('已与补充消息一同处理', 'Handled with the follow-up') : payload.interrupted ? rt('已按补充消息继续', 'Continued with follow-up input', '追加の入力で続行しました') : payload.isError ? '⚠ ' + (payload.error || rt('本轮执行失败', 'Turn failed', 'このターンは失敗しました')) : '', payload);
       updateChatSendState(v); refreshSessionList();
     }
     if (kind === 'error') { current.finish('⚠ ' + (payload.error || 'Error'), payload); updateChatSendState(v); }

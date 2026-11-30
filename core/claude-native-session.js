@@ -98,7 +98,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
     };
     const textOf = message => typeof message?.content === 'string' ? message.content : (message?.content || []).filter(block => block.type === 'text').map(block => block.text || '').join('\n');
     const backgroundState = () => emit('warning', { messageId: active.id, kind: active.background.size ? 'native_background' : 'native_summary', warning: active.background.size ? `原会话仍有 ${active.background.size} 个后台任务执行中；当前内容是阶段回复，完成通知和最终汇总会继续同步。` : '后台任务已结束，正在等待原会话汇总结果。' });
-    const finishTurn = () => { emit('done', { messageId: active.id }); active = null; if (!pending.length) onIdle(); };
+    const finishTurn = (result = {}) => { emit('done', { messageId: active.id, ...result }); active = null; if (!pending.length) onIdle(); };
     const consume = row => {
       if (!active || row.isSidechain) return;
       const message = row.message || {};
@@ -111,9 +111,18 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         emit('warning', { messageId: active.id, kind: 'native_approval', warning: '消息已到达原终端，正在等待原窗口的接收授权。请在原窗口确认；IM 会继续跟踪，批准后的回答仍会同步到这里。无需重新提交。' });
       }
       if (!active.confirmed && row.type === 'user' && textOf(message).includes(active.marker)) {
-        active.confirmed = true; emit('turn', { id: active.id, messageId: active.id });
+        active.confirmed = true; active.promptId = row.promptId; emit('turn', { id: active.id, messageId: active.id });
       }
       if (!active.confirmed) return;
+      // Esc writes a synthetic user record tagged with the interrupted prompt's ID.
+      // Quoted notices, another terminal turn and outstanding background work
+      // must not finish this attachment.
+      if (row.type === 'user' && active.promptId && row.promptId === active.promptId && !row.origin && !row.turnOrigin
+          && !active.background.size && Array.isArray(message.content) && message.content.length === 1
+          && message.content[0]?.type === 'text' && /^\[Request interrupted by user(?: for tool use)?\]$/.test(message.content[0].text)) {
+        finishTurn({ interrupted: true, terminalInterrupted: true });
+        return;
+      }
       if (row.type === 'user' || row.type === 'api-request') active.answerEndedAt = null;
       // A task notification belongs to this request only when the CLI identifies
       // its system origin and its task ID was launched by a tool we observed.

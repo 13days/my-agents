@@ -49,7 +49,7 @@ function createSimpleReply({ channel, msg, messageId, footer = '', onError = () 
         }
         if (event === 'permission_resolved') permissionPending = false;
         if (event === 'error') { failed = true; text += (text ? '\n' : '') + '未能完成：' + (errorText(data.error) || '执行失败'); done = true; }
-        if (event === 'done') { if (data.isError) failed = true; done = true; if (data.interrupted) fallback = ''; else if (data.isError) fallback = errorText(data.error) || '执行失败，请查看 Panel 中的任务记录。'; }
+        if (event === 'done') { if (data.isError) failed = true; done = true; if (data.terminalInterrupted) fallback = '已在原终端中断。'; else if (data.interrupted) fallback = ''; else if (data.isError) fallback = errorText(data.error) || '执行失败，请查看 Panel 中的任务记录。'; }
         if (event === 'stopped') { done = true; fallback = '已停止。'; }
         if (event === 'end' && !done) { done = true; fallback = '任务连接已结束，请重新发送消息继续。'; }
         if (done) { clearTimeout(timer); timer = setTimeout(finish, 0); }
