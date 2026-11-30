@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 function setup(){
  const nodes={render:{childNodes:[],replaceChildren(...children){this.childNodes=children;}},box:{scrollTop:120,updateScrollControls(){}},title:{firstChild:{textContent:'Conversation'}},path:{textContent:'/project'}};
- const context={state:{type:'sessions',items:[]},chatView:{sessionId:'a',messages:[]},chatScrollObserver:null,ResizeObserver:class{observe(){} disconnect(){}},chatChrome(){},refreshOpenChat(){context.refreshes++;},startChatHistoryFollow(){context.follows++;},follows:0,refreshes:0,$:id=>({'#render':nodes.render,'#chat-messages':nodes.box,'#title':nodes.title,'#fpath':nodes.path}[id])};
+ const context={state:{type:'sessions',items:[]},chatView:{sessionId:'a',messages:[]},chatScrollObserver:null,ResizeObserver:class{observe(){} disconnect(){}},chatChrome(){},updateChatStopControl(){},refreshOpenChat(){context.refreshes++;},startChatHistoryFollow(){context.follows++;},follows:0,refreshes:0,$:id=>({'#render':nodes.render,'#chat-messages':nodes.box,'#title':nodes.title,'#fpath':nodes.path}[id])};
  vm.createContext(context);vm.runInContext(html.slice(html.indexOf('const chatPageCache ='),html.indexOf('let chatView =')),context);return {context,nodes,run:code=>vm.runInContext(code,context)};
 }
 test('restoring a cached conversation reuses live input nodes and refreshes without waiting',()=>{

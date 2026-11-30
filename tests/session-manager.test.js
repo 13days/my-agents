@@ -293,3 +293,17 @@ test('sending immediately after stop waits for the actual CLI exit and resumes t
   assert.throws(() => manager.send(input.sessionId, { prompt: 'stale', jobId: previous }), { status: 409 });
   assert.equal(run.job.events.filter(e => e.event === 'input').length, 1);
 });
+
+test('a web stop identifies an open message and its attachment mode, including later turns of one job', async t => {
+  const { manager } = setup(); t.after(() => manager.shutdown());
+  const { sessionId, run } = await manager.start({ prompt: 'first', cwd: os.tmpdir(), messageId: 'message-one' });
+  const jobId = run.job.meta.jobId;
+  await settle();
+  run.job.publish('input', { id: 'message-two' });
+  assert.equal(manager.stop(sessionId, { jobId, messageId: 'message-one', nativeAttached: false }), false);
+  assert.equal(manager.stop(sessionId, { jobId, messageId: 'missing-message', nativeAttached: false }), false);
+  run.session.nativeAttached = true;
+  assert.equal(manager.stop(sessionId, { jobId, messageId: 'message-two', nativeAttached: false }), false);
+  assert.equal(run.job.closed, false);
+  assert.equal(manager.stop(sessionId, { jobId, messageId: 'message-two', nativeAttached: true }), true);
+});

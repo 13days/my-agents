@@ -3096,6 +3096,7 @@ function restoreChatPage(key) {
   chatScrollObserver?.disconnect();chatView=cached.view;
   chatChrome(state.items.find(item=>item.key===key)?.name||cached.title,cached.path);
   $('#render').replaceChildren(...cached.nodes);
+  updateChatStopControl(chatView);
   if (!chatView.sessionId && !$('#chat-machine')?.onchange) loadChatExecution(chatView);
   const box=$('#chat-messages');box.scrollTop=cached.scroll;box.updateScrollControls?.();
   chatScrollObserver=new ResizeObserver(()=>box.updateScrollControls?.());chatScrollObserver.observe(box);
@@ -3142,7 +3143,7 @@ async function refreshSessionList() {
     const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid : '';
     state.items = items; renderList(); list.scrollTop = scroll;
     const selected = items.find(item => item.key === state.current);
-    if (selected && $('#chat-messages')) $('#title').firstChild.textContent = selected.name;
+    if (selected && $('#chat-messages')) { $('#title').firstChild.textContent = selected.name; updateChatStopControl(chatView); }
     if (focusedId) Array.from(list.querySelectorAll('[data-sid]')).find(item => item.dataset.sid === focusedId)?.focus({ preventScroll: true });
     document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(items).length;
   } catch (error) {
@@ -3227,6 +3228,7 @@ function paintRoutes() {
     chip.hidden = !name;
     chip.textContent = name ? `${running ? rt('运行中', 'Running') : rt('最近', 'Last')} · ${name}` : '';
     chip.title = info ? [info.model, info.lastStatus && 'HTTP ' + info.lastStatus].filter(Boolean).join(' · ') : '';
+    updateChatStopControl(chatView);
     const sel = $('#chat-route');
     if (sel && document.activeElement !== sel) {
       const cur = chatView.sessionId ? ((routeInfo && routeInfo.routes[chatView.sessionId.toLowerCase()]) || '') : (chatView.accountId || '');
@@ -3575,7 +3577,7 @@ function renderChat() {
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel(v.engine))}</button>` : '';
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2>${esc(rt('今天想做点什么？', 'What would you like to work on?', '今日は何をしましょうか？'))}</h2></div>` : ''}
-    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-settings-bar"><div class="chat-project-group">${project}<div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div></div>${launch ? '' : engine}<span class="chat-live" id="chat-live" hidden></span><div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button></div></div>
+    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-settings-bar"><div class="chat-project-group">${project}<div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div></div>${launch ? '' : engine}<span class="chat-live" id="chat-live" hidden></span><div class="chat-top-actions"><button type="button" class="btn" id="chat-stop" hidden>${esc(rt('停止任务', 'Stop task', 'タスクを停止'))}</button>${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button></div></div>
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine">${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}</label><select id="chat-machine" aria-label="${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}"><option value="">${esc(rt('读取中…', 'Loading…'))}</option></select><small id="chat-execution-hint"></small></div><div class="chat-field"><label for="chat-project-map">${esc(rt('项目文件夹', 'Project folder', 'プロジェクトフォルダー'))}</label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory'))}</option></select></div>
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model">${esc(rt('模型', 'Model'))}</label>${can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh">${esc(rt('刷新', 'Refresh'))}</button>` : ''}</div>${can(v.engine, 'accounts') ? `<select id="chat-model" aria-label="${esc(rt('模型', 'Model'))}">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small><details class="chat-custom-model"><summary>${esc(rt('手动输入模型 ID', 'Enter a model ID'))}</summary><input id="chat-custom-model" type="text" aria-label="${esc(rt('自定义模型 ID', 'Custom model ID'))}" placeholder="model-id" value="${esc(chatModel)}"></details>` : `<input id="chat-model" type="text" placeholder="${esc(rt('默认', 'Default'))}" value="${esc(chatModel)}">`}</div>
       <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span>${esc(rt('代理账号', 'Proxy account'))}</span><select id="chat-route" aria-label="${esc(rt('代理账号', 'Proxy account'))}" title="${esc(rt('只影响这个会话；其他会话可以走不同账号', 'Only affects this session; other sessions can use other accounts'))}">${routeOptions(existing ? ((routeInfo && routeInfo.routes[v.sessionId.toLowerCase()]) || '') : (v.accountId || ''))}</select></div>
@@ -3583,7 +3585,7 @@ function renderChat() {
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" title="${esc(rt('会话顶部', 'Top of conversation'))}" aria-label="${esc(rt('会话顶部', 'Top of conversation'))}">↑</button><button type="button" id="chat-scroll-bottom" title="${esc(rt('会话底部', 'Bottom of conversation'))}" aria-label="${esc(rt('会话底部', 'Bottom of conversation'))}">↓</button></div></div>
     <form class="chat-compose" id="chat-form">${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><textarea autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="3" placeholder="${esc(existing ? rt('在这个会话里继续… 可粘贴图片', 'Continue this session… Paste images here') : rt('描述你想完成的任务…', 'Describe what you’d like to get done…', '取り組みたいタスクを入力…'))}"></textarea>
-      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('打开网页预览', 'Open web preview'))}" aria-label="${esc(rt('打开网页预览', 'Open web preview'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button><button class="btn" type="button" id="chat-stop" hidden>${esc(rt('停止', 'Stop'))}</button></div>
+      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('打开网页预览', 'Open web preview'))}" aria-label="${esc(rt('打开网页预览', 'Open web preview'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button></div>
     </form>
   </section>`;
   const settingsPanel = $('#chat-settings-panel'), settingsToggle = $('#chat-settings-toggle');
@@ -3654,7 +3656,7 @@ function renderChat() {
   });
   $('#chat-model-refresh')?.addEventListener('click', () => loadChatModels(true));
   loadChatModels();
-  $('#chat-stop').onclick = () => stopChat(v);
+  $('#chat-stop').onclick = () => openChatStop(v);
   $('#chat-prompt').onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
@@ -3815,9 +3817,7 @@ function updateChatSendState(v) {
   $('#chat-send').textContent = sendLabel; $('#chat-send').setAttribute('aria-label', sendLabel);
   $('#chat-send').title = running ? (supportsLiveInput(v) ? rt('回车插入当前任务，Ctrl+Enter 中断并立即发送', 'Enter to insert into this task, Ctrl+Enter to interrupt and send now') : rt('等当前回复完成后发送', 'Send after the current reply', '現在の応答が終わったら送信')) : '';
   $('#chat-steer').hidden = !running || native || can(v.engine, 'steer', 'queue'); $('#chat-steer').disabled = !!v.readingImages;
-  $('#chat-stop').hidden = !running; $('#chat-stop').disabled = !!v.stopRequest;
-  $('#chat-stop').textContent = native ? rt('断开同步', 'Disconnect sync') : rt('停止', 'Stop');
-  $('#chat-stop').title = native ? rt('原终端继续运行，已投递消息不会撤回', 'The original terminal continues; delivered messages remain queued') : '';
+  updateChatStopControl(v);
 }
 function registerChatInSidebar(v, prompt) {
   if (!v.sessionId) v.sessionId = crypto.randomUUID();
@@ -3871,22 +3871,63 @@ function createChatTurn(v, prompt, images, id = crypto.randomUUID()) {
   };
   return turn;
 }
-async function stopChat(v) {
-  const run = v.run;
-  if (!run || v.stopRequest || run.stopped) return;
-  const stop = () => api('POST', `chat/${encodeURIComponent(v.sessionId)}/stop`, { jobId: run.jobId, messageId: run.firstMessageId });
+function pendingChatTurn(run) {
+  if (!run || run.stopped || run.ended || run.abort.signal.aborted) return null;
+  const active = run.turns.get(run.activeId);
+  return active && !active.finished ? active : Array.from(run.turns.values()).find(turn => !turn.finished);
+}
+function updateChatStopControl(v) {
+  const button = $('#chat-stop');
+  if (!button || chatView !== v) return;
+  const run = v.run, turn = pendingChatTurn(run);
+  const external = !turn && v.sessionId && (routeOf(v.sessionId)?.running || state.items.find(item => item.key === v.sessionId)?.running);
+  const native = run?.nativeAttached || run?.taskState?.nativeAttached;
+  button.hidden = !turn && !external;
+  button.disabled = !!v.stopRequest;
+  button.title = turn && !native ? rt('停止本次任务及其排队消息', 'Stop this task and its queued messages') : '';
+  button.textContent = v.stopRequest ? rt('正在处理…', 'Stopping…', '処理中…')
+    : native && turn ? rt('停止选项', 'Stop options', '停止オプション')
+    : external ? rt('查看停止方式', 'How to stop', '停止方法')
+    : run && !run.metaSeen ? rt('取消请求', 'Cancel request', 'リクエストを取り消す')
+    : rt('停止任务', 'Stop task', 'タスクを停止');
+}
+function openChatStop(v) {
+  const run = v.run, turn = pendingChatTurn(run);
+  if (turn && !run.nativeAttached && !run.taskState?.nativeAttached) return stopChat(v, run, turn);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'session-dialog';
+  dialog.setAttribute('aria-labelledby', 'chat-stop-title');
+  const engine = engineLabel(run?.engine || v.engine);
+  const hint = turn
+    ? rt(`要中断当前回复，请在原来的 ${engine} 窗口按 Esc。后台任务可在原窗口的任务列表中管理。`, `Press Esc in the original ${engine} window to interrupt the reply. Manage background tasks in that window’s task list.`)
+    : rt(`请在启动这轮任务的入口停止。如果任务在 ${engine} 交互终端运行，可在该窗口按 Esc 中断当前回复。`, `Stop this task where you started it. In an interactive ${engine} terminal, press Esc to interrupt the reply.`);
+  dialog.innerHTML = `<h3 id="chat-stop-title">${esc(rt('停止当前任务', 'Stop the current task', '現在のタスクを停止'))}</h3><p>${esc(hint)}</p>${turn ? '<p>' + esc(rt('断开同步会取消面板中等待投递的消息。原终端会继续处理已收到的消息。', 'Disconnecting cancels messages still waiting in the panel. The terminal keeps processing messages it has received.')) + '</p>' : ''}<form method="dialog" class="session-dialog-footer">${turn ? '<button class="btn" value="detach">' + esc(rt('断开同步', 'Disconnect sync', '同期を切断')) + '</button>' : ''}<button class="btn primary" value="close" autofocus>${esc(rt('关闭', 'Close', '閉じる'))}</button></form>`;
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (turn && dialog.returnValue === 'detach' && chatView === v && v.run === run && pendingChatTurn(run)?.id === turn.id) stopChat(v, run, turn);
+  }, { once: true });
+  $('#chat-stop').after(dialog); dialog.showModal();
+}
+async function stopChat(v, run, turn) {
+  if (!turn || !run || v.run !== run || v.stopRequest || run.stopped) return;
+  const native = !!(run.nativeAttached || run.taskState?.nativeAttached);
+  const stop = () => api('POST', `chat/${encodeURIComponent(v.sessionId)}/stop`, { jobId: run.jobId, messageId: turn.id, nativeAttached: native });
   const request = (async () => {
     const hadJobId = !!run.jobId;
-    const result = await stop();
-    // The server may still be reading the initial POST, or the CLI may have assigned a different ID.
-    if (result.stopped === false && !hadJobId && !run.ended && !run.stopped) {
+    let result = await stop();
+    // The initial POST can still be in flight, or the CLI may assign a different ID.
+    if (!result.stopped && !hadJobId && !run.ended && !run.stopped) {
       await run.ready;
-      if (v.run === run) await stop();
+      if (v.run === run && !turn.finished && native === !!(run.nativeAttached || run.taskState?.nativeAttached)) result = await stop();
+    }
+    if (!result.stopped && !run.stopped) {
+      if (chatView === v) toast(rt('任务状态已变化，请查看当前的停止选项。', 'The task state changed. Check its current stop options.'), false);
+      return false;
     }
     if (v.run === run && !run.ended) run.markStopped({});
     await run.finished;
     return true;
-  })().catch(error => { if (!run.stopped) toast(error.message, false); return run.stopped; });
+  })().catch(error => { if (!run.stopped && chatView === v) toast(error.message, false); return run.stopped; });
   v.stopRequest = request;
   updateChatSendState(v);
   try { await request; } finally { if (v.stopRequest === request) v.stopRequest = null; updateChatSendState(v); }
@@ -3930,7 +3971,7 @@ async function sendChat(mode = 'auto') {
       if (run.stopped || run.ended) return;
       const delivery = mode === 'auto' ? (supportsLiveInput(v) ? 'insert' : 'queue') : mode;
       await api('POST', `chat/${encodeURIComponent(v.sessionId)}/input`, { prompt, images, cwd: v.cwd, messageId: turn.id, mode: delivery, jobId: run.jobId });
-    }).catch(err => turn.finish('⚠ ' + err.message));
+    }).catch(err => { turn.finish('⚠ ' + err.message); updateChatSendState(v); });
     updateChatSendState(v); return;
   }
   return streamChat(v, { turn, prompt, images });
@@ -3941,7 +3982,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false }) {
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; }); ready.catch(() => {});
   let resolveFinished;
   const finished = new Promise(resolve => { resolveFinished = resolve; });
-  const run = v.run = { abort, model: chatModel, finished, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', firstMessageId: turn?.id, ready, inputChain: Promise.resolve(), lastStatus: '', permissions: new Map(), metaSeen: false, ended: false };
+  const run = v.run = { abort, model: chatModel, finished, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', ready, inputChain: Promise.resolve(), lastStatus: '', permissions: new Map(), metaSeen: false, ended: false };
   const status = $('#chat-status');
   const visible = () => chatView === v && !!$('#chat-messages');
   const updateStatus = () => {
@@ -3953,7 +3994,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false }) {
     if (run.stopped) return;
     run.stopped = run.ended = true;
     if (run.jobId) v.stoppedJobId = run.jobId;
-    run.lastStatus = run.nativeAttached || run.taskState?.nativeAttached ? rt('同步已断开，原终端继续运行', 'Sync disconnected; original terminal continues') : rt('已停止', 'Stopped', '停止しました');
+    run.lastStatus = run.nativeAttached || run.taskState?.nativeAttached ? rt('同步已断开，原终端继续运行', 'Sync disconnected; original terminal continues') : run.metaSeen ? rt('已停止', 'Stopped', '停止しました') : rt('已取消本次请求', 'Request cancelled');
     run.turns.forEach(item => { if (!item.finished) item.finish(run.lastStatus, payload); });
     run.activeId = '';
     abort.abort();
@@ -3981,7 +4022,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false }) {
     }
     if (kind === 'stopped') { run.markStopped(payload); return; }
     if (kind === 'meta') {
-      run.jobId = payload.jobId; run.metaSeen = true;
+      run.jobId = payload.jobId; run.engine = payload.engine; run.metaSeen = true;
       run.codexLogin = payload.codexLogin || { machineLabel: payload.machineId || payload.node, routed: !!payload.routed };
       run.nativeAttached = !!payload.nativeAttached;
       // Engines may mint the thread id on the CLI side: replace the id the browser pre-allocated for a new chat.
@@ -4003,7 +4044,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false }) {
         const workspace = $('#chat-workspace');
         if (workspace) workspace.innerHTML = chatWorkspaceControl(v, true);
       }
-      v.liveId = payload.sessionId; v.lastReplayJobId = payload.jobId; resolveReady(); refreshRoutes();
+      v.liveId = payload.sessionId; v.lastReplayJobId = payload.jobId; resolveReady(); updateChatSendState(v); refreshRoutes();
       if (!shown) return;
       const picker = $('#chat-engine-picker');
       if (picker) { picker.disabled = false; picker.value = v.engine; syncChatPicker(picker); }
@@ -4094,7 +4135,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false }) {
       current.finish(payload.continued ? rt('已与补充消息一同处理', 'Handled with the follow-up') : payload.interrupted ? rt('已按补充消息继续', 'Continued with follow-up input', '追加の入力で続行しました') : payload.isError ? '⚠ ' + (payload.error || rt('本轮执行失败', 'Turn failed', 'このターンは失敗しました')) : '', payload);
       updateChatSendState(v); refreshSessionList();
     }
-    if (kind === 'error') current.finish('⚠ ' + (payload.error || 'Error'), payload);
+    if (kind === 'error') { current.finish('⚠ ' + (payload.error || 'Error'), payload); updateChatSendState(v); }
     updateStatus();
   };
   // The server replays the whole run on every subscribe, so drop what was drawn for it before reconnecting.

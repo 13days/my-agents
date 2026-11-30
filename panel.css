@@ -1789,6 +1789,8 @@ body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.cha
 .chat-settings-bar .chat-project-current { gap:5px; }
 .chat-settings-bar .chat-top-actions { margin-left:0; gap:2px; }
 #render .chat-settings-bar :is(.panel-select-trigger,.btn) { min-height:26px; padding:2px 6px; border:1px solid transparent; border-radius:5px; background:transparent; color:var(--text); font-size:.75rem; line-height:1.4; }
+#render .chat-settings-bar #chat-stop { display:inline-flex; align-items:center; gap:6px; margin-inline-end:4px; color:var(--danger); border-color:color-mix(in srgb,var(--danger) 45%,transparent); }
+#chat-stop::before { content:''; width:8px; height:8px; flex:none; background:currentColor; border-radius:2px; }
 #render .chat-settings-bar .panel-select-trigger { gap:4px; }
 #render .chat-settings-bar :is(.panel-select-trigger,.btn):is(:hover,:focus-visible,[aria-expanded="true"]) { background:var(--hover); border-color:var(--border); }
 .chat-settings-extra { grid-column:1 / -1; }

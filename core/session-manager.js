@@ -197,13 +197,18 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     return { messageId: turn.messageId };
   }
 
-  function stop(id, { jobId, messageId } = {}) {
-    const preparing = preparations.get(id) || [...preparations.values()].find(item =>
-      (item.conversationId === id || item.requestedId === id) && (!jobId || item.id === jobId) && (!messageId || item.messageId === messageId));
+  function stop(id, { jobId, messageId, nativeAttached } = {}) {
+    const preparing = [...preparations.values()].find(item =>
+      (item.id === id || item.conversationId === id || item.requestedId === id) && (!jobId || item.id === jobId) && (!messageId || item.messageId === messageId));
     if (preparing) { preparing.state = 'cancelling'; preparing.controller.abort(); return true; }
     const run = current(id);
     if (!live(run) || run.stopped || (jobId && run.job.meta.jobId !== jobId)) return false;
-    if (!jobId && messageId && !run.job.events.some(row => row.event === 'input' && row.data.id === messageId)) return false;
+    if (typeof nativeAttached === 'boolean') {
+      if (!!run.session.nativeAttached !== nativeAttached || !run.job.openTurns().includes(messageId)) return false;
+    } else if (!jobId && messageId && !run.job.events.some(row => row.event === 'input' && row.data.id === messageId)) {
+      // Older clients use the first input as a run identifier, including when stopping later turns.
+      return false;
+    }
     run.stopped = true;
     run.job.publish('stopped', {});
     history.record?.(run.id, 'stopped', {});
