@@ -1,10 +1,10 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const source = html.slice(html.indexOf('let stopChatHistoryFollow ='), html.indexOf('async function loadOlderChat('));
+const source = html.slice(html.indexOf('function captureChatPosition('), html.indexOf('const chatPageCache =')) + html.slice(html.indexOf('let stopChatHistoryFollow ='), html.indexOf('async function loadOlderChat('));
 const user = text => ({ role: 'user', text }), answer = text => ({ role: 'assistant', text });
 function setup(messages = [user('first'), answer('first reply')]) {
-  const timers = [], calls = [], box = { scrollHeight: 300, scrollTop: 12, clientHeight: 30, paints: 0, replaceChildren() { this.paints++; } };
+  const timers = [], calls = [], box = { scrollHeight: 300, scrollTop: 12, clientHeight: 30, paints: 0, querySelectorAll: () => [], getBoundingClientRect: () => ({top:0}), replaceChildren() { this.paints++; } };
   const summary = {}, list = { replaceChildren(...items) { this.items = items; } };
   const queue = { dataset: {}, querySelector: selector => selector === 'ul' ? list : summary };
   const view = { sessionId: 'original-thread', messages };

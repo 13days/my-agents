@@ -2594,6 +2594,9 @@ const server = http.createServer(async (req, res) => {
       try { input = JSON.parse(await readBody(req, 30 * 1024 * 1024)); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效或请求过大' }); }
       if (typeof input.gatewayContext === 'string' && input.context === undefined) input.context = input.gatewayContext;
       try {
+        if (parts.length === 4 && parts[3] === 'clear-pending') {
+          return sendJSON(res, 200, { detachedInputs: manager.clearPendingInputs(id, input) });
+        }
         if (parts.length === 4 && parts[3] === 'permission') {
           manager.respondPermission(id, input.id, input.behavior);
           return sendJSON(res, 200, { ok: true });
@@ -2961,7 +2964,7 @@ const server = http.createServer(async (req, res) => {
         const owner = metadata?.machineId || metadata?.node || saved?.machineId || directoryItem?.machineId || machineId();
         const page = { since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
         const r = await conversationHistory(id, owner, { cachedDirectory: true, ...page });
-        if (r?.unchanged) return sendJSON(res, 200, r);
+        if (r?.unchanged) return sendJSON(res, 200, following || page.before !== undefined ? r : { ...r, detachedInputs: runStore.detachedInputs(id) });
         if (!r) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
         let lastLoginFailure;
         // Only replay an archived journal when a failed Codex turn may have login diagnostics.

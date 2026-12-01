@@ -307,3 +307,27 @@ test('a web stop identifies an open message and its attachment mode, including l
   assert.equal(run.job.closed, false);
   assert.equal(manager.stop(sessionId, { jobId, messageId: 'message-two', nativeAttached: true }), true);
 });
+
+test('clearing a native queue checks the live job and queued IDs before disconnecting', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'native-queue-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const runStore = require('../core/run-store').createRunStore({dir});
+  const registry = createRegistry({ defaultEngine: 'claude' });
+  registry.addNode({ id: 'local', host: createLocalHost() });
+  const adapter = fakeEngine('claude', 'assigned', []);
+  const open = adapter.open;
+  adapter.open = async options => Object.assign(await open(options), { nativeAttached: true });
+  registry.register(adapter);
+  const manager = createSessionManager({registry, runStore, history: {ownerOf: () => null, messages: () => ({messages: []}), touch() {}}});
+  t.after(() => manager.shutdown());
+  const {run, sessionId} = await manager.start({prompt: 'first', cwd:dir, messageId:'message-one'});
+  await settle();
+  const jobId = run.job.meta.jobId, ids = ['message-two', 'message-three'];
+  for (const id of ids) run.job.publish('input', {id, prompt:'pending'});
+  assert.throws(() => manager.clearPendingInputs(sessionId, {ids, jobId:'another-job'}), {status:409});
+  assert.throws(() => manager.clearPendingInputs(sessionId, {ids:ids.slice(0,1), jobId}), {status:409});
+  assert.equal(run.job.closed, false);
+  assert.deepEqual(manager.clearPendingInputs(sessionId, {ids, jobId}), []);
+  assert.equal(run.job.closed, true);
+  assert.deepEqual(manager.clearPendingInputs(sessionId, {ids, jobId}), []);
+});

@@ -396,7 +396,9 @@ body:has(.chat-shell) #toBottom { display: none !important; }
 .chat-message.user .chat-message-label { text-align: right; }
 .chat-message-body { overflow-wrap: anywhere; font-size: 0.8125rem; }
 .chat-message-body p + p { margin-top: 10px; }
-.chat-tool-trace { display: grid; gap: 8px; margin: 8px 0; }
+.chat-tool-trace { margin:6px 0; }
+.chat-tool-trace > summary { width:fit-content; padding:3px 0; color:var(--muted); cursor:pointer; font-size:.75rem; }
+.chat-tool-trace > .chat-tool { margin-top:4px; }
 .chat-tool { min-width: 180px; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
 .chat-tool summary { cursor: pointer; padding: 9px 12px; color: var(--accent2); font-size: 0.75rem; }
 .chat-tool[data-state="running"] summary { animation: chat-tool-pulse 1.4s ease-in-out infinite; }

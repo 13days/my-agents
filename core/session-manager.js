@@ -222,6 +222,19 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     run.session.respondPermission(requestId, behavior);
   }
 
+  function clearPendingInputs(id, { ids, jobId } = {}) {
+    if (!Array.isArray(ids) || !ids.length || ids.some(value => typeof value !== 'string' || !MESSAGE_ID.test(value))) throw httpError(400, '缺少有效的待清空消息');
+    const run = current(id);
+    if (jobId && live(run) && !run.stopped) {
+      const confirmed = new Set(run.job.events.filter(row => row.event === 'turn').map(row => row.data.messageId || row.data.id));
+      const waiting = run.job.openTurns().filter(key => !confirmed.has(key));
+      if (run.id !== id || run.engine !== 'claude' || !run.session.nativeAttached || run.job.meta.jobId !== jobId ||
+          !waiting.length || waiting.some(key => !ids.includes(key))) throw httpError(409, '待接收队列已变化，请重新核对后清空');
+      if (!stop(id, { jobId, messageId: waiting[0], nativeAttached: true })) throw httpError(409, '投递状态已变化');
+    }
+    return runStore.dismissDetachedInputs(id, ids);
+  }
+
   function pendingPermissions(id) {
     const pending = new Map();
     for (const { event, data } of get(id)?.job.events || []) {
@@ -244,7 +257,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   }
 
   return {
-    start, send, stop, respondPermission, pendingPermissions, watch, warn, get, current, busy, resolveId, sweepStalled,
+    start, send, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, get, current, busy, resolveId, sweepStalled,
     tasks: () => runStore?.list() || [...preparations.values()],
     preparing: () => [...preparations.values()].map(({ controller, ...row }) => row),
     running: () => [...preparations.values()].map(item => item.conversationId).concat([...runs.values()].filter(run => live(run) && (run.session.currentId || run.session.pendingCount)).map(run => run.id)),

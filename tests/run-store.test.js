@@ -34,4 +34,10 @@ test('detached terminal attachments retain outstanding inputs without requeueing
   const restored = createRunStore({ dir });
   assert.deepEqual(restored.detachedInputs('native-thread'), [{ id: 'waiting-id', prompt: 'same', imageCount: 1 }]);
   assert.deepEqual(restored.detachedInputs('another-thread'), []);
+  restored.dismissDetachedInputs('another-thread', ['waiting-id']);
+  assert.equal(restored.detachedInputs('native-thread').length, 1);
+  assert.deepEqual(restored.dismissDetachedInputs('native-thread', ['waiting-id']), []);
+  assert.deepEqual(createRunStore({ dir }).detachedInputs('native-thread'), []);
+  assert.ok(restored.hasMessage('waiting-id'));
+  assert.ok(restored.journal(row.id).read().some(entry => entry.event === 'input' && entry.data.id === 'waiting-id'));
 });

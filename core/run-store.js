@@ -48,6 +48,23 @@ function createRunStore({ dir, now = Date.now }) {
     } };
     journals.set(id, value); return value;
   }
+  function outstanding(record, sessionId) {
+    if (record.sessionId !== sessionId || !record.jobMeta?.nativeAttached || !['cancelled', 'unknown', 'failed'].includes(record.state)) return [];
+    let missing = detachedCache.get(record.id);
+    if (!missing) {
+      const entries = journal(record.id).read();
+      if (!entries.some(row => row.event === 'end' || row.event === 'stopped')) return [];
+      const pending = new Map();
+      for (const { event, data } of entries) {
+        if (event === 'input') pending.set(data.id, { id: data.id, prompt: data.prompt, imageCount: data.images?.length || 0 });
+        if (event === 'turn' || event === 'done') pending.delete(data.messageId || data.id);
+      }
+      missing = [...pending.values()];
+      detachedCache.set(record.id, missing);
+      if (detachedCache.size > 128) detachedCache.delete(detachedCache.keys().next().value);
+    }
+    return missing.filter(item => !record.dismissedInputs?.includes(item.id));
+  }
   return {
     begin(meta, input) {
       const existing = [...records.values()].find(row => row.messageId === input.messageId || row.messageIds?.includes(input.messageId));
@@ -58,25 +75,15 @@ function createRunStore({ dir, now = Date.now }) {
     update, journal, previousSession: id => previousSessions.get(id),
     status: () => ({ records: records.size, unreadable: [...unreadable] }),
     detachedInputs(sessionId) {
-      const inputs = [];
+      return [...records.values()].flatMap(record => outstanding(record, sessionId));
+    },
+    dismissDetachedInputs(sessionId, ids) {
+      const requested = new Set(ids);
       for (const record of records.values()) {
-        if (record.sessionId !== sessionId || !record.jobMeta?.nativeAttached || !['cancelled', 'unknown', 'failed'].includes(record.state)) continue;
-        let missing = detachedCache.get(record.id);
-        if (!missing) {
-          const entries = journal(record.id).read();
-          if (!entries.some(row => row.event === 'end' || row.event === 'stopped')) continue;
-          const pending = new Map();
-          for (const { event, data } of entries) {
-            if (event === 'input') pending.set(data.id, { id: data.id, prompt: data.prompt, imageCount: data.images?.length || 0 });
-            if (event === 'turn' || event === 'done') pending.delete(data.messageId || data.id);
-          }
-          missing = [...pending.values()];
-          detachedCache.set(record.id, missing);
-          if (detachedCache.size > 128) detachedCache.delete(detachedCache.keys().next().value);
-        }
-        inputs.push(...missing);
+        const cleared = outstanding(record, sessionId).filter(item => requested.has(item.id));
+        if (cleared.length) update(record.id, { dismissedInputs: [...(record.dismissedInputs || []), ...cleared.map(item => item.id)] });
       }
-      return inputs;
+      return this.detachedInputs(sessionId);
     },
     acceptedInputs(sessionId, ids) {
       const inputs = new Map();
