@@ -331,3 +331,57 @@ test('clearing a native queue checks the live job and queued IDs before disconne
   assert.equal(run.job.closed, true);
   assert.deepEqual(manager.clearPendingInputs(sessionId, {ids, jobId}), []);
 });
+
+test('web inputs arriving during idle teardown resume once, retain their IDs and share the replacement', async t => {
+  const { manager, opened } = setup();
+  t.after(() => manager.shutdown());
+  const id = 'existing-thread';
+  const { run } = await manager.start({ sessionId: id, prompt: 'original action', messageId: 'original-id', cwd: os.tmpdir(), model: 'chosen-model' });
+  await settle();
+  const options = { resumeIfClosed: true, jobId: run.job.meta.jobId, mode: 'queue' };
+  run.session.submit = () => { throw Object.assign(Error('closed before accept'), { code: 'INPUT_CLOSED' }); };
+  const one = { ...options, prompt: 'first follow-up', messageId: 'follow-up-1' };
+  const two = { ...options, prompt: 'second follow-up', messageId: 'follow-up-2' };
+  const receipts = Promise.all([manager.continueInput(id, one), manager.continueInput(id, one), manager.continueInput(id, two)]);
+  await settle();
+  assert.equal(opened.length, 1);
+  run.session.close();
+  const results = await receipts;
+  assert.equal(opened.length, 2);
+  assert.equal(opened[1].resume, true);
+  assert.equal(opened[1].model, 'chosen-model');
+  assert.deepEqual(results.map(item => item.messageId), [one.messageId, one.messageId, two.messageId]);
+  assert.equal(new Set(results.map(item => item.jobId)).size, 1);
+  assert.ok(results.every(item => item.reconnected));
+  assert.deepEqual(manager.current(id).job.events.filter(item => item.event === 'turn').map(item => item.data.id), [one.messageId, two.messageId]);
+  await settle();
+});
+
+test('explicit stops, unrelated jobs and ambiguous send errors never launch a replacement', async t => {
+  const { manager, opened } = setup(); t.after(() => manager.shutdown());
+  const id = 'existing-thread';
+  const { run } = await manager.start({ sessionId: id, prompt: 'original', cwd: os.tmpdir() });
+  await settle();
+  const input = { jobId: run.job.meta.jobId, resumeIfClosed: true, messageId: 'follow-up-1', prompt: 'work', mode: 'queue' };
+  run.session.submit = () => { throw Error('delivery unknown'); };
+  await assert.rejects(manager.continueInput(id, input), /delivery unknown/);
+  await assert.rejects(manager.continueInput(id, { ...input, jobId: 'stale-other' }), /其他连接/);
+  manager.stop(id);
+  await assert.rejects(manager.continueInput(id, input), /停止/);
+  assert.equal(opened.length, 1);
+});
+
+test('stopping a pending reconnect by its original job and new message cancels only that input', async t => {
+  const { manager, opened } = setup(); t.after(() => manager.shutdown());
+  const { sessionId, run } = await manager.start({ sessionId: 'existing-thread', prompt: 'first', cwd: os.tmpdir() });
+  await settle();
+  run.closing = true;
+  const input = { jobId: run.job.meta.jobId, messageId: 'cancel-follow-up', prompt: 'second', resumeIfClosed: true };
+  const next = manager.continueInput(sessionId, input);
+  await settle();
+  assert.equal(manager.stop(sessionId, { jobId: 'unrelated', messageId: input.messageId }), false);
+  assert.equal(manager.stop(sessionId, { jobId: input.jobId, messageId: input.messageId }), true);
+  run.session.close();
+  await assert.rejects(next, /已取消/);
+  assert.equal(opened.length, 1);
+});

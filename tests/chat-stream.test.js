@@ -207,3 +207,19 @@ test('a written supplement acknowledged after a result starts the next turn with
   assert.equal(h.child.writes.filter(row => row.uuid === 'second').length, 1);
   assert.deepEqual(h.events().filter(e => e.type === 'text').map(e => e.data.messageId), ['first','second']);
 });
+
+test('Claude background output after a completed input keeps the CLI busy until its own top-level result', async () => {
+  const h = streamHarness();
+  h.session.submit('first-message', { prompt: 'work' });
+  h.send({ type: 'result', subtype: 'success', result: 'first complete' });
+  await Promise.resolve();
+  assert.equal(h.session.busy, false);
+  h.partial({ type: 'message_start' });
+  h.send({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'late-tool', name: 'Read' }] } });
+  h.send({ type: 'result', parent_tool_use_id: 'late-tool', subtype: 'success' });
+  assert.equal(h.session.busy, true);
+  assert.equal(h.events().filter(event => event.type === 'done').length, 1);
+  h.send({ type: 'result', subtype: 'success', result: 'background complete' });
+  assert.equal(h.session.busy, false);
+  h.child.emit('close', 0);
+});

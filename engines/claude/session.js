@@ -26,6 +26,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
   child.stdin.on('error', () => {});
   child.stdout.setEncoding('utf8');
 
+  let processing = false;
   let stdout = '', stderr = '', sentText = false, turnStreamed = false, ended = false, timer;
   const streamingTools = new Map(), thinking = new Map();
   const toolAliases = new Map(), pendingTools = new Map();
@@ -113,6 +114,8 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
 
   const processLine = line => {
     let msg; try { msg = JSON.parse(line); } catch { return; }
+    // Claude can continue working on task notifications after a submitted turn's result.
+    if (!msg.parent_tool_use_id && (msg.type === 'assistant' || msg.type === 'stream_event')) processing = true;
     if (msg.type === 'user' && msg.isReplay && !msg.parent_tool_use_id) {
       if (msg.uuid === queue.currentId) awaitingResumeInput = false;
       if (queue.acknowledgeForwarded(msg.uuid)) {
@@ -176,12 +179,12 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
       turnStreamed = false;
     } else if (msg.type === 'user' && Array.isArray(msg.message?.content)) {
       for (const block of msg.message.content) if (block.type === 'tool_result') emitToolResult(block);
-    } else if (msg.type === 'result') {
+    } else if (msg.type === 'result' && !msg.parent_tool_use_id) {
       // A resumed CLI can finish an interrupted input before acknowledging the new UUID.
       // Its empty success must not release our turn or start the next queued input.
       if (awaitingResumeInput && queue.currentId && msg.subtype === 'success' && !msg.is_error && msg.num_turns === 0 &&
           (!msg.result || msg.result === 'No response requested.') && !sentText) return;
-      awaitingResumeInput = false;
+      awaitingResumeInput = false; processing = false;
       syncToolResults();
       const interrupted = queue.interrupted;
       // Claude may merge several acknowledged stdin prompts into one inference result.
@@ -244,7 +247,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
     respondPermission: (id, behavior) => permissions.respond(id, behavior),
     get currentId() { return outputId(); },
     get pendingCount() { return queue.pendingCount; },
-    get busy() { return !!queue.currentId || permissions.size > 0 || backgroundTasks.size > 0; },
+    get busy() { return processing || !!queue.currentId || permissions.size > 0 || backgroundTasks.size > 0; },
   };
 }
 module.exports = { openClaudeSession };

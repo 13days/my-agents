@@ -2718,7 +2718,7 @@ const server = http.createServer(async (req, res) => {
           manager.respondPermission(id, input.id, input.behavior);
           return sendJSON(res, 200, { ok: true });
         }
-        if (parts.length === 4 && parts[3] === 'input') return sendJSON(res, 202, { ok: true, ...manager.send(id, input) });
+        if (parts.length === 4 && parts[3] === 'input') return sendJSON(res, 202, { ok: true, ...await manager.continueInput(id, input) });
         if (parts.length !== 2) return sendJSON(res, 404, { error: '接口不存在' });
         const { run } = await manager.start(input);
         return subscribeChat(run, req, res, url);

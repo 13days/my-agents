@@ -12,7 +12,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 // Every run publishes the same event vocabulary (see core/events.js) into a
 // replayable job so a reconnecting client resumes where it left off.
 function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, runStore = null, log = console }) {
-  const runs = new Map();
+  const runs = new Map(), resumingInputs = new Map();
   const aliases = new Map(), handoffAliases = new Set(), preparations = new Map();
   runStore?.recover();
   for (const row of runStore?.list() || []) if (row.requestedId && row.sessionId && !aliases.has(row.requestedId)) {
@@ -73,22 +73,23 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     return run;
   }
   function current(id) { return runs.get(resolveId(id)); }
-  function busy(id) { const run = current(id); return !!(live(run) && (run.session.currentId || run.session.pendingCount)); }
+  function busy(id) { const run = current(id); return !!(live(run) && (run.session.currentId || run.session.pendingCount || run.session.busy)); }
 
   // Starts (or resumes) a session and its first turn. Resolves once the engine
   // knows the real session id, which may differ from the requested one.
-  async function start(input) {
+  async function start(input, { resumeFrom = '' } = {}) {
+    if (input.sessionId && [...preparations.values()].some(item => item.requestedId && resolveId(item.requestedId) === resolveId(input.sessionId))) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
     const turn = validateInput(input);
     const conversationId = runStore?.find(input.sessionId)?.conversationId || (typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? input.sessionId : crypto.randomUUID());
     const record = runStore?.begin({ conversationId, requestedId: input.sessionId || '', engine: input.engine || registry.defaultId(), node: input.node || 'local' }, turn);
     const preparingId = record?.id || crypto.randomUUID();
-    const preparation = { id: preparingId, conversationId, requestedId: input.sessionId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
+    const preparation = { id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
     preparations.set(preparingId, preparation);
-    try { return await startActual(input, turn, record, preparation); }
+    try { return await startActual(input, turn, record, preparation, resumeFrom); }
     catch (error) { if (record) runStore.update(record.id, { state: preparation.controller.signal.aborted ? 'cancelled' : 'failed', error: error.message }); throw error; }
     finally { preparations.delete(preparingId); }
   }
-  async function startActual(input, turn, record, preparation) {
+  async function startActual(input, turn, record, preparation, resumeFrom) {
     const requested = typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? resolveId(input.sessionId) : '';
     // Keep ownership unless an explicit switch or an offline handoff selects a new execution.
     const owner = requested ? await history.ownerOf(requested) : null;
@@ -106,7 +107,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     catch (error) { throw httpError(error.status || 400, `执行机器「${registry.node(nodeId).label || nodeId}」无法使用目录 ${location?.cwd || owner?.project || input.cwd || '(默认)'}：${error.message}。请在「连接电脑 → 项目文件夹」核对这台电脑上的项目路径`); }
 
     let previous = requested && runs.get(requested);
-    if (previous?.stopped && !previous.job.closed) {
+    if ((previous?.stopped || previous?.closing) && !previous.job.closed) {
       // SIGTERM and remote stop acknowledgements can precede the actual CLI exit.
       let timer;
       try {
@@ -124,6 +125,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     }
     // Engines that discover their own ids treat unknown ids as new sessions.
     const known = !location?.handoff && !!requested && await engine.owns(requested);
+    if (resumeFrom && !known) throw httpError(409, '暂时无法接续原会话，消息尚未投递。请核对执行机器后重试');
     // A resumed session keeps its original directory; only fresh tasks isolate.
     let worktree = location?.handoff && (location.handoff.from !== location.handoff.to || location.cwd !== owner?.project) ? null : owner?.worktree || null;
     if (!known && (!owner || location?.handoff) && !worktree && input.worktree === true) {
@@ -158,15 +160,21 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const armIdle = () => {
       clearTimeout(idleTimer);
       if (!session || session.busy) return;
-      idleTimer = setTimeout(() => { if (!session.busy) session.close(); }, idleMs);
+      idleTimer = setTimeout(() => {
+        if (!session.busy) {
+          if (run) run.closing = true;
+          session.close();
+        }
+      }, idleMs);
       idleTimer.unref?.();
     };
-    let resolveClosed;
+    let resolveClosed, sessionEnded = false;
     const closed = new Promise(resolve => { resolveClosed = resolve; });
     const onClosed = () => {
-      resolveClosed();
+      sessionEnded = true; resolveClosed();
       clearTimeout(idleTimer);
-      if (run && !run.job.closed) { history.record?.(run.id,'end',{}); run.job.close(); }
+      if (!run || run.job.closed) return;
+      history.record?.(run.id, 'end', {}); run.job.close();
       const current = run;
       const retention = setTimeout(() => { if (current && runs.get(current.id) === current) runs.delete(current.id); }, retentionMs);
       retention.unref?.();
@@ -176,49 +184,107 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     session = await engine.open({ host, sessionId, resume: known, nativeOnly, cwd, model, accountId: input.accountId, emit, onIdle: armIdle, onClosed });
     if (preparation.controller.signal.aborted) { session.close(); cancelled(); }
     const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });
-    emit('input', { id: turn.messageId, prompt: turn.prompt, images: turn.images });
-    session.submit(turn.messageId, turn, false);
-
     let realId;
     try {
+      emit('input', { id: turn.messageId, prompt: turn.prompt, images: turn.images });
+      session.submit(turn.messageId, turn, false);
       realId = await Promise.race([session.ready, new Promise((_, reject) => setTimeout(() => reject(httpError(503, `${engine.meta.label} 启动超时（${Math.round(readyTimeoutMs / 1000)} 秒内未创建会话）`)), readyTimeoutMs).unref?.())]);
     } catch (e) {
       session.stop();
       throw e.status ? e : httpError(503, e.message);
-    }
-    preparation.controller.signal.removeEventListener('abort', cancelLaunch);
+    } finally { preparation.controller.signal.removeEventListener('abort', cancelLaunch); }
     cancelled();
     if (requested && realId !== requested) { aliases.set(requested, realId); if (location?.handoff) handoffAliases.add(requested); }
     history.touch(realId, { engine: engineId, node: host.id, ...(location?.machineId ? { machineId: location.machineId } : {}), cwd, worktree, workspaceId: location?.workspaceId, handoff: location?.handoff, prompt: turn.prompt, created: !known });
 
-    const jobMeta = { conversationId: record?.conversationId || realId, routed: !!session.routed, nativeAttached: !!session.nativeAttached, engine: engineId, node: host.id, machineId: location?.machineId, workspaceId: location?.workspaceId, handoff: location?.handoff, cwd, worktree, model: session.nativeAttached ? '' : model, requestedModel, sessionId: realId, jobId: record?.id || crypto.randomUUID() };
+    const jobMeta = { ...(resumeFrom && { resumedFrom: resumeFrom }), conversationId: record?.conversationId || realId, routed: !!session.routed, nativeAttached: !!session.nativeAttached, engine: engineId, node: host.id, machineId: location?.machineId, workspaceId: location?.workspaceId, handoff: location?.handoff, cwd, worktree, model: session.nativeAttached ? '' : model, requestedModel, sessionId: realId, jobId: record?.id || crypto.randomUUID() };
     if (record) runStore.update(record.id, { state: 'running', sessionId: realId, engine: engineId, node: host.id, jobMeta });
     const job = createChatJob(jobMeta, { journal: record ? runStore.journal(record.id) : null });
     run = { id: realId, engine: engineId, node: host.id, job, session, closed, baseHistory, baseMessages: baseHistory?.messages || [], stopped: false, requestedId: requested };
     runs.set(realId, run);
     for (const [event, data] of buffered.splice(0)) { job.publish(event, data); history.record?.(realId,event,data); }
+    if (sessionEnded) onClosed();
     return { sessionId: realId, run };
   }
 
   // Adds input to a live run; steering interrupts the active turn when supported.
-  function send(id, input) {
+  function send(id, input, waitForDelivery = false) {
     const run = get(id);
     if (!live(run) || run.stopped || (input.jobId && run.job.meta.jobId !== input.jobId)) throw httpError(409, '这轮连接已结束，请在当前会话继续发送');
     const turn = validateInput(input);
-    if (runStore?.hasMessage(turn.messageId)) return { messageId: turn.messageId };
+    if (runStore?.hasMessage(turn.messageId)) {
+      if (waitForDelivery && !runStore.acceptedByJob?.(run.job.meta.jobId, turn.messageId)) throw httpError(409, '此消息已有投递记录，请核对原任务');
+      return { messageId: turn.messageId };
+    }
     const insert = input.mode === 'insert';
     if (insert && (!registry.get(run.engine)?.capabilities.liveInput || run.session.nativeAttached)) throw httpError(409, '此连接暂不支持运行中插入消息');
-    run.session.submit(turn.messageId, insert ? { ...turn, mode: 'insert' } : turn, !insert && input.mode !== 'queue', () => { const data = { id: turn.messageId, prompt: turn.prompt, images: turn.images, mode: input.mode, timestamp: new Date().toISOString() }; run.job.publish('input', data); history.record?.(run.id, 'input', data); });
-    history.touch(run.id, { prompt: turn.prompt });
-    return { messageId: turn.messageId };
+    const delivery = run.session.submit(turn.messageId, insert ? { ...turn, mode: 'insert' } : turn, !insert && input.mode !== 'queue', () => { const data = { id: turn.messageId, prompt: turn.prompt, images: turn.images, mode: input.mode, timestamp: new Date().toISOString() }; run.job.publish('input', data); history.record?.(run.id, 'input', data); }, waitForDelivery);
+    const receipt = () => {
+      history.touch(run.id, { prompt: turn.prompt });
+      return { messageId: turn.messageId };
+    };
+    return waitForDelivery && delivery?.then ? delivery.then(receipt) : receipt();
+  }
+
+  // A web follow-up carries the job the tab was following. Only a refusal before
+  // acceptance may open a replacement. Simultaneous follow-ups share that opening.
+  async function continueInput(id, input) {
+    if (input.resumeIfClosed !== true || !input.jobId || typeof input.messageId !== 'string' || !MESSAGE_ID.test(input.messageId)) return send(id, input);
+    const previous = get(id);
+    const receipt = run => ({ messageId: input.messageId, jobId: run.job.meta.jobId, reconnected: true });
+    const acceptedBy = run => runStore?.acceptedByJob?.(run.job.meta.jobId, input.messageId) ||
+      run.job.events.some(row => row.event === 'input' && row.data.id === input.messageId);
+    async function deliverToReplacement(run) {
+      if (acceptedBy(run)) return receipt(run);
+      const mode = run.session?.nativeAttached && input.mode === 'insert' ? 'queue' : input.mode;
+      await send(id, { ...input, mode, jobId: run.job.meta.jobId }, true);
+      return receipt(run);
+    }
+    if (!previous || previous.id !== id) throw httpError(409, '无法确认原连接，请重新打开会话');
+    if (previous.job.meta.jobId !== input.jobId) {
+      if (previous.job.meta.resumedFrom === input.jobId) return deliverToReplacement(previous);
+      throw httpError(409, '这条会话已由其他连接接手，请重新打开会话');
+    }
+    if (acceptedBy(previous)) {
+      return { messageId: input.messageId };
+    }
+    if (previous.stopped || previous.job.events.some(row => row.event === 'stopped')) throw httpError(409, '这轮任务已停止，请在当前会话继续发送');
+    if (live(previous) && !previous.closing && !resumingInputs.has(id)) {
+      try { return await send(id, input, true); }
+      catch (error) {
+        if (error.code !== 'INPUT_CLOSED' || acceptedBy(previous)) throw error;
+        previous.closing = true;
+      }
+    }
+    const pending = resumingInputs.get(id);
+    if (pending?.jobId === input.jobId) {
+      const { run } = await pending.open;
+      return input.messageId === pending.messageId ? receipt(run) : deliverToReplacement(run);
+    }
+    // The remote submit may have settled after another call finished reopening the job.
+    const latest = current(id);
+    if (latest && latest !== previous) {
+      if (latest.job.meta.resumedFrom === input.jobId) return deliverToReplacement(latest);
+      throw httpError(409, '这条会话已由其他连接接手，请重新打开会话');
+    }
+    if (previous.stopped) throw httpError(409, '这轮任务已停止，请在当前会话继续发送');
+    const meta = previous.job.meta;
+    const open = start({ sessionId: id, engine: meta.engine, node: meta.node, machineId: meta.machineId, cwd: meta.cwd, model: meta.requestedModel ?? meta.model,
+      prompt: input.prompt, images: input.images, messageId: input.messageId }, { resumeFrom: input.jobId });
+    resumingInputs.set(id, { jobId: input.jobId, messageId: input.messageId, open });
+    try {
+      const { run } = await open;
+      return receipt(run);
+    } finally { resumingInputs.delete(id); }
   }
 
   function stop(id, { jobId, messageId, nativeAttached } = {}) {
     const preparing = [...preparations.values()].find(item =>
-      (item.id === id || item.conversationId === id || item.requestedId === id) && (!jobId || item.id === jobId) && (!messageId || item.messageId === messageId));
+      (item.id === id || item.conversationId === id || item.requestedId === id) && (!jobId || item.id === jobId || (messageId && item.resumeFrom === jobId)) && (!messageId || item.messageId === messageId));
     if (preparing) { preparing.state = 'cancelling'; preparing.controller.abort(); return true; }
     const run = current(id);
-    if (!live(run) || run.stopped || (jobId && run.job.meta.jobId !== jobId)) return false;
+    if (!live(run) || run.stopped) return false;
+    if (jobId && run.job.meta.jobId !== jobId && !(run.job.meta.resumedFrom === jobId && run.job.openTurns().includes(messageId))) return false;
     if (typeof nativeAttached === 'boolean') {
       if (!!run.session.nativeAttached !== nativeAttached || !run.job.openTurns().includes(messageId)) return false;
     } else if (!jobId && messageId && !run.job.events.some(row => row.event === 'input' && row.data.id === messageId)) {
@@ -273,10 +339,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   }
 
   return {
-    start, send, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, get, current, busy, resolveId, sweepStalled,
+    start, send, continueInput, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, get, current, busy, resolveId, sweepStalled,
     tasks: () => runStore?.list() || [...preparations.values()],
     preparing: () => [...preparations.values()].map(({ controller, ...row }) => row),
-    running: () => [...preparations.values()].map(item => item.conversationId).concat([...runs.values()].filter(run => live(run) && (run.session.currentId || run.session.pendingCount)).map(run => run.id)),
+    running: () => [...preparations.values()].map(item => item.conversationId).concat([...runs.values()].filter(run => live(run) && (run.session.currentId || run.session.pendingCount || run.session.busy)).map(run => run.id)),
     shutdown() { clearInterval(stallTimer); for (const item of preparations.values()) item.controller.abort(); for (const run of runs.values()) if (live(run)) { try { run.session.stop(); } catch (e) { log.warn?.(e.message); } } },
   };
 }

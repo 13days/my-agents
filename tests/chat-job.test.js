@@ -41,3 +41,13 @@ test('disk errors cannot throw through engine output or silently discard live re
  const res=subscriber();job.subscribe(res);assert.doesNotThrow(()=>job.publish('text',{text:'real answer'}));job.publish('done',{});
  assert.equal(job.persistenceError,'ENOSPC');assert.match(res.frames.join(''),/real answer/);assert.match(res.frames.join(''),/storage_error/);job.close();
 });
+
+test('recovered jobs terminate the stream even if their journal or resumed cursor has no end frame', () => {
+  const done = { event: 'done', seq: 1, data: { messageId: 'message-one' } };
+  const job = createChatJob({ jobId: 'archived-job' }, { recovered: true, journal: { read: (after = 0) => after ? [] : [done] } });
+  for (const cursor of [null, 1]) {
+    const response = subscriber(); job.subscribe(response, cursor);
+    assert.equal(response.writableEnded, true);
+    assert.match(response.frames.at(-1), /event: end/);
+  }
+});

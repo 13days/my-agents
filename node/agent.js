@@ -89,7 +89,8 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     return { routed: !!session.routed, nativeAttached: !!session.nativeAttached };
   });
   peer.handle('session.submit', ({ sid, turnId, input, steer, accept }) => {
-    const session = sessionOf(sid);
+    const session = sessions.get(sid);
+    if (!session) throw Object.assign(new Error('节点上的会话已结束'), { status: 404 });
     session.submit(turnId, input, !!steer, accept ? () => peer.notify('session.accepted', { sid, turnId, state: state(session) }) : undefined);
     return state(session);
   });

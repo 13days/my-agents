@@ -4320,18 +4320,26 @@ async function sendChat(mode = 'auto') {
   }
   const turn = createChatTurn(v, prompt, images);
   v.attachments = []; paintChatAttachments(v); $('#chat-prompt').value = '';
-  if (v.run) {
-    const run = v.run;
+  if (v.deliveryRun || v.run) {
+    const run = v.deliveryRun || v.run;
+    v.deliveryRun = run;
     const busy = Array.from(run.turns.values()).some(item => !item.finished);
     run.turns.set(turn.id, turn);
     if (run.nativeAttached) v.followRevision = '';
     if (busy) turn.label.textContent = mode === 'steer' ? rt('等待中断', 'Waiting to interrupt') : supportsLiveInput(v) ? rt('等待 Claude 接收补充', 'Waiting for Claude to receive input') : rt('已排队', 'Queued');
-    run.inputChain = run.inputChain.then(async () => {
+    const deliveryRequest = run.inputChain = run.inputChain.then(async () => {
       await run.ready;
-      if (run.stopped || run.ended) return;
+      if (run.stopped) throw new Error(rt('本轮已停止，消息尚未投递', 'Turn stopped before delivery'));
       const delivery = mode === 'auto' ? (supportsLiveInput(v) ? 'insert' : 'queue') : mode;
-      await api('POST', `chat/${encodeURIComponent(v.sessionId)}/input`, { prompt, images, cwd: v.cwd, messageId: turn.id, mode: delivery, jobId: run.jobId });
+      const receipt = await api('POST', `chat/${encodeURIComponent(v.sessionId)}/input`, { prompt, images, cwd: v.cwd, messageId: turn.id, mode: delivery, jobId: run.jobId, resumeIfClosed: true });
+      if (receipt?.reconnected) {
+        v.revision = ''; v.needsReconcile = true;
+        // Read the new job's journal. Its first input already contains this message.
+        if (v.run === run) { run.abort.abort(); await run.finished; }
+        if (chatView === v && !v.run && state.type === 'sessions') await refreshOpenChat();
+      }
     }).catch(err => { turn.finish('⚠ ' + err.message); updateChatSendState(v); });
+    deliveryRequest.finally(() => { if (v.deliveryRun === run && run.inputChain === deliveryRequest) v.deliveryRun = null; });
     updateChatSendState(v); return;
   }
   return streamChat(v, { turn, prompt, images, model });

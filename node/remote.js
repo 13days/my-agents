@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { inputClosed } = require('../core/turn-queue');
 const { serveRelay } = require('./relay');
 
 // Hub side of the hub ↔ node protocol (see node/agent.js). A connected node
@@ -82,17 +83,25 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
         const send = (method, params = {}) => connection.peer.call(method, { sid, ...params }).catch(e => { if (!done) options.emit('warning', { warning: `${host.label}：${e.message}` }); });
         return {
           ready, routed: !!opened?.routed, nativeAttached: !!opened?.nativeAttached,
-          submit(turnId, input, steer, onAccept) {
+          submit(turnId, input, steer, onAccept, waitForDelivery = false) {
+            if (done) throw inputClosed();
             // Optimistic state until the node reports back, so busy checks stay accurate.
             if (proxy.state.currentId) proxy.state.pendingCount++; else proxy.state.currentId = turnId;
             proxy.state.busy = true;
-            if (onAccept) proxy.accepts.set(turnId, onAccept);
+            let accepted = false;
+            if (onAccept) proxy.accepts.set(turnId, () => { accepted = true; onAccept(); });
             // A rejected turn (e.g. images sent to a native terminal) must end that turn, not look like a retry.
-            connection.peer.call('session.submit', { sid, turnId, input, steer, accept: !!onAccept }).then(state => { if (state) Object.assign(proxy.state, state); }, e => {
+            const delivery = connection.peer.call('session.submit', { sid, turnId, input, steer, accept: !!onAccept }).then(state => { if (state) Object.assign(proxy.state, state); }, e => {
               proxy.accepts.delete(turnId);
               if (proxy.state.currentId === turnId) { proxy.state.currentId = ''; proxy.state.busy = proxy.state.pendingCount > 0; } else proxy.state.pendingCount = Math.max(0, proxy.state.pendingCount - 1);
+              if (waitForDelivery && !accepted && (e.status === 404 || e.status === 410)) {
+                if (e.status === 404) proxy.closed();
+                throw inputClosed();
+              }
               if (!done) options.emit('error', { messageId: turnId, error: `${host.label}：${e.message}` });
+              if (waitForDelivery) throw e;
             });
+            if (waitForDelivery) return delivery;
           },
           stop: () => send('session.stop'),
           close: () => send('session.close'),

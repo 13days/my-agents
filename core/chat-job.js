@@ -72,7 +72,12 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
       const replay = (after !== null || truncated) && journalHealthy ? journal.read(after || 0) : after !== null ? events.filter(item => item.seq > after) : events;
       for (const item of replay) write(res, item.event, item.data, item.seq);
       write(res, 'replay_end', {});
-      if (closed) res.end();
+      if (closed) {
+        // A restarted panel can recover a completed journal without an explicit end,
+        // or the reconnect cursor may already be past it. The subscriber must stop following.
+        if (replay.at(-1)?.event !== 'end') write(res, 'end', {});
+        res.end();
+      }
       else {
         subscribers.add(res);
         const heartbeat = setInterval(() => { if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n'); }, 15000);

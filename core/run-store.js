@@ -115,6 +115,7 @@ function createRunStore({ dir, now = Date.now }) {
       return inputs;
     },
     sessionJobs: id => [...records.values()].filter(row => row.sessionId === id).map(row => row.id),
+    acceptedByJob: (jobId, messageId) => !!records.get(jobId)?.messageIds?.includes(messageId),
     hasMessage: id => [...records.values()].some(row => row.messageId === id || row.messageIds?.includes(id)),
     find: id => [...records.values()].reverse().filter(row => [row.id, row.sessionId, row.conversationId].includes(id)).sort((a,b) => b.createdAt - a.createdAt)[0],
     list: () => [...records.values()].sort((a,b) => b.createdAt - a.createdAt).map(({ input, ...row }) => ({ ...row, prompt: input?.prompt || '' })),

@@ -352,3 +352,31 @@ test('the directory browser lists only folders on the selected host, including o
     await assert.rejects(host.listDirectories({ dir: 'relative' }), /绝对目录/);
   }
 });
+
+test('a remote pre-accept refusal during shutdown resumes on that node and concurrent inputs share the new job', async t => {
+  const engine = echoEngine(), open = engine.open.bind(engine);
+  let closing = false;
+  engine.open = async options => {
+    const session = await open(options), submit = session.submit.bind(session);
+    if (engine.opened.length === 1) session.submit = (...args) => {
+      if (closing) {
+        setTimeout(() => session.close(), 15);
+        throw require('../core/turn-queue').inputClosed();
+      }
+      return submit(...args);
+    };
+    return session;
+  };
+  const { manager, hubPeer } = await connected(engine);
+  t.after(() => { manager.shutdown(); hubPeer.close(); });
+  const { sessionId, run } = await manager.start({ engine: 'echo', node: 'devbox', prompt: 'one', cwd: os.tmpdir(), model: 'ok-model' });
+  await until(() => !manager.busy(sessionId));
+  closing = true;
+  const input = { resumeIfClosed: true, jobId: run.job.meta.jobId, mode: 'queue' };
+  const receipts = await Promise.all(['second-message', 'third-message'].map(messageId => manager.continueInput(sessionId, { ...input, messageId, prompt: messageId })));
+  assert.ok(receipts.every(r => r.reconnected && r.jobId === receipts[0].jobId));
+  assert.equal(engine.opened.length, 2);
+  const second = manager.current(sessionId);
+  await until(() => second.job.events.filter(r => r.event === 'done').length === 2);
+  assert.deepEqual(second.job.events.filter(r => r.event === 'input').map(r => r.data.id), ['second-message', 'third-message']);
+});

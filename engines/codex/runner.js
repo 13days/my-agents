@@ -5,7 +5,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const { codexNotice, codexLoginHint, connectionRetry } = require('../../conversation-state');
-const { createTurnQueue } = require('../../core/turn-queue');
+const { createTurnQueue, inputClosed } = require('../../core/turn-queue');
 
 // Codex has no long-lived stdin protocol in `exec` mode, so each panel turn
 // runs `codex exec --json` (first turn) or `codex exec resume <thread>` (later
@@ -159,7 +159,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     get interrupted() { return queue.interrupted; },
     get running() { return !!child; },
     submit(id, input, steer = false, onAccept) {
-      if (stopped) throw new Error('会话连接已结束，请重新发送');
+      if (stopped) throw inputClosed();
       queue.submit(id, { prompt: input.prompt, images: input.images }, steer, onAccept);
     },
     stop() { stopped = true; queue.stop(); },

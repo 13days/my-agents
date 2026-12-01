@@ -2,6 +2,9 @@
 // of queued ones and interrupt the active turn when the engine supports it.
 // The engine supplies how a turn starts and how it is interrupted; it reports
 // completion with finish().
+function inputClosed() {
+  return Object.assign(new Error('会话连接已结束，请重新发送'), { code: 'INPUT_CLOSED', status: 410 });
+}
 function createTurnQueue({ start, forward, interrupt, canInterrupt = () => true, isOpen = () => true, onIdle, limit = 20 }) {
   const pending = [], seen = new Set();
   let current = null, stopped = false;
@@ -12,7 +15,7 @@ function createTurnQueue({ start, forward, interrupt, canInterrupt = () => true,
   };
   return {
     submit(id, payload, steer = false, onAccept, insert = false) {
-      if (stopped || !isOpen()) throw new Error('会话连接已结束，请重新发送');
+      if (stopped || !isOpen()) throw inputClosed();
       if (seen.has(id)) return;
       if (pending.length >= limit) throw new Error('等待中的消息太多，请稍后再发送');
       seen.add(id);
@@ -60,4 +63,4 @@ function createTurnQueue({ start, forward, interrupt, canInterrupt = () => true,
     stop() { stopped = true; pending.length = 0; if (current) current.interrupted = true; },
   };
 }
-module.exports = { createTurnQueue };
+module.exports = { createTurnQueue, inputClosed };
