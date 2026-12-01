@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createSimpleReply } = require('../feishu-simple-reply');
+const attribution = [{ tag:'text', text:'来自 ' }, { tag:'a', text:'my-agents', href:require('../package.json').homepage }];
 const tick = () => new Promise(resolve => setTimeout(resolve, 15));
 function fixture() {
   const events = [], errors = []; let listener;
@@ -19,7 +20,7 @@ test('simple mode reacts immediately, hides progress/tools and sends exactly one
   assert.equal(f.events.length, 1);
   f.emit('text', { text: '，完成了' }); f.emit('done'); f.emit('end'); await tick();
   assert.equal(f.events.filter(x => x[0] === 'send').length, 1);
-  assert.deepEqual(f.events[1], ['send', 'group', { post: { zh_cn: { title: '', content: [[{ tag: 'md', text: '你好，完成了' }]] } } }, { replyTo: 'incoming', replyInThread: true }]);
+  assert.deepEqual(f.events[1], ['send', 'group', { post: { zh_cn: { title: '', content: [[{ tag: 'md', text: '你好，完成了' }], attribution] } } }, { replyTo: 'incoming', replyInThread: true }]);
   assert.deepEqual(f.events[2], ['remove', 'incoming', 'reaction_own']);
 });
 test('failure, stop, disconnect, interrupted steer and gateway shutdown all remove the thinking reaction', async () => {
@@ -43,6 +44,8 @@ test('other turns do not finish this message, and long plain replies keep their 
   const f = fixture(); await f.reply.start(); f.attach(); f.emit('done', { messageId: 'another_turn' }); await tick(); assert.equal(f.events.length, 1);
   f.emit('text', { text: '字'.repeat(7001) }); f.emit('done'); await tick();
   const sent = f.events.filter(x => x[0] === 'send'); assert.deepEqual(sent.map(x => x[2].post.zh_cn.content[0][0].text).join(''), '字'.repeat(7001));
+  assert.ok(sent.slice(0,-1).every(x=>x[2].post.zh_cn.content.length===1));
+  assert.deepEqual(sent.at(-1)[2].post.zh_cn.content.at(-1),attribution);
   assert(sent.every(x => x[3].replyTo === 'incoming' && x[3].replyInThread));
 });
 test('shutdown racing with reaction creation removes the late reaction too', async () => {

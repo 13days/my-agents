@@ -1,3 +1,5 @@
+const { homepage } = require('./package.json');
+
 // Send Markdown as native post/md elements, keeping every chunk in the original
 // reply thread. Using text messages displays Markdown delimiters literally.
 function markdownChunks(value, limit = 6000) {
@@ -26,10 +28,13 @@ function markdownChunks(value, limit = 6000) {
   return chunks;
 }
 
-async function sendMarkdown(channel, msg, value) {
+async function sendMarkdown(channel, msg, value, { attribution = false } = {}) {
   let result;
-  for (const text of markdownChunks(value)) {
-    result = await channel.send(msg.chatId, { post: { zh_cn: { title: '', content: [[{ tag: 'md', text }]] } } }, { replyTo: msg.messageId, replyInThread: msg.chatType === 'p2p' || !!msg.threadId });
+  const chunks = markdownChunks(value);
+  for (const [index, text] of chunks.entries()) {
+    const content = [[{ tag: 'md', text }]];
+    if (attribution && index === chunks.length - 1) content.push([{ tag: 'text', text: '来自 ' }, { tag: 'a', text: 'my-agents', href: homepage }]);
+    result = await channel.send(msg.chatId, { post: { zh_cn: { title: '', content } } }, { replyTo: msg.messageId, replyInThread: msg.chatType === 'p2p' || !!msg.threadId });
   }
   return result;
 }

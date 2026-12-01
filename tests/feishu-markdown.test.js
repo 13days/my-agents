@@ -27,8 +27,10 @@ test('the installed SDK encodes gateway replies as msg_type post rather than tex
   const requests = [];
   channel.rawClient.im.v1.message.reply = async args => { requests.push(args); return { code: 0, data: { message_id: 'out' } }; };
   channel.rawClient.im.v1.message.create = async () => { throw new Error('must reply in the original topic'); };
-  await sendMarkdown(channel, { chatId: 'oc_group', messageId: 'om_origin', threadId: 'omt_topic' }, '**Claude** 和 `代码`');
+  await sendMarkdown(channel, { chatId: 'oc_group', messageId: 'om_origin', threadId: 'omt_topic' }, '**Claude** 和 `代码`', { attribution: true });
   assert.equal(requests[0].data.msg_type, 'post');
   assert.equal(requests[0].data.reply_in_thread, true);
-  assert.equal(JSON.parse(requests[0].data.content).zh_cn.content[0][0].text, '**Claude** 和 `代码`');
+  const rows = JSON.parse(requests[0].data.content).zh_cn.content;
+  assert.equal(rows[0][0].text, '**Claude** 和 `代码`');
+  assert.deepEqual(rows.at(-1), [{tag:'text',text:'来自 '},{tag:'a',text:'my-agents',href:require('../package.json').homepage}]);
 });

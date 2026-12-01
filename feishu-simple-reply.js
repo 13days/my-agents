@@ -24,7 +24,10 @@ function createSimpleReply({ channel, msg, messageId, footer = '', onError = () 
     if (closed) return;
     // Stop listening before awaiting the send, so error/done/end cannot send twice.
     closed = true; clearTimeout(timer); unsubscribe?.();
-    try { const note = typeof footer === 'function' ? footer() : footer; if (text || fallback) await sendText((text || fallback) + (note ? '\n\n' + note : '')); }
+    try {
+      const note = typeof footer === 'function' ? footer() : footer;
+      if (text || fallback) await sendMarkdown(channel, msg, (text || fallback) + (note ? '\n\n' + note : ''), { attribution: true });
+    }
     catch (e) { onError(e); }
     finally { try { await onFinish({ failed, text: text || fallback }); } catch (e) { onError(e); } await close(); }
   }
