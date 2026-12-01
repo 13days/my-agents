@@ -6,7 +6,11 @@ const user = text => ({ role: 'user', text }), answer = text => ({ role: 'assist
 function setup(messages = [user('first'), answer('first reply')]) {
   const timers = [], calls = [], box = { scrollHeight: 300, scrollTop: 12, clientHeight: 30, paints: 0, querySelectorAll: () => [], getBoundingClientRect: () => ({top:0}), replaceChildren() { this.paints++; } };
   const summary = {}, list = { replaceChildren(...items) { this.items = items; } };
-  const queue = { dataset: {}, querySelector: selector => selector === 'ul' ? list : summary };
+  const control = () => ({ hidden:false, disabled:false, focus(){}, click(){ this.onclick?.(); } });
+  const buttons = Object.fromEntries(['[data-clear-pending]', '[data-queue-accept]', '[data-queue-cancel]', '[data-queue-status]'].map(k => [k, control()]));
+  const title = {};
+  buttons['[data-queue-confirm]'] = { hidden:true, querySelector: () => title };
+  const queue = { dataset: {}, isConnected:true, querySelector: selector => selector === 'ul' ? list : selector === 'summary' ? summary : buttons[selector] };
   const view = { sessionId: 'original-thread', messages };
   let incoming = { messages: [...messages, user('CLI second'), answer('CLI reply')], messageCount: 4, revision: 'next' };
   const context = vm.createContext({ chatView: view, state: { type: 'sessions' }, expandedWindow: null,
@@ -16,7 +20,7 @@ function setup(messages = [user('first'), answer('first reply')]) {
     rt: text => text, appendChatMessage: () => ({}), paintChatImages() {}, paintChatReasoning() {}, paintChatTool() {}, loadOlderChat() {},
   });
   vm.runInContext(source, context); context.startChatHistoryFollow(view);
-  return { view, box, calls, context, queue, summary, list, next: async () => { assert.ok(timers.length); await timers.shift()(); }, incoming: value => { incoming = value; } };
+  return { view, box, calls, context, queue, summary, list, buttons, title, next: async () => { assert.ok(timers.length); await timers.shift()(); }, incoming: value => { incoming = value; } };
 }
 test('an open web page follows later CLI turns without replacing the composer or changing the session', async () => {
   const s = setup(); await s.next();
@@ -74,4 +78,23 @@ test('an attached Claude run follows the native timeline while unreceived panel 
   await s.next();
   assert.equal(s.queue.hidden, true);
   assert.equal(s.view.messages.at(-1).images.length, 1);
+});
+
+test('clearing an attached queue confirms inline, invalidates stale consent and never detaches on an unsupported API', async () => {
+  const s = setup();
+  const turn = id => ({ id, user:{text:id} });
+  const run = s.view.run = { engine:'claude', jobId:'job-a', nativeAttached:true, replayed:true, turns:new Map([['waiting-a',turn('waiting-a')]]) };
+  const paint = () => s.context.paintNativeQueue(s.view,run,s.view.messages);
+  const clear = s.buttons['[data-clear-pending]'], panel = s.buttons['[data-queue-confirm]'];
+  const accept = s.buttons['[data-queue-accept]'], cancel = s.buttons['[data-queue-cancel]'];
+  paint(); clear.click(); assert.equal(panel.hidden,false); assert.match(s.title.textContent,/1 条/); cancel.click();
+  assert.equal(panel.hidden,true); assert.equal(s.calls.length,0);
+  clear.click(); const stale = accept.onclick;
+  run.turns.set('waiting-b',turn('waiting-b')); paint();
+  stale(); assert.equal(s.calls.length,0); assert.equal(panel.hidden,true);
+  s.incoming(()=>{throw Object.assign(Error('接口不存在'),{status:404});});
+  clear.click(); accept.click(); await new Promise(setImmediate);
+  assert.deepEqual(Array.from(s.calls[0][2].ids),['waiting-a','waiting-b']); assert.equal(s.calls[0][2].jobId,'job-a');
+  assert.match(s.buttons['[data-queue-status]'].textContent,/后台更新/);
+  assert.equal(run.turns.size,2); assert.equal(s.calls.length,1);
 });

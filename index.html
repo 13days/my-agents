@@ -1378,7 +1378,7 @@ function editSession(item, action) {
     e.preventDefault(); const submit = dialog.querySelector('button[type="submit"]'); submit.disabled = true;
     try {
       const result = await api(removing ? 'DELETE' : 'PATCH', `sessions/${encodeURIComponent(id)}`, removing ? undefined : { title: input.value });
-      if (removing) {state.items = state.items.filter(it => it.key !== id);chatPageCache.delete(id);if(sessionNavigation?.current===id)sessionNavigation.current='';}
+      if (removing) {localStorage.removeItem('panel-link-history:' + id);state.items = state.items.filter(it => it.key !== id);chatPageCache.delete(id);if(sessionNavigation?.current===id)sessionNavigation.current='';}
       else { item.name = result.title; item.titleSource = 'manual'; const stored = state.items.find(it => it.key === id); if (stored) { stored.name = result.title; stored.titleSource = 'manual'; } }
       if (state.type === 'sessions') {
         renderList(); document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(state.items).length;
@@ -3126,6 +3126,8 @@ const chatPageCache = new Map();
 let sessionNavigation = null;
 function rememberChatPage() {
   if(state.type!=='sessions'||!$('#chat-messages'))return;
+  const confirmation = $('#chat-native-queue [data-queue-confirm]');
+  if (confirmation && !confirmation.hidden) $('#chat-native-queue [data-queue-cancel]')?.click();
   const key=chatView.sessionId||'__draft__',box=$('#chat-messages');
   chatPageCache.delete(key);
   chatPageCache.set(key,{view:chatView,nodes:Array.from($('#render').childNodes),title:$('#title').firstChild.textContent,path:$('#fpath').textContent,position:captureChatPosition(box), reconcile:!!chatView.run || !!chatView.needsReconcile});
@@ -3594,7 +3596,7 @@ function paintChatLinks(v) {
   if (!menu || v !== chatView || !v.sessionId) return;
   if (state.type !== 'sessions') return;
   const { items = [], partial } = v.linkData || {};
-  menu.hidden = !!v.linkData && !items.length && !partial && !v.linkError && !menu.open;
+  menu.hidden = !!v.linkData && !v.linkBackfill && !items.length && !partial && !v.linkError && !menu.open;
   const count = menu.querySelector('.chat-links-count');
   count.textContent = v.linkData ? String(items.length) : v.linkError ? '!' : '…';
   if (!menu.open) return;
@@ -3619,11 +3621,52 @@ function paintChatLinks(v) {
   const more = menu.querySelector('.chat-links-more');
   more.hidden = items.length <= (menu.linkLimit || 50);
   menu.querySelector('.chat-links-note').textContent = v.linkError ? rt('读取失败，点击重试', 'Could not load links. Retry', '読み込めませんでした。再試行')
+    : v.linkBackfill ? rt('正在补全历史链接…', 'Loading earlier links…', '過去のリンクを読み込み中…')
     : partial ? rt('执行机器暂未同步，点击重试', 'Execution machine has not synced. Retry', '実行マシンが未同期です。再試行')
     : !v.linkData ? rt('正在读取链接记录…', 'Loading saved links…', 'リンク履歴を読み込み中…')
     : !items.length ? rt('暂无链接', 'No saved links', 'リンクはまだありません') : '';
   const retry = menu.querySelector('.chat-links-note');
   retry.hidden = !retry.textContent; retry.disabled = !v.linkError && !partial;
+}
+async function readCompatibleChatLinks(v) {
+  const merged = new Map(), seen = new Set();
+  v.linkBackfill = true;
+  let id = v.sessionId, partial = false;
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const key = 'panel-link-history:' + id;
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
+    if (!Array.isArray(saved?.items)) saved = null;
+    if (id === v.sessionId && chatView === v && state.type === 'sessions') {
+      if (!v.linkData) {
+        if (saved) v.linkData = saved;
+        else {
+          const recent = new Map();
+          ConversationState.links.scanMessages(v.messages, recent);
+          v.linkData = { items: [...recent.values()].sort((a,b) => b.lastSeen - a.lastSeen) };
+        }
+      }
+      paintChatLinks(v);
+    }
+    try {
+      const page = await ConversationState.links.linksFromHistory(options => {
+        if (chatView !== v || state.type !== 'sessions') throw new DOMException('View changed', 'AbortError');
+        const query = new URLSearchParams({ source: 'transcript', limit: String(options.limit) });
+        if (options.before !== undefined) query.set('before', options.before);
+        if (options.since) query.set('since', options.since);
+        return api('GET', 'sessions/' + encodeURIComponent(id) + '/messages?' + query);
+      }, saved || {});
+      if (page !== saved) { try { localStorage.setItem(key, JSON.stringify(page)); } catch {} }
+      for (const link of page.items) ConversationState.links.mergeLink(merged, link);
+    } catch (error) {
+      if (error.name === 'AbortError' || [401,403].includes(error.status) || (!saved && id === v.sessionId)) throw error;
+      for (const link of saved?.items || []) ConversationState.links.mergeLink(merged, link);
+      partial = true;
+    }
+    id = state.items.find(row => row.key === id)?.previousSessionId;
+  }
+  return { items: [...merged.values()].sort((a,b) => b.lastSeen - a.lastSeen || a.url.localeCompare(b.url)), partial };
 }
 async function refreshChatLinks(v, force = false) {
   if (!v.sessionId || state.type !== 'sessions' || chatView !== v || !$('#chat-links')) return;
@@ -3636,13 +3679,18 @@ async function refreshChatLinks(v, force = false) {
   const session = v.sessionId;
   v.linkRead = true; v.linkChecked = Date.now();
   try {
-    const data = await api('GET', 'sessions/' + encodeURIComponent(session) + '/links');
+    let data;
+    try { data = await api('GET', 'sessions/' + encodeURIComponent(session) + '/links'); }
+    catch (error) {
+      if (error.status !== 405 && error.status !== 501 && !(error.status === 404 && error.message === '接口不存在')) throw error;
+      data = await readCompatibleChatLinks(v);
+    }
     if (v.sessionId !== session) return;
     if (!Array.isArray(data.items)) throw Error();
     v.linkData = data; v.linkError = false;
   } catch { v.linkError = true; }
   finally {
-    v.linkRead = false; paintChatLinks(v);
+    v.linkRead = v.linkBackfill = false; paintChatLinks(v);
     if (v.linksDirty) { v.linksDirty = false; refreshChatLinks(v, true); }
   }
 }
@@ -3665,7 +3713,7 @@ function renderChat(position = null) {
       <div class="chat-settings-extra">${replay}</div>
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" title="${esc(rt('会话顶部', 'Top of conversation'))}" aria-label="${esc(rt('会话顶部', 'Top of conversation'))}">↑</button><button type="button" id="chat-scroll-bottom" title="${esc(rt('会话底部', 'Bottom of conversation'))}" aria-label="${esc(rt('会话底部', 'Bottom of conversation'))}">↓</button></div></div>
-    <form class="chat-compose" id="chat-form"><details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending>${esc(rt('清空待接收消息', 'Clear pending messages', '未受信メッセージをクリア'))}</button></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><textarea autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="3" placeholder="${esc(existing ? rt('在这个会话里继续… 可粘贴图片', 'Continue this session… Paste images here') : rt('描述你想完成的任务…', 'Describe what you’d like to get done…', '取り組みたいタスクを入力…'))}"></textarea>
+    <form class="chat-compose" id="chat-form"><details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending>${esc(rt('清空待接收消息', 'Clear pending messages', '未受信メッセージをクリア'))}</button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p>${esc(rt('网页会断开本次投递。原终端继续运行，已送达的消息会继续处理。', 'This disconnects the current web delivery. The terminal keeps processing messages it has received.', 'ウェブからの転送を切断します。元の端末では受信済みの処理が続きます。'))}</p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel>${esc(rt('取消','Cancel','キャンセル'))}</button><button type="button" class="btn" data-queue-accept>${esc(rt('确认清空','Confirm clear','クリアする'))}</button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><textarea autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="3" placeholder="${esc(existing ? rt('在这个会话里继续… 可粘贴图片', 'Continue this session… Paste images here') : rt('描述你想完成的任务…', 'Describe what you’d like to get done…', '取り組みたいタスクを入力…'))}"></textarea>
       <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}" aria-label="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button></div>
     </form>
   </section>`;
@@ -3809,7 +3857,7 @@ function paintNativeQueue(v, run, messages) {
     }
   }
   queue.hidden = !waiting.length;
-  const signature = JSON.stringify(waiting);
+  const signature = JSON.stringify([v.sessionId, run?.jobId, !!run?.replayed, waiting]);
   if (queue.dataset.signature === signature) return;
   queue.dataset.signature = signature;
   queue.querySelector('summary').textContent = rt(`${waiting.length} 条消息尚未确认接收`, `${waiting.length} messages awaiting confirmation`);
@@ -3820,21 +3868,43 @@ function paintNativeQueue(v, run, messages) {
     return li;
   });
   queue.querySelector('ul').replaceChildren(...items);
-  const clear = queue.querySelector('[data-clear-pending]');
+  const clear = queue.querySelector('[data-clear-pending]'), panel = queue.querySelector('[data-queue-confirm]');
+  const accept = queue.querySelector('[data-queue-accept]'), cancel = queue.querySelector('[data-queue-cancel]');
+  const status = queue.querySelector('[data-queue-status]'), active = waiting.some(item => item.active);
+  const sessionId = v.sessionId, jobId = active ? run.jobId : undefined;
+  const close = () => { panel.hidden = true; clear.hidden = false; };
+  close(); status.textContent = '';
   clear.disabled = !!v.clearingQueue || !!(run && !run.replayed);
-  clear.onclick = async () => {
-    if (chatView !== v || v.clearingQueue) return;
-    const active = waiting.some(item => item.active);
-    if (active && (!run?.jobId || v.run !== run || !run.replayed)) return;
-    if (active && !confirm(rt('清空这些待接收消息并断开本次网页投递？原终端继续运行，已投递的消息无法撤回。', 'Clear these pending messages and disconnect this delivery? The terminal keeps running. Messages already delivered cannot be recalled.'))) return;
-    clear.disabled = v.clearingQueue = true;
+  queue.ontoggle = () => { if (!queue.open) close(); };
+  queue.onkeydown = event => {
+    if (event.key === 'Escape' && !panel.hidden && !v.clearingQueue) { event.preventDefault(); cancel.click(); }
+  };
+  cancel.onclick = () => { close(); clear.focus({ preventScroll: true }); };
+  const valid = () => chatView === v && state.type === 'sessions' && v.sessionId === sessionId && queue.isConnected
+    && queue.dataset.signature === signature && (!active || (jobId && v.run === run && run.jobId === jobId && run.replayed && !run.stopped));
+  const submit = async () => {
+    if (!valid() || v.clearingQueue) return;
+    clear.disabled = accept.disabled = cancel.disabled = v.clearingQueue = true;
+    status.textContent = rt('正在清空…', 'Clearing…', 'クリア中…');
     try {
-      const result = await api('POST', `chat/${encodeURIComponent(v.sessionId)}/clear-pending`, { ids: waiting.map(item => item.id), jobId: active ? run.jobId : undefined });
+      const result = await api('POST', `chat/${encodeURIComponent(sessionId)}/clear-pending`, { ids: waiting.map(item => item.id), jobId });
       if (active && v.run === run) run.markStopped({});
       v.detachedInputs = result.detachedInputs; v.revision = '';
+      close(); status.textContent = '';
       if (chatView === v) paintNativeQueue(v, v.run?.nativeAttached && !v.run.stopped ? v.run : null, v.messages);
-    } catch (error) { toast(error.message, false); }
-    finally { v.clearingQueue = false; clear.disabled = false; }
+    } catch (error) {
+      close();
+      status.textContent = [404,405].includes(error.status)
+        ? rt('面板后台更新后即可清空。当前待接收消息已保留。', 'Clearing will be available after the panel service updates. Your pending messages are saved.', 'パネルの更新後にクリアできます。未受信メッセージは保持されています。') : error.message;
+    } finally { clear.disabled = accept.disabled = cancel.disabled = v.clearingQueue = false; }
+  };
+  accept.onclick = () => { if (!panel.hidden) submit(); };
+  clear.onclick = () => {
+    if (!valid() || v.clearingQueue) return;
+    if (!active) return submit();
+    status.textContent = '';
+    panel.querySelector('strong').textContent = rt(`清空 ${waiting.length} 条待接收消息？`, `Clear ${waiting.length} pending message(s)?`, `未受信メッセージ ${waiting.length} 件をクリアしますか？`);
+    clear.hidden = true; panel.hidden = false; cancel.focus({ preventScroll: true });
   };
 }
 function startChatHistoryFollow(v) {

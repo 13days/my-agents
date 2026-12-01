@@ -93,5 +93,92 @@
     return view;
   }
   const translations = { '已由原终端接手': ['Continued in the original terminal','元のターミナルで続行'], '已在原终端中断': ['Interrupted in the original terminal','元のターミナルで中断'], '等待后台任务': ['Waiting for background tasks','バックグラウンドタスク待ち'], '等待原会话汇总': ['Waiting for terminal summary','元のセッションの要約待ち'], '等待原窗口确认': ['Waiting for terminal approval','元のターミナルの承認待ち'], '投递待确认': ['Delivery awaiting confirmation','送信確認待ち'], '等待节点重连': ['Waiting for node reconnection','ノードの再接続待ち'], '结果待核对': ['Outcome needs review','結果の確認が必要'], '已连接原终端': ['Original terminal connected','元のターミナルに接続済み'], '等待原会话接续': ['Waiting to continue the original session','元のセッションの再開待ち'], '连接重试中': ['Retrying connection','接続を再試行中'] };
-  return { sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
+
+  function webUrl(raw) {
+    if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw) || /[\s\\<>"'`]/.test(raw)) return null;
+    try {
+      const url = new URL(raw);
+      return !url.username && !url.password ? url : null;
+    } catch { return null; }
+  }
+  function urlName(url) {
+    const tail = url.pathname.split('/').filter(Boolean).at(-1);
+    if (!tail) return url.host;
+    try { return decodeURIComponent(tail); } catch { return tail; }
+  }
+  function mergeLink(map, entry) {
+    const old = map.get(entry.url);
+    if (!old) { map.set(entry.url, { ...entry, sources: [...entry.sources] }); return; }
+    if (entry.name && (!old.name || entry.rank > old.rank || (entry.rank === old.rank && entry.lastSeen >= old.lastSeen))) {
+      old.name = entry.name; old.rank = entry.rank;
+    }
+    if (entry.firstSeen && (!old.firstSeen || old.firstSeen > entry.firstSeen)) old.firstSeen = entry.firstSeen;
+    old.lastSeen = Math.max(old.lastSeen, entry.lastSeen);
+    for (const source of entry.sources) if (!old.sources.includes(source)) old.sources.push(source);
+  }
+  function scanText(value, source, at, map, hint = '') {
+    if (typeof value !== 'string' || !/https?:\/\//i.test(value)) return;
+    const urls = /https?:\/\/[^\s<>\x00-\x1f"'\x60\\，。；！？、（）【】]+/gi;
+    let match;
+    while ((match = urls.exec(value))) {
+      let raw = match[0], depth = 0;
+      for (let i = 0; i < raw.length; i++) {
+        if (raw[i] === '(') depth++;
+        if (raw[i] === ')' && --depth < 0) { raw = raw.slice(0, i); urls.lastIndex = match.index + i; break; }
+      }
+      raw = raw.replace(/[.,;:!?}]+$/, '');
+      if (raw.endsWith(']') && !raw.includes('[')) raw = raw.slice(0, -1);
+      const url = webUrl(raw);
+      if (!url) continue;
+      const label = value.slice(Math.max(0, match.index - 250), match.index).match(/\[([^\[\]\n]{1,230})\]\(<?$/)?.[1];
+      const caption = value.slice(Math.max(0, match.index - 100), match.index).match(/(?:^|\n)\s*(?:[-*] )?([^\s:{}"'<>][^\n:{}"'<>]{0,60}?)\s*[：:]\s*$/)?.[1];
+      const descriptive = label && !/^https?:\/\//i.test(label) ? label : hint || caption;
+      const name = (descriptive || urlName(url)).replace(/[\x00-\x1f]+/g, ' ').trim().slice(0, 230);
+      const time = typeof at === 'number' ? at : Date.parse(at) || 0;
+      mergeLink(map, { url: url.href, name, rank: descriptive === label && label ? 3 : hint ? 2 : caption ? 1 : 0, firstSeen: time, lastSeen: time, sources: [source] });
+    }
+  }
+  function scanTool(value, at, map) {
+    if (typeof value === 'string') {
+      if (/^\s*(?:\{|\[)/.test(value) && /https?:\/\//i.test(value)) {
+        let parsed;
+        try { parsed = JSON.parse(value); } catch {}
+        if (parsed && typeof parsed === 'object') return scanTool(parsed, at, map);
+      }
+      return scanText(value, 'tool', at, map);
+    }
+    if (!value || typeof value !== 'object' || ['image', 'image_url', 'audio'].includes(value.type)) return;
+    const title = [value.title, value.name, value.label].find(x => typeof x === 'string');
+    for (const [key, item] of Object.entries(value)) {
+      if (title && typeof item === 'string' && /^(?:url|href|link)$/i.test(key)) scanText(item, 'tool', at, map, title);
+      else scanTool(item, at, map);
+    }
+  }
+  function scanMessages(messages, map) {
+    for (const message of messages || []) {
+      scanText(message.text, message.role, message.timestamp, map);
+      for (const tool of message.tools || []) {
+        scanTool(tool.input, message.timestamp, map);
+        scanTool(tool.output, message.timestamp, map);
+      }
+    }
+  }
+  // Older panels expose durable transcripts through a paginated history API.
+  async function linksFromHistory(readPage, previous = {}) {
+    const links = new Map((previous.items || []).map(item => [item.url, { ...item, sources: [...item.sources] }]));
+    const first = await readPage({ since: previous.revision, limit: 40 });
+    if (first?.unchanged && previous.revision) return previous;
+    let page = first;
+    while (true) {
+      if (!Array.isArray(page?.messages)) throw Error('会话记录暂不可用');
+      scanMessages(page.messages, links);
+      if (!page.truncated) break;
+      const before = page.historyBefore;
+      if (!Number.isSafeInteger(before) || before <= 0) throw Error('历史分页位置无效');
+      page = await readPage({ before, limit: 40 });
+      if (page?.truncated && page.historyBefore >= before) throw Error('历史分页位置未更新');
+    }
+    return { items: [...links.values()].sort((a,b) => b.lastSeen - a.lastSeen || a.url.localeCompare(b.url)), revision: first.revision };
+  }
+  return { links: { webUrl, mergeLink, scanText, scanTool, scanMessages, linksFromHistory }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

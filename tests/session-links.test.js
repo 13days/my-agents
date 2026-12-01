@@ -67,3 +67,15 @@ test('separates adjacent markdown URLs, IPv6 literals and structured tool payloa
   const items = await api.sync({id});
   assert.deepEqual(Object.fromEntries(items.map(x=>[x.name,x.url])), {甲:'https://a.example/x_(y)',乙:'http://[::1]/',资料:'https://b.example/page'});
 });
+test('older panels backfill durable history, reuse saved links on revision checks and reject a stuck cursor', async () => {
+  const { linksFromHistory } = require('../conversation-state').links;
+  const read = [];
+  const saved = await linksFromHistory(async q => {
+    read.push(q);
+    return q.before === 1 ? { messages:[{ role:'user',text:'https://old.example' }] }
+      : { messages:[{ role:'assistant',text:'[新](https://new.example)' }], truncated:true,historyBefore:1,revision:'v1' };
+  });
+  assert.deepEqual(read.map(q=>q.before),[undefined,1]); assert.equal(saved.items.length,2);
+  assert.equal(await linksFromHistory(async q=>{assert.equal(q.since,'v1');return {unchanged:true};},saved),saved);
+  await assert.rejects(linksFromHistory(async()=>({messages:[],truncated:true,historyBefore:8})),/分页/);
+});
