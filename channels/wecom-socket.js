@@ -15,6 +15,7 @@ function connectWecom({ botId, secret, onMessage, onEnter, onStatus, url = 'wss:
       socket.send(JSON.stringify({ cmd, headers: { req_id: reqId }, body }), error => { if (error && pending.get(reqId) === finish) finish(error); });
     });
   }
+  const sendMarkdown = (chatid, content) => request('aibot_send_msg', { chatid, msgtype: 'markdown', markdown: { content } });
   function open() {
     if (stopped) return;
     onStatus(attempts ? 'reconnecting' : 'connecting', '');
@@ -41,7 +42,7 @@ function connectWecom({ botId, secret, onMessage, onEnter, onStatus, url = 'wss:
       if (frame.cmd === 'aibot_msg_callback') {
         if (ready) onMessage(frame.body,
           (stream, content, finish) => request('aibot_respond_msg', { msgtype: 'stream', stream: { id: stream, content, finish } }, id),
-          (chatid, content) => request('aibot_send_msg', { chatid, msgtype: 'markdown', markdown: { content } }));
+          sendMarkdown);
       } else if (frame.cmd === 'aibot_event_callback') {
         if (ready && frame.body?.event?.eventtype === 'enter_chat') {
           onEnter?.(frame.body, content => request('aibot_respond_welcome_msg', { msgtype: 'text', text: { content } }, id));
@@ -62,6 +63,6 @@ function connectWecom({ botId, secret, onMessage, onEnter, onStatus, url = 'wss:
     });
   }
   open();
-  return { close() { stopped = true; clearTimeout(retry); clearInterval(interval); socket?.terminate(); } };
+  return { sendMarkdown, close() { stopped = true; clearTimeout(retry); clearInterval(interval); socket?.terminate(); } };
 }
 module.exports = { connectWecom };

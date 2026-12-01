@@ -2478,6 +2478,19 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { provider: 'my-agents', protocol: 'Anthropic Messages', baseURL: env.ANTHROPIC_BASE_URL, key: env.ANTHROPIC_AUTH_TOKEN, model: env.ANTHROPIC_MODEL });
     }
     const type = parts[1];
+    if (type === 'updates') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method === 'GET' && parts.length === 2) return sendJSON(res, 200, panelUpdates.status());
+      if (req.method === 'POST' && parts.length === 3) {
+        if (parts[2] === 'check') return sendJSON(res, 200, await panelUpdates.check(true));
+        if (parts[2] === 'apply') {
+          const { target } = JSON.parse(await readBody(req, 1024));
+          try { return sendJSON(res, 202, panelUpdates.apply(target)); }
+          catch (error) { return sendJSON(res, 409, { error: error.message }); }
+        }
+      }
+      return sendJSON(res, 404, { error: '接口不存在' });
+    }
     if (type === 'heartflow') {
       res.setHeader('Cache-Control','no-store');
       try {
@@ -3418,6 +3431,23 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   clusterNetwork.handle('health.snapshot', () => healthMonitor?.snapshot() || null);
   clusterNetwork.handle('health.clean', () => diskJanitor ? diskJanitor.runOnce({ emergency: false }) : { reclaimedBytes: 0 });
 } else cluster = require('./core/cluster').createStandalone(imGateways);
+const backgroundPanel = process.env.CCP_BACKGROUND_SERVICE === '1';
+const panelUpdates = HISTORY_WORKER ? null : require('./core/panel-updates').createPanelUpdates({
+  dir: DATA_DIR,
+  busy: () => !!(manager.running().length || manager.preparing().length || executionRuntime.running().length || accountRouter.sessions().items.some(item => item.running)),
+  restart: backgroundPanel || typeof process.execve === 'function' && process.platform !== 'win32' ? () => stopPanel(0, !backgroundPanel) : null,
+  notify: require('./core/update-notices').createUpdateNotices({ dir: DATA_DIR, cluster, network: clusterNetwork, recipient() {
+    for (const bot of feishuGateway.bots()) {
+      if (bot.phase !== 'connected') continue;
+      const gateway = feishuGateway.bot(bot.appId), config = gateway.status().config;
+      const owner = config.allowedUserIds?.[0];
+      if (owner && !config.disabledUserIds?.includes(owner)) return text => gateway.notify(owner, text);
+    }
+    const wx = wecom.status();
+    if (wx.phase === 'connected' && wx.ownerUserId) return text => wecom.notifyOwner(text);
+    return null;
+  } }),
+});
 const diskJanitor = require('./core/disk-janitor').createDiskJanitor({
   dir: DATA_DIR, claudeDir: CLAUDE_DIR,
   hooks: {
@@ -3475,6 +3505,7 @@ if (!HISTORY_WORKER) server.listen(PORT, BIND_HOST, () => {
   console.log(`Inspector 代理: http://localhost:${PROXY_PORT}`);
   ensureProxyInstalled();
   feishuGateway.bootstrapRuntime();
+  panelUpdates.start();
   nodeHub.start();
   // Re-send this machine's checkpoints after a leader connection changes. This
   // also heals a rolling upgrade where the first publish met an older peer.
@@ -3502,12 +3533,13 @@ if (!HISTORY_WORKER) server.listen(PORT, BIND_HOST, () => {
   cluster.start().catch(e => console.warn('集群启动：' + e.message));
 });
 let stoppingPanel = false;
-const stopPanel = async (code = 0) => {
+const stopPanel = async (code = 0, replaceProcess = false) => {
   if (stoppingPanel) return;
   stoppingPanel = true;
   const forceExit = setTimeout(() => process.exit(code), 8000); forceExit.unref();
   try { server.close(); } catch {}
   try { proxyServer.close(); } catch {}
+  panelUpdates?.stop();
   imWatchdog?.stop?.();
   clusterAlert?.stop?.();
   healthMonitor?.stop?.();
@@ -3523,6 +3555,7 @@ const stopPanel = async (code = 0) => {
   manager.shutdown();
   executionRuntime.shutdown();
   nodeHub.stop();
+  if (replaceProcess) process.execve(process.execPath, [process.execPath, ...process.execArgv, __filename, ...process.argv.slice(2)], process.env);
   process.exit(code);
 };
 process.once('SIGTERM', () => stopPanel(0));

@@ -333,7 +333,11 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
     starting.set(key, run);
     try { await run; } finally { if (starting.get(key) === run) starting.delete(key); }
   }
-  return { status, start, stop, reload, configure, models: input => panel.models(input) };
+  function notifyOwner(text) {
+    if (!canStart() || phase !== 'connected' || !owner()) throw Error('企业微信 Owner 尚未连接');
+    return socket.sendMarkdown(owner(), text);
+  }
+  return { status, start, stop, reload, configure, notifyOwner, models: input => panel.models(input) };
 }
 
 module.exports = { createWecom };

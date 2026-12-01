@@ -50,7 +50,7 @@ applyFontScale(savedFontScale);
 <button type="button" class="tab" data-type="voyage" title="工作回顾"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 9 4 9-4M5 15l7-3 7 3M12 3v9M12 3l7 6h-7M5 15v3m14-3v3"/></svg><span class="nav-label">工作回顾</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="inspector" title="诊断工具"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="nav-label">诊断工具</span><span class="cnt"></span></button>
 <button type="button" class="tab product-hidden" data-type="config" title="配置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">配置</span><span class="cnt"></span></button>
-</nav><div id="navUtilities"><button type="button" class="tab" data-type="settings" title="设置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">设置</span><span class="cnt"></span></button><button type="button" class="tab" data-type="guide" title="使用指南"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/></svg><span class="nav-label">帮助</span><span class="cnt"></span></button></div><div id="navFooter"><strong><span class="status-dot"></span><span id="localLabel">本地工作区</span></strong><p>PRIVATE BY DESIGN</p></div></div></aside>
+</nav><div id="navUtilities"><button type="button" class="tab" data-type="settings" title="设置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">设置</span><span class="cnt"></span></button><button type="button" class="tab" data-type="guide" title="使用指南"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/></svg><span class="nav-label">帮助</span><span class="cnt"></span></button><button type="button" id="updates-open" aria-haspopup="dialog" aria-controls="updates-dialog" title="检查更新"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span class="nav-label">检查更新</span></button></div><div id="navFooter"><strong><span class="status-dot"></span><span id="localLabel">本地工作区</span></strong><p>PRIVATE BY DESIGN</p></div></div></aside>
 <aside id="sidebar"><div class="library-header"><span id="libraryTitle">资源</span><span id="libraryCount"></span><button type="button" id="libraryCollapse" class="panel-toggle" aria-label="收起列表" title="收起列表"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="projbar"><select id="projSel"><option value="">全局</option></select></div>
   <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button></div>
@@ -71,6 +71,13 @@ applyFontScale(savedFontScale);
 </aside>
 <button id="libraryBackdrop" type="button" aria-label="关闭资源列表"></button>
 
+<dialog id="updates-dialog" aria-labelledby="updates-title">
+  <header><h2 id="updates-title">检查更新</h2><button type="button" id="updates-close" aria-label="关闭">×</button></header>
+  <p id="updates-message" role="status"></p>
+  <dl id="updates-builds"></dl>
+  <p id="updates-note"></p>
+  <footer><button type="button" class="btn" id="updates-check">重新检查</button><button type="button" class="btn primary" id="updates-apply" hidden>更新当前面板</button></footer>
+</dialog>
 <main id="main">
   <div id="split-surface"><section id="split-primary">
   <div id="toolbar">
@@ -3242,6 +3249,7 @@ window.addEventListener('storage', event => {
   }
 });
 function applyLang() {
+  updateView.render();
   syncThemeControl();
   syncFontControl();
   $('#split-open').title = $('#split-open').ariaLabel = rt('分屏查看对话', 'Split conversations', '会話を分割表示');
@@ -5740,6 +5748,81 @@ document.addEventListener('keydown', e => {
     // Keep native browser Find, including its match count and next/previous shortcuts.
   }
 });
+
+const updateView = (() => {
+  const open = $('#updates-open'), dialog = $('#updates-dialog'), check = $('#updates-check'), apply = $('#updates-apply');
+  let data = {}, working = false, failure = '', timer, refreshAfter = '';
+  const phase = () => data.job?.phase;
+  const active = () => ['installing','installed','restarting'].includes(phase());
+  const value = (channel, record) => record?.value ? (channel === 'git' ? record.value.slice(0, 8) : 'v' + record.value) : record?.error || '—';
+  function render() {
+    const available = !!data.target, running = active();
+    const label = available ? rt('有可用更新', 'Update available', '更新があります') : rt('检查更新', 'Check for updates', '更新を確認');
+    open.title = open.ariaLabel = label;
+    open.querySelector('span').textContent = label;
+    open.classList.toggle('has-update', available);
+    $('#updates-title').textContent = rt('面板更新', 'Panel updates', 'パネルの更新');
+    $('#updates-close').ariaLabel = rt('关闭', 'Close', '閉じる');
+    check.textContent = rt('重新检查', 'Check again', '再確認');
+    apply.textContent = rt('更新当前面板', 'Update this panel', 'このパネルを更新');
+    apply.hidden = !available || running || phase() === 'manual' || !['git','npm','npx'].includes(data.source);
+    check.disabled = working || running;
+    apply.disabled = working;
+    if (!dialog.open) return;
+    const release = data.source === 'git' ? data.github : data.npm;
+    const msg = failure || (working ? rt('正在检查…', 'Checking…') :
+      running ? ({ installing: rt('正在安装更新…', 'Installing update…'), installed: rt('已安装，等待当前请求结束后重启。', 'Installed. Waiting for active requests to finish.'), restarting: rt('正在重启，等待新版本上线…', 'Restarting. Waiting for the new build…') })[phase()] :
+      phase() === 'manual' ? rt('新版本已安装。请在启动面板的终端重启服务。', 'Installed. Restart the panel in its original terminal.') :
+      phase() === 'failed' && data.job.target === data.target ? data.job.error :
+      available ? rt('发现可用更新', 'An update is available') :
+      data.error || release?.error || (!data.checkedAt ? rt('等待检查', 'Waiting for a check') :
+      phase() === 'done' ? rt('已更新，当前正在运行新版本。', 'Updated. The new build is running.') : rt('当前已是最新版本', 'You’re up to date')));
+    $('#updates-message').textContent = msg;
+    const rows = [[rt('当前运行', 'Running'), data.current ? 'v' + data.current.version + (data.current.commit ? ' · ' + data.current.commit.slice(0,8) : '') : '—'],
+      ['GitHub · main', value('git', data.github)], ['npm · latest', value('npm', data.npm)]];
+    const builds = $('#updates-builds');
+    builds.replaceChildren(...rows.flatMap(([label, text]) => {
+      const dt = document.createElement('dt'), dd = document.createElement('dd');
+      dt.textContent = label; dd.textContent = text; return [dt, dd];
+    }));
+    $('#updates-note').textContent = data.source === 'git' ? rt('此面板跟随 GitHub main，空闲时可更新。', 'This panel follows GitHub main and can be updated when idle.') :
+      ['npm','npx'].includes(data.source) ? rt('此面板跟随 npm 正式版，空闲时可更新。', 'This panel follows npm releases and can be updated when idle.') :
+      data.source ? rt('请使用原安装方式更新此面板。', 'Update this panel using the original installation method.') : '';
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (!splitFrame && !document.hidden) timer = setTimeout(() => request('status'), active() || refreshAfter ? 2500 : dialog.open && !data.checkedAt ? 4000 : 60000);
+  }
+  async function request(action) {
+    if (working) return;
+    working = true;
+    if (action !== 'status') { failure = ''; render(); }
+    try {
+      const next = action === 'status' ? await api('GET', 'updates') :
+        await api('POST', 'updates/' + action, action === 'apply' ? { target: data.target } : {});
+      if (action === 'apply') refreshAfter = next.job?.target || '';
+      data = next;
+      if (action !== 'status' || active()) failure = '';
+      if (refreshAfter && data.job?.target === refreshAfter && data.job.phase === 'done') { location.reload(); return; }
+      if (refreshAfter && ['failed','manual'].includes(phase())) refreshAfter = '';
+    } catch (e) {
+      if (action !== 'status' || dialog.open && !active()) failure = e.message;
+    } finally { working = false; render(); schedule(); }
+  }
+  open.onclick = () => { dialog.showModal(); failure = ''; render(); request(active() ? 'status' : 'check'); };
+  $('#updates-close').onclick = () => dialog.close();
+  dialog.onclick = event => {
+    const r = dialog.getBoundingClientRect();
+    if (event.target === dialog && (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)) dialog.close();
+  };
+  check.onclick = () => request('check');
+  apply.onclick = () => request('apply');
+  if (!splitFrame) {
+    setTimeout(() => request('status'), 1000);
+    document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!document.hidden) request('status'); });
+  }
+  return { render };
+})();
 
 // ---------- 初始化 ----------
 // Paint the navigation before any network request can hold up the first frame.

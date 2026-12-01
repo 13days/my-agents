@@ -85,6 +85,8 @@ test('WeCom long connection authenticates, fences membership and resumes only th
   send('private-stranger','identity',{from:{userid:'stranger'}});
   assert.match((await final('private-stranger')).body.stream.content, /UserID 是 stranger/);
   assert.equal(gateway.status().ownerUserId,'owner');
+  await gateway.notifyOwner('更新提醒');
+  assert.ok(replies.some(frame => frame.cmd === 'aibot_send_msg' && frame.body.chatid === 'owner' && frame.body.markdown.content === '更新提醒'));
   assert.match((await final('claim')).body.stream.content,/Owner/);
   send('unsupported','',{msgtype:'voice'});
   assert.match((await final('unsupported')).body.stream.content, /文字/);
