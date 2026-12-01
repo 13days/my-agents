@@ -1065,7 +1065,7 @@ async function renderProductPage(type) {
 }
 
 async function switchType(type, updateRoute = true, initialKey = '') {
-  closeChatBrowser();
+  closeWebAddress();
   if(updateRoute&&type==='sessions'&&state.type==='sessions'&&$('#chat-messages'))return;
   if (isResourceType(type) && !can(state.resourceEngine, 'resources', type)) {
     const compatible=resourceEngines().find(engine=>can(engine.id,'resources',type));
@@ -1404,7 +1404,7 @@ function showEmpty(openDraft = true) {
 }
 
 async function openItem(key, displayName) {
-  closeChatBrowser();
+  closeWebAddress();
   if (state.editing && !confirm(t('unsaved'))) return;
   state.editing = false;
   closeExpandedWindow();
@@ -1594,7 +1594,7 @@ $('#search').addEventListener('input', e => {
 
 // ---------- 会话回放 ----------
 async function loadReplay(id) {
-  closeChatBrowser();
+  closeWebAddress();
   closeExpandedWindow();
   const revision = ++detailRevision;
   chatAbort?.abort();
@@ -3385,104 +3385,54 @@ document.addEventListener('scroll', closePanelSelects, true);
 function syncChatPicker(select) { panelSelects.get(select)?.sync(); }
 function enhanceChatPicker(select) { enhancePanelSelect(select); }
 document.addEventListener('pointerdown', e => { document.querySelectorAll('.session-menu[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }); });
-let chatBrowser = null;
-let chatBrowserTimer;
-function closeChatBrowser() {
-  if (!chatBrowser) return;
-  const dialog = chatBrowser;
-  chatBrowser = null;
-  clearTimeout(chatBrowserTimer);
-  dialog.querySelector('iframe')?.remove();
-  dialog.close(); dialog.remove();
+function openWebWindow(url) {
+  const width = Math.min(1100, innerWidth), height = Math.min(800, innerHeight);
+  const left = Math.round(window.screenX + (outerWidth - width) / 2);
+  const top = Math.round(window.screenY + (outerHeight - height) / 2);
+  // Open the blank window during the click so we can detect blockers. Isolate it before navigating.
+  const popup = window.open('about:blank', '_blank', `popup,width=${width},height=${height},left=${left},top=${top}`);
+  if (!popup) return false;
+  popup.opener = null;
+  const link = popup.document.createElement('a');
+  link.rel = 'noreferrer noopener'; link.href = url.href; link.click();
+  return true;
 }
-function openChatBrowser(url, mode) {
-  if (!chatBrowser) {
-    const dialog = document.createElement('dialog');
-    dialog.className = 'chat-browser'; dialog.setAttribute('aria-labelledby', 'chat-browser-title');
-    dialog.innerHTML = `<header><h2 id="chat-browser-title">${icon('web')}${esc(rt('网页预览', 'Web preview'))}</h2><button type="button" class="btn" data-close>${esc(rt('关闭', 'Close'))}</button></header>
-      <form><input name="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${esc(rt('网址', 'Web address'))}" placeholder="https://example.com" required><button class="btn primary">${esc(rt('打开', 'Open'))}</button></form>
-      <div class="web-content"></div><footer><span role="status">${esc(rt('输入网址，或点击对话里的链接。', 'Enter an address or click a conversation link.'))}</span><div class="web-actions" hidden><button type="button" class="btn" data-retry>${esc(rt('重试', 'Retry', '再読み込み'))}</button><a class="btn" target="_blank" rel="noopener noreferrer">${esc(rt('独立窗口打开 ↗', 'Open in a window ↗', '別ウィンドウで開く ↗'))}</a></div></footer>`;
-    dialog.querySelector('[data-close]').onclick = closeChatBrowser;
-    dialog.oncancel = event => { event.preventDefault(); closeChatBrowser(); };
-    const field = dialog.querySelector('input');
-    const original = dialog.querySelector('footer a');
-    const submit = mode => {
-      const next = previewUrl(field.value, true);
-      if (next) return openChatBrowser(next, mode);
-      field.setCustomValidity(rt('请输入有效的 HTTP 或 HTTPS 网址', 'Enter a valid HTTP or HTTPS address'));
-      field.reportValidity();
-    };
-    dialog.querySelector('form').onsubmit = event => { event.preventDefault(); submit(); };
-    dialog.querySelector('[data-retry]').onclick = () => submit('embed');
-    field.oninput = () => {
-      field.setCustomValidity('');
-      const next = previewUrl(field.value, true);
-      if (next) original.href = next.href; else original.removeAttribute('href');
-      dialog.querySelector('.web-actions').hidden = !next;
-      const content = dialog.querySelector('.web-content');
-      const changed = next?.href !== content.dataset.address;
-      if (changed) content.dataset.pending = rt('按回车或点「打开」预览这个地址。', 'Press Enter or Open to preview this address.', 'Enter キーまたは「開く」でこのアドレスを表示します。');
-      else delete content.dataset.pending;
-      dialog.querySelector('[role="status"]').textContent = changed ? rt('地址已更改', 'Address changed', 'アドレスを変更しました') : next?.host || '';
-    };
-    original.onclick = event => {
-      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      submit('window');
-    };
-    chatBrowser = dialog; document.body.append(dialog); dialog.showModal(); dialog.querySelector('input').focus();
-  }
-  if (!url) return;
-  const dialog = chatBrowser, field = dialog.querySelector('input');
-  field.value = url.href; field.setCustomValidity('');
-  dialog.querySelector('footer a').href = url.href;
-  dialog.querySelector('.web-actions').hidden = false;
-  const status = dialog.querySelector('[role="status"]'), content = dialog.querySelector('.web-content');
-  content.dataset.address = url.href;
-  delete content.dataset.pending;
-  clearTimeout(chatBrowserTimer);
-  const preference = 'panel-preview-window:' + url.origin;
-  let preferWindow = false;
-  try { preferWindow = localStorage.getItem(preference) === '1'; } catch {}
-  const standalone = mode === 'window' || (!mode && preferWindow);
-  dialog.querySelector('[data-retry]').textContent = standalone ? rt('在此预览', 'Preview here', 'ここでプレビュー') : rt('重试', 'Retry', '再読み込み');
-  if (standalone) {
-    const width = Math.min(1100, innerWidth), height = Math.min(800, innerHeight);
-    const left = Math.round(window.screenX + (outerWidth - width) / 2);
-    const top = Math.round(window.screenY + (outerHeight - height) / 2);
-    window.open(url.href, '_blank', `popup,noopener,noreferrer,width=${width},height=${height},left=${left},top=${top}`);
-    content.innerHTML = `<div class="web-standalone"><strong>${esc(url.host)}</strong><a class="btn" href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${esc(rt('打开原网页 ↗', 'Open original page ↗', '元のページを開く ↗'))}</a><label><input type="checkbox"> ${esc(rt('此网站下次直接用独立窗口打开', 'Always open this site in a separate window', '次回からこのサイトを別ウィンドウで開く'))}</label></div>`;
-    const remember = content.querySelector('input');
-    remember.checked = preferWindow;
-    remember.onchange = () => {
-      try { if (remember.checked) localStorage.setItem(preference, '1'); else localStorage.removeItem(preference); } catch { remember.checked = preferWindow; }
-    };
-    status.textContent = rt('如果浏览器拦截了弹窗，点击「打开原网页」。', 'If the popup was blocked, use Open original page.', 'ポップアップがブロックされた場合は「元のページを開く」を選んでください。');
-    return;
-  }
-  status.textContent = rt(`正在加载 ${url.host}…`, `Loading ${url.host}…`, `${url.host} を読み込み中…`);
-  const frame = document.createElement('iframe');
-  const report = message => {
-    if (!frame.isConnected || chatBrowser !== dialog || previewUrl(field.value, true)?.href !== url.href) return;
-    clearTimeout(chatBrowserTimer);
-    status.textContent = message;
+function closeWebAddress() { document.querySelector('#chat-web-address[open]')?.close(); }
+function enterWebAddress() {
+  const dialog = document.createElement('dialog');
+  dialog.id = 'chat-web-address'; dialog.className = 'session-dialog';
+  dialog.setAttribute('aria-labelledby', 'chat-web-address-title');
+  dialog.innerHTML = `<form><h3 id="chat-web-address-title">${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}</h3>
+    <input name="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${esc(rt('网址', 'Web address', 'URL'))}" placeholder="https://example.com" required autofocus>
+    <p class="session-dialog-error" role="alert" hidden></p>
+    <div class="session-dialog-footer"><button class="btn" type="button">${esc(rt('取消', 'Cancel', 'キャンセル'))}</button><button class="btn primary" type="submit">${esc(rt('打开 ↗', 'Open ↗', '開く ↗'))}</button></div></form>`;
+  const form = dialog.querySelector('form'), field = form.elements.address, error = form.querySelector('[role="alert"]');
+  field.oninput = () => { field.setCustomValidity(''); error.hidden = true; };
+  form.onsubmit = event => {
+    event.preventDefault();
+    const url = previewUrl(field.value, true);
+    if (!url) {
+      field.setCustomValidity(rt('请输入有效的 HTTP 或 HTTPS 网址', 'Enter a valid HTTP or HTTPS address', 'HTTP または HTTPS の URL を入力してください'));
+      field.reportValidity(); return;
+    }
+    if (openWebWindow(url)) dialog.close();
+    else {
+      error.hidden = false;
+      error.textContent = rt('请允许此页面打开弹窗后重试', 'Allow popups for this page and try again', 'ポップアップを許可して、再度お試しください');
+    }
   };
-  // A cross-origin frame may fire load even when the browser rejected the embed.
-  frame.onload = () => report(rt('页面空白或无法登录？可在独立窗口打开。', 'Blank page or trouble signing in? Open it in a separate window.', '空白のまま、またはログインできない場合は別ウィンドウで開けます。'));
-  frame.onerror = () => report(rt('网页未能载入，可重试或在独立窗口打开。', 'Could not load the page. Retry or open it in a separate window.', '読み込みに失敗しました。再読み込みするか、別ウィンドウで開いてください。'));
-  chatBrowserTimer = setTimeout(() => report(rt('加载时间较长，可重试或在独立窗口打开。', 'Taking longer to load. Retry or open it in a separate window.', '読み込みに時間がかかっています。再読み込みするか、別ウィンドウで開いてください。')), 8000);
-  frame.title = url.host; frame.referrerPolicy = 'no-referrer';
-  frame.setAttribute('sandbox', 'allow-scripts allow-forms');
-  frame.src = url.href; content.replaceChildren(frame);
+  dialog.querySelector('[type="button"]').onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog); dialog.showModal();
 }
 document.addEventListener('click', event => {
   if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   const link = event.target.closest('.chat-message-body a[href]');
   if (!link) return;
   const url = previewUrl(link.getAttribute('href'));
-  if (url) { event.preventDefault(); openChatBrowser(url); }
+  if (url && openWebWindow(url)) event.preventDefault();
 });
-window.addEventListener('pagehide', closeChatBrowser);
+window.addEventListener('pagehide', closeWebAddress);
 function chatChrome(title, path) {
   state.editing = false; setEditMode(false);
   $('#empty').style.display = 'none'; $('#metabar').style.display = 'none'; $('#render').classList.add('wide');
@@ -3496,7 +3446,7 @@ function startChatDraft() {
   renderChat();
 }
 function openNewChat() {
-  closeChatBrowser();
+  closeWebAddress();
   if ($('.chat-launch')) {
     const location = conversationSearch.draftLocation();
     if (location) { Object.assign(chatView, location); loadChatExecution(chatView); }
@@ -3510,7 +3460,7 @@ function openNewChat() {
   startChatDraft();
 }
 async function openSessionChat(id, { fresh=false } = {}) {
-  closeChatBrowser();
+  closeWebAddress();
   rememberChatPage();
   chatAbort?.abort();
   closeExpandedWindow();
@@ -3600,7 +3550,7 @@ function renderChat() {
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" title="${esc(rt('会话顶部', 'Top of conversation'))}" aria-label="${esc(rt('会话顶部', 'Top of conversation'))}">↑</button><button type="button" id="chat-scroll-bottom" title="${esc(rt('会话底部', 'Bottom of conversation'))}" aria-label="${esc(rt('会话底部', 'Bottom of conversation'))}">↓</button></div></div>
     <form class="chat-compose" id="chat-form"><details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><textarea autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="3" placeholder="${esc(existing ? rt('在这个会话里继续… 可粘贴图片', 'Continue this session… Paste images here') : rt('描述你想完成的任务…', 'Describe what you’d like to get done…', '取り組みたいタスクを入力…'))}"></textarea>
-      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('打开网页预览', 'Open web preview'))}" aria-label="${esc(rt('打开网页预览', 'Open web preview'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button></div>
+      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}" aria-label="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button></div>
     </form>
   </section>`;
   const settingsPanel = $('#chat-settings-panel'), settingsToggle = $('#chat-settings-toggle');
@@ -3696,7 +3646,7 @@ function renderChat() {
     finally { v.readingImages = false; if (chatView === v && $('#chat-send')) { paintChatAttachments(v); updateChatSendState(v); } }
   };
   $('#chat-prompt').onpaste = e => { const files = Array.from(e.clipboardData?.items || []).filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter(Boolean); if (files.length) { e.preventDefault(); addImages(files); } };
-  $('#chat-browser-open').onclick = () => openChatBrowser();
+  $('#chat-browser-open').onclick = enterWebAddress;
   $('#chat-attach').onclick = () => $('#chat-image-file').click();
   $('#chat-image-file').onchange = e => { addImages(Array.from(e.target.files)); e.target.value = ''; };
   if (v.detachedInputs?.length) paintNativeQueue(v, null, v.messages);
