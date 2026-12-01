@@ -13,7 +13,7 @@ function setup(messages = [user('first'), answer('first reply')]) {
   const queue = { dataset: {}, isConnected:true, querySelector: selector => selector === 'ul' ? list : selector === 'summary' ? summary : buttons[selector] };
   const view = { sessionId: 'original-thread', messages };
   let incoming = { messages: [...messages, user('CLI second'), answer('CLI reply')], messageCount: 4, revision: 'next' };
-  const context = vm.createContext({ chatView: view, state: { type: 'sessions' }, expandedWindow: null,
+  const context = vm.createContext({ splitFrame: null, chatView: view, state: { type: 'sessions' }, expandedWindow: null,
     getSelection: () => null, $: selector => selector === '#chat-native-queue' ? queue : box, document: { hidden: false, createElement: () => ({ childNodes: [], append() {} }) },
     api: async (...args) => { calls.push(args); return typeof incoming === 'function' ? incoming() : incoming; },
     setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},

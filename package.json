@@ -53,6 +53,7 @@
     "session-store.js",
     "model-defaults.js",
     "conversation-state.js",
+    "split-workspace.js",
     "feishu-gateway.js",
     "feishu-bots.js",
     "feishu-simple-reply.js",

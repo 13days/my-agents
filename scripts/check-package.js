@@ -47,6 +47,8 @@ async function freePort() {
         }
         const page = await fetch(base + '/sessions/example');
         if (!page.ok || !(await page.text()).includes('function createConversationSearch()')) throw Error('Conversation page is missing its bundled finder');
+        const split = await fetch(base + '/split-workspace.js');
+        if (!split.ok || !split.headers.get('content-type')?.includes('javascript') || !(await split.text()).includes('function createSplitWorkspace(')) throw Error('Packaged split workspace is unavailable');
         const missing = await fetch(base + '/missing-panel-script.js');
         if (missing.status !== 404 || missing.headers.get('content-type')?.includes('html')) throw Error('Missing scripts must not receive an HTML fallback');
         const runtime = await read('/api/im-runtime');

@@ -9,7 +9,7 @@ function fixture() {
   const source = html.slice(html.indexOf('let routeView ='), html.indexOf('async function restoreRoute()'));
   const location = { pathname: '/stats', search: '' };
   const changes = [];
-  const context = vm.createContext({ URLSearchParams, location, state: { type: 'stats', current: null, scope: '' },
+  const context = vm.createContext({ URLSearchParams, location, splitFrame: null, splitWorkspace: null, state: { type: 'stats', current: null, scope: '' },
     CAPS: { stats: {}, inspector: {}, commands: {}, sessions: {}, im: {} }, SCOPED: ['commands'], ui: (_zh, en) => en,
     IM_CHANNELS: [{ id: 'feishu' }, { id: 'wecom' }], imSelectedChannel: 'feishu',
     history: Object.fromEntries(['pushState', 'replaceState'].map(method => [method, (_state, _title, url) => {

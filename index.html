@@ -6,6 +6,9 @@
 <title>my-agents</title>
 <link rel="icon" type="image/png" sizes="256x256" href="/assets/my-agents.png?v=b892636c45">
 <script>
+const splitFrame = window.frameElement?.matches('iframe.split-frame') ? window.frameElement : null;
+if (splitFrame) document.documentElement.dataset.splitPane = 'true';
+let splitWorkspace;
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
 let themePreference;
 function applyTheme(preference) {
@@ -69,6 +72,7 @@ applyFontScale(savedFontScale);
 <button id="libraryBackdrop" type="button" aria-label="关闭资源列表"></button>
 
 <main id="main">
+  <div id="split-surface"><section id="split-primary">
   <div id="toolbar">
     <button class="btn" id="libraryToggle" type="button" aria-label="展开列表" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m3-11 3 3-3 3"/></svg></button>
     <div id="toolbarIdentity"><div id="sectionCrumb">工作空间</div><div id="chat-trail"><button type="button" data-field="chat-project-map"></button><i aria-hidden="true">/</i><button type="button" data-field="chat-engine-picker"></button><i aria-hidden="true">/</i></div><div id="title">未选择<span id="fpath"></span></div></div>
@@ -79,7 +83,9 @@ applyFontScale(savedFontScale);
     <button class="btn primary" id="saveBtn" style="display:none">保存</button>
     <button class="btn" id="cancelBtn" style="display:none">取消</button>
     <button class="btn danger" id="delBtn" disabled>删除</button>
+    <button type="button" id="split-open" class="split-control" aria-haspopup="dialog" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M10 4v12"/></svg><span>分屏</span></button>
     <div id="chat-toolbar"></div>
+    <button type="button" id="split-close" class="split-control" hidden>×</button>
     <button type="button" id="displayToggle" popovertarget="displayPanel"><span aria-hidden="true">Aa</span><span id="displayLabel">显示</span></button>
     <div id="displayPanel" popover="auto" role="group" aria-labelledby="displayLabel">
       <div class="display-row"><span id="fontScaleLabel">全局字号</span><div id="fontScaleControls" role="group" aria-labelledby="fontScaleLabel">
@@ -95,6 +101,7 @@ applyFontScale(savedFontScale);
     <div id="render"></div>
     <textarea id="editor" spellcheck="false" aria-label="文件内容编辑器"></textarea>
   </div>
+  </section></div>
 </main>
 
 <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
@@ -217,6 +224,7 @@ function renderUserGuide() {
 <script src="/health-ui.js"></script>
 <script src="/wecom-ui.js"></script>
 <script src="/conversation-state.js"></script>
+<script src="/split-workspace.js"></script>
 <script>
 // The dialog reads the same session directory, transcripts and task records as the chat panel.
 function createConversationSearch() {
@@ -440,7 +448,9 @@ function createConversationSearch() {
   document.addEventListener('keydown',e=>{
     if (e.isComposing || e.altKey || e.shiftKey || !(e.metaKey||e.ctrlKey) || e.key.toLowerCase()!=='k') return;
     if (!dialog.open && (document.querySelector('dialog[open]') || $('#modal').style.display==='flex')) return;
-    e.preventDefault(); if(dialog.open)close();else open();
+    e.preventDefault();
+    if (splitFrame) parent.splitWorkspaceView.search();
+    else if (dialog.open) close(); else open();
   });
   return {open,close,matchesProject,syncTrigger,draftLocation};
 }
@@ -681,6 +691,7 @@ function updateWorkspaceChrome() {
   const dashboard = !!CAPS[state.type].dashboard;
   document.body.dataset.view = dashboard ? 'dashboard' : 'library';
   document.body.dataset.section = state.type;
+  splitWorkspace?.sectionChanged();
   // Voyage reads the legacy (Claude Code) transcripts only.
   const scopeLabel = isResourceType(state.type) ? engineLabel(state.resourceEngine) : state.type === 'voyage' ? engineLabel(LEGACY_ENGINE) : '';
   $('#sectionCrumb').textContent = (scopeLabel || ui('工作空间', 'Workspace', 'ワークスペース')) + ' / ' + t('tabs')[state.type];
@@ -944,6 +955,8 @@ function routePath(type = state.type, key = state.current, view = routeView) {
   return '/' + (type === 'heartflow' ? 'assistant' : type) + (key ? '/' + encodeURIComponent(key) : '') + (query.size ? '?' + query : '');
 }
 function writeRoute(mode = 'push') {
+  if (splitFrame) { parent.splitWorkspaceView.sessionChanged(splitFrame, state.current); return; }
+  splitWorkspace?.primaryChanged(state.type, state.current);
   const path = routePath();
   if (location.pathname + location.search !== path) history[mode === 'replace' ? 'replaceState' : 'pushState']({}, '', path);
 }
@@ -1219,6 +1232,7 @@ function favoriteFolder(count, reveal) {
 let listPage = { key: '', index: 0 };
 const LIST_PAGE_SIZE = 80;
 function renderList({ revealCurrent = false } = {}) {
+  if (splitFrame) return;
   const kw = state.keyword.toLowerCase();
   const list = $('#list');
   const previousScroll = list.scrollTop;
@@ -1303,16 +1317,20 @@ function renderList({ revealCurrent = false } = {}) {
       if (state.type === 'inspector') {
         const engine = captureEngine(it); div.querySelector('.ds').prepend(engineTag(engine, engineLabel(engine)), document.createTextNode(' '));
       }
-      div.onclick = () => openItem(key, it.name);
+      div.onclick = () => {
+        if (state.type === 'sessions' && splitWorkspace?.focusSession(key)) return;
+        openItem(key, it.name);
+      };
       if (state.type === 'sessions') {
         const row = document.createElement('div'); row.className = 'session-row';
         div.draggable = true;
         div.ondragstart = event => {
           draggingSession = it;
+          splitWorkspace?.startDrag(it, event);
           event.dataTransfer.setData('text/plain', it.key);
           event.dataTransfer.effectAllowed = 'move';
         };
-        div.ondragend = () => { draggingSession = null; folder.classList.remove('drop-target'); };
+        div.ondragend = () => { splitWorkspace?.endDrag(); draggingSession = null; folder.classList.remove('drop-target'); };
         const menu = document.createElement('details'); menu.className = 'session-menu';
         const summary = document.createElement('summary'); summary.innerHTML = icon('more');
         summary.title = rt('会话操作', 'Session actions'); summary.setAttribute('aria-label', summary.title);
@@ -2975,6 +2993,9 @@ window.addEventListener('storage', event => {
 function applyLang() {
   syncThemeControl();
   syncFontControl();
+  $('#split-open').title = $('#split-open').ariaLabel = rt('分屏查看对话', 'Split conversations', '会話を分割表示');
+  $('#split-open span').textContent = rt('分屏', 'Split', '分割');
+  $('#split-close').title = $('#split-close').ariaLabel = rt('关闭此分屏', 'Close this pane', 'このペインを閉じる');
   $('#displayLabel').textContent = ui('显示', 'Display', '表示');
   $('#fontScaleLabel').textContent = ui('全局字号', 'Text size', '文字サイズ');
   $('#fontSmaller').setAttribute('aria-label', ui('缩小字号', 'Decrease text size', '文字を小さく'));
@@ -3311,11 +3332,15 @@ let routeInfo = null, routeTimer = null, sessionListEpoch = 0, sessionListRefres
 const openChatRefreshes = new WeakSet();
 const ROUTE_MODES = { manual: ['手动', 'Manual'], failover: ['故障切换', 'Failover'], 'round-robin': ['轮询', 'Round robin'] };
 function startRoutePoll() {
+  if (splitFrame) return;
   stopRoutePoll();
   const epoch = sessionListEpoch;
   const tick = async () => {
     if (state.type !== 'sessions' || epoch !== sessionListEpoch) return;
-    if (!document.hidden) await Promise.allSettled([refreshRoutes(), refreshSessionList(), refreshOpenChat()]);
+    if (!document.hidden) {
+      await Promise.allSettled([refreshRoutes(), refreshSessionList(), refreshOpenChat()]);
+      if (state.type === 'sessions' && epoch === sessionListEpoch) splitWorkspace?.refresh();
+    }
     if (state.type === 'sessions' && epoch === sessionListEpoch) routeTimer = setTimeout(tick, chatView.run ? 2500 : 10000);
   };
   tick();
@@ -3323,6 +3348,7 @@ function startRoutePoll() {
 function stopRoutePoll() { clearTimeout(routeTimer); routeTimer = null; sessionListEpoch++; }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && state.type === 'sessions') startRoutePoll(); });
 async function refreshSessionList() {
+  if (splitFrame) return;
   if (state.type !== 'sessions' || sessionListRefreshing) return;
   const epoch = sessionListEpoch;
   const marksAtStart = markRevision;
@@ -3374,7 +3400,7 @@ async function refreshOpenChat() {
       v.needsReconcile = false;
       renderChat(position);
       $('#chat-prompt').value = view.draft; $('#chat-prompt').setSelectionRange(view.start, view.end);
-      if (view.focus) document.getElementById(view.focus)?.focus({ preventScroll: true });
+      if (view.focus && document.hasFocus()) document.getElementById(view.focus)?.focus({ preventScroll: true });
       return position;
     };
     if (d.liveReplay) streamChat(v, { reconnect: true, paintHistory });
@@ -3963,7 +3989,7 @@ function renderChat(position = null) {
     $('#chat-prompt').oninput = () => updateChatSendState(v);
     updateChatSendState(v);
   }
-  if (!launch || !window.matchMedia('(pointer: coarse)').matches) $('#chat-prompt').focus({ preventScroll: true });
+  if (!splitFrame && !splitWorkspace?.multiple() && (!launch || !window.matchMedia('(pointer: coarse)').matches)) $('#chat-prompt').focus({ preventScroll: true });
   restoreChatPosition(box, position);
   startChatHistoryFollow(v);
 }
@@ -4052,7 +4078,7 @@ function startChatHistoryFollow(v) {
       // Do not disturb text being selected, expanded content, or a streamed
       // panel reply. The next idle poll reconciles against the native history.
       const selection = getSelection();
-      if (!v.sessionId || document.hidden || expandedWindow || busy() || (selection && !selection.isCollapsed)) return;
+      if (!v.sessionId || document.hidden || (splitFrame && !parent.splitWorkspaceView.visible()) || expandedWindow || busy() || (selection && !selection.isCollapsed)) return;
       const id = v.sessionId, run = v.run, seq = run?.lastSeq;
       const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=${Math.max(30, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`);
       if (stopped || !visible() || v.sessionId !== id || v.run !== run || busy() || (!native() && run?.lastSeq !== seq) || data.unchanged || !Array.isArray(data.messages)) return;
@@ -5471,13 +5497,48 @@ new MutationObserver(updateBrowserTitle).observe($('#title').firstChild, { chara
 const firstSection = location.pathname.split('/')[1] || localStorage.getItem('panel-section') || 'sessions';
 state.type = Object.hasOwn(CAPS, firstSection) ? firstSection : 'sessions';
 applyLang();
-initialEngineLoad = loadEngines().then(() => {
+const splitButton = $('#split-open'), closePaneButton = $('#split-close');
+splitButton.hidden = !splitFrame && typeof createSplitWorkspace !== 'function';
+if (splitFrame) {
+  const host = parent.splitWorkspaceView;
+  const item = host.item(splitFrame);
+  if (item) state.items = [{ ...item }];
+  splitButton.onclick = () => host.choose(splitFrame);
+  closePaneButton.hidden = false;
+  closePaneButton.onclick = () => host.close(splitFrame);
+  document.addEventListener('pointerdown', () => host.activate(splitFrame), true);
+  document.addEventListener('focusin', () => host.activate(splitFrame));
+  window.syncSplitConversation = (row, routes) => {
+    if (row) {
+      state.items = [{ ...row }];
+      if (row.name && $('#chat-messages') && $('#title').firstChild.textContent !== row.name) $('#title').firstChild.textContent = row.name;
+    }
+    routeInfo = routes; paintRoutes();
+    refreshOpenChat();
+  };
+  initialEngineLoad = host.engines().then(data => { setEngines(data); enginesLoaded = true; });
+  routeInfo = host.routes();
+  openSessionChat(readRoute().key);
+} else if (!splitButton.hidden) {
+  splitWorkspace = window.splitWorkspaceView = createSplitWorkspace({
+    items: () => ConversationState.sessionGroups(state.items),
+    item: id => state.items.find(row => row.key === id),
+    primary: () => state.current,
+    visible: () => state.type === 'sessions',
+    engines: async () => { await initialEngineLoad; return { engines: ENGINES, default: ENGINE_DEFAULT, nodes: ENGINE_NODES }; },
+    routes: () => routeInfo,
+    search: () => conversationSearch.open(),
+    label: engineLabel, tr: rt, notify: message => toast(message, false)
+  });
+  splitButton.onclick = () => splitWorkspace.choose(null);
+}
+if (!splitFrame) initialEngineLoad = loadEngines().then(() => {
   const savedResource = localStorage.getItem('panel-resource-engine');
   state.resourceEngine = hasEngine(savedResource) && can(savedResource, 'resources') ? savedResource : defaultResourceEngine();
   statsEngine = knownEngine(statsEngine);
   updateWorkspaceChrome();
 });
-(async () => {
+if (!splitFrame) (async () => {
   if (firstSection !== 'sessions') await initialEngineLoad;
   await restoreRoute();
   await initialEngineLoad;
