@@ -54,7 +54,7 @@ test('cached remote links and local links survive disappearance of either source
 });
 test('upgrades a previously saved bare URL when a peer later supplies a name', async t => {
   const dir = fixture(t), api = createSessionLinks(dir, async () => null);
-  const link = { url:'https://docs.example/a', name:'a', rank:0, sources:['tool'], firstSeen:100, lastSeen:200 };
+  const link = { url:'https://docs.example/docs/a', name:'a', rank:0, sources:['tool'], firstSeen:100, lastSeen:200 };
   await api.sync({ id, imported:[link] });
   await api.sync({ id, imported:[{ ...link, name:'文档标题', rank:3, sources:['assistant'] }] });
   const saved = await createSessionLinks(dir, async () => null).sync({id});
@@ -78,4 +78,24 @@ test('older panels backfill durable history, reuse saved links on revision check
   assert.deepEqual(read.map(q=>q.before),[undefined,1]); assert.equal(saved.items.length,2);
   assert.equal(await linksFromHistory(async q=>{assert.equal(q.since,'v1');return {unchanged:true};},saved),saved);
   await assert.rejects(linksFromHistory(async()=>({messages:[],truncated:true,historyBefore:8})),/分页/);
+});
+
+test('filters system and incidental tool URLs on intake, peer import, disk and unchanged browser caches', async t => {
+  const { scanMessages, linksFromHistory } = require('../conversation-state').links;
+  const url = 'http://127.0.0.1:4321/api/engines';
+  const pr = 'https://github.com/org/repo/pull/18';
+  const entry = (url, sources) => ({ url, sources, name:'旧记录', rank:0, firstSeen:0, lastSeen:0 });
+  const items = [entry(url, ['assistant']), entry('https://status.example/internal', ['tool']), entry(pr, ['tool'])];
+  const previous = { revision:'v1', items };
+  const dir = fixture(t), root = path.join(dir, 'session-links');
+  fs.mkdirSync(root); const file = path.join(root, id + '.json');
+  fs.writeFileSync(file, JSON.stringify(previous));
+  const api = createSessionLinks(dir, async () => null);
+  assert.deepEqual(await api.sync({ id, imported:items }), [items[2]]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).items, [items[2]]);
+  assert.deepEqual((await linksFromHistory(async () => ({ unchanged:true }), previous)).items, [items[2]]);
+  const found = new Map();
+  scanMessages([{ role:'assistant', text:'[检查接口](' + url + ') [预览](http://localhost:3000/preview) [附件](https://team.example/api/download/report.pdf)',
+    tools:[{ input:{command:'curl https://docs.example/docs/irrelevant'}, output:url + ' ' + pr + ' https://example.org/socket' }] }], found);
+  assert.deepEqual([...found.keys()], ['http://localhost:3000/preview','https://team.example/api/download/report.pdf',pr]);
 });

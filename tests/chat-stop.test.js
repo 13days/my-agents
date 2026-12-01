@@ -20,9 +20,9 @@ function fixture(accepted = true) {
   return { ctx, chatView, run, calls, notices, button };
 }
 
-test('the header shows the appropriate action for a managed turn, a terminal attachment, and an observed request', () => {
+test('the composer shows the appropriate action for a managed turn, a terminal attachment, and an observed request', () => {
   const { ctx, chatView, button, run } = fixture();
-  assert.match(html, /class="chat-top-actions"><button[^>]*id="chat-stop"/);
+  assert.match(html, /class="chat-compose-footer">[^\n]*id="chat-stop"[^\n]*id="chat-send"/);
   const label = () => { ctx.updateChatStopControl(chatView); return button.hidden ? null : button.textContent; };
   assert.equal(label(), '停止任务');
   run.nativeAttached = true; assert.equal(label(), '停止选项');

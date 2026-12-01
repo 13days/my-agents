@@ -35,7 +35,7 @@
       const generic = /^(继续|接着|接着做|继续执行|continue|go on)[。.!！]?$/i;
       const title = head.titleSource !== 'manual' && generic.test(head.name.trim())
         ? stages.find(row => row.name && !generic.test(row.name.trim()))?.name || head.name : head.name;
-      return { ...head, name: title, stages, pinKey: root, pinnedAt: Math.max(...stages.map(row => row.pinnedAt || 0)) };
+      return { ...head, name: title, stages, pinKey: root, pinnedAt: Math.max(...stages.map(row => row.pinnedAt || 0)), favoriteAt: Math.max(...stages.map(row => row.favoriteAt || 0)) };
     });
   }
   function codexNotice(message) {
@@ -106,7 +106,26 @@
     if (!tail) return url.host;
     try { return decodeURIComponent(tail); } catch { return tail; }
   }
+  function isArtifact(entry) {
+    const url = webUrl(entry?.url);
+    if (!url || !Array.isArray(entry.sources)) return false;
+    const path = url.pathname;
+    if (/^(?:example\.(?:com|org|net)|(?:img\.)?shields\.io)$/i.test(url.hostname) ||
+        /\/(?:favicon[^/]*|badge\.svg|(?:apple-touch-icon|icon-\d+)[^/]*\.png)$/i.test(path)) return false;
+    if (/\/(?:healthz?|readyz?|metrics|favicon\.ico)(?:\/|$)/i.test(path) || /\.(?:css|m?js|map|woff2?|ttf)$/i.test(path)) return false;
+    const file = /\.(?:pdf|html?|md|csv|xlsx?|docx?|pptx?|zip|tar\.gz|png|jpe?g|webp|svg|gif|mp4|webm)$/i.test(path);
+    const download = /\/(?:downloads?|attachments?)\/[^/]+/i.test(path);
+    const apiHost = /(?:^api\.|^registry\.npmjs\.org$)/i.test(url.hostname);
+    const apiPath = /^\/(?:api(?:\/|$)|v\d+\/(?:messages|models|responses|chat\/completions)\b)/i.test(path);
+    const docsHost = /^(?:docs?|developers?)\./i.test(url.hostname);
+    if ((apiHost || (apiPath && !docsHost)) && !file && !download) return false;
+    if (entry.sources.some(source => source === 'assistant' || source === 'user')) return true;
+    return entry.sources.includes('tool') && (entry.rank === 2 || file || download ||
+      (entry.rank > 0 && /^(?:local|preview|预览|本地预览)$/i.test(entry.name)) ||
+      /\/(?:pull|merge_requests|issues|releases|docx?|docs|wiki|sheets|reports?|artifacts?|previews?)\/[^/]+/i.test(path));
+  }
   function mergeLink(map, entry) {
+    if (!isArtifact(entry)) return;
     const old = map.get(entry.url);
     if (!old) { map.set(entry.url, { ...entry, sources: [...entry.sources] }); return; }
     if (entry.name && (!old.name || entry.rank > old.rank || (entry.rank === old.rank && entry.lastSeen >= old.lastSeen))) {
@@ -154,20 +173,26 @@
       else scanTool(item, at, map);
     }
   }
+  function scanToolInput(input, at, map) {
+    const url = input?.url || input?.href || input?.link;
+    const title = input?.title || input?.name || input?.label;
+    if (typeof url === 'string' && typeof title === 'string') scanText(url, 'tool', at, map, title);
+  }
   function scanMessages(messages, map) {
     for (const message of messages || []) {
       scanText(message.text, message.role, message.timestamp, map);
       for (const tool of message.tools || []) {
-        scanTool(tool.input, message.timestamp, map);
+        scanToolInput(tool.input, message.timestamp, map);
         scanTool(tool.output, message.timestamp, map);
       }
     }
   }
   // Older panels expose durable transcripts through a paginated history API.
   async function linksFromHistory(readPage, previous = {}) {
-    const links = new Map((previous.items || []).map(item => [item.url, { ...item, sources: [...item.sources] }]));
+    const links = new Map();
+    for (const item of previous.items || []) mergeLink(links, item);
     const first = await readPage({ since: previous.revision, limit: 40 });
-    if (first?.unchanged && previous.revision) return previous;
+    if (first?.unchanged && previous.revision) return links.size === (previous.items || []).length ? previous : { ...previous, items: [...links.values()] };
     let page = first;
     while (true) {
       if (!Array.isArray(page?.messages)) throw Error('会话记录暂不可用');
@@ -180,5 +205,5 @@
     }
     return { items: [...links.values()].sort((a,b) => b.lastSeen - a.lastSeen || a.url.localeCompare(b.url)), revision: first.revision };
   }
-  return { links: { webUrl, mergeLink, scanText, scanTool, scanMessages, linksFromHistory }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { links: { webUrl, isArtifact, mergeLink, scanText, scanTool, scanToolInput, scanMessages, linksFromHistory }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

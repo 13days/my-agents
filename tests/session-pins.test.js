@@ -11,7 +11,13 @@ test('pin preferences survive reload, apply to remote sessions and accept repeat
   assert.ok(first.pinnedAt > 0);
   assert.deepEqual(pins.set({ id, pinned: true }), first);
   assert.equal(createSessionPins(dir).read()[id], first.pinnedAt);
+  const favorites = createSessionPins(dir, 'favorite');
+  const saved = favorites.set({ id, favorite: true });
+  assert.ok(saved.favoriteAt > 0);
+  assert.equal(createSessionPins(dir, 'favorite').read()[id], saved.favoriteAt);
   assert.deepEqual(pins.set({ id, pinned: false }), { pinnedAt: 0 });
+  assert.deepEqual(favorites.set({ id, favorite: true }), saved);
+  assert.deepEqual(favorites.set({ id, favorite: false }), { favoriteAt: 0 });
   assert.deepEqual(pins.set({ id, pinned: false }), { pinnedAt: 0 });
   assert.deepEqual(pins.read(), {});
   assert.throws(() => pins.set({ id, pinned: 'false' }));

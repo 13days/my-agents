@@ -1209,7 +1209,9 @@ function favoriteFolder(count, reveal) {
   folder.ondrop = event => {
     if (!draggingSession) return;
     event.preventDefault(); folder.classList.remove('drop-target');
-    setSessionMark(draggingSession, 'favorite', true);
+    const item = draggingSession;
+    draggingSession = null;
+    setSessionMark(item, 'favorite', true);
   };
   return folder;
 }
@@ -1317,10 +1319,14 @@ function renderList({ revealCurrent = false } = {}) {
         for (const [action, label] of [['pin', it.pinnedAt ? rt('取消置顶', 'Unpin') : rt('置顶', 'Pin')], ['favorite', it.favoriteAt ? rt('移出收藏夹', 'Remove from favorites', 'お気に入りから削除') : rt('添加到收藏夹', 'Add to favorites', 'お気に入りに追加')], ...(it.stages ? [['history', rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`)]] : []), ['rename', rt('重命名', 'Rename')], ['delete', rt('删除会话', 'Delete session')]]) {
           const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
           if (action === 'delete') button.className = 'danger';
-          button.onclick = () => { menu.open = false; if (action === 'pin') setSessionMark(it, action, !it.pinnedAt);
+          button.onclick = () => {
+            menu.open = false;
+            if (action === 'pin') setSessionMark(it, action, !it.pinnedAt);
             else if (action === 'favorite') setSessionMark(it, action, !it.favoriteAt);
             else if (action === 'history') showSessionStages(it);
-            else editSession(it, action); }; actions.append(button);
+            else editSession(it, action);
+          };
+          actions.append(button);
         }
         menu.append(summary, actions); row.append(div, menu);
         (it.favoriteAt ? folder : fragment).append(row);
@@ -3644,13 +3650,14 @@ function paintChatLinks(v) {
       const url = previewUrl(item.url);
       if (!url) return null;
       const li = document.createElement('li'), a = document.createElement('a');
-      a.href = url.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = url.href;
+      a.href = url.href; a.target = '_blank'; a.rel = 'noopener noreferrer';
       const title = document.createElement('strong'), meta = document.createElement('small');
       title.textContent = item.name || url.host;
       const time = item.lastSeen ? new Date(item.lastSeen) : null;
       const date = time && !isNaN(time) ? time.toLocaleDateString(document.documentElement.lang || undefined, { month: 'short', day: 'numeric' }) : '';
       const source = item.sources?.length === 1 && item.sources[0] === 'tool' ? rt('工具', 'Tool', 'ツール') : '';
-      meta.textContent = [url.host, source, date].filter(Boolean).join(' · ');
+      meta.textContent = url.host;
+      a.title = [item.name, url.href, [source, date].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
       const arrow = document.createElement('span'); arrow.textContent = '↗'; arrow.setAttribute('aria-hidden', 'true');
       a.append(title, meta, arrow); li.append(a); return li;
     }).filter(Boolean);

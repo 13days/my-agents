@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const readline = require('node:readline');
 
 const validId = id => typeof id === 'string' && /^[\w-]{8,100}$/.test(id);
-const { webUrl, mergeLink, scanText, scanTool, scanMessages } = require('../conversation-state').links;
+const { mergeLink, scanText, scanTool, scanToolInput, scanMessages } = require('../conversation-state').links;
 
 // Only commit a cursor between complete turns. An in-flight delta can end in the
 // middle of a URL, including its query string. The next pass can finish that turn.
@@ -29,7 +29,7 @@ async function scanJournal(file, cursor, map) {
       if (!turns.has(id)) turns.set(id, { chunks: [], at });
       turns.get(id).chunks.push(data.text || ''); turns.get(id).at = at;
     }
-    if (event === 'tool') scanTool(data.input, at, map);
+    if (event === 'tool') scanToolInput(data.input, at, map);
     if (event === 'tool_result') scanTool(data.output, at, map);
     const ending = event === 'stopped' || event === 'end' ? [...turns.keys()] : ['done', 'error'].includes(event) ? [id] : [];
     for (const key of ending) {
@@ -48,7 +48,8 @@ function createSessionLinks(dir, readHistory) {
     const file = path.join(root, id + '.json');
     let saved = {};
     try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    const links = new Map((saved.items || []).map(link => [link.url, { ...link, sources: [...link.sources] }]));
+    const links = new Map();
+    for (const link of saved.items || []) mergeLink(links, link);
     const history = await readHistory(id, { since: saved.history, limit: 0 });
     const cursors = { ...saved.journals };
     if (history?.messages) scanMessages(history.messages, links);
@@ -57,10 +58,10 @@ function createSessionLinks(dir, readHistory) {
       if (cursor) cursors[job] = cursor;
     }
     if (!history?.revision && !jobs.length && checkpoint?.updatedAt !== saved.checkpoint) scanMessages(checkpoint?.messages, links);
-    for (const link of imported) if (webUrl(link.url) && Array.isArray(link.sources)) mergeLink(links, link);
+    for (const link of imported) mergeLink(links, link);
     const items = [...links.values()].sort((a,b) => b.lastSeen - a.lastSeen || a.url.localeCompare(b.url));
     const record = { history: history?.revision || saved.history, journals: cursors, checkpoint: checkpoint?.updatedAt, items };
-    if ((items.length || history?.revision || jobs.length) && JSON.stringify(record) !== JSON.stringify(saved)) {
+    if ((saved.items?.length || items.length || history?.revision || jobs.length) && JSON.stringify(record) !== JSON.stringify(saved)) {
       fs.mkdirSync(root, { recursive: true, mode: 0o700 });
       const tmp = file + '.' + crypto.randomUUID() + '.tmp';
       try { fs.writeFileSync(tmp, JSON.stringify(record), { mode: 0o600 }); fs.renameSync(tmp, file); }
