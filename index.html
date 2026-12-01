@@ -1699,7 +1699,7 @@ function editSession(item, action) {
       close();
     } catch (err) { dialog.querySelector('.session-dialog-error').textContent = err.message; submit.disabled = false; }
   };
-  marker.before(dialog); dialog.showModal(); if (!removing) input.select();
+  document.body.append(dialog); dialog.showModal(); if (!removing) input.select();
 }
 function showEmpty(openDraft = true) {
   if (state.type === 'sessions' && openDraft) { startChatDraft(); return; }
