@@ -1,3 +1,4 @@
+const { deliveryMetadata } = require('../../conversation-state').links;
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -88,7 +89,7 @@ function createDeepseekEngine({ dir, env = process.env, route } = {}) {
             rejectReady(Error(error)); emit('error', { messageId: id, error });
           } else {
             if (!sawText && final.text) emit('text', { messageId: id, text: final.text });
-            emit('done', { messageId: id });
+            emit('done', { ...deliveryMetadata(final.text), messageId: id });
           }
           queue.finish();
         });

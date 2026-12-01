@@ -282,4 +282,4 @@ function createCodexSessions({ home } = {}) {
   }
   return { list, messages, pathFor, provider, stats, files };
 }
-module.exports = { createCodexSessions, codexRecord, codexUserText, codexAssistantText, stripGatewayContext, SKIP_SEARCH };
+module.exports = { createCodexSessions, codexRecord, codexUserText, codexAssistantText, stripGatewayContext, SKIP_SEARCH, codexSkipFor };

@@ -1993,31 +1993,26 @@ function listPanelSessions() {
 }
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
 const { createSessionLinks, validId: validLinkSession } = require('./core/session-links');
-const linkArchive = HISTORY_WORKER && createSessionLinks(DATA_DIR, async (id, page) =>
-  await readHarnessHistory(id, page) || sessionHistoryPage(id, page));
+const replyLinks = require('./conversation-state').links;
+const linkArchive = HISTORY_WORKER && createSessionLinks(DATA_DIR, require('./core/session-replies').createReplyReader(
+  transcriptPathFor, id => codexSessions.pathFor(id), readHarnessHistory));
 function localSessionLinks(id, imported) {
   if (!validLinkSession(id)) throw Error('无效的会话 ID');
   return historyWorker.read('sessionLinks', { id, jobs: runStore.sessionJobs(id), imported }, { cache: false });
 }
-async function conversationLinks(id, seen = new Set()) {
-  seen.add(id);
+async function conversationLinks(id) {
   const meta = sessionStore.read()[id], saved = conversations.get(id), directory = sessionDirectory.findCached(id);
   const owner = meta?.machineId || meta?.node || saved?.machineId || directory?.machineId;
   let imported = [], partial = false;
   if (owner && owner !== 'local' && owner !== machineId()) {
     const peer = clusterNetwork?.peer(owner) || registry.node(owner)?.peer;
     try {
-      const remote = await peer?.call('history.links', { id }, { timeout: 60000 });
-      if (Array.isArray(remote)) imported = remote;
+      const remote = await peer?.call('history.replyLinks', { id }, { timeout: 60000 });
+      if (replyLinks.isReplyArchive(remote, id)) imported = remote.items;
       else partial = true;
     } catch { partial = true; }
   }
-  const previous = meta?.handoff?.previousSessionId || saved?.handoff?.previousSessionId || directory?.previousSessionId || runStore.previousSession(id);
-  if (validLinkSession(previous) && !seen.has(previous) && !sessionStore.read()[previous]?.deleted) {
-    const earlier = await conversationLinks(previous, seen);
-    imported = imported.concat(earlier.items); partial ||= earlier.partial;
-  }
-  return { items: await localSessionLinks(id, imported), partial };
+  return { scope: replyLinks.scope, sessionId: id, items: await localSessionLinks(id, imported), partial };
 }
 function restoreInterruptedInputs(sessionId, messages) {
   const ids = new Set(messages.filter(m => m.interrupted && !m.text && !m.images?.length).map(m => m.id));
@@ -3400,7 +3395,7 @@ if (HISTORY_WORKER) parentPort.on('message', async ({ id, type, input }) => {
         return collectSessionRows(id => active.has(id), new Set(proxyRuns));
       },
       messages: ({ id, page }) => sessionHistoryPage(id, page),
-      sessionLinks: input => linkArchive.sync({ ...input, checkpoint: conversations.get(input.id) }),
+      sessionLinks: input => linkArchive.sync(input),
       stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
     if (!Object.hasOwn(handlers, type)) throw new Error('Unknown history operation');
     parentPort.postMessage({ id, value: await handlers[type](input) });

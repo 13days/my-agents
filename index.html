@@ -71,7 +71,7 @@ applyFontScale(savedFontScale);
 <main id="main">
   <div id="toolbar">
     <button class="btn" id="libraryToggle" type="button" aria-label="展开列表" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m3-11 3 3-3 3"/></svg></button>
-    <div id="toolbarIdentity"><div id="sectionCrumb">工作空间</div><div id="title">未选择<span id="fpath"></span></div></div>
+    <div id="toolbarIdentity"><div id="sectionCrumb">工作空间</div><div id="chat-trail"><button type="button" data-field="chat-project-map"></button><i aria-hidden="true">/</i><button type="button" data-field="chat-engine-picker"></button><i aria-hidden="true">/</i></div><div id="title">未选择<span id="fpath"></span></div></div>
     <span id="workspaceScope" class="scope-label"></span>
     <div id="capture-nav" class="capture-nav" hidden></div>
     <div id="capture-search" class="capture-search" hidden></div>
@@ -3127,7 +3127,7 @@ async function loadChatModels(force = false) {
     syncChatPicker(select);
     hint.textContent = data.forcedModel
       ? rt(`账号固定映射到 ${data.forcedModel}，会覆盖模型选择`, `Account mapping overrides selection: ${data.forcedModel}`)
-      : (data.models?.length ? `${data.accountName} · ${data.models.length} ${rt('个模型，下一轮生效', 'models; applies next turn')}` : rt('未获取到模型，可刷新或手动输入', 'No models returned. Refresh or enter a model ID.'));
+      : (data.models?.length ? `${data.models.length} ${rt('个模型，下一轮生效', 'models; applies next turn')}` : rt('未获取到模型，可刷新或手动输入', 'No models returned. Refresh or enter a model ID.'));
   } catch (error) {
     if (select.isConnected && select.modelsRequest === request) hint.textContent = rt('模型列表加载失败，可刷新或手动输入', 'Unable to load models. Refresh or enter a model ID.');
   }
@@ -3166,9 +3166,26 @@ function restoreChatPosition(box, position) {
 }
 const chatPageCache = new Map();
 let sessionNavigation = null;
+function paintChatTrail(v) {
+  const trail = $('#chat-trail');
+  if (!trail) return;
+  const folder = v.worktree?.repository && !v.switchMachine ? v.worktree.repository : v.cwd || '';
+  const project = trail.querySelector('[data-field="chat-project-map"]');
+  project.textContent = folder.split(/[\\/]/).filter(Boolean).pop() || rt('项目', 'Project', 'プロジェクト');
+  project.title = folder;
+  trail.querySelector('[data-field="chat-engine-picker"]').textContent = engineLabel(v.engine);
+  trail.onclick = event => {
+    const field = event.target.closest('button')?.dataset.field;
+    if (!field) return;
+    if ($('#chat-settings-panel')?.hidden) $('#chat-settings-toggle').click();
+    const select = document.getElementById(field);
+    (select?.closest('.panel-select')?.querySelector('.panel-select-trigger') || select || $('#chat-settings-toggle')).focus();
+  };
+}
 function mountChatToolbar() {
   const actions = $('#render .chat-shell:not(.chat-launch) .chat-settings > .chat-top-actions');
   $('#chat-toolbar').replaceChildren(...(actions ? [actions] : []));
+  if (actions) paintChatTrail(chatView);
 }
 function rememberChatPage() {
   if(state.type!=='sessions'||!$('#chat-messages'))return;
@@ -3462,6 +3479,9 @@ document.addEventListener('keydown', event => {
   const menu = document.querySelector('#chat-links[open]');
   if (menu && event.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus({ preventScroll: true }); }
 });
+document.addEventListener('pointerdown', e => {
+  if ($('.chat-shell:not(.chat-launch) #chat-settings-panel:not([hidden])') && !e.target.closest('#chat-settings-panel,#chat-settings-toggle,#chat-trail,.panel-select-menu')) $('#chat-settings-toggle').click();
+});
 document.addEventListener('pointerdown', e => { document.querySelectorAll('.session-menu[open], #chat-links[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }); });
 function openWebWindow(url) {
   const pane = $('#main').getBoundingClientRect();
@@ -3621,7 +3641,7 @@ async function loadChatExecution(v) {
       const mapped = data.config.projects.find(item => item.id === v.workspaceId && item.paths[v.machineId]);
       if (!mapped) v.workspaceId = '';
       v.cwd = mapped ? mapped.paths[v.machineId] || '' : data.machines.find(item => item.id === v.machineId)?.defaultDirectory || '';
-      const current = $('.chat-project-current'); if (current) { current.title = v.cwd; current.querySelector('span').textContent = mapped?.name || v.cwd.split('/').filter(Boolean).pop() || rt('默认目录', 'Default directory'); current.querySelector('small').textContent = v.cwd; }
+      paintChatTrail(v);
       syncProjects();
     };
     if (folder) folder.onclick = async () => {
@@ -3632,7 +3652,7 @@ async function loadChatExecution(v) {
       syncProjects();
     };
     machine.onchange = change; project.onchange = change; syncProjects();
-    $('#chat-execution-hint').textContent = v.sessionId ? rt('可手动切换执行机器、项目或引擎；下一次发送时创建接续会话，保留可获取的对话检查点。原任务不会被重复执行。', 'Change machine, project or engine manually. The next send starts a continuation with available checkpoints; previous commands are not replayed.') : rt('目录在所选机器上校验。IM 主节点只接收消息。', 'Directories are validated on the execution machine. The IM leader only receives messages.');
+    $('#chat-execution-hint').textContent = v.sessionId ? rt('切换机器、项目或引擎后，下次发送会接续到新会话。', 'Changing the machine, project or engine continues in a new session on your next send.') : rt('目录在所选机器上校验。IM 主节点只接收消息。', 'Directories are validated on the execution machine. The IM leader only receives messages.');
   } catch { if ($('#chat-execution-hint')) $('#chat-execution-hint').textContent = rt('执行机器信息暂不可用；已有会话保持原执行位置。', 'Machine details are unavailable; existing sessions keep their execution location.'); }
 }
 function paintChatLinks(v) {
@@ -3640,7 +3660,7 @@ function paintChatLinks(v) {
   if (!menu || v !== chatView || !v.sessionId) return;
   if (state.type !== 'sessions') return;
   const { items = [], partial } = v.linkData || {};
-  menu.hidden = !!v.linkData && !v.linkBackfill && !items.length && !partial && !v.linkError && !menu.open;
+  menu.hidden = !!v.linkData && !items.length && !partial && !v.linkError && !menu.open;
   const count = menu.querySelector('.chat-links-count');
   count.textContent = v.linkData ? String(items.length) : v.linkError ? '!' : '…';
   if (!menu.open) return;
@@ -3655,9 +3675,8 @@ function paintChatLinks(v) {
       title.textContent = item.name || url.host;
       const time = item.lastSeen ? new Date(item.lastSeen) : null;
       const date = time && !isNaN(time) ? time.toLocaleDateString(document.documentElement.lang || undefined, { month: 'short', day: 'numeric' }) : '';
-      const source = item.sources?.length === 1 && item.sources[0] === 'tool' ? rt('工具', 'Tool', 'ツール') : '';
       meta.textContent = url.host;
-      a.title = [item.name, url.href, [source, date].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+      a.title = [item.name, url.href, date].filter(Boolean).join('\n');
       const arrow = document.createElement('span'); arrow.textContent = '↗'; arrow.setAttribute('aria-hidden', 'true');
       a.append(title, meta, arrow); li.append(a); return li;
     }).filter(Boolean);
@@ -3666,52 +3685,11 @@ function paintChatLinks(v) {
   const more = menu.querySelector('.chat-links-more');
   more.hidden = items.length <= (menu.linkLimit || 50);
   menu.querySelector('.chat-links-note').textContent = v.linkError ? rt('读取失败，点击重试', 'Could not load artifacts. Retry', '読み込めませんでした。再試行')
-    : v.linkBackfill ? rt('正在补全历史产物…', 'Loading earlier artifacts…', '過去の成果物を読み込み中…')
     : partial ? rt('执行机器暂未同步，点击重试', 'Execution machine has not synced. Retry', '実行マシンが未同期です。再試行')
     : !v.linkData ? rt('正在读取产物…', 'Loading saved artifacts…', '成果物を読み込み中…')
     : !items.length ? rt('暂无产物', 'No saved artifacts', '成果物はまだありません') : '';
   const retry = menu.querySelector('.chat-links-note');
   retry.hidden = !retry.textContent; retry.disabled = !v.linkError && !partial;
-}
-async function readCompatibleChatLinks(v) {
-  const merged = new Map(), seen = new Set();
-  v.linkBackfill = true;
-  let id = v.sessionId, partial = false;
-  while (id && !seen.has(id)) {
-    seen.add(id);
-    const key = 'panel-link-history:' + id;
-    let saved;
-    try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
-    if (!Array.isArray(saved?.items)) saved = null;
-    if (id === v.sessionId && chatView === v && state.type === 'sessions') {
-      if (!v.linkData) {
-        if (saved) v.linkData = { ...saved, items: saved.items.filter(ConversationState.links.isArtifact) };
-        else {
-          const recent = new Map();
-          ConversationState.links.scanMessages(v.messages, recent);
-          v.linkData = { items: [...recent.values()].sort((a,b) => b.lastSeen - a.lastSeen) };
-        }
-      }
-      paintChatLinks(v);
-    }
-    try {
-      const page = await ConversationState.links.linksFromHistory(options => {
-        if (chatView !== v || state.type !== 'sessions') throw new DOMException('View changed', 'AbortError');
-        const query = new URLSearchParams({ source: 'transcript', limit: String(options.limit) });
-        if (options.before !== undefined) query.set('before', options.before);
-        if (options.since) query.set('since', options.since);
-        return api('GET', 'sessions/' + encodeURIComponent(id) + '/messages?' + query);
-      }, saved || {});
-      if (page !== saved) { try { localStorage.setItem(key, JSON.stringify(page)); } catch {} }
-      for (const link of page.items) ConversationState.links.mergeLink(merged, link);
-    } catch (error) {
-      if (error.name === 'AbortError' || [401,403].includes(error.status) || (!saved && id === v.sessionId)) throw error;
-      for (const link of saved?.items || []) ConversationState.links.mergeLink(merged, link);
-      partial = true;
-    }
-    id = state.items.find(row => row.key === id)?.previousSessionId;
-  }
-  return { items: [...merged.values()].sort((a,b) => b.lastSeen - a.lastSeen || a.url.localeCompare(b.url)), partial };
 }
 async function refreshChatLinks(v, force = false) {
   if (!v.sessionId || state.type !== 'sessions' || chatView !== v || !$('#chat-links')) return;
@@ -3724,18 +3702,29 @@ async function refreshChatLinks(v, force = false) {
   const session = v.sessionId;
   v.linkRead = true; v.linkChecked = Date.now();
   try {
-    let data;
-    try { data = await api('GET', 'sessions/' + encodeURIComponent(session) + '/links'); }
-    catch (error) {
-      if (error.status !== 405 && error.status !== 501 && !(error.status === 404 && error.message === '接口不存在')) throw error;
-      data = await readCompatibleChatLinks(v);
+    const key = 'panel-link-history:' + session;
+    if (!v.linkData) {
+      let saved;
+      try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
+      if (ConversationState.links.isReplyArchive(saved, session)) { v.linkData = saved; paintChatLinks(v); }
     }
+    const data = await api('GET', 'sessions/' + encodeURIComponent(session) + '/links');
     if (v.sessionId !== session) return;
-    if (!Array.isArray(data.items)) throw Error();
-    v.linkData = { ...data, items: data.items.filter(ConversationState.links.isArtifact) }; v.linkError = false;
+    if (!ConversationState.links.isReplyArchive(data, session)) {
+      v.linkData = { items: v.linkData?.items || [], partial: true };
+    } else {
+      if (data.partial && v.linkData?.items?.length) {
+        const items = new Map();
+        for (const item of [...v.linkData.items, ...data.items]) ConversationState.links.mergeLink(items, item);
+        data.items = [...items.values()].sort((a,b) => b.lastSeen - a.lastSeen || a.url.localeCompare(b.url));
+      }
+      v.linkData = data;
+      try { localStorage.setItem(key, JSON.stringify(data)); } catch {}
+    }
+    v.linkError = false;
   } catch { v.linkError = true; }
   finally {
-    v.linkRead = v.linkBackfill = false; paintChatLinks(v);
+    v.linkRead = false; paintChatLinks(v);
     if (v.linksDirty) { v.linksDirty = false; refreshChatLinks(v, true); }
   }
 }
@@ -3743,7 +3732,6 @@ function renderChat(position = null) {
   chatScrollObserver?.disconnect();
   chatModel = modelPreference(chatView.engine);
   const v = chatView, existing = !!v.sessionId, engineName = engineLabel(v.engine);
-  const project =`<div class="chat-field chat-project"><span>${esc(rt('项目', 'Project'))}</span><div class="chat-project-current" title="${esc(v.cwd)}">${icon('folder')}<span>${esc((v.worktree?.repository || v.cwd).split('/').filter(Boolean).pop() || v.cwd || rt('未知', 'Unknown'))}</span><small>${esc(v.cwd.replace(/^\/Users\/[^/]+/, '~'))}</small></div></div>`;
   const launch = !existing && !v.messages.length;
   const enginePicker = `<select id="chat-engine-picker" aria-label="${esc(rt('引擎', 'Engine', 'エンジン'))}">${ENGINES.map(item => `<option value="${esc(item.id)}"${item.id === v.engine ? ' selected' : ''}>${esc(item.label)}</option>`).join('')}</select>`;
   const engine = ENGINES.length > 1 ? enginePicker : `<span class="chat-engine-badge ${engineClass(v.engine)}" style="${esc(engineStyle(v.engine))}">${esc(engineName)}</span>`;
@@ -3751,11 +3739,13 @@ function renderChat(position = null) {
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel(v.engine))}</button>` : '';
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2>${esc(rt('今天想做点什么？', 'What would you like to work on?', '今日は何をしましょうか？'))}</h2></div>` : ''}
-    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button><details class="chat-links" id="chat-links" hidden><summary title="${esc(rt('会话产物', 'Saved conversation artifacts', '会話の成果物'))}">${icon('folder')}<span>${esc(rt('产物', 'Artifacts', '成果物'))}</span><b class="chat-links-count">…</b></summary><section><h3>${esc(rt('会话产物', 'Conversation artifacts', '会話の成果物'))}</h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden>${esc(rt('显示更多产物', 'Show more artifacts', 'さらに表示'))}</button><button type="button" class="chat-links-note" hidden></button></section></details></div>
-    <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-settings-context"><div class="chat-project-group">${project}<div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div></div>${launch ? '' : engine}<span class="chat-live" id="chat-live" hidden></span></div><div class="chat-field"><label for="chat-machine">${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}</label><select id="chat-machine" aria-label="${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}"><option value="">${esc(rt('读取中…', 'Loading…'))}</option></select><small id="chat-execution-hint"></small></div><div class="chat-field"><label for="chat-project-map">${esc(rt('项目文件夹', 'Project folder', 'プロジェクトフォルダー'))}</label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory'))}</option></select></div>
+    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button><details class="chat-links" id="chat-links" hidden><summary title="${esc(rt('会话产物', 'Saved conversation artifacts', '会話の成果物'))}">${icon('folder')}<span>${esc(rt('产物', 'Artifacts', '成果物'))}</span><b class="chat-links-count">…</b></summary><section><h3>${esc(rt('最终回复中的产物', 'Artifacts from final replies', '最終回答の成果物'))}</h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden>${esc(rt('显示更多产物', 'Show more artifacts', 'さらに表示'))}</button><button type="button" class="chat-links-note" hidden></button></section></details></div>
+    <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine">${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}</label><select id="chat-machine" aria-label="${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}"><option value="">${esc(rt('读取中…', 'Loading…'))}</option></select></div><div class="chat-field"><label for="chat-project-map">${esc(rt('项目文件夹', 'Project folder', 'プロジェクトフォルダー'))}</label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory'))}</option></select></div>
+      ${launch ? '' : `<div class="chat-field"><span>${esc(rt('引擎', 'Engine', 'エンジン'))}</span>${engine}</div>`}
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model">${esc(rt('模型', 'Model'))}</label>${can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh">${esc(rt('刷新', 'Refresh'))}</button>` : ''}</div>${can(v.engine, 'accounts') ? `<select id="chat-model" aria-label="${esc(rt('模型', 'Model'))}">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small><details class="chat-custom-model"><summary>${esc(rt('手动输入模型 ID', 'Enter a model ID'))}</summary><input id="chat-custom-model" type="text" aria-label="${esc(rt('自定义模型 ID', 'Custom model ID'))}" placeholder="model-id" value="${esc(chatModel)}"></details>` : `<input id="chat-model" type="text" placeholder="${esc(rt('默认', 'Default'))}" value="${esc(chatModel)}">`}</div>
       <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span>${esc(rt('代理账号', 'Proxy account'))}</span><select id="chat-route" aria-label="${esc(rt('代理账号', 'Proxy account'))}" title="${esc(rt('只影响这个会话；其他会话可以走不同账号', 'Only affects this session; other sessions can use other accounts'))}">${routeOptions(existing ? ((routeInfo && routeInfo.routes[v.sessionId.toLowerCase()]) || '') : (v.accountId || ''))}</select></div>
-      <div class="chat-settings-extra">${replay}</div>
+      <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
+      <small id="chat-execution-hint"></small>
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" title="${esc(rt('会话顶部', 'Top of conversation'))}" aria-label="${esc(rt('会话顶部', 'Top of conversation'))}">↑</button><button type="button" id="chat-scroll-bottom" title="${esc(rt('会话底部', 'Bottom of conversation'))}" aria-label="${esc(rt('会话底部', 'Bottom of conversation'))}">↓</button></div></div>
     <form class="chat-compose" id="chat-form"><details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending>${esc(rt('清空待接收消息', 'Clear pending messages', '未受信メッセージをクリア'))}</button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p>${esc(rt('网页会断开本次投递。原终端继续运行，已送达的消息会继续处理。', 'This disconnects the current web delivery. The terminal keeps processing messages it has received.', 'ウェブからの転送を切断します。元の端末では受信済みの処理が続きます。'))}</p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel>${esc(rt('取消','Cancel','キャンセル'))}</button><button type="button" class="btn" data-queue-accept>${esc(rt('确认清空','Confirm clear','クリアする'))}</button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><textarea autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="3" placeholder="${esc(existing ? rt('在这个会话里继续… 可粘贴图片', 'Continue this session… Paste images here') : rt('描述你想完成的任务…', 'Describe what you’d like to get done…', '取り組みたいタスクを入力…'))}"></textarea>
@@ -3772,8 +3762,11 @@ function renderChat(position = null) {
     const attach = $('#chat-attach'); attach.textContent = '＋'; attach.title = rt('添加图片', 'Attach images'); attach.setAttribute('aria-label', attach.title);
   }
   const setSettingsCollapsed = collapsed => { settingsPanel.hidden = collapsed; settingsToggle.setAttribute('aria-expanded', String(!collapsed)); settingsToggle.textContent = rt(collapsed ? '设置 ⌄' : '收起 ⌃', collapsed ? 'Settings ⌄' : 'Collapse ⌃'); };
-  setSettingsCollapsed(launch ? !v.launchSettings : localStorage.getItem('panel-chat-settings-collapsed') !== 'false');
-  settingsToggle.onclick = () => { const collapsed = !settingsPanel.hidden; if (launch) v.launchSettings = !collapsed; else localStorage.setItem('panel-chat-settings-collapsed', String(collapsed)); setSettingsCollapsed(collapsed); };
+  setSettingsCollapsed(launch ? !v.launchSettings : !v.settingsOpen);
+  settingsToggle.onclick = () => { const collapsed = !settingsPanel.hidden; if (launch) v.launchSettings = !collapsed; else v.settingsOpen = !collapsed; setSettingsCollapsed(collapsed); };
+  settingsPanel.onkeydown = event => {
+    if (!launch && event.key === 'Escape' && !event.defaultPrevented) { settingsToggle.click(); settingsToggle.focus(); }
+  };
   loadChatExecution(v);
   enhanceChatPicker($('#chat-route'));
   if ($('#chat-model').tagName === 'SELECT') enhanceChatPicker($('#chat-model'));
@@ -4318,9 +4311,8 @@ async function streamChat(v, { turn, prompt, images, reconnect = false, paintHis
       v.switchMachine = false;
       if (payload.handoff && shown) toast(rt(`执行位置已切换：${payload.handoff.from} → ${payload.handoff.to}；上下文：${payload.handoff.context === 'checkpoint' ? '对话检查点' : '未恢复'}`, `Execution moved: ${payload.handoff.from} → ${payload.handoff.to}; context: ${payload.handoff.context}`));
       if (payload.worktree) v.worktree = payload.worktree;
-      if (shown && payload.cwd) {
-        const project = $('.chat-project-current');
-        if (project) { project.title = v.cwd; project.querySelector('span').textContent = (v.worktree?.repository || v.cwd).split('/').pop(); project.querySelector('small').textContent = v.cwd; }
+      if (shown && (payload.cwd || payload.engine)) {
+        paintChatTrail(v);
         const workspace = $('#chat-workspace');
         if (workspace) workspace.innerHTML = chatWorkspaceControl(v, true);
       }

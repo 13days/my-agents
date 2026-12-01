@@ -1,3 +1,4 @@
+const { deliveryMetadata } = require('../../conversation-state').links;
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -86,6 +87,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
         if (item.type === 'agent_message' && msg.type === 'item.completed' && item.text) {
           emit('text', { text: (entry.wroteText ? '\n\n' : '') + item.text });
           entry.wroteText = true;
+          entry.replyText = !item.phase || item.phase === 'final_answer' ? item.text : '';
         } else if (item.type === 'reasoning') {
           const text = reasoningText(item), id = prefix + item.id;
           if (text && summaries.get(id) !== text) { summaries.set(id, text); emit('reasoning', { id, text }); }
@@ -95,6 +97,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
         else if (item.type !== 'reasoning') {
           const tool = toolEvent(item);
           if (!tool) return;
+          entry.replyText = '';
           const id = prefix + item.id;
           if (!tools.has(id)) { tools.add(id); emit('tool', { id, ...tool }); }
           if (msg.type === 'item.completed') emit('tool_result', { id, ...toolResult(item) });
@@ -137,7 +140,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     const entry = queue.current;
     error = explainCodexError(error);
     if (error) emit('error', { error });
-    emit('done', { sessionId: threadId, cost: null, turns: 1, usage: entry?.usage || null, isError: !!error, error, interrupted });
+    emit('done', { ...(!error && !interrupted && deliveryMetadata(entry?.replyText)), sessionId: threadId, cost: null, turns: 1, usage: entry?.usage || null, isError: !!error, error, interrupted });
     queue.finish();
   };
   const queue = createTurnQueue({

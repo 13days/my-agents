@@ -1,3 +1,4 @@
+const { deliveryMetadata } = require('../../conversation-state').links;
 const fs = require('fs');
 const path = require('path');
 const WebSocket = require('ws');
@@ -111,7 +112,9 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
       if (['completed', 'failed', 'interrupted'].includes(turn.status)) {
         const error = turn.error?.message || (turn.status === 'failed' ? 'Codex 原会话本轮失败' : '');
         if (error) publish(entry, 'error', { error });
-        publish(entry, 'done', { sessionId, isError: !!error, error, interrupted: turn.status === 'interrupted', ...(turn.status === 'interrupted' ? { terminalInterrupted: true } : {}) });
+        const last = turn.items?.at(-1);
+        const finalText = turn.status === 'completed' && last?.type === 'agentMessage' && (!last.phase || last.phase === 'final_answer') ? last.text : '';
+        publish(entry, 'done', { ...deliveryMetadata(finalText), sessionId, isError: !!error, error, interrupted: turn.status === 'interrupted', ...(turn.status === 'interrupted' ? { terminalInterrupted: true } : {}) });
         entries.delete(entry.id);
       }
     }

@@ -44,15 +44,31 @@ function createHarnessHistory(dir, home = process.env.DSH_HOME || path.join(os.h
       }
       const messages = [];
       let cwd = '';
+      const candidates = new Map();
       for (const line of Buffer.concat(chunks).toString('utf8').split('\n')) {
         if (!line) continue;
         const row = JSON.parse(line);
         if (row.type === 'session') { cwd = row.cwd || ''; continue; }
         const msg = row.type === 'assistant/message' ? row.data?.message : row.type === 'user/message' && row.data?.source?.kind === 'user' ? row.data : null;
+        if (options.repliesOnly) {
+          const turn = row.data?.turn;
+          if (row.type === 'turn/end') {
+            const final = candidates.get(turn);
+            if (row.data.reason?.kind === 'completed' && final) messages.push(final);
+            candidates.delete(turn);
+          }
+          if (row.type !== 'assistant/message') continue;
+          candidates.delete(turn);
+          if (turn == null || msg?.role !== 'assistant' || msg.source?.kind !== 'model' ||
+              !msg.content?.every(b => ['text', 'thinking', 'reasoning'].includes(b.type))) continue;
+        }
         if (!msg || !Array.isArray(msg.content)) continue;
         const content = msg.content.filter(b => b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n');
         const text = msg.role === 'user' ? visibleRelayText(content) : content;
-        if (text) messages.push({ role: msg.role, text, timestamp: row.time });
+        if (!text) continue;
+        const output = { role: msg.role, text, timestamp: row.time };
+        if (options.repliesOnly) candidates.set(row.data.turn, output);
+        else messages.push(output);
       }
       return { id, project: cwd, engine: 'deepseek', revision, messages: annotateMessageTimings(messages) };
     } catch (error) {

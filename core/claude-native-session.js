@@ -1,3 +1,4 @@
+const { deliveryMetadata } = require('../conversation-state').links;
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
@@ -98,7 +99,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
     };
     const textOf = message => typeof message?.content === 'string' ? message.content : (message?.content || []).filter(block => block.type === 'text').map(block => block.text || '').join('\n');
     const backgroundState = () => emit('warning', { messageId: active.id, kind: active.background.size ? 'native_background' : 'native_summary', warning: active.background.size ? `原会话仍有 ${active.background.size} 个后台任务执行中；当前内容是阶段回复，完成通知和最终汇总会继续同步。` : '后台任务已结束，正在等待原会话汇总结果。' });
-    const finishTurn = (result = {}) => { emit('done', { messageId: active.id, ...result }); active = null; if (!pending.length) onIdle(); };
+    const finishTurn = (result = {}) => { emit('done', { ...(active.endCandidate && !result.interrupted && active.delivery), messageId: active.id, ...result }); active = null; if (!pending.length) onIdle(); };
     const consume = row => {
       if (!active || row.isSidechain) return;
       const message = row.message || {};
@@ -156,6 +157,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         }
         if (['end_turn', 'stop_sequence'].includes(message.stop_reason)) {
           active.endCandidate = true;
+          active.delivery = !row.parent_tool_use_id && deliveryMetadata(textOf(message));
           active.answerEndedAt = Date.parse(row.timestamp);
           if (active.background.size) backgroundState();
         }

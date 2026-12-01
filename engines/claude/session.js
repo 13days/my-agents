@@ -1,3 +1,4 @@
+const { deliveryMetadata } = require('../../conversation-state').links;
 const crypto = require('crypto');
 const { createTurnQueue } = require('../../core/turn-queue');
 const { createPermissionBridge } = require('./permissions');
@@ -156,7 +157,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
       const error = interrupted ? '' : cliResultError(msg);
       if (error) send('error', { error });
       else if (!sentText && msg.result && !interrupted && !(sawNoResponseMarker && msg.result === 'No response requested.')) send('text', { text: msg.result });
-      send('done', { sessionId: msg.session_id || sessionId, cost: msg.total_cost_usd || null, turns: msg.num_turns || 0, usage: msg.usage || null, isError: !!error, error, interrupted, ...(sawNoResponseMarker && !sentText && !error ? { noResponse: true } : {}) });
+      send('done', { ...(!error && !interrupted && !msg.parent_tool_use_id && deliveryMetadata(msg.result)), sessionId: msg.session_id || sessionId, cost: msg.total_cost_usd || null, turns: msg.num_turns || 0, usage: msg.usage || null, isError: !!error, error, interrupted, ...(sawNoResponseMarker && !sentText && !error ? { noResponse: true } : {}) });
       clearTimeout(timer);
       turnIds.length = 0;
       queue.finish();

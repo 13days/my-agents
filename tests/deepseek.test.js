@@ -69,3 +69,16 @@ test('reads every native Harness frame and only displays user questions and mode
   assert.equal((await read(id, { since:history.revision })).unchanged, true);
   assert.equal(await read('../invalid'), null);
 });
+
+test('artifact history uses the final model message of completed Harness turns', { skip: !require('node:zlib').zstdCompressSync }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-artifacts-'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const id=randomUUID(), native='session-'+randomUUID(), folder=path.join(dir,'sessions','project',native);
+  fs.mkdirSync(folder,{recursive:true}); fs.mkdirSync(path.join(dir,'dsh-sessions')); fs.writeFileSync(path.join(dir,'dsh-sessions',id),native);
+  const message=(turn,text)=>({type:'assistant/message',data:{turn,message:{role:'assistant',source:{kind:'model'},content:[{type:'text',text}]}}});
+  const end=(turn,kind)=>({type:'turn/end',data:{turn,reason:{kind}}});
+  const rows=[message(1,'progress'),message(1,'shipped'),end(1,'completed'),message(2,'interrupted'),end(2,'cancelled'),message(3,'in progress')];
+  fs.writeFileSync(path.join(folder,'session.v4.jsonl.zstd'),require('node:zlib').zstdCompressSync(rows.map(row=>JSON.stringify(row)).join('\n')));
+  const output=await require('../engines/deepseek/history').createHarnessHistory(dir,dir)(id,{repliesOnly:true});
+  assert.deepEqual(output.messages.map(m=>m.text),['shipped']);
+});
