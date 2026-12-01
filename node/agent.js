@@ -41,6 +41,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   peer.handle('engine.owns', async ({ engine, id: sessionId }) => !!await engineOf(engine).owns(sessionId));
   if (history) {
     peer.handle('history.messages', ({ id, before, limit, since }) => history.messages(id, { before, limit, since }));
+    if (history.links) peer.handle('history.links', ({ id }) => history.links(id));
     if (history.search) peer.handle('history.search', input => history.search(input));
     peer.handle('history.list', () => history.list());
     peer.handle('history.previews', async ({ items }) => history.previews ? history.previews(items) : Promise.all(items.map(async item => require('../core/session-previews').sessionPreview(await history.messages(item.id), item))));

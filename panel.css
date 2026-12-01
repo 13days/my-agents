@@ -378,6 +378,24 @@ table.usage tr.total td { color: var(--text); font-weight: 600; background: #fff
 .chat-older { align-self: center; color: var(--muted); font-size: 0.6875rem; }
 .chat-messages { display: flex; flex-direction: column; flex: 1; gap: 18px; min-height: 0; overflow: auto; padding: 24px 32px; }
 .chat-conversation { position: relative; flex: 1; min-height: 0; display: flex; }
+.chat-settings-bar:has(.chat-links[open]) { position:relative; z-index:5; }
+.chat-links { margin-inline-start:4px; font-size:.75rem; line-height:1.4; }
+.chat-links > summary { display:flex; align-items:center; gap:5px; min-height:28px; padding:2px 8px; border:1px solid var(--border); border-radius:15px; background:var(--panel); color:var(--muted); cursor:pointer; list-style:none; box-shadow:0 2px 5px #0001; }
+.chat-links > summary::-webkit-details-marker { display:none; }
+.chat-links > summary:hover,.chat-links[open] > summary { color:var(--accent2); border-color:currentColor; }
+.chat-links > summary .svg-icon { width:14px; height:14px; }
+.chat-links-count { color:var(--text); font-variant-numeric:tabular-nums; }
+.chat-links > section { position:absolute; inset-inline-end:8px; top:calc(100% + 5px); width:min(310px, calc(100vw - 40px)); max-height:min(50dvh, 360px); overflow:auto; overscroll-behavior:contain; padding:6px; background:var(--panel); border:1px solid var(--border); border-radius:12px; box-shadow:0 8px 26px #0003; }
+#render .chat-links h3 { padding:7px 8px; margin:0; border-bottom:1px solid var(--border); font-size:.75rem; color:var(--muted); }
+#render .chat-links-list { list-style:none; padding:0; margin:0; }
+#render .chat-links-list li { margin:0; }
+#render .chat-links-list a { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px; border-radius:7px; padding:6px 8px; color:var(--text); text-decoration:none; }
+#render .chat-links-list a:hover,#render .chat-links-list a:focus-visible { background:var(--hover); color:var(--accent2); }
+.chat-links-list strong,.chat-links-list small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chat-links-list strong { font-size:.825rem; font-weight:600; }
+.chat-links-list small { grid-column:1; font-size:.7rem; color:var(--muted); }
+.chat-links-list a > span { grid-column:2; grid-row:1/3; align-self:center; color:var(--muted); }
+#render .chat-links :is(.chat-links-note,.chat-links-more) { border:0; background:none; color:var(--muted); padding:6px 8px; font:inherit; }
 .chat-scroll-controls { position: absolute; right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 9px; background: #22252af2; box-shadow: 0 4px 14px #0003; }
 .chat-scroll-controls button { width: 28px; height: 28px; border: 0; border-radius: 5px; color: var(--text); background: transparent; font-size: 1.125rem; }
 .chat-scroll-controls button:hover:not(:disabled) { background: #ffffff0c; }
@@ -1725,6 +1743,7 @@ body[data-section="sessions"] #conversation-search-open {
 [data-skin="paper"] :is(.btn,.panel-select-trigger,#conversation-search-open,.finder-input [data-close]) { border:1.5px solid var(--paper-ink); border-radius:7px 9px 6px 8px; }
 [data-skin="paper"] :is(.btn.primary,.chat-send,#chat-send) { background:#ffe99c; color:var(--paper-ink); border:1.5px solid var(--paper-ink); box-shadow:2px 2px 0 var(--paper-ink); }
 [data-skin="paper"] :is(.machine-card,.channel-setup,.hf-card,.product-tile,.chat-launch > .chat-compose,.session-dialog,.conversation-finder) { border:2px solid var(--paper-ink); border-radius:12px 9px 14px 8px; background:var(--panel); box-shadow:var(--paper-shadow); }
+[data-skin="paper"] .chat-links > section { border:1.5px solid var(--paper-ink); box-shadow:2px 3px 0 var(--paper-ink); border-radius:10px 7px 12px 7px; }
 [data-skin="paper"] .chat-message { border:1.5px solid var(--paper-ink); border-radius:10px 7px 12px 6px; box-shadow:2px 3px 0 var(--paper-ink); }
 [data-skin="paper"] .chat-message.assistant { background:#e0f0f7; } [data-skin="paper"] .chat-message.user { background:#fff0b5; }
 [data-skin="paper"] .chat-shell:has(.chat-launch),[data-skin="paper"] .chat-launch,[data-skin="paper"] .chat-messages { background:transparent; }

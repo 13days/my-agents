@@ -1978,6 +1978,33 @@ function listPanelSessions() {
   });
 }
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
+const { createSessionLinks, validId: validLinkSession } = require('./core/session-links');
+const linkArchive = HISTORY_WORKER && createSessionLinks(DATA_DIR, async (id, page) =>
+  await readHarnessHistory(id, page) || sessionHistoryPage(id, page));
+function localSessionLinks(id, imported) {
+  if (!validLinkSession(id)) throw Error('无效的会话 ID');
+  return historyWorker.read('sessionLinks', { id, jobs: runStore.sessionJobs(id), imported }, { cache: false });
+}
+async function conversationLinks(id, seen = new Set()) {
+  seen.add(id);
+  const meta = sessionStore.read()[id], saved = conversations.get(id), directory = sessionDirectory.findCached(id);
+  const owner = meta?.machineId || meta?.node || saved?.machineId || directory?.machineId;
+  let imported = [], partial = false;
+  if (owner && owner !== 'local' && owner !== machineId()) {
+    const peer = clusterNetwork?.peer(owner) || registry.node(owner)?.peer;
+    try {
+      const remote = await peer?.call('history.links', { id }, { timeout: 60000 });
+      if (Array.isArray(remote)) imported = remote;
+      else partial = true;
+    } catch { partial = true; }
+  }
+  const previous = meta?.handoff?.previousSessionId || saved?.handoff?.previousSessionId || directory?.previousSessionId || runStore.previousSession(id);
+  if (validLinkSession(previous) && !seen.has(previous) && !sessionStore.read()[previous]?.deleted) {
+    const earlier = await conversationLinks(previous, seen);
+    imported = imported.concat(earlier.items); partial ||= earlier.partial;
+  }
+  return { items: await localSessionLinks(id, imported), partial };
+}
 function restoreInterruptedInputs(sessionId, messages) {
   const ids = new Set(messages.filter(m => m.interrupted && !m.text && !m.images?.length).map(m => m.id));
   if (!ids.size) return messages;
@@ -2065,7 +2092,12 @@ const manager = createSessionManager({
     isOriginal: id => !!codexSessions.pathFor(id) || sessionDirectory.hasCachedNative(id),
     ownerOf: id => resolveSessionReference(id),
     messages: id => conversationHistory(id),
-    record: (id,event,data) => conversations.record(id,event,data),
+    record(id, event, data) {
+      conversations.record(id, event, data);
+      if (['done', 'error', 'end'].includes(event)) {
+        localSessionLinks(id).catch(error => console.warn('会话链接归档：' + error.message));
+      }
+    },
     touch(id, { engine, node, machineId: executionMachine, cwd, worktree, workspaceId, handoff, prompt }) {
       const meta = sessionStore.read()[id] || {};
       const fp = transcriptPathFor(id);
@@ -2949,6 +2981,13 @@ const server = http.createServer(async (req, res) => {
         }));
         return sendJSON(res, 200, { items, unavailable: directory.unavailable });
       }
+      if (req.method === 'GET' && parts.length === 4 && parts[3] === 'links') {
+        res.setHeader('Cache-Control', 'no-store');
+        const id = decodeURIComponent(parts[2]);
+        if (!validLinkSession(id)) return sendJSON(res, 400, { error: '无效的会话 ID' });
+        if (sessionStore.read()[id]?.deleted) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
+        return sendJSON(res, 200, await conversationLinks(id));
+      }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'messages') {
         res.setHeader('Cache-Control', 'no-store');
         const id = decodeURIComponent(parts[2]), following = url.searchParams.get('source') === 'transcript', running = following ? null : manager.current(id);
@@ -3247,7 +3286,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const self = clusterConfig.members.find(item => item.id === clusterConfig.nodeId);
     if (self?.witness) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
-    require('./node/agent').serveNode({ peer, runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, messages: machineHistoryPage, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
+    require('./node/agent').serveNode({ peer, runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
@@ -3345,6 +3384,7 @@ if (HISTORY_WORKER) parentPort.on('message', async ({ id, type, input }) => {
         return collectSessionRows(id => active.has(id), new Set(proxyRuns));
       },
       messages: ({ id, page }) => sessionHistoryPage(id, page),
+      sessionLinks: input => linkArchive.sync({ ...input, checkpoint: conversations.get(input.id) }),
       stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
     if (!Object.hasOwn(handlers, type)) throw new Error('Unknown history operation');
     parentPort.postMessage({ id, value: await handlers[type](input) });

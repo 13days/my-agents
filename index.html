@@ -521,6 +521,7 @@ const ICONS = {im: '<path d="M4 4h16v12H9l-5 4V4Z"/>', "terminal": "<path d=\"m5
 ICONS.pin = '<path d="m15 3 6 6-3 1-4 4v3l-2 2-7-7 2-2h3l4-4 1-3ZM9 15l-6 6"/>';
 ICONS.more = '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>';
 ICONS.web = '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>';
+ICONS.link = '<path d="m10 14 4-4m-6 3-1 1a3.5 3.5 0 0 0 5 5l3-3a3.5 3.5 0 0 0 0-5m1 0 1-1a3.5 3.5 0 0 0-5-5L9 8a3.5 3.5 0 0 0 0 5"/>';
 ICONS.plus = '<path d="M12 5v14M5 12h14"/>';
 ICONS.guide = '<path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/>';
 function icon(type) { return `<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[type] || ICONS.folder}</svg>`; }
@@ -3138,7 +3139,7 @@ function restoreChatPage(key) {
   $('#render').replaceChildren(...cached.nodes);
   updateChatStopControl(chatView);
   if (!chatView.sessionId && !$('#chat-machine')?.onchange) loadChatExecution(chatView);
-  const box=$('#chat-messages');restoreChatPosition(box,cached.position);
+  const box=$('#chat-messages');restoreChatPosition(box,cached.position); box.refreshLinks?.(true);
   chatScrollObserver=new ResizeObserver(()=>box.syncLayout?.());chatScrollObserver.observe(box);
   // A stream can finish after its DOM was detached. Idle cached pages can keep their revision.
   chatView.needsReconcile = cached.reconcile;
@@ -3411,7 +3412,11 @@ document.addEventListener('scroll', closePanelSelects, true);
 
 function syncChatPicker(select) { panelSelects.get(select)?.sync(); }
 function enhanceChatPicker(select) { enhancePanelSelect(select); }
-document.addEventListener('pointerdown', e => { document.querySelectorAll('.session-menu[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }); });
+document.addEventListener('keydown', event => {
+  const menu = document.querySelector('#chat-links[open]');
+  if (menu && event.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus({ preventScroll: true }); }
+});
+document.addEventListener('pointerdown', e => { document.querySelectorAll('.session-menu[open], #chat-links[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }); });
 function openWebWindow(url) {
   const pane = $('#main').getBoundingClientRect();
   // Layout coordinates follow page zoom. Native window bounds use desktop coordinates.
@@ -3481,7 +3486,7 @@ function enterWebAddress() {
 }
 document.addEventListener('click', event => {
   if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  const link = event.target.closest('.chat-message-body a[href]');
+  const link = event.target.closest('.chat-message-body a[href], .chat-links-list a[href]');
   if (!link) return;
   const url = previewUrl(link.getAttribute('href'));
   if (url && openWebWindow(url)) event.preventDefault();
@@ -3584,6 +3589,63 @@ async function loadChatExecution(v) {
     $('#chat-execution-hint').textContent = v.sessionId ? rt('可手动切换执行机器、项目或引擎；下一次发送时创建接续会话，保留可获取的对话检查点。原任务不会被重复执行。', 'Change machine, project or engine manually. The next send starts a continuation with available checkpoints; previous commands are not replayed.') : rt('目录在所选机器上校验。IM 主节点只接收消息。', 'Directories are validated on the execution machine. The IM leader only receives messages.');
   } catch { if ($('#chat-execution-hint')) $('#chat-execution-hint').textContent = rt('执行机器信息暂不可用；已有会话保持原执行位置。', 'Machine details are unavailable; existing sessions keep their execution location.'); }
 }
+function paintChatLinks(v) {
+  const menu = $('#chat-links');
+  if (!menu || v !== chatView || !v.sessionId) return;
+  if (state.type !== 'sessions') return;
+  const { items = [], partial } = v.linkData || {};
+  menu.hidden = !!v.linkData && !items.length && !partial && !v.linkError && !menu.open;
+  const count = menu.querySelector('.chat-links-count');
+  count.textContent = v.linkData ? String(items.length) : v.linkError ? '!' : '…';
+  if (!menu.open) return;
+  const list = menu.querySelector('ul');
+  if (list.linkItems !== items) {
+    const rows = items.slice(0, menu.linkLimit || 50).map(item => {
+      const url = previewUrl(item.url);
+      if (!url) return null;
+      const li = document.createElement('li'), a = document.createElement('a');
+      a.href = url.href; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = url.href;
+      const title = document.createElement('strong'), meta = document.createElement('small');
+      title.textContent = item.name || url.host;
+      const time = item.lastSeen ? new Date(item.lastSeen) : null;
+      const date = time && !isNaN(time) ? time.toLocaleDateString(document.documentElement.lang || undefined, { month: 'short', day: 'numeric' }) : '';
+      const source = item.sources?.length === 1 && item.sources[0] === 'tool' ? rt('工具', 'Tool', 'ツール') : '';
+      meta.textContent = [url.host, source, date].filter(Boolean).join(' · ');
+      const arrow = document.createElement('span'); arrow.textContent = '↗'; arrow.setAttribute('aria-hidden', 'true');
+      a.append(title, meta, arrow); li.append(a); return li;
+    }).filter(Boolean);
+    list.replaceChildren(...rows); list.linkItems = items;
+  }
+  const more = menu.querySelector('.chat-links-more');
+  more.hidden = items.length <= (menu.linkLimit || 50);
+  menu.querySelector('.chat-links-note').textContent = v.linkError ? rt('读取失败，点击重试', 'Could not load links. Retry', '読み込めませんでした。再試行')
+    : partial ? rt('执行机器暂未同步，点击重试', 'Execution machine has not synced. Retry', '実行マシンが未同期です。再試行')
+    : !v.linkData ? rt('正在读取链接记录…', 'Loading saved links…', 'リンク履歴を読み込み中…')
+    : !items.length ? rt('暂无链接', 'No saved links', 'リンクはまだありません') : '';
+  const retry = menu.querySelector('.chat-links-note');
+  retry.hidden = !retry.textContent; retry.disabled = !v.linkError && !partial;
+}
+async function refreshChatLinks(v, force = false) {
+  if (!v.sessionId || state.type !== 'sessions' || chatView !== v || !$('#chat-links')) return;
+  if (v.linkRead) { if (force) v.linksDirty = true; return; }
+  if (!force && Date.now() - (v.linkChecked || 0) < 10000) {
+    if (!v.linkTimer) v.linkTimer = setTimeout(() => { v.linkTimer = null; refreshChatLinks(v, true); }, 10000);
+    return;
+  }
+  clearTimeout(v.linkTimer); v.linkTimer = null;
+  const session = v.sessionId;
+  v.linkRead = true; v.linkChecked = Date.now();
+  try {
+    const data = await api('GET', 'sessions/' + encodeURIComponent(session) + '/links');
+    if (v.sessionId !== session) return;
+    if (!Array.isArray(data.items)) throw Error();
+    v.linkData = data; v.linkError = false;
+  } catch { v.linkError = true; }
+  finally {
+    v.linkRead = false; paintChatLinks(v);
+    if (v.linksDirty) { v.linksDirty = false; refreshChatLinks(v, true); }
+  }
+}
 function renderChat(position = null) {
   chatScrollObserver?.disconnect();
   chatModel = modelPreference(chatView.engine);
@@ -3596,7 +3658,7 @@ function renderChat(position = null) {
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel(v.engine))}</button>` : '';
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2>${esc(rt('今天想做点什么？', 'What would you like to work on?', '今日は何をしましょうか？'))}</h2></div>` : ''}
-    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-settings-bar"><div class="chat-project-group">${project}<div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div></div>${launch ? '' : engine}<span class="chat-live" id="chat-live" hidden></span><div class="chat-top-actions"><button type="button" class="btn" id="chat-stop" hidden>${esc(rt('停止任务', 'Stop task', 'タスクを停止'))}</button>${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button></div></div>
+    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-settings-bar"><div class="chat-project-group">${project}<div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div></div>${launch ? '' : engine}<span class="chat-live" id="chat-live" hidden></span><div class="chat-top-actions"><button type="button" class="btn" id="chat-stop" hidden>${esc(rt('停止任务', 'Stop task', 'タスクを停止'))}</button>${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button><details class="chat-links" id="chat-links" hidden><summary title="${esc(rt('会话链接记录', 'Saved conversation links', '会話のリンク履歴'))}">${icon('link')}<span>${esc(rt('链接', 'Links', 'リンク'))}</span><b class="chat-links-count">…</b></summary><section><h3>${esc(rt('会话链接', 'Conversation links', '会話のリンク'))}</h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden>${esc(rt('显示更多链接', 'Show more links', 'さらに表示'))}</button><button type="button" class="chat-links-note" hidden></button></section></details></div></div>
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine">${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}</label><select id="chat-machine" aria-label="${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}"><option value="">${esc(rt('读取中…', 'Loading…'))}</option></select><small id="chat-execution-hint"></small></div><div class="chat-field"><label for="chat-project-map">${esc(rt('项目文件夹', 'Project folder', 'プロジェクトフォルダー'))}</label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory'))}</option></select></div>
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model">${esc(rt('模型', 'Model'))}</label>${can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh">${esc(rt('刷新', 'Refresh'))}</button>` : ''}</div>${can(v.engine, 'accounts') ? `<select id="chat-model" aria-label="${esc(rt('模型', 'Model'))}">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small><details class="chat-custom-model"><summary>${esc(rt('手动输入模型 ID', 'Enter a model ID'))}</summary><input id="chat-custom-model" type="text" aria-label="${esc(rt('自定义模型 ID', 'Custom model ID'))}" placeholder="model-id" value="${esc(chatModel)}"></details>` : `<input id="chat-model" type="text" placeholder="${esc(rt('默认', 'Default'))}" value="${esc(chatModel)}">`}</div>
       <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span>${esc(rt('代理账号', 'Proxy account'))}</span><select id="chat-route" aria-label="${esc(rt('代理账号', 'Proxy account'))}" title="${esc(rt('只影响这个会话；其他会话可以走不同账号', 'Only affects this session; other sessions can use other accounts'))}">${routeOptions(existing ? ((routeInfo && routeInfo.routes[v.sessionId.toLowerCase()]) || '') : (v.accountId || ''))}</select></div>
@@ -3641,6 +3703,15 @@ function renderChat(position = null) {
     v.messages.forEach(m => { const body = appendChatMessage(box, m.role, m.text, m); paintChatImages(body, m.images || []); paintChatReasoning(body, m.reasoning || []); (m.tools || []).forEach(tool => paintChatTool(body, tool)); });
   }
   $('#chat-older')?.addEventListener('click', () => loadOlderChat(v));
+  const linkMenu = $('#chat-links');
+  box.refreshLinks = force => refreshChatLinks(v, force);
+  linkMenu.ontoggle = () => { paintChatLinks(v); if (linkMenu.open) box.refreshLinks(); };
+  linkMenu.querySelector('.chat-links-more').onclick = () => {
+    linkMenu.linkLimit = (linkMenu.linkLimit || 50) + 50;
+    linkMenu.querySelector('ul').linkItems = null; paintChatLinks(v);
+  };
+  linkMenu.querySelector('.chat-links-note').onclick = () => box.refreshLinks(true);
+  if (existing) { paintChatLinks(v); box.refreshLinks(); }
   const scrollControls = $('.chat-scroll-controls'), scrollTop = $('#chat-scroll-top'), scrollBottom = $('#chat-scroll-bottom');
   const updateScrollControls = () => {
     const overflow = box.scrollHeight - box.clientHeight;
@@ -3825,7 +3896,7 @@ function startChatHistoryFollow(v) {
       messages.forEach(message => { const body = appendChatMessage(rendered, message.role, message.text, message); paintChatImages(body, message.images || []); paintChatReasoning(body, message.reasoning || []); (message.tools || []).forEach(tool => paintChatTool(body, tool)); });
       box.replaceChildren(...rendered.childNodes);
       v.messages = messages; v.truncated = historyBefore > 0; v.historyBefore = historyBefore;
-      restoreChatPosition(box, position);
+      restoreChatPosition(box, position); box.refreshLinks?.();
     } catch { /* Read-only observation retries; it never replays input. */ }
     finally { if (!stopped && visible()) timer = setTimeout(tick, 500); }
   }
@@ -4150,7 +4221,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false, paintHis
       }
       return;
     }
-    if (kind === 'replay_end') { run.replayed = true; if (run.nativeAttached) v.followRevision = ''; return; }
+    if (kind === 'replay_end') { if (shown) $('#chat-messages')?.refreshLinks?.(); run.replayed = true; if (run.nativeAttached) v.followRevision = ''; return; }
     if (kind === 'turn') {
       run.activeId = payload.id; run.terminalContinued = false;
       const current = run.turns.get(payload.id);
@@ -4201,6 +4272,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false, paintHis
     }
     const current = run.turns.get(payload.messageId || run.activeId);
     if (kind === 'done' || kind === 'error') {
+      if (shown && run.replayed) $('#chat-messages')?.refreshLinks?.(true);
       if (run.nativeAttached) v.followRevision = '';
       run.activeId = '';
       run.lastStatus = kind === 'error' || payload.isError ? rt('请求失败', 'Request failed', 'リクエストに失敗しました') : rt('完成', 'Done', '完了') + (payload.cost ? ` · $${Number(payload.cost).toFixed(4)}` : '');
@@ -4225,7 +4297,7 @@ async function streamChat(v, { turn, prompt, images, reconnect = false, paintHis
       if (kind === 'tool_input') tool.partialInput = (tool.partialInput || '') + payload.text;
       if (kind === 'tool_result') { tool.output = payload.output; tool.state = payload.isError ? 'error' : 'done'; }
       current.phase = rt('正在执行工具', 'Running tools', 'ツールを実行中'); current.label.textContent = current.phase;
-      if (current.node.isConnected) updateChatContent(current.box, () => paintChatTool(current.node, tool));
+      if (current.node.isConnected) { updateChatContent(current.box, () => paintChatTool(current.node, tool)); if (kind === 'tool_result' && run.replayed) current.box.refreshLinks?.(); }
     }
     if (kind === 'text') { answer.text += payload.text || ''; current.phase = rt('正在输出', 'Responding', '応答中'); current.paint(); }
     if (kind === 'done') {
