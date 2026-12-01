@@ -26,3 +26,26 @@ test('preview address repairs preserve actual paths and the HTTP-only link rules
   assert.equal(previewUrl('www.baidu.com'), null);
   assert.equal(previewUrl('https://https/www.example.com/').href, 'https://https/www.example.com/');
 });
+
+test('the actual popup frame is centered over the zoomed conversation on a left-hand display', () => {
+  const link = { click() { this.opened = true; } };
+  const popup = {
+    outerWidth: 700, outerHeight: 650, screenX: -1500, screenY: 100,
+    moveTo(left, top) { this.screenX = left; this.screenY = top; },
+    document: { createElement: () => link },
+  };
+  const parent = {
+    screenX: -1500, screenY: 100, outerWidth: 1200, outerHeight: 850,
+    innerWidth: 960, innerHeight: 600, open: () => popup,
+  };
+  const pane = { left: 300, top: 0, width: 660, height: 600 };
+  const code = html.slice(html.indexOf('function openWebWindow('), html.indexOf('function closeWebAddress('));
+  const open = vm.runInNewContext('(' + code + ')', {
+    window: parent, screen: { availLeft: -1600, availTop: 0, availWidth: 1600, availHeight: 1050 },
+    $: () => ({ getBoundingClientRect: () => pane }),
+  });
+  assert.equal(open(new URL('https://example.org/')), true);
+  assert.ok(Math.abs(popup.screenX + popup.outerWidth / 2 - (-712.5)) <= 0.5);
+  assert.equal(popup.screenY + popup.outerHeight / 2, 575);
+  assert.equal(link.opened, true);
+});

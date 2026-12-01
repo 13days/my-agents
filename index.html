@@ -3386,13 +3386,32 @@ function syncChatPicker(select) { panelSelects.get(select)?.sync(); }
 function enhanceChatPicker(select) { enhancePanelSelect(select); }
 document.addEventListener('pointerdown', e => { document.querySelectorAll('.session-menu[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }); });
 function openWebWindow(url) {
-  const width = Math.min(1100, innerWidth), height = Math.min(800, innerHeight);
-  const left = Math.round(window.screenX + (outerWidth - width) / 2);
-  const top = Math.round(window.screenY + (outerHeight - height) / 2);
+  const pane = $('#main').getBoundingClientRect();
+  // Layout coordinates follow page zoom. Native window bounds use desktop coordinates.
+  const scale = window.outerWidth / window.innerWidth || 1;
+  const viewportTop = window.screenY + window.outerHeight - window.innerHeight * scale;
+  const visibleAxis = (start, size, screenStart, screenSize) => {
+    if (Number.isFinite(screenStart) && screenSize > 0) {
+      const first = Math.max(start, screenStart), last = Math.min(start + size, screenStart + screenSize);
+      if (last > first) return { center: (first + last) / 2, size: last - first };
+    }
+    return { center: start + size / 2, size };
+  };
+  const x = visibleAxis(window.screenX + pane.left * scale, pane.width * scale, screen.availLeft, screen.availWidth);
+  const y = visibleAxis(viewportTop + pane.top * scale, pane.height * scale, screen.availTop, screen.availHeight);
+  const width = Math.round(Math.min(1100, x.size * .94)), height = Math.round(Math.min(800, y.size * .85));
+  const left = Math.round(x.center - width / 2), top = Math.round(y.center - height / 2);
   // Open the blank window during the click so we can detect blockers. Isolate it before navigating.
   const popup = window.open('about:blank', '_blank', `popup,width=${width},height=${height},left=${left},top=${top}`);
   if (!popup) return false;
   popup.opener = null;
+  // The requested size excludes browser chrome. Correct for the actual frame before navigation.
+  if (popup.outerWidth && popup.outerHeight) {
+    const frameLeft = Math.round(x.center - popup.outerWidth / 2), frameTop = Math.round(y.center - popup.outerHeight / 2);
+    try {
+      if (popup.screenX !== frameLeft || popup.screenY !== frameTop) popup.moveTo(frameLeft, frameTop);
+    } catch { /* The browser may manage window placement itself. */ }
+  }
   const link = popup.document.createElement('a');
   link.rel = 'noreferrer noopener'; link.href = url.href; link.click();
   return true;
@@ -3422,8 +3441,16 @@ function enterWebAddress() {
     }
   };
   dialog.querySelector('[type="button"]').onclick = () => dialog.close();
-  dialog.onclose = () => dialog.remove();
-  document.body.append(dialog); dialog.showModal();
+  const pane = $('#main');
+  const center = () => {
+    const rect = pane.getBoundingClientRect();
+    dialog.style.left = (rect.left + rect.width / 2) + 'px';
+    dialog.style.top = (rect.top + rect.height / 2) + 'px';
+    dialog.style.maxWidth = Math.max(0, rect.width - 16) + 'px';
+  };
+  const observer = new ResizeObserver(center);
+  dialog.onclose = () => { observer.disconnect(); dialog.remove(); };
+  document.body.append(dialog); center(); dialog.showModal(); observer.observe(pane);
 }
 document.addEventListener('click', event => {
   if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;

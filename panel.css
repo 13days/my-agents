@@ -1743,6 +1743,7 @@ body[data-section="sessions"] #conversation-search-open {
 .session-pin svg { width:13px; height:13px; }
 .chat-compose-footer .chat-web-open { display:inline-grid; place-items:center; width:30px; height:30px; padding:4px; flex:none; }
 .chat-web-open svg { width:17px; height:17px; }
+#chat-web-address { position:fixed; inset:auto; margin:0; transform:translate(-50%, -50%); }
 
 .session-stages-link { grid-area:1 / 2; align-self:end; justify-self:end; position:relative; margin:0 8px 4px 6px; padding:2px; border:0; border-radius:4px; white-space:nowrap; background:transparent; color:var(--accent2); cursor:pointer; font:inherit; font-size:.6875rem; line-height:1.4; }
 .session-stages-link:hover { text-decoration:underline; }
