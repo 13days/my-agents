@@ -167,5 +167,37 @@
   function isReplyArchive(value, id) {
     return value?.scope === scope && value.sessionId === id && Array.isArray(value.items);
   }
-  return { links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  // Leaves are conversation IDs. The empty leaf holds the original page and its URL.
+  function splitLeaves(tree) {
+    return typeof tree === 'string' ? [tree] : [...splitLeaves(tree.first), ...splitLeaves(tree.second)];
+  }
+
+  function replaceSplitLeaf(tree, id, replacement) {
+    if (typeof tree === 'string') return tree === id ? replacement : tree;
+    tree.first = replaceSplitLeaf(tree.first, id, replacement);
+    tree.second = replaceSplitLeaf(tree.second, id, replacement);
+    if (tree.first === null) return tree.second;
+    if (tree.second === null) return tree.first;
+    return tree;
+  }
+
+  function readSplitLayout(raw) {
+    try {
+      const tree = JSON.parse(raw), seen = new Set();
+      function valid(node, depth) {
+        if (typeof node === 'string') {
+          if (node.length > 512 || seen.has(node)) return false;
+          seen.add(node);
+          return seen.size <= 4;
+        }
+        return depth < 3 && node && ['x', 'y'].includes(node.axis) &&
+          Number.isFinite(node.ratio) && node.ratio > 0 && node.ratio < 1 &&
+          valid(node.first, depth + 1) && valid(node.second, depth + 1);
+      }
+      if (valid(tree, 0) && seen.has('')) return tree;
+    } catch {}
+    return '';
+  }
+
+  return { splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

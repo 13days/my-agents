@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { splitLeaves, replaceSplitLeaf, readSplitLayout } = require('../split-workspace');
+const { splitLeaves, replaceSplitLeaf, readSplitLayout } = require('../conversation-state');
 const pair = (axis, first, second) => ({ axis, ratio: .5, first, second });
 
 test('inserting below the right pane and closing its sibling preserves the left pane and saved proportions', () => {
