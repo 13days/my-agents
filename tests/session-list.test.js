@@ -21,6 +21,7 @@ test('external transcript updates move existing sessions ahead of stale CLI hist
     latestTranscriptPrompt: () => ({ title: '', at: 0 }),
     isManualTitle: require('../session-store').isManualTitle,
     manager: { busy: () => false },
+    executionRuntime: { running: options => options.sessionIds ? ['new-cli'] : ['executor-handle'] },
   });
   vm.runInContext(source.slice(start, end), context);
   const sessions = vm.runInContext('listSessions()', context);
@@ -29,6 +30,8 @@ test('external transcript updates move existing sessions ahead of stale CLI hist
   assert.equal(sessions[1].gitBranch, 'worktree-isolated-task');
   assert.equal(sessions[1].project, '/project/.claude/worktrees/isolated-task');
   assert.equal(sessions[1].native, true);
+  assert.equal(sessions[1].running, true);
+  assert.equal(sessions[0].running, false);
   assert.equal(sessions[0].last, 500);
   assert.equal(sessions[0].title, 'Renamed older session');
 });

@@ -23,7 +23,12 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
     const all = new Map();
     for (const row of [...localRows, ...remoteRows]) {
       const previous = all.get(row.id);
-      if (!previous || row.native && !previous.native || row.native === previous.native && time(row.last) > time(previous.last)) all.set(row.id, row);
+      const preferRow = !previous || row.native && !previous.native || row.native === previous.native && time(row.last) > time(previous.last);
+      const metadata = preferRow ? row : previous;
+      // The controller can be the only machine that sees the live turn, while the
+      // executor owns the native transcript. Choose metadata and activity independently.
+      const running = previous?.running || row.running;
+      all.set(row.id, running && !metadata.running ? { ...metadata, running: true } : metadata);
     }
     return searchSessions([...all.values()]);
   }
@@ -35,13 +40,17 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
         try {
           const rows = await peer.call('history.list', {}, { timeout });
           if (!Array.isArray(rows)) throw new Error('会话目录无效');
-          remoteCache.set(id, rows.filter(row => row.native === true || !row.machineId || row.machineId === id).map(row => normalize(row, id, row.native)));
+          remoteCache.set(id, rows.filter(row => row.running || row.native === true || !row.machineId || row.machineId === id).map(row => normalize(row, id, row.native)));
         } catch { failed.push(id); }
       }));
       const ids = new Set(connected.map(peer => peer.id));
       for (const id of remoteCache.keys()) if (!ids.has(id)) failed.push(id);
       unavailable = [...new Set(failed)];
-      cache = [...remoteCache].flatMap(([id, rows]) => rows.map(row => ({ ...row, sourceUnavailable: unavailable.includes(id), running: !unavailable.includes(id) && row.running })));
+      cache = [...remoteCache].flatMap(([id, rows]) => {
+        const offline = unavailable.includes(id);
+        // A controller's foreign checkpoint was advertised solely for its live turn.
+        return rows.filter(row => !offline || row.machineId === id).map(row => ({ ...row, sourceUnavailable: offline, running: !offline && row.running }));
+      });
       at = now();
     })().finally(() => { pending = null; });
     const [rows] = await Promise.all([localList(), cachedPeers ? null : pending]);

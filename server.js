@@ -839,7 +839,8 @@ function readSessionUserPage({ item, page }) {
 }
 function listSessions() {
   const proxyRuns = new Set(accountRouter.sessions().items.filter(row => row.running).map(row => row.id));
-  return collectSessionRows(id => manager.busy(id), proxyRuns);
+  const executing = new Set(executionRuntime?.running({ sessionIds: true }));
+  return collectSessionRows(id => executing.has(id) || manager.busy(id), proxyRuns);
 }
 function collectSessionRows(isBusy, proxyRuns) {
   const sessionMetadata = { ...(typeof conversations !== 'undefined' ? conversations.read() : {}), ...sessionStore.read() };
@@ -1994,7 +1995,8 @@ const sessionDirectory = require('./core/session-directory').createSessionDirect
 // Catalog scans can parse many native transcripts. Keep them off the HTTP and gateway event loop.
 function listPanelSessions() {
   return historyWorker.read('sessionList', {
-    running: manager.running(), proxyRuns: accountRouter.sessions().items.filter(row => row.running).map(row => row.id),
+    running: [...manager.running(), ...executionRuntime.running({ sessionIds: true })],
+    proxyRuns: accountRouter.sessions().items.filter(row => row.running).map(row => row.id),
   });
 }
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);

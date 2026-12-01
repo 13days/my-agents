@@ -35,7 +35,7 @@
       const generic = /^(继续|接着|接着做|继续执行|continue|go on)[。.!！]?$/i;
       const title = head.titleSource !== 'manual' && generic.test(head.name.trim())
         ? stages.find(row => row.name && !generic.test(row.name.trim()))?.name || head.name : head.name;
-      return { ...head, name: title, stages, pinKey: root, pinnedAt: Math.max(...stages.map(row => row.pinnedAt || 0)), favoriteAt: Math.max(...stages.map(row => row.favoriteAt || 0)) };
+      return { ...head, name: title, running: stages.some(row => row.running), stages, pinKey: root, pinnedAt: Math.max(...stages.map(row => row.pinnedAt || 0)), favoriteAt: Math.max(...stages.map(row => row.favoriteAt || 0)) };
     });
   }
   function codexNotice(message) {

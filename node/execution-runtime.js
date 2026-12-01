@@ -84,7 +84,17 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
     },
     record: (id, sid) => owner(id).records.get(sid),
     prune: options => store?.prune?.(options) || { removed: 0, reclaimedBytes: 0, remaining: 0 },
-    running: () => [...owners.values()].flatMap(entry => [...entry.sessions].filter(([sid, session]) => !entry.records.get(sid)?.closed && session.busy).map(([sid]) => sid)),
+    running({ sessionIds = false } = {}) {
+      const ids = [];
+      for (const entry of owners.values()) for (const [sid, session] of entry.sessions) {
+        const record = entry.records.get(sid);
+        if (record?.closed || !session.busy) continue;
+        // sid addresses the executor connection. The CLI can assign a different ID at session.ready.
+        const id = sessionIds ? record?.sessionId : sid;
+        if (id) ids.push(id);
+      }
+      return ids;
+    },
     shutdown() { clearInterval(sweepTimer); for (const entry of owners.values()) for (const session of entry.sessions.values()) { try { session.stop(); } catch {} } },
   };
 }

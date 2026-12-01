@@ -1550,6 +1550,7 @@ function renderList({ revealCurrent = false } = {}) {
         }
         div.querySelector('.ds').remove();
         div.dataset.running = String(!!it.running);
+        if (it.stages) div.dataset.stages = it.stages.map(stage => stage.key).join(' ');
         div.dataset.description = [it.name, engineLabel(it.engine || LEGACY_ENGINE), it.machineId, it.repository || it.cwd, it.gitBranch].filter(Boolean).join(' · ');
       }
       if (state.type === 'skills' && state.resourceEngine !== defaultResourceEngine()) {
@@ -3560,6 +3561,11 @@ function rememberChatPage() {
   const actions = $('#chat-toolbar > .chat-top-actions');
   if (actions) $('.chat-settings').prepend(actions);
   const key=chatView.sessionId||'__draft__',box=$('#chat-messages');
+  // Closing the stream to switch views leaves the accepted turn running on its machine.
+  if (chatView.run?.metaSeen && [...chatView.run.turns.values()].some(turn => !turn.finished)) {
+    const item = state.items.find(item => item.key === chatView.sessionId);
+    if (item) item.running = true;
+  }
   chatPageCache.delete(key);
   chatPageCache.set(key,{view:chatView,nodes:Array.from($('#render').childNodes),title:$('#title').firstChild.textContent,path:$('#fpath').textContent,position:captureChatPosition(box), reconcile:!!chatView.run || !!chatView.needsReconcile});
   while(chatPageCache.size>8)chatPageCache.delete(chatPageCache.keys().next().value);
@@ -3691,14 +3697,18 @@ function routeOptions(current) {
   for (const a of (r ? r.accounts : []).filter(a => (!a.engine || a.engine === (chatView?.engine === 'deepseek' ? 'claude' : chatView?.engine || 'claude')) && (a.enabled || a.id === current))) opts.push(`<option value="${esc(a.id)}"${a.id === current ? ' selected' : ''}${a.enabled ? '' : ' disabled'}>📌 ${esc(a.email || a.name)}</option>`);
   return opts.join('');
 }
-function paintRoutes() {
-  document.querySelectorAll('#list .item[data-sid]').forEach(el => {
-    const info = routeOf(el.dataset.sid);
-    const running = info?.running || el.dataset.running === 'true';
-    const account = info?.pinName || info?.accountName;
-    el.classList.toggle('session-running', !!running);
-    el.title = [el.dataset.description, account, running && rt('运行中', 'Running', '実行中')].filter(Boolean).join(' · ');
+function paintSessionActivity(el) {
+  const id = el.dataset.sid, info = routeOf(id);
+  const stages = el.dataset.stages?.split(' ') || [id];
+  const running = el.dataset.running === 'true' || stages.some(key => {
+    const view = key === chatView.sessionId ? chatView : chatPageCache.get(key)?.view;
+    return (key === id ? info : routeOf(key))?.running || (view?.run && [...view.run.turns.values()].some(turn => !turn.finished));
   });
+  el.classList.toggle('session-running', running);
+  el.title = [el.dataset.description, info?.pinName || info?.accountName, running && rt('运行中', 'Running', '実行中')].filter(Boolean).join(' · ');
+}
+function paintRoutes() {
+  document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity);
   const chip = $('#chat-live');
   if (chip && chatView) {
     const id = chatView.sessionId || chatView.liveId, info = routeOf(id);
@@ -4450,6 +4460,8 @@ function updateChatSendState(v) {
     return;
   }
   const running = !!v.run && Array.from(v.run.turns.values()).some(turn => !turn.finished);
+  const row = $('#list .item.active[data-sid]');
+  if (row) paintSessionActivity(row);
   const native = !!(v.run?.nativeAttached || v.run?.taskState?.nativeAttached);
   $('#chat-send').disabled = !!v.readingImages;
   const sendLabel = running ? (supportsLiveInput(v) ? rt('插入消息', 'Insert message') : rt('排队发送', 'Queue message', '順番に送信')) : rt('发送', 'Send', '送信');

@@ -99,3 +99,40 @@ test('only explicit handoffs collapse into a conversation, keeping every stage a
   assert.equal(grouped[1], other);
   assert.equal(sessionGroups([{ ...head, titleSource: 'manual' }, middle, old])[0].name, '继续');
 });
+
+test('a third panel combines controller activity with the execution machine’s transcript', async () => {
+  let working = true, reachable = true;
+  const native = { id: 'continued', machineId: 'executor', native: true, title: 'native title', project: '/project', last: 1, running: false };
+  const controller = () => {
+    if (!reachable) throw Error('offline');
+    return [{ id: native.id, machineId: 'executor', title: 'checkpoint', last: 9, running: working }];
+  };
+  for (const reverse of [false, true]) {
+    working = reachable = true;
+    const peers = [{ id: 'executor', peer: { call: async () => [native] } }, { id: 'controller', peer: { call: controller } }];
+    const directory = createSessionDirectory({ selfId: () => 'viewer', local: () => [], peers: () => reverse ? peers.slice().reverse() : peers });
+    const row = async () => {
+      const { sessions } = await directory.list({ refresh: true });
+      assert.equal(sessions.length, 1);
+      assert.equal(sessions[0].title, native.title);
+      assert.equal(sessions[0].machineId, 'executor');
+      return sessions[0];
+    };
+    assert.equal((await row()).running, true);
+    reachable = false;
+    assert.equal((await row()).running, false);
+    reachable = true;
+    assert.equal((await row()).running, true);
+    working = false;
+    assert.equal((await row()).running, false);
+  }
+});
+
+test('a grouped row keeps the current leaf and reflects turns on earlier stages', () => {
+  const { sessionGroups } = require('../conversation-state');
+  const stages = [{ key: 'before', name: 'first', running: true }, { key: 'after', previousSessionId: 'before', name: 'current', running: false }];
+  assert.equal(sessionGroups(stages)[0].key, 'after');
+  assert.equal(sessionGroups(stages)[0].running, true);
+  stages[0].running = false;
+  assert.equal(sessionGroups(stages)[0].running, false);
+});

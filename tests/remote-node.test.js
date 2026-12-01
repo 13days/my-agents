@@ -305,10 +305,13 @@ test('a recoverable execution survives a control disconnect and replays missed o
  const events=[],session=await registry.adapter('persistent','recoverable').open({sessionId:'persistent-native',cwd:os.tmpdir(),emit:(event,data)=>events.push({event,data}),onIdle(){},onClosed(){events.push({event:'closed'})}});
  session.submit('original-turn',{prompt:'continue the same execution'});await until(()=>events.some(e=>e.event==='turn'));
  first.close();await until(()=>!registry.node('recoverable'));assert.equal(stops,0);assert.equal(runtime.running().length,1);
+ assert.deepEqual(runtime.running({ sessionIds: true }), ['persistent-native']);
+ assert.notEqual(runtime.running()[0], 'persistent-native');
  options.emit('text',{messageId:'original-turn',text:'output while disconnected'});
  const second=connect();t.after(()=>{second.close();runtime.shutdown()});await attachRemoteNode({peer:second,registry,log:{warn(){}}});
  await until(()=>events.some(e=>e.event==='text'));assert.equal(events.filter(e=>e.event==='text').length,1);assert.equal(launches,1);assert.equal(stops,0);
  active='';options.emit('done',{messageId:'original-turn'});options.onIdle();await until(()=>events.some(e=>e.event==='done'));assert.equal(session.busy,false);
+ assert.deepEqual(runtime.running({ sessionIds: true }), []);
 });
 
 test('a rebuilt controller finds the existing native execution instead of starting a duplicate', async t => {
