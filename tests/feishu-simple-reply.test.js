@@ -51,3 +51,10 @@ test('shutdown racing with reaction creation removes the late reaction too', asy
   const start = f.reply.start(); await f.reply.close(); resolve('late_reaction'); await start;
   assert.deepEqual(f.events, [['remove', 'incoming', 'late_reaction']]);
 });
+
+test('Markdown delivery replaces progress with the main result when provided', async () => {
+  const f = fixture(); await f.reply.start(); f.attach();
+  f.emit('text', {text:'Checking…'}); f.emit('done', {finalText:'Full final answer.'});
+  await tick();
+  assert.equal(f.events.find(e=>e[0]==='send')[2].post.zh_cn.content[0][0].text,'Full final answer.');
+});

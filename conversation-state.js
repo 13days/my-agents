@@ -87,7 +87,12 @@
     if (event === 'tool') view.tools.set(data.id, { name: data.name, state: '执行中', input: JSON.stringify(data.input || {}, null, 2) });
     if (event === 'tool_result') { const tool = view.tools.get(data.id); if (tool) { tool.state = data.isError ? '失败' : '已完成'; tool.output = typeof data.output === 'string' ? data.output : JSON.stringify(data.output); } }
     if (event === 'error') { view.text += '\n⚠ ' + data.error; view.phase = '失败'; view.done = true; }
-    if (event === 'done') { if (data.isError && !view.text) view.text = data.error || '引擎报告执行失败，请检查模型与账号配置'; view.phase = data.isError ? '失败' : data.terminalInterrupted ? '已在原终端中断' : data.terminalTakeover ? '已由原终端接手' : data.interrupted ? '已按补充消息继续' : '已完成'; view.done = true; }
+    if (event === 'done') {
+      if (data.finalText && !data.isError && !data.interrupted) view.text = data.finalText;
+      if (data.isError && !view.text) view.text = data.error || '引擎报告执行失败，请检查模型与账号配置';
+      view.phase = data.isError ? '失败' : data.terminalInterrupted ? '已在原终端中断' : data.terminalTakeover ? '已由原终端接手' : data.interrupted ? '已按补充消息继续' : '已完成';
+      view.done = true;
+    }
     if (event === 'stopped') { view.phase = '已停止'; view.done = true; }
     if (event === 'end') { view.phase = data.state === 'unknown' || view.phase === '结果待核对' ? '结果待核对' : '连接已结束'; view.done = true; }
     return view;

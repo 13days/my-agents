@@ -1534,3 +1534,23 @@ test('Feishu follows the shared machine on a new topic and keeps the original bi
   assert.equal(f.calls.at(-1).machineId, 'linux');
   assert.equal(f.gateway.status().config.defaultMachine, '');
 });
+
+test('the final Feishu card and its saved share result use the main answer after background progress', async t => {
+  const f = await fixture(t); await f.pair();
+  const finalText = '| Setting | Value |\n| --- | --- |\n| Account | 42 |';
+  let id;
+  f.panel.submit = async input => { id = input.messageId; };
+  f.panel.watch = (_session, event) => {
+    event('text', {messageId:id,text:'Still checking.'});
+    event('warning', {messageId:id,kind:'native_background',warning:'Agent running'});
+    event('done', {messageId:id,finalText});
+    return () => {};
+  };
+  await f.gateway.receive(f.msg('Look up the settings'));
+  await f.gateway.stop();
+  const card = f.updated.at(-1).card;
+  assert.ok(JSON.stringify(card).includes('Account | 42'));
+  assert.ok(!JSON.stringify(card).includes('Still checking.'));
+  const saved = JSON.parse(fs.readFileSync(path.join(f.dir,'panel-feishu-state.json')));
+  assert.ok(JSON.stringify(saved.cards[f.sent.at(-1).messageId].result).includes('Account | 42'));
+});
