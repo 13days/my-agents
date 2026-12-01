@@ -28,6 +28,7 @@ function feishuHelp(engineIds, { detailed = true, copy = zh => zh } = {}) {
       ['/node', text('查看执行机器，或附节点名和项目路径切换。', 'List machines or append a node name and project path to switch.')],
       ['/reply', text('按聊天保存回复格式，支持 wide、card、markdown。', 'Save wide, card or markdown replies for this chat.'), true],
       ['/status', text('查看机器人连接与当前绑定。', 'Check the bot and current binding.')],
+      ['/health', text('查看全部机器磁盘、内存与运行状态，加 clean 可安全清理空间。', 'Check disk, memory and runtime health across machines; append clean to reclaim safe space.')],
       ['/leader', text('查看集群，附节点名可迁移主节点。', 'Show cluster status or append a node name to transfer leadership.'), true],
       ['/help', text('查看当前位置的命令。', 'Show commands for this chat.')],
     ]],

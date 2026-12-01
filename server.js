@@ -2307,6 +2307,18 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     activeMessageId: id => manager.get(id)?.session.currentId || '',
     pendingPermissions: id => manager.pendingPermissions(id),
     history: async (id, machine) => (await conversationHistory(id, machine))?.messages || [],
+    health: () => clusterAlert ? clusterAlert.clusterSnapshot() : Promise.resolve({ overall: 'green', nodes: [] }),
+    healthClean: async () => {
+      const local = diskJanitor ? await diskJanitor.runOnce({ emergency: false }) : { reclaimedBytes: 0 };
+      let totalReclaimed = local.reclaimedBytes || 0;
+      if (clusterNetwork) {
+        const peers = (clusterConfig?.members || []).filter(m => m.id !== machineId() && !m.witness);
+        const results = await Promise.allSettled(peers.map(m => clusterNetwork.call(m.id, 'health.clean', {}, { timeout: 20000 })));
+        for (const r of results) if (r.status === 'fulfilled') totalReclaimed += r.value?.reclaimedBytes || 0;
+      }
+      await healthMonitor?.sample({ forceDisk: true });
+      return { reclaimedBytes: totalReclaimed };
+    },
     sessionPreviews: items => sessionInspection.previews(items),
     sessionUserPage: (item, page) => sessionInspection.userPage(item, page),
     rename: (id, title) => { if (!listSessions().some(item => item.id === id)) throw new Error('会话不存在'); if (!title.trim() || title.trim().length > 80) throw new Error('名称需为 1–80 个字符'); sessionStore.update(id, { title: title.trim(), titleSource: 'manual' }); },
@@ -2418,7 +2430,7 @@ const server = http.createServer(async (req, res) => {
   if (scope && !knownProjects().includes(scope)) scope = '';
 
   try {
-    if (req.method === 'GET' && ['/directory-browser.js', '/heartflow-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
       const assetPath = path.join(__dirname, url.pathname.slice(1));
       const stream = fs.createReadStream(assetPath);
       stream.once('open', () => { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
@@ -2498,7 +2510,14 @@ const server = http.createServer(async (req, res) => {
       build: require('./core/build-info').buildInfo, ready: true,
       captureIndex: captureStore.status(), taskStore: runStore.status(), tasks: { running: manager.running().length, preparing: manager.preparing().length, executing: executionRuntime.running().length },
       cluster: { leader: cluster?.status().leader, hasQuorum: cluster?.status().hasQuorum },
+      stability: healthMonitor?.snapshot() || null,
     });
+    if (type === 'health' && req.method === 'POST' && parts[2] === 'clean') {
+      req.resume();
+      const result = diskJanitor ? await diskJanitor.runOnce({ emergency: false }) : { reclaimedBytes: 0 };
+      const view = clusterAlert ? await clusterAlert.clusterSnapshot() : null;
+      return sendJSON(res, 200, { ok: true, result, cluster: view });
+    }
     if (type === 'claude' && req.method === 'GET') { const info = resolveClaude(); return sendJSON(res, 200, { cli: info.path, version: info.version, source: info.source, candidates: info.candidates }); }
     if (url.searchParams.get('engine') === 'codex' && ['skills', 'config', 'commands', 'agents', 'plugins', 'workflows'].includes(type)) {
       if (parts.length > 3) return sendJSON(res, 404, { error: '资源不存在' });
@@ -2641,7 +2660,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (type === 'cluster') {
       res.setHeader('Cache-Control', 'no-store');
-      if (req.method === 'GET') { const data = cluster.status(); const members = (data.members || []).map(item => { const node = registry.node(item.id === data.nodeId ? 'local' : item.id); return { ...item, runtimeConnected: !!node, home: node?.host.homeDir(), platform: node?.info.platform || node?.host.platform, version: item.id === data.nodeId ? require('./package.json').version : node?.info.version, build: item.id === data.nodeId ? require('./core/build-info').buildInfo : node?.info.build }; }); return sendJSON(res, 200, { ...data, members, panel: { id: machineId(), bind: BIND_HOST, port: PORT }, gateway: { phase: feishuGateway.status().phase } }); }
+      if (req.method === 'GET') { const data = cluster.status(); const members = (data.members || []).map(item => { const node = registry.node(item.id === data.nodeId ? 'local' : item.id); return { ...item, runtimeConnected: !!node, home: node?.host.homeDir(), platform: node?.info.platform || node?.host.platform, version: item.id === data.nodeId ? require('./package.json').version : node?.info.version, build: item.id === data.nodeId ? require('./core/build-info').buildInfo : node?.info.build }; }); return sendJSON(res, 200, { ...data, members, nodeHealth: clusterAlert?.status().lastView.nodes || [], panel: { id: machineId(), bind: BIND_HOST, port: PORT }, gateway: { phase: feishuGateway.status().phase } }); }
       if (req.method === 'POST' && parts[2] === 'transfer') {
         const { target } = JSON.parse(await readBody(req, 64 * 1024) || '{}');
         return sendJSON(res, 202, await cluster.transfer(String(target || '')));
@@ -3396,7 +3415,50 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     if (!['status', 'configure', 'messages', 'refreshContacts', 'labelContact', 'newPairing', 'start', 'revealSecret', 'repairCard', 'removeBot', 'heartflowNotice'].includes(method)) throw new Error('未知网关操作');
     return feishuGateway[method](input);
   });
+  clusterNetwork.handle('health.snapshot', () => healthMonitor?.snapshot() || null);
+  clusterNetwork.handle('health.clean', () => diskJanitor ? diskJanitor.runOnce({ emergency: false }) : { reclaimedBytes: 0 });
 } else cluster = require('./core/cluster').createStandalone(imGateways);
+const diskJanitor = require('./core/disk-janitor').createDiskJanitor({
+  dir: DATA_DIR, claudeDir: CLAUDE_DIR,
+  hooks: {
+    activeRunIds: () => [...manager.running(), ...manager.preparing().map(p => p.id), ...executionRuntime.running()],
+    pruneRuns: opts => runStore.prune(opts),
+    pruneExecutorRuns: opts => executionRuntime.prune(opts),
+    pruneHeartflow: opts => heartflowStore?.prune(opts),
+    enforceCaptureQuota: (limit, opts) => captureStore.enforceQuota(limit, opts),
+  },
+});
+const healthMonitor = require('./core/health-monitor').createHealthMonitor({
+  dir: DATA_DIR,
+  probes: { janitor: () => diskJanitor.status() },
+  onLevelChange: (level, prev, snap) => {
+    captureStore.setPaused(!!snap.degradation.capturesPaused);
+    if (level === 'yellow' && prev === 'green') {
+      captureStore.enforceQuota(128 * 1024 * 1024);
+      diskJanitor.runOnce({ emergency: false }).catch(() => {});
+    } else if (level === 'red') {
+      diskJanitor.runOnce({ emergency: true }).catch(() => {});
+    }
+  },
+});
+const clusterAlert = require('./core/cluster-alert').createClusterAlert({
+  leadership: () => cluster.canStart(),
+  localNode: () => ({ id: machineId(), label: clusterConfig?.members?.find(m => m.id === machineId())?.label || '本机', snapshot: healthMonitor.snapshot() }),
+  peers: () => (clusterConfig?.members || []).filter(m => m.id !== machineId() && !m.witness).map(m => ({
+    id: m.id, label: m.label || m.id,
+    online: !!clusterNetwork?.connected().includes(m.id),
+    fetchSnapshot: () => clusterNetwork.call(m.id, 'health.snapshot', {}, { timeout: 5000 }),
+  })),
+  notify: async payload => {
+    const owner = feishuGateway.status().config.allowedUserIds?.[0];
+    if (!owner) return;
+    const { buildAlertCard } = require('./core/health-card');
+    await feishuGateway.heartflowNotice({ owner, card: buildAlertCard(payload) });
+  },
+});
+diskJanitor.start();
+healthMonitor.start();
+clusterAlert.start();
 // Watches every bot and the machines conversations are bound to; reports lasting problems to the owner.
 const imWatchdog = HISTORY_WORKER ? null : require('./core/im-watchdog').createImWatchdog({
   bots: feishuGateway, leadership: () => cluster.canStart(), machines: executionMachines,
@@ -3447,6 +3509,9 @@ const stopPanel = async (code = 0) => {
   try { server.close(); } catch {}
   try { proxyServer.close(); } catch {}
   imWatchdog?.stop?.();
+  clusterAlert?.stop?.();
+  healthMonitor?.stop?.();
+  diskJanitor?.stop?.();
   subscriptionLogin?.close?.();
   larkSetup.close();
   macRuntime.close();
@@ -3463,6 +3528,7 @@ const stopPanel = async (code = 0) => {
 process.once('SIGTERM', () => stopPanel(0));
 process.once('SIGINT', () => stopPanel(0));
 process.on('unhandledRejection', reason => {
+  healthMonitor?.recordFault('unhandled_rejection', reason);
   console.error('未处理的异步异常：', reason?.stack || reason);
 });
 process.on('uncaughtException', error => {

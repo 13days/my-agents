@@ -786,6 +786,15 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       return result;
     }
     if (!detailed(msg) && command === 'status') return send(msg, { text: `my-agents 在线 · ${contextLabel(msg)}独立会话\n当前引擎：${catalog().label(binding ? engineOf(binding) : defaultEngine())}\n${engines.switchHint(binding ? engineOf(binding) : defaultEngine())} 切换引擎\n此群使用简洁显示：普通文字回复，处理时显示思考表情。` });
+    if (command === 'health') {
+      const { buildHealthCard } = require('./core/health-card');
+      const clean = /^clean\b/i.test(arg);
+      const cleanResult = clean && panel.healthClean ? await panel.healthClean() : null;
+      const view = panel.health ? await panel.health() : { overall: 'green', nodes: [] };
+      const result = await send(msg, { card: buildHealthCard(view, { cleanResult }) });
+      rememberCard(result, msg);
+      return result;
+    }
     // /<引擎 id 或别名> [问题] 直接切换；/use 与 /engine 带参数时同样切换
     if (command && engines.find(command) && !['new', 'use', 'engine'].includes(command)) return useEngine(msg, engines.find(command), arg);
     if (command === 'engine' || command === 'use') {

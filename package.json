@@ -59,6 +59,7 @@
     "feishu-ui.js",
     "wecom-ui.js",
     "heartflow-ui.js",
+    "health-ui.js",
     "mermaid-ui.js",
     "vendor/mermaid/",
     "vendor/qr.js",

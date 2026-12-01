@@ -214,6 +214,7 @@ function renderUserGuide() {
 }
 </script>
 <script src="/feishu-help.js"></script>
+<script src="/health-ui.js"></script>
 <script src="/wecom-ui.js"></script>
 <script src="/conversation-state.js"></script>
 <script>
@@ -4786,6 +4787,7 @@ async function renderClusterPanel(savedConfig) {
     const availability = !data.enabled ? rt('在「聊天软件」中管理飞书、企业微信等连接。', 'Manage Feishu and WeCom connections in Chat apps.')
       : healthy ? rt(`${connectedCount} 台电脑在线。接收消息的电脑离线时，集群会选出另一台接管。`, `${connectedCount} machines online. Another takes over chat connections if the receiver goes offline.`) : reason;
     section.innerHTML = `<div class="machine-section-heading"><div><h2 id="computers-title">${esc(rt('运行任务的电脑', 'Computers that run tasks', 'タスクを実行するコンピューター'))}</h2><p class="route-muted">${esc(rt('新建对话时，可以选择本机或一台已连接的远程电脑来运行任务。', 'When starting a chat, choose this computer or a connected remote computer to run the task.'))}</p></div><button class="btn primary" id="machine-add-node">＋ ${esc(rt('添加电脑', 'Add computer', 'コンピューターを追加'))}</button></div>${selector}<div class="machine-grid">${cards}</div><section class="cluster-summary cluster-line ${healthy ? 'is-ready' : 'is-blocked'}"><div><h2 id="cluster-title">${esc(heading)}</h2><p>${esc(availability)}</p></div><button class="btn" id="cluster-refresh">${esc(rt('刷新', 'Refresh'))}</button></section><details class="cluster-diagnostics"><summary>${esc(rt('连接诊断（高级）', 'Election & connection diagnostics'))}</summary><p>${esc(rt(`可达成员 ${data.quorum?.online ?? members.length} / ${data.quorum?.total ?? members.length}；多数派需要 ${data.quorum?.required ?? 1} 个成员；主节点确认${data.hasQuorum ? '已完成' : '未完成'}`, `Reachable ${data.quorum?.online ?? members.length}/${data.quorum?.total ?? members.length}; majority ${data.quorum?.required ?? 1}; leader confirmation ${data.hasQuorum ? 'valid' : 'pending'}`))}</p><p>${esc(rt(`任期 ${data.term ?? '—'} · 同步版本 ${data.snapshotIndex ?? '—'} · 本机监听 ${data.panel?.bind || '未知'}:${data.panel?.port || ''}`, `Term ${data.term ?? '—'} · snapshot ${data.snapshotIndex ?? '—'} · bind ${data.panel?.bind || '?'}:${data.panel?.port || ''}`))}</p>${members.map(item => `<p><strong>${esc(item.label || item.id)}</strong> <code>${esc(item.url || '')}</code></p>`).join('')}</details>`;
+    globalThis.renderClusterHealth?.(section, data);
     $('#cluster-refresh').onclick = renderClusterPanel;
     const addNode = $('#machine-add-node'); if (addNode) addNode.onclick = openNodeAccess;
     section.querySelectorAll('[data-copy-directory]').forEach(button => button.onclick = async () => { try { await navigator.clipboard.writeText(button.dataset.copyDirectory); toast(rt('已复制完整目录', 'Full path copied')); } catch { toast(rt('请选中下方完整路径手动复制', 'Select the full path below to copy it'), false); } });
