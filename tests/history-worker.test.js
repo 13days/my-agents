@@ -102,3 +102,19 @@ test('global search merges peers by message time, deduplicates replicas and page
   } while (next);
   assert.deepEqual(results.map(row => row.key), rows.map(row => row.key));
 });
+
+test('forEachLine streams multibyte UTF-8 across chunk boundaries and handles missing/empty files', t => {
+  const { forEachLine, detachString } = require('../core/incremental-jsonl');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-lines-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fp = path.join(dir, 'sample.jsonl');
+  const expected = ['第一行中文内容', 'second line ascii', '末尾无换行的第三行🚀'];
+  fs.writeFileSync(fp, expected[0] + '\n\n' + expected[1] + '\n' + expected[2]);
+  const seen = [];
+  assert.equal(forEachLine(fp, line => seen.push(line), 7), true);
+  assert.deepEqual(seen, expected);
+  assert.equal(forEachLine(path.join(dir, 'missing.jsonl'), () => assert.fail('should not run')), false);
+  assert.equal(detachString('2026-12-01T00:00:00.000Z'), '2026-12-01T00:00:00.000Z');
+  assert.equal(detachString(''), '');
+});
+

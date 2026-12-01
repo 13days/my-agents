@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { updateJsonLines } = require('../../core/incremental-jsonl');
+const { updateJsonLines, forEachLine } = require('../../core/incremental-jsonl');
 const { reasoningText } = require('./runner');
 const { messageTimestamp, annotateMessageTimings } = require('../../message-timing');
 
@@ -50,16 +50,12 @@ function codexRecord(row) {
 function codexAssistantText(content) {
   return (Array.isArray(content) ? content : []).filter(b => b?.type === 'output_text' || b?.type === 'text').map(b => b.text || '').join('');
 }
-function records(fp) {
-  let text; try { text = fs.readFileSync(fp, 'utf8'); } catch { return []; }
-  const out = [];
-  for (const line of text.split('\n')) {
-    if (!line) continue;
-    let d; try { d = JSON.parse(line); } catch { continue; }
+function forEachRecord(fp, consume) {
+  forEachLine(fp, line => {
+    let d; try { d = JSON.parse(line); } catch { return; }
     const record = codexRecord(d);
-    if (record) out.push(record);
-  }
-  return out;
+    if (record) consume(record);
+  });
 }
 
 function updateRecords(fp, cached, initialize, consume) {
@@ -127,8 +123,9 @@ function createCodexSessions({ home } = {}) {
     return value;
   }
   function list() {
-    const out = [];
-    for (const [id, fp] of files()) { const s = summary(id, fp); if (s && (s.count || s.project)) out.push(s); }
+    const out = [], current = files(), live = new Set(current.values());
+    for (const fp of summaryCache.keys()) if (!live.has(fp)) summaryCache.delete(fp);
+    for (const [id, fp] of current) { const s = summary(id, fp); if (s && (s.count || s.project)) out.push(s); }
     return out.sort((a, b) => b.last - a.last);
   }
   const messageCache = new Map();
@@ -196,18 +193,18 @@ function createCodexSessions({ home } = {}) {
     let rateLimits = null, rateAt = 0;
     {
       let model = '', prev = null;
-      for (const { ts, kind, p } of records(fp)) {
+      forEachRecord(fp, ({ ts, kind, p }) => {
         if (kind === 'turn_context' && p.model) model = p.model;
         if (kind === 'event_msg' && p.type === 'thread_settings_applied' && p.thread_settings?.model) model = p.thread_settings.model;
-        if (kind !== 'event_msg' || p.type !== 'token_count') continue;
+        if (kind !== 'event_msg' || p.type !== 'token_count') return;
         const at = Date.parse(ts) || 0;
         if (p.rate_limits && at >= rateAt) { rateLimits = p.rate_limits; rateAt = at; }
         const total = p.info?.total_token_usage;
-        if (!total) continue;
+        if (!total) return;
         const delta = {};
         for (const key of ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens']) delta[key] = Math.max(0, (total[key] || 0) - (prev?.[key] || 0));
         prev = total;
-        if (!Object.values(delta).some(Boolean)) continue;
+        if (!Object.values(delta).some(Boolean)) return;
         const day = at ? new Date(at).toISOString().slice(0, 10) : 'unknown';
         const m = model || 'unknown';
         for (const [map, key] of [[daily, day], [models, m]]) {
@@ -215,7 +212,7 @@ function createCodexSessions({ home } = {}) {
           row.input += delta.input_tokens; row.cached += delta.cached_input_tokens; row.output += delta.output_tokens; row.reasoning += delta.reasoning_output_tokens; row.turns++;
           map.set(key, row);
         }
-      }
+      });
     }
     const value = { daily: [...daily.values()], models: [...models.values()], rateLimits, rateAt };
     statsCache.set(fp, { size: st.size, mtime: st.mtimeMs, value });

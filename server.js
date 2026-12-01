@@ -24,6 +24,7 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const { messageTimestamp, annotateMessageTimings } = require('./message-timing');
+const { forEachLine, detachString } = require('./core/incremental-jsonl');
 const { noResponseMarker } = require('./engines/claude/result');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
@@ -689,7 +690,11 @@ function latestTranscriptPrompt(fp) {
         if (value.title || size === st.size) break;
       }
     } finally { fs.closeSync(fd); }
-    transcriptTitleCache.set(fp, { mtime: st.mtimeMs, size: st.size, value }); return value;
+    value = { title: detachString(value.title), at: value.at };
+    transcriptTitleCache.delete(fp);
+    transcriptTitleCache.set(fp, { mtime: st.mtimeMs, size: st.size, value });
+    if (transcriptTitleCache.size > 1000) transcriptTitleCache.delete(transcriptTitleCache.keys().next().value);
+    return value;
   } catch { return { title: '', at: 0 }; }
 }
 
@@ -719,19 +724,17 @@ function sessionMessages(id, options = {}) {
   const cached = sessionMessageCache.get(fp);
   if (cached?.revision === revision) return pageSessionMessages(cached.value, options);
   const messages = [];
-  let lines = [];
-  try { lines = fs.readFileSync(fp, 'utf8').split('\n'); } catch { return null; }
   const toolsById = new Map(), nativeUsers = new Set(), dropped = new Set();
   let previousInterrupted;
-  for (const line of lines) {
-    let d; try { d = JSON.parse(line); } catch { continue; }
+  const ok = forEachLine(fp, line => {
+    let d; try { d = JSON.parse(line); } catch { return; }
     const relay = claudeRelayMessage(d);
-    if (d.isSidechain || (d.isMeta && !relay)) continue;
+    if (d.isSidechain || (d.isMeta && !relay)) return;
     if (d.type === 'system' && d.subtype === 'turn_duration') {
       const last = messages.at(-1); const duration = d.durationMs ?? d.duration_ms;
       if (last?.role === 'assistant' && typeof duration === 'number' && duration >= 0) last.durationMs = duration;
     }
-    if (!d.message) continue;
+    if (!d.message) return;
     const timestamp = messageTimestamp(d.timestamp);
     if (d.type === 'user') {
       for (const block of Array.isArray(d.message.content) ? d.message.content : []) {
@@ -758,7 +761,7 @@ function sessionMessages(id, options = {}) {
         const last = messages.at(-1);
         if (last?.role === 'assistant') { if (!last.text) last.noResponse = true; }
         else messages.push({ role: 'assistant', text: '', tools: [], noResponse: true, timestamp });
-        continue;
+        return;
       }
       let add = ''; const tools = [];
       for (const b of d.message.content) {
@@ -769,12 +772,13 @@ function sessionMessages(id, options = {}) {
           tools.push(tool); toolsById.set(b.id, tool);
         }
       }
-      if (!add && !tools.length) continue;
+      if (!add && !tools.length) return;
       const prev = messages[messages.length - 1];
       if (prev && prev.role === 'assistant') { if (add) { prev.text = prev.text ? prev.text + '\n\n' + add : add; delete prev.noResponse; } prev.tools.push(...tools); if (timestamp) prev.timestamp = timestamp; }
       else messages.push({ role: 'assistant', text: add, tools, ...(timestamp ? { timestamp } : {}) });
     }
-  }
+  });
+  if (!ok) return null;
   let visible = messages;
   if (dropped.size) {
     visible = messages.filter(m => !m.interrupted || !nativeUsers.has(m.id));
@@ -967,16 +971,15 @@ function localDay(ts) {
 const PARSE_VERSION = 3; // 解析结构变更时 +1，旧缓存自动重建
 function parseTranscript(fp) {
   const out = { v: PARSE_VERSION, records: [], userMsgs: 0, userByDay: {}, hourCounts: {}, firstTs: null, toolUses: [] };
-  let content;
-  try { content = fs.readFileSync(fp, 'utf8'); } catch { return out; }
-  for (const line of content.split('\n')) {
-    if (!line) continue;
+  // Stream in bounded chunks and detach retained timestamps so V8 SlicedStrings
+  // cannot pin entire multi-MB transcript files inside _usageCache.
+  forEachLine(fp, line => {
     const isAssistant = line.includes('"type":"assistant"');
     const isUser = !isAssistant && line.includes('"type":"user"');
-    if (!isAssistant && !isUser) continue;
+    if (!isAssistant && !isUser) return;
     const tsm = line.match(/"timestamp":"([^"]+)"/);
     const ts = tsm ? tsm[1] : null;
-    if (ts && (!out.firstTs || ts < out.firstTs)) out.firstTs = ts;
+    if (ts && (!out.firstTs || ts < out.firstTs)) out.firstTs = detachString(ts);
     if (ts) {
       const h = new Date(ts).getHours();
       out.hourCounts[h] = (out.hourCounts[h] || 0) + 1;
@@ -984,12 +987,12 @@ function parseTranscript(fp) {
     if (isUser) {
       out.userMsgs++;
       if (ts) { const d = localDay(ts); out.userByDay[d] = (out.userByDay[d] || 0) + 1; }
-      continue;
+      return;
     }
     let d;
-    try { d = JSON.parse(line); } catch { continue; }
+    try { d = JSON.parse(line); } catch { return; }
     const m = d.message;
-    if (!m) continue;
+    if (!m) return;
     // 工具调用 → 技能/智能体/工作流使用统计（tool_use.id 用于去重流式重复行）
     if (Array.isArray(m.content)) {
       for (const b of m.content) {
@@ -1001,7 +1004,7 @@ function parseTranscript(fp) {
         if (kind && typeof name === 'string' && name) out.toolUses.push({ id: b.id, kind, name });
       }
     }
-    if (!m.usage || !m.model || m.model === '<synthetic>') continue;
+    if (!m.usage || !m.model || m.model === '<synthetic>') return;
     const u = m.usage;
     // 缓存写分 5 分钟 / 1 小时两档（1 小时价格是 2 倍），算费用时要区分
     const c1 = (u.cache_creation && u.cache_creation.ephemeral_1h_input_tokens) || 0;
@@ -1014,7 +1017,7 @@ function parseTranscript(fp) {
       in: u.input_tokens || 0, out: u.output_tokens || 0,
       cr: u.cache_read_input_tokens || 0, cc: u.cache_creation_input_tokens || 0, c1,
     });
-  }
+  });
   // 流式响应同一条消息会写多行、output_tokens 逐行递增：同 key 只保留最终（各字段最大）值
   const byKey = new Map();
   const rest = [];
@@ -1073,13 +1076,17 @@ function transcriptFiles(maxDepth = 4) {
 // 带 mtime 缓存的单文件解析
 function parsedFor(fp) {
   let st;
-  try { st = fs.statSync(fp); } catch { return null; }
+  try { st = fs.statSync(fp); } catch { _usageCache.delete(fp); return null; }
   let entry = _usageCache.get(fp);
   if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size || entry.parsed.v !== PARSE_VERSION) {
     entry = { mtimeMs: st.mtimeMs, size: st.size, parsed: parseTranscript(fp) };
     _usageCache.set(fp, entry);
   }
   return entry.parsed;
+}
+function pruneUsageCache(files) {
+  const live = new Set(files);
+  for (const fp of _usageCache.keys()) if (!live.has(fp)) _usageCache.delete(fp);
 }
 
 // 使用次数统计：命令来自 history.jsonl（长期），技能/智能体/工作流来自 transcripts 的工具调用（约 30 天）
@@ -1203,15 +1210,14 @@ function sessionReplay(id) {
   let fp = project ? path.join(CLAUDE_DIR, 'projects', encodeProject(project), id + '.jsonl') : '';
   if (!fp || !fs.existsSync(fp)) fp = transcriptPathFor(id); // 兜底：按 id 直接找
   if (!fp || !fs.existsSync(fp)) return null;
-  const raw = fs.readFileSync(fp, 'utf8').split('\n');
   // 第一遍：收集 tool_result（在后续 user 行里，按 tool_use_id 配对）
   const toolResults = new Map();
-  for (const line of raw) {
-    if (!line.includes('"tool_result"')) continue;
+  forEachLine(fp, line => {
+    if (!line.includes('"tool_result"')) return;
     let d;
-    try { d = JSON.parse(line); } catch { continue; }
+    try { d = JSON.parse(line); } catch { return; }
     const content = d.message && d.message.content;
-    if (!Array.isArray(content)) continue;
+    if (!Array.isArray(content)) return;
     for (const b of content) {
       if (!b || b.type !== 'tool_result' || !b.tool_use_id) continue;
       const c = b.content;
@@ -1220,28 +1226,27 @@ function sessionReplay(id) {
         : JSON.stringify(c || '');
       toolResults.set(b.tool_use_id, (b.is_error ? '⚠ ' : '') + text);
     }
-  }
+  });
   // 第二遍：构建对话轮次（含思考过程、工具输入/返回、每轮耗时）
   const byMsgId = new Map(); // 流式重复行：同 message.id 保留最后一行
   const turns = [];
-  for (const line of raw) {
-    if (!line) continue;
+  forEachLine(fp, line => {
     const isU = line.includes('"type":"user"');
     const isA = !isU && line.includes('"type":"assistant"');
     const isDur = !isU && !isA && line.includes('"turn_duration"');
-    if (!isU && !isA && !isDur) continue;
+    if (!isU && !isA && !isDur) return;
     let d;
-    try { d = JSON.parse(line); } catch { continue; }
-    if (d.isSidechain) continue;
+    try { d = JSON.parse(line); } catch { return; }
+    if (d.isSidechain) return;
     if (isDur) {
       if (d.durationMs) turns.push({ role: 'meta', ts: d.timestamp || '', durationMs: d.durationMs, messageCount: d.messageCount || 0 });
-      continue;
+      return;
     }
     const m = d.message;
-    if (!m) continue;
+    if (!m) return;
     if (isU) {
       const text = extractText(m.content);
-      if (!text.trim()) continue; // 纯 tool_result 消息已在第一遍消费
+      if (!text.trim()) return; // 纯 tool_result 消息已在第一遍消费
       turns.push({ role: 'user', ts: d.timestamp || '', text: text });
     } else {
       const text = extractText(m.content);
@@ -1253,7 +1258,7 @@ function sessionReplay(id) {
         input: JSON.stringify(b.input || {}, null, 2), // 缩进美化，完整参数
         result: toolResults.get(b.id) || '',
       }));
-      if (!text.trim() && !tools.length && !thinking) continue;
+      if (!text.trim() && !tools.length && !thinking) return;
       const turn = { role: 'assistant', ts: d.timestamp || '', text: text, thinking, tools, model: m.model || '', msgId: m.id || '' };
       if (m.id) {
         const prev = byMsgId.get(m.id);
@@ -1262,13 +1267,13 @@ function sessionReplay(id) {
           if (turn.text.length > prev.text.length) prev.text = turn.text;
           if (turn.thinking.length > prev.thinking.length) prev.thinking = turn.thinking;
           if (turn.tools.length > prev.tools.length) prev.tools = turn.tools;
-          continue;
+          return;
         }
         byMsgId.set(m.id, turn);
       }
       turns.push(turn);
     }
-  }
+  });
   // 关联 Inspector 抓包：响应 message.id 匹配到本会话的轮次，
   // 就把真实系统提示词 / 思考过程 / 客户端版本回填进回放（这些 transcript 里没有）
   let systemPrompt = '', clientVersion = '', userAgent = '', toolDefs = [];
@@ -1321,7 +1326,9 @@ function liveSnapshot(lang) {
   const seen = new Set();
   let todayCost = 0, todayTokens = 0, todayMsgs = 0, burn10 = 0;
   let activeSessions = 0;
-  for (const fp of transcriptFiles().files) {
+  const { files } = transcriptFiles();
+  pruneUsageCache(files);
+  for (const fp of files) {
     const entry = _usageCache.get(fp);
     const p = parsedFor(fp);
     if (!p) continue;
@@ -1407,6 +1414,7 @@ function readStats() {
   const projRoot = path.join(CLAUDE_DIR, 'projects');
   if (!fs.existsSync(projRoot)) return null;
   const { files, sessionFiles } = transcriptFiles();
+  pruneUsageCache(files);
   const seen = new Set();
   const modelUsage = {}, byDay = {}, hourCounts = {}, dayModels = {};
   let totalMessages = 0, firstTs = null;

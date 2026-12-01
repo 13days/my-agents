@@ -14,7 +14,8 @@ test('history pages preserve all long text, cover every message, and reuse uncha
   fs.writeFileSync(file, rows.map(JSON.stringify).join('\n') + '\n');
   let reads = 0;
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const context = vm.createContext({ ...require('../message-timing'), ...require('../engines/claude/result'), codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs: { ...fs, readFileSync(...args) { reads++; return fs.readFileSync(...args); } }, path,
+  const { forEachLine } = require('../core/incremental-jsonl');
+  const context = vm.createContext({ ...require('../message-timing'), ...require('../engines/claude/result'), forEachLine: (...args) => { reads++; return forEachLine(...args); }, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, path,
     readHistory: () => [], transcriptPathFor: () => file, transcriptHead: () => ({ cwd: dir }),
     transcriptUserText: text => text, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage, CLAUDE_DIR: dir,
   });
