@@ -1,9 +1,55 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { atomicWriteFile } = require('./safe-fs');
 const copy = value => JSON.parse(JSON.stringify(value));
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const uid = () => crypto.randomUUID();
+
+function pruneHeartflowState(s, nowMs, { maxMessages = 2000, messageTtlDays = 14, maxChecks = 500, terminalTtlDays = 30 } = {}) {
+  let prunedMessages = 0, prunedProposals = 0, prunedDeliveries = 0, prunedChecks = 0;
+  const terminalCutoff = nowMs - terminalTtlDays * 86400000;
+  const msgCutoff = nowMs - messageTtlDays * 86400000;
+  // Prune old terminal proposals and deliveries first.
+  const activeMsgIds = new Set();
+  for (const [id, p] of Object.entries(s.proposals || {})) {
+    const terminal = ['completed', 'ignored', 'merged', 'approved'].includes(p.state);
+    if (terminal && (p.updatedAt || p.createdAt || 0) < terminalCutoff) {
+      delete s.proposals[id]; prunedProposals++;
+    } else if (!terminal) {
+      for (const mid of p.messageIds || []) activeMsgIds.add(mid);
+    }
+  }
+  for (const [id, d] of Object.entries(s.deliveries || {})) {
+    const terminal = ['completed', 'failed', 'cancelled', 'unknown', 'blocked'].includes(d.state);
+    if (terminal && (d.updatedAt || d.createdAt || 0) < terminalCutoff) {
+      delete s.deliveries[id]; prunedDeliveries++;
+    } else if (!terminal) {
+      for (const src of d.sources || []) if (src?.id) activeMsgIds.add(src.id);
+    }
+  }
+  // Prune messages past TTL or maxMessages while protecting messages referenced by active proposals/deliveries.
+  const allMsgs = Object.entries(s.messages || {});
+  if (allMsgs.length > maxMessages || allMsgs.some(([, m]) => (m?.createdAt || m?.receivedAt || 0) < msgCutoff)) {
+    allMsgs.sort((a, b) => (b[1]?.createdAt || b[1]?.receivedAt || 0) - (a[1]?.createdAt || a[1]?.receivedAt || 0));
+    let kept = 0;
+    for (const [id, m] of allMsgs) {
+      const ts = m?.createdAt || m?.receivedAt || 0;
+      const keep = activeMsgIds.has(id) || (kept < maxMessages && ts >= msgCutoff);
+      if (keep) kept++;
+      else {
+        delete s.messages[id];
+        if (s.cursor) { delete s.cursor['analyzed:' + id]; delete s.cursor['reactions:' + id]; }
+        prunedMessages++;
+      }
+    }
+  }
+  if (Array.isArray(s.checks) && s.checks.length > maxChecks) {
+    prunedChecks = s.checks.length - maxChecks;
+    s.checks = s.checks.slice(-maxChecks);
+  }
+  return { prunedMessages, prunedProposals, prunedDeliveries, prunedChecks };
+}
 function createHeartflowStore({ dir, now = Date.now }) {
   const file = path.join(dir, 'panel-heartflow.json');
   let state = { schema: 1, config: { enabled: false, chats: [], intervalSeconds: 60, model: '', selfId: '', since: now(), modelEnabled: true }, messages: {}, matters: {}, proposals: {}, checks: [], deliveries: {}, cursor: {}, source: {} };
@@ -12,12 +58,7 @@ function createHeartflowStore({ dir, now = Date.now }) {
   function transaction(fn) {
     const next = copy(state), result = fn(next), encoded = JSON.stringify(next);
     if (encoded === serialized) return copy(result ?? null);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const tmp = file + '.' + uid() + '.tmp', fd = fs.openSync(tmp, 'wx', 0o600);
-    try {
-      try { fs.writeFileSync(fd, encoded); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-      fs.renameSync(tmp, file);
-    } catch (error) { fs.rmSync(tmp, { force: true }); throw error; }
+    atomicWriteFile(file, encoded, { mode: 0o600, dirMode: 0o700, fsync: true });
     state = next; serialized = encoded; revision = uid(); return copy(result ?? null);
   }
   const proposal = (s, id, version) => {
@@ -136,6 +177,7 @@ function createHeartflowStore({ dir, now = Date.now }) {
     claim(id) { return transaction(s=>{const d=s.deliveries[id];if(!d || d.state!=='queued')return null;d.state='dispatching';d.updatedAt=now();return d;}); },
     delivery(id, patch) { return transaction(s=>Object.assign(s.deliveries[id],patch,{updatedAt:now()})); },
     recover() { return transaction(s=>{for(const d of Object.values(s.deliveries))if(['dispatching','accepted','running'].includes(d.state)){d.state='unknown';d.error='服务重启，需核对原任务；未自动重发';}}); },
+    prune(options) { return transaction(s => pruneHeartflowState(s, now(), options)); },
   };
 }
-module.exports={createHeartflowStore};
+module.exports={createHeartflowStore, pruneHeartflowState};

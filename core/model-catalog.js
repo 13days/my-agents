@@ -6,7 +6,7 @@ function normalizeCodexModels(payload) {
   const preferred = unique.some(row => row.id === payload?.default_model) ? payload.default_model : unique[0]?.id || '';
   return { models: unique.map(({ id, name }) => ({ id, name })), defaultModel: preferred };
 }
-function createModelCatalog({ load, now = Date.now, ttl = 5 * 60 * 1000 }) {
+function createModelCatalog({ load, now = Date.now, ttl = 5 * 60 * 1000, maxEntries = 64 }) {
   const entries = new Map();
   return {
     async get(key = '', refresh = false) {
@@ -18,7 +18,8 @@ function createModelCatalog({ load, now = Date.now, ttl = 5 * 60 * 1000 }) {
           if (!normalized.defaultModel) throw new Error('当前账号未返回可用 Codex 模型，请检查账号或手动选择模型');
           return normalized;
         }).catch(error => { if (entries.get(key)?.pending === pending) entries.delete(key); throw error; });
-        entry = { at: now(), pending }; entries.set(key, entry);
+        entry = { at: now(), pending }; entries.delete(key); entries.set(key, entry);
+        while (entries.size > maxEntries) entries.delete(entries.keys().next().value);
       }
       return entry.pending;
     },

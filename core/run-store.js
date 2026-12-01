@@ -1,5 +1,21 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { atomicWriteJson } = require('./safe-fs');
+const MAX_TOOL_OUTPUT_BYTES = 32 * 1024;
+function stripMetaImages(input) {
+  if (!input || !Array.isArray(input.images) || !input.images.length) return input;
+  return {
+    ...input,
+    images: input.images.map(img => img?.data
+      ? { mimeType: img.mimeType || 'image/png', bytes: Buffer.byteLength(img.data, 'base64'), sha256: crypto.createHash('sha256').update(img.data).digest('hex').slice(0, 16) }
+      : img),
+  };
+}
+function trimJournalData(event, data) {
+  if (event !== 'tool_result' || !data || typeof data.output !== 'string') return data;
+  if (Buffer.byteLength(data.output) <= MAX_TOOL_OUTPUT_BYTES) return data;
+  const head = data.output.slice(0, 24 * 1024), tail = data.output.slice(-6 * 1024);
+  return { ...data, output: `${head}\n… [输出已截断，完整内容请查看原会话日志] …\n${tail}`, truncatedBytes: Buffer.byteLength(data.output) };
+}
 const ID = /^[\w-]{8,100}$/;
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'unknown']);
 function createRunStore({ dir, now = Date.now }) {
@@ -33,7 +49,7 @@ function createRunStore({ dir, now = Date.now }) {
     const value = { read, append(event, data) {
       const messageId = data.messageId || data.id;
       if (event === 'input' && messageId) update(id, { messageIds: [...new Set([...(records.get(id).messageIds || []), messageId])] });
-      const row = { seq: ++sequence, event, data, timestamp: now() };
+      const row = { seq: ++sequence, event, data: trimJournalData(event, data), timestamp: now() };
       const fd = fs.openSync(file, 'a+', 0o600);
       try {
         const size = fs.fstatSync(fd).size;
@@ -70,7 +86,7 @@ function createRunStore({ dir, now = Date.now }) {
     begin(meta, input) {
       const existing = [...records.values()].find(row => row.messageId === input.messageId || row.messageIds?.includes(input.messageId));
       if (existing) throw Object.assign(new Error('这条消息已经接收，请查看原任务；未重复执行'), { status: 409, runId: existing.id });
-      const id = crypto.randomUUID(), row = { ...meta, id, messageId: input.messageId, input, state: 'preparing', createdAt: now(), updatedAt: now() };
+      const id = crypto.randomUUID(), row = { ...meta, id, messageId: input.messageId, input: stripMetaImages(input), state: 'preparing', createdAt: now(), updatedAt: now() };
       atomic(path.join(root, id, 'meta.json'), row); records.set(id, row); return row;
     },
     update, journal, previousSession: id => previousSessions.get(id),
@@ -103,6 +119,37 @@ function createRunStore({ dir, now = Date.now }) {
     find: id => [...records.values()].reverse().filter(row => [row.id, row.sessionId, row.conversationId].includes(id)).sort((a,b) => b.createdAt - a.createdAt)[0],
     list: () => [...records.values()].sort((a,b) => b.createdAt - a.createdAt).map(({ input, ...row }) => ({ ...row, prompt: input?.prompt || '' })),
     recover() { for (const row of records.values()) if (!TERMINAL.has(row.state)) { const reason = '服务重启，执行结果待核对；未自动重新执行'; update(row.id, { state: 'unknown', reason }); journal(row.id).append('warning', { kind: 'recovery', warning: reason }); journal(row.id).append('end', { state: 'unknown' }); } },
+    prune({ maxAgeMs = 14 * 24 * 60 * 60 * 1000, maxRuns = 500, maxBytes = 64 * 1024 * 1024, protectedIds = new Set() } = {}) {
+      const cutoff = now() - maxAgeMs;
+      const dirBytes = id => {
+        let total = 0;
+        for (const name of ['meta.json', 'events.jsonl']) {
+          const st = fs.statSync(path.join(root, id, name), { throwIfNoEntry: false });
+          if (st) total += st.size;
+        }
+        return total;
+      };
+      const all = [...records.values()].map(row => ({ row, bytes: dirBytes(row.id) })).sort((a, b) => (b.row.updatedAt || b.row.createdAt || 0) - (a.row.updatedAt || a.row.createdAt || 0));
+      let totalBytes = all.reduce((sum, item) => sum + item.bytes, 0);
+      let kept = all.length, removed = 0, reclaimedBytes = 0;
+      // Remove oldest terminal runs first when past age, count, or byte budget.
+      for (let i = all.length - 1; i >= 0; i--) {
+        const { row, bytes } = all[i];
+        if (!TERMINAL.has(row.state) || protectedIds.has(row.id) || (row.sessionId && protectedIds.has(row.sessionId))) continue;
+        const ts = row.updatedAt || row.createdAt || 0;
+        const expired = maxAgeMs > 0 && ts < cutoff;
+        const overCount = kept > maxRuns;
+        const overBytes = totalBytes > maxBytes;
+        if (!expired && !overCount && !overBytes) continue;
+        try { fs.rmSync(path.join(root, row.id), { recursive: true, force: true }); } catch { continue; }
+        records.delete(row.id);
+        journals.delete(row.id);
+        detachedCache.delete(row.id);
+        kept--; totalBytes = Math.max(0, totalBytes - bytes);
+        removed++; reclaimedBytes += bytes;
+      }
+      return { removed, reclaimedBytes, remaining: records.size };
+    },
   };
 }
 module.exports = { createRunStore };

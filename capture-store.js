@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { routeRecord, updateRoutes, withinTurn } = require('./core/proxy-observation');
+const { isDiskFullError } = require('./core/safe-fs');
 
 function captureMetadata(rec) {
   let payload = {};
@@ -69,6 +70,7 @@ function createCaptureStore(file, options) {
   const segments = require('./core/capture-segments').createCaptureSegments(file, options);
   const records = new Map(), messages = new Map(), proxyRoutes = new Map();
   let sequence = 0, needsNewline = false, revision = 0, loading = null, loadError = '', generation = 0;
+  let pausedUntil = 0, pausedExternally = false, enospcStreak = 0, droppedCount = 0;
   function accept(id, entry, segment) {
     if (segment.removed || records.has(id)) return;
     entry.segment = segment;
@@ -133,9 +135,8 @@ function createCaptureStore(file, options) {
     }
     revision++;
   }
-  function append(rec) {
+  function writeOnce(rec, data) {
     fs.mkdirSync(path.dirname(file), {recursive:true});
-    const data = Buffer.from(JSON.stringify(rec)+'\n');
     const segment = segments.reserve(data.length + Number(needsNewline), forget);
     const fd = fs.openSync(file,'a',0o600);
     try {
@@ -146,6 +147,30 @@ function createCaptureStore(file, options) {
       accept(String(rec.id),captureEntry(rec,offset,data.length),segment);
       revision++;
     } finally { segment.bytes=fs.fstatSync(fd).size; fs.closeSync(fd); }
+  }
+  function append(rec) {
+    if (pausedExternally || (pausedUntil && Date.now() < pausedUntil)) {
+      droppedCount++;
+      return false;
+    }
+    const data = Buffer.from(JSON.stringify(rec)+'\n');
+    try {
+      writeOnce(rec, data);
+      enospcStreak = 0; pausedUntil = 0;
+      return true;
+    } catch (error) {
+      if (!isDiskFullError(error)) throw error;
+      // Reclaim oldest segment once and retry before entering backoff circuit breaker.
+      if (segments.dropOldest(forget, { includeLegacy: true }) > 0) {
+        try { writeOnce(rec, data); enospcStreak = 0; pausedUntil = 0; return true; } catch {}
+      }
+      enospcStreak++;
+      droppedCount++;
+      const backoffMs = Math.min(15 * 60 * 1000, 30 * 1000 * (2 ** Math.min(enospcStreak - 1, 5)));
+      pausedUntil = Date.now() + backoffMs;
+      options?.onFault?.('capture_enospc', error);
+      return false;
+    }
   }
   function get(id) {
     const entry = records.get(String(id));
@@ -163,7 +188,9 @@ function createCaptureStore(file, options) {
   }
   return {
     load, loadAsync, append, get,
-    status: () => ({ loading: !!loading, error: loadError, records: records.size, storage:segments.status() }),
+    status: () => ({ loading: !!loading, error: loadError, records: records.size, paused: pausedExternally || (pausedUntil > Date.now()), pausedUntil, dropped: droppedCount, storage:segments.status() }),
+    setPaused(paused) { pausedExternally = !!paused; if (!paused) { pausedUntil = 0; enospcStreak = 0; } },
+    enforceQuota(limitBytes, opts) { return segments.enforceQuota(limitBytes, forget, opts); },
     metadata: id => records.get(String(id))?.meta || null,
     latestProxyRoute(sessionId, window) {
       const latest = proxyRoutes.get(sessionId);

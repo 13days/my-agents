@@ -59,6 +59,7 @@ function createFeishuBots({ dir, create = createFeishuGateway, ...options }) {
     if (!gateway) throw new Error(appId === primaryApp() ? '主机器人不能在这里移除' : '机器人不存在');
     extras.delete(appId); await gateway.stop().catch(() => {});
     for (const name of Object.values(botFiles(appId))) fs.rmSync(path.join(dir, name), { force: true });
+    fs.rmSync(path.join(dir, 'feishu-bots', appId), { recursive: true, force: true });
     return status();
   }
   function status() { return { ...primary.status(), bots: bots() }; }

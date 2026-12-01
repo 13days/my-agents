@@ -83,6 +83,7 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
       return { sid, sessionId: record.sessionId, closed: record.closed, routed: !!session?.routed, nativeAttached: !!session?.nativeAttached, state: { currentId: session?.currentId || '', pendingCount: session?.pendingCount || 0, busy: !!session?.busy } };
     },
     record: (id, sid) => owner(id).records.get(sid),
+    prune: options => store?.prune?.(options) || { removed: 0, reclaimedBytes: 0, remaining: 0 },
     running: () => [...owners.values()].flatMap(entry => [...entry.sessions].filter(([sid, session]) => !entry.records.get(sid)?.closed && session.busy).map(([sid]) => sid)),
     shutdown() { clearInterval(sweepTimer); for (const entry of owners.values()) for (const session of entry.sessions.values()) { try { session.stop(); } catch {} } },
   };

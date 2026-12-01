@@ -130,7 +130,8 @@ function extractResponses(reqText, resText, isStream) {
 
 // `relay`: { token, credentials(mode) → headers | null } for remote-node Codex (see above).
 function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), request = { http, https }, relay = null, observation = null } = {}) {
-  const live = new Map();
+  const { createBoundedMap } = require('../../core/bounded-map');
+  const live = createBoundedMap({ maxEntries: 500, ttlMs: 60 * 60 * 1000 });
   let directUnavailableUntil = 0;
   async function handle(req, res) {
     const route = routeFor(req.url);

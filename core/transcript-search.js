@@ -1,15 +1,16 @@
 const { updateJsonLines } = require('./incremental-jsonl');
+const { createBoundedMap } = require('./bounded-map');
 const { claudeRelayMessage } = require('./claude-relay-message');
 const { codexRecord, codexUserText, codexAssistantText, SKIP_SEARCH } = require('../engines/codex/sessions');
 const { messageTimestamp } = require('../message-timing');
 
 const PAGE_SIZE = 80;
 const newest = (a, b) => a.key < b.key ? 1 : a.key > b.key ? -1 : 0;
+const estimateMessagesBytes = data => (data?.messages || []).reduce((sum, m) => sum + String(m?.text || '').length * 2 + 64, 256);
 
-function createTranscriptSearch({ files, claudeUserText, metadata, harnessSessions, harnessHistory }) {
-  // Keep only human-visible text in the history worker. The JSONL reader
-  // consumes appended bytes and rebuilds the file on truncation or rotation.
-  const cache = new Map();
+function createTranscriptSearch({ files, claudeUserText, metadata, harnessSessions, harnessHistory, maxCacheEntries = 300, maxCacheBytes = 64 * 1024 * 1024, maxHarnessEntries = 200, maxHarnessBytes = 16 * 1024 * 1024 }) {
+  // Keep only human-visible text in the history worker under strict entry/byte budgets.
+  const cache = createBoundedMap({ maxEntries: maxCacheEntries, maxBytes: maxCacheBytes, sizeOf: estimateMessagesBytes });
   function consume(state, row, engine) {
     let role, text;
     if (engine === 'claude') {
@@ -34,7 +35,7 @@ function createTranscriptSearch({ files, claudeUserText, metadata, harnessSessio
     if (text) state.messages.push({ role, text: text.replace(/\s+/g, ' ').trim(), ts: messageTimestamp(row.timestamp) || '' });
   }
 
-  const harnessCache = new Map();
+  const harnessCache = createBoundedMap({ maxEntries: maxHarnessEntries, maxBytes: maxHarnessBytes, sizeOf: estimateMessagesBytes });
   return async function search({ q, engine = 'all', before = '' }) {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return [];

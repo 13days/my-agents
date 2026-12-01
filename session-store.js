@@ -14,17 +14,24 @@ function autoTitlePatch(meta, prompt, firstTitle = '') {
   return { autoTitle: title, autoTitleAt: Date.now(), ...(isManualTitle(meta, firstTitle) ? { titleSource: 'manual' } : { title, titleSource: 'auto' }) };
 }
 
+const { atomicWriteJson } = require('./core/safe-fs');
+
 function createSessionStore(dir) {
   const file = path.join(dir, 'panel-sessions.json');
-  const read = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  let cached = {}, revision = '';
+  const read = () => {
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) { cached = {}; revision = ''; return {}; }
+    const next = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+    if (next !== revision) { cached = JSON.parse(fs.readFileSync(file, 'utf8')); revision = next; }
+    return { ...cached };
+  };
   function update(id, patch) {
     if (!/^[a-zA-Z0-9-]{8,100}$/.test(id)) throw new Error('无效的会话 ID');
     const records = read();
     records[id] = { ...records[id], ...patch };
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(records, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    atomicWriteJson(file, records, { spaces: 2, mode: 0o600, dirMode: 0o700 });
+    revision = '';
     return records[id];
   }
   return { read, update };

@@ -1,7 +1,7 @@
 // Browser connections subscribe to a job; closing a tab does not stop the CLI.
-function createChatJob(meta, { journal = null, recovered = false } = {}) {
+function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5000, maxEventBytes = 4 * 1024 * 1024 } = {}) {
   const events = [], subscribers = new Set(), listeners = new Set(), started = new Map();
-  let closed = recovered;
+  let closed = recovered, eventBytes = 0, truncated = false;
   let sequence = 0, journalHealthy = !!journal, persistenceError = '', lastEventAt = Date.now();
   // Every accepted turn must end with done, error or stopped. Track the ones still open so a
   // closing job or a silent engine can end them explicitly instead of leaving cards spinning.
@@ -13,11 +13,27 @@ function createChatJob(meta, { journal = null, recovered = false } = {}) {
     else if (event === 'done' || event === 'error') { if (id && open.has(id)) open.delete(id); else { const oldest = open.keys().next().value; if (oldest !== undefined) open.delete(oldest); } }
   };
   const write = (res, event, data, seq) => { if (!res.destroyed && !res.writableEnded) res.write(`${seq ? 'id: ' + (meta.jobId ? meta.jobId + ':' : '') + seq + '\n' : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  const sizeOf = item => { try { return Buffer.byteLength(JSON.stringify(item.data)); } catch { return 256; } };
   const remember = (event, data, seq) => {
     sequence = Math.max(sequence, seq);
     const last = events[events.length - 1];
-    if (event === 'text' && last?.event === 'text' && last.data.messageId === data.messageId) { last.data.text += data.text || ''; last.seq = seq; }
-    else events.push({ event, data: { ...data }, seq });
+    if (event === 'text' && last?.event === 'text' && last.data.messageId === data.messageId) {
+      const added = Buffer.byteLength(String(data.text || ''));
+      last.data.text += data.text || '';
+      last.seq = seq;
+      last._bytes = (last._bytes || 0) + added;
+      eventBytes += added;
+    } else {
+      const item = { event, data: { ...data }, seq };
+      item._bytes = sizeOf(item);
+      events.push(item);
+      eventBytes += item._bytes;
+    }
+    while (events.length > eventLimit || (eventBytes > maxEventBytes && events.length > 1)) {
+      const dropped = events.shift();
+      eventBytes = Math.max(0, eventBytes - (dropped?._bytes || 0));
+      truncated = true;
+    }
   };
   if (recovered && journal) for (const row of journal.read()) { remember(row.event, row.data, row.seq); track(row.event, row.data); }
   return {
@@ -53,7 +69,7 @@ function createChatJob(meta, { journal = null, recovered = false } = {}) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.socket?.setNoDelay(true); res.flushHeaders?.();
       write(res, 'meta', displayMeta);
-      const replay = after !== null && journalHealthy ? journal.read(after) : after !== null ? events.filter(item => item.seq > after) : events;
+      const replay = (after !== null || truncated) && journalHealthy ? journal.read(after || 0) : after !== null ? events.filter(item => item.seq > after) : events;
       for (const item of replay) write(res, item.event, item.data, item.seq);
       write(res, 'replay_end', {});
       if (closed) res.end();

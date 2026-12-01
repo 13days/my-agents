@@ -83,7 +83,27 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   let channelEpoch = 0;
   const replyTargets = new Map();
   const contacts = require('./feishu-contacts').createContactDirectory({ inbox, getChannel: () => channel, getAppId: () => config.appId, now });
-  const persist = () => { const drafts = Object.keys(state.drafts || {}); for (const id of drafts.slice(0,-100)) delete state.drafts[id]; state.receipts = state.receipts.slice(-2000); const keys = Object.keys(state.cards); for (const key of keys.slice(0, Math.max(0, keys.length - 1000))) delete state.cards[key]; atomic(stateFile, state); };
+  const trimObject = (obj, max) => {
+    if (!obj || typeof obj !== 'object') return;
+    const keys = Object.keys(obj);
+    for (const key of keys.slice(0, Math.max(0, keys.length - max))) delete obj[key];
+  };
+  const persist = () => {
+    trimObject(state.drafts, 100);
+    state.receipts = state.receipts.slice(-2000);
+    trimObject(state.cards, 1000);
+    trimObject(state.bindings, 500);
+    trimObject(state.engineBindings, 500);
+    trimObject(state.sessionRefs, 1000);
+    trimObject(state.sessionModels, 1000);
+    trimObject(state.listings, 100);
+    if (state.taskCards && typeof state.taskCards === 'object') {
+      const cutoff = now() - 24 * 60 * 60 * 1000;
+      for (const [k, v] of Object.entries(state.taskCards)) if (v?.updatedAt && v.updatedAt < cutoff) delete state.taskCards[k];
+      trimObject(state.taskCards, 200);
+    }
+    atomic(stateFile, state);
+  };
   const errorText = e => clip((errorMessage(e) || '飞书请求失败，请查看本机服务日志').split(config.appSecret || '\0').join('[secret]'), 600);
   const rememberError = e => { lastError = errorText(e); };
   const groupAllowed = msg => config.allowAllGroups || config.allowedChatIds.includes(msg.chatId) ||

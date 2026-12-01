@@ -48,13 +48,29 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     return { prompt, context, images: input.images || [], messageId };
   };
 
+  const MAX_RECOVERED_RUNS = 64;
+  function pruneRecovered() {
+    const recovered = [...runs.values()].filter(run => run.recovered);
+    const now = Date.now();
+    for (const run of recovered) {
+      if (now - (run.lastAccessAt || 0) >= retentionMs) runs.delete(run.id);
+    }
+    const remaining = [...runs.values()].filter(run => run.recovered).sort((a, b) => (a.lastAccessAt || 0) - (b.lastAccessAt || 0));
+    while (remaining.length > MAX_RECOVERED_RUNS) {
+      const oldest = remaining.shift();
+      if (oldest) runs.delete(oldest.id);
+    }
+  }
   function get(id) {
-    const current = runs.get(resolveId(id)); if (current) return current;
+    const current = runs.get(resolveId(id));
+    if (current) { if (current.recovered) current.lastAccessAt = Date.now(); return current; }
     const saved = runStore?.find(resolveId(id)); if (!saved?.sessionId) return null;
     if (!handoffAliases.has(id) && history.isOriginal?.(id) && saved.sessionId !== id) return null;
     const job = createChatJob(saved.jobMeta || { sessionId: saved.sessionId, jobId: saved.id, conversationId: saved.conversationId }, { journal: runStore.journal(saved.id), recovered: true });
-    const run = { id: saved.sessionId, engine: saved.engine, node: saved.node, job, recovered: true };
-    runs.set(run.id, run); return run;
+    const run = { id: saved.sessionId, engine: saved.engine, node: saved.node, job, recovered: true, lastAccessAt: Date.now() };
+    runs.set(run.id, run);
+    pruneRecovered();
+    return run;
   }
   function current(id) { return runs.get(resolveId(id)); }
   function busy(id) { const run = current(id); return !!(live(run) && (run.session.currentId || run.session.pendingCount)); }

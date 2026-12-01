@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 
-function createCaptureSegments(file, {segmentBytes = 64 * 1024 ** 2, maxBytes = 512 * 1024 ** 2} = {}) {
+function createCaptureSegments(file, {segmentBytes = 32 * 1024 ** 2, maxBytes = 256 * 1024 ** 2} = {}) {
   if (!(segmentBytes > 0 && maxBytes >= segmentBytes)) throw new Error('抓包容量配置无效');
   const dir = file + '.segments';
   let active, archives;
@@ -48,9 +48,32 @@ function createCaptureSegments(file, {segmentBytes = 64 * 1024 ** 2, maxBytes = 
     fs.writeFileSync(file, '', {mode:0o600});
     onRemove(active); active = part(file);
   }
+  function enforceQuota(limitBytes, onRemove, { includeLegacy = false } = {}) {
+    init();
+    let reclaimed = 0;
+    let usage = active.bytes + archives.reduce((n, p) => n + (!includeLegacy && p.legacy ? 0 : p.bytes), 0);
+    const ordered = includeLegacy ? [...archives].sort((a, b) => Number(b.legacy) - Number(a.legacy)) : [...archives];
+    for (const old of ordered) {
+      if (usage <= limitBytes) break;
+      if (!includeLegacy && old.legacy) continue;
+      const bytes = old.bytes;
+      remove(old, onRemove);
+      usage -= bytes;
+      reclaimed += bytes;
+    }
+    return reclaimed;
+  }
+  function dropOldest(onRemove, { includeLegacy = true } = {}) {
+    init();
+    const candidate = archives.find(p => !p.legacy) || (includeLegacy ? archives.find(p => p.legacy) : null);
+    if (!candidate) return 0;
+    const bytes = candidate.bytes;
+    remove(candidate, onRemove);
+    return bytes;
+  }
   return {
     snapshots() { init(); return [active, ...archives.slice().reverse().sort((a,b)=>Number(a.legacy)-Number(b.legacy))].filter(p=>p.bytes); },
-    reserve, clear,
+    reserve, clear, enforceQuota, dropOldest,
     clearLegacy(onRemove) {
       init();
       const old = archives.find(p=>p.legacy);

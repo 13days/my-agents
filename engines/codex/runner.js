@@ -68,7 +68,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     const args = codexArgs({ threadId: threadId || resumeId, cwd, model, config, images: files });
     let proc;
     try { proc = spawnImpl(cli, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
-    catch (e) { finish({ error: `无法启动 Codex：${e.message}` }); return; }
+    catch (e) { for (const file of files) fs.rm(file, { force: true }, () => {}); finish({ error: `无法启动 Codex：${e.message}` }); return; }
     child = proc;
     let buffer = '', completed = false, failed = '';
     const tools = new Set(), summaries = new Map();

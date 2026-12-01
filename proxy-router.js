@@ -57,9 +57,11 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
   if (!config.sessionRoutes || typeof config.sessionRoutes !== 'object' || Array.isArray(config.sessionRoutes)) config.sessionRoutes = {};
   let shared = [], prepare = null, routeObserver = null, poolRequired = false;
   const accountsOf = () => [...config.accounts, ...shared];
+  const { createBoundedMap } = require('./core/bounded-map');
   const health = new Map();
-  const live = new Map(); // sessionId -> { accountId, accountName, inflight, lastAt, lastStatus, model, pinned }
-  const modelCache = new Map(), modelHealth = new Map();
+  const live = createBoundedMap({ maxEntries: 500, ttlMs: LIVE_TTL }); // sessionId -> { accountId, accountName, inflight, lastAt, lastStatus, model, pinned }
+  const modelCache = createBoundedMap({ maxEntries: 128, ttlMs: 30 * 60 * 1000 });
+  const modelHealth = createBoundedMap({ maxEntries: 512, ttlMs: 30 * 60 * 1000 });
   const modelKey = (a,m) => JSON.stringify([a.id,a.url,a.token,m]);
   const mappedModel = (a,m) => {const map=a.modelMap||{},key=Object.keys(map).find(k=>k!=='*'&&m.toLowerCase().includes(k.toLowerCase()));return map[m]||map[key]||map['*']||m;};
   function modelRank(a,m){

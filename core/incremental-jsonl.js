@@ -1,6 +1,7 @@
 const fs = require('fs');
 
 const HEAD_BYTES = 256;
+const DEFAULT_MAX_LINE_BYTES = 32 * 1024 * 1024;
 
 // Materialize a small standalone copy so V8 SlicedStrings cannot pin a large
 // chunk or file buffer in large_object_space.
@@ -24,7 +25,7 @@ function prefixBytes(parts, len) {
 // never allocate a single giant string (or hit V8's ~512 MiB max string length).
 // When `skip(headBuffer)` returns true, the rest of the line is discarded at the
 // raw byte level without UTF-8 decoding or buffering multi-MB skipped lines.
-function forEachLine(fp, consume, chunkSize = 256 * 1024, { skip } = {}) {
+function forEachLine(fp, consume, chunkSize = 256 * 1024, { skip, maxLineBytes = DEFAULT_MAX_LINE_BYTES } = {}) {
   let fd;
   try { fd = fs.openSync(fp, 'r'); } catch { return false; }
   try {
@@ -60,7 +61,8 @@ function forEachLine(fp, consume, chunkSize = 256 * 1024, { skip } = {}) {
         } else {
           const tail = Buffer.from(buffer.subarray(start, n));
           parts.push(tail); partLen += tail.length;
-          if (skip && !checkedSkip && partLen >= HEAD_BYTES) {
+          if (partLen > maxLineBytes) { skipping = true; parts = []; partLen = 0; }
+          else if (skip && !checkedSkip && partLen >= HEAD_BYTES) {
             if (skip(prefixBytes(parts, partLen))) { skipping = true; parts = []; partLen = 0; }
             else checkedSkip = true;
           }
@@ -77,7 +79,7 @@ function forEachLine(fp, consume, chunkSize = 256 * 1024, { skip } = {}) {
 
 // Each reader retains parsed state, not raw rollout records. Re-read only the
 // appended bytes; preserve an incomplete UTF-8/JSON line until the next append.
-function updateJsonLines(fp, cached, initialize, consume, { skip } = {}) {
+function updateJsonLines(fp, cached, initialize, consume, { skip, maxLineBytes = DEFAULT_MAX_LINE_BYTES } = {}) {
   let fd;
   try { fd = fs.openSync(fp, 'r'); } catch { return null; }
   try {
