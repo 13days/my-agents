@@ -235,7 +235,8 @@ const DATA_DIR = require('./core/data-dir').resolveDataDir({ claudeDir: CLAUDE_D
 const BIND_HOST = process.env.MY_AGENTS_BIND || '127.0.0.1';
 const auth = HISTORY_WORKER ? null : require('./http/auth').createAuth({ port: PORT, bindHost: BIND_HOST, dir: DATA_DIR, publicHosts: (process.env.MY_AGENTS_PUBLIC_HOSTS || '').split(',').filter(Boolean) });
 const sessionStore = createSessionStore(DATA_DIR);
-const sessionPins = require('./core/session-pins').createSessionPins(DATA_DIR);
+const { createSessionPins } = require('./core/session-pins');
+const sessionMarks = { pin: createSessionPins(DATA_DIR), favorite: createSessionPins(DATA_DIR, 'favorite') };
 
 const TYPES = {
   commands:  { dir: path.join(CLAUDE_DIR, 'commands'),  layout: 'flat', ext: '.md' },  // <name>.md
@@ -708,8 +709,8 @@ function pageSessionMessages(value, { before, limit = 80 } = {}) {
 // 会话对话内容，供面板里接续聊天时展示上文
 function sessionMessages(id, options = {}) {
   if (isCodexSession(id)) {
-    const value = codexSessions.messages(id);
-    if (value) return pageSessionMessages(value, options);
+    const value = codexSessions.messages(id, options);
+    if (value) return typeof value.messageCount === 'number' ? value : pageSessionMessages(value, options);
   }
   const prompts = readHistory().filter(e => e.sessionId === id);
   let project = (prompts.find(e => e.project) || {}).project || '';
@@ -1626,6 +1627,11 @@ function listItems(type, scope) {
 
 function sendJSON(res, code, obj) {
   const data = JSON.stringify(obj);
+  if (data.length > 16384 && /\bgzip\b/i.test(res.req?.headers?.['accept-encoding'] || '')) {
+    const zipped = zlib.gzipSync(data, { level: 1 });
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+    return res.end(zipped);
+  }
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(data);
 }
@@ -2945,16 +2951,17 @@ const server = http.createServer(async (req, res) => {
 
     // ---- 会话历史 ----
     if (type === 'sessions') {
-      if (req.method === 'PUT' && parts.length === 4 && parts[3] === 'pin') {
+      if (req.method === 'PUT' && parts.length === 4 && Object.hasOwn(sessionMarks, parts[3])) {
         try {
-          const { pinned } = JSON.parse(await readBody(req, 1024));
-          const input = { id: decodeURIComponent(parts[2]), pinned };
+          const kind = parts[3], field = kind === 'pin' ? 'pinned' : 'favorite';
+          const body = JSON.parse(await readBody(req, 1024));
+          const input = { id: decodeURIComponent(parts[2]), [field]: body[field] };
           if (cluster?.status().enabled && !cluster.canStart()) {
             const leader = cluster.status().leader;
             if (!leader) return sendJSON(res, 409, { error: '主节点尚未就绪，请稍后重试' });
-            return sendJSON(res, 200, await clusterNetwork.call(leader, 'sessions.pin', input, { timeout: 5000 }));
+            return sendJSON(res, 200, await clusterNetwork.call(leader, 'sessions.' + kind, input, { timeout: 5000 }));
           }
-          return sendJSON(res, 200, sessionPins.set(input));
+          return sendJSON(res, 200, sessionMarks[kind].set(input));
         } catch (error) { return sendJSON(res, 400, { error: error.message }); }
       }
       if ((req.method === 'PATCH' || req.method === 'DELETE') && parts.length === 3) {
@@ -2974,13 +2981,14 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && parts.length === 2) {
         res.setHeader('Cache-Control', 'no-store');
         const directory = await sessionDirectory.list({ query: url.searchParams.get('q') || '', cachedPeers: url.searchParams.get('cachedPeers') === '1' });
-        const pins = sessionPins.read();
+        const pins = sessionMarks.pin.read(), favorites = sessionMarks.favorite.read();
         const checkpoints = conversations.read();
         const items = directory.sessions.map(s => ({
           name: (s.title || s.id).slice(0, 80),
           key: s.id, last: s.last,
           previousSessionId: s.previousSessionId || checkpoints[s.id]?.handoff?.previousSessionId || runStore.previousSession(s.id),
           pinnedAt: Object.hasOwn(pins, s.id) ? pins[s.id] : 0,
+          favoriteAt: Object.hasOwn(favorites, s.id) ? favorites[s.id] : 0,
           description: `${s.machineId} · ${path.basename(s.repository || s.project || '') || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''}${s.workspaceLabel ? ' · ' + s.workspaceLabel : ''} · ${s.last ? new Date(s.last).toISOString().slice(0, 16).replace('T',' ') : '?'}${s.latestPrompt ? ' · ' + s.latestPrompt.slice(0, 100) : ''}`,
           machineId: s.machineId, cwd: s.project, repository: s.repository, running: s.running, gitBranch: s.gitBranch, sessionName: s.sessionName,
           origin: 'user',
@@ -3306,9 +3314,9 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   clusterNetwork.handle('accounts.exchange', (source, packet) => { if (clusterConfig.members.find(item => item.id === source)?.witness) throw new Error('见证节点不参与凭证同步'); return accountPool.exchangeWire(packet); });
   clusterNetwork.handle('accounts.refresh', (_, input) => accountPool.refreshWire(input));
   clusterNetwork.handle('accounts.renew', (source, packet) => accountPool.renewWire(source, packet));
-  clusterNetwork.handle('sessions.pin', (_, input) => {
+  for (const [kind, store] of Object.entries(sessionMarks)) clusterNetwork.handle('sessions.' + kind, (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
-    return sessionPins.set(input);
+    return store.set(input);
   });
   clusterNetwork.handle('workspaces.save', async (_, input) => { if (!cluster.canStart()) throw new Error('当前节点没有主节点租约，请刷新后重试'); return workspaceStore.save(input); });
   clusterNetwork.handle('conversations.put', (_, record) => { if (!cluster.canStart()) throw new Error('当前节点没有共享状态写入租约'); conversations.merge(record); return { ok: true }; });

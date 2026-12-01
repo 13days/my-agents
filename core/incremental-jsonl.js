@@ -1,5 +1,6 @@
 const fs = require('fs');
-const { StringDecoder } = require('string_decoder');
+
+const HEAD_BYTES = 256;
 
 // Materialize a small standalone copy so V8 SlicedStrings cannot pin a large
 // chunk or file buffer in large_object_space.
@@ -7,48 +8,86 @@ function detachString(value) {
   return typeof value === 'string' && value.length ? Buffer.from(value).toString('utf8') : value;
 }
 
-// Stream UTF-8 lines in bounded chunks so multi-hundred-MB JSONL files never
-// allocate a single giant string (or hit V8's ~512 MiB max string length).
-function forEachLine(fp, consume, chunkSize = 256 * 1024) {
+function prefixBytes(parts, len) {
+  const out = Buffer.allocUnsafe(Math.min(len, HEAD_BYTES));
+  let written = 0;
+  for (const part of parts) {
+    const copy = Math.min(part.length, out.length - written);
+    part.copy(out, written, 0, copy);
+    written += copy;
+    if (written >= out.length) break;
+  }
+  return out;
+}
+
+// Stream UTF-8 lines in bounded byte chunks so multi-hundred-MB JSONL files
+// never allocate a single giant string (or hit V8's ~512 MiB max string length).
+// When `skip(headBuffer)` returns true, the rest of the line is discarded at the
+// raw byte level without UTF-8 decoding or buffering multi-MB skipped lines.
+function forEachLine(fp, consume, chunkSize = 256 * 1024, { skip } = {}) {
   let fd;
   try { fd = fs.openSync(fp, 'r'); } catch { return false; }
   try {
     const stat = fs.fstatSync(fd);
-    const buffer = Buffer.alloc(Math.min(chunkSize, Math.max(stat.size, 1)));
-    const decoder = new StringDecoder('utf8');
-    let offset = 0, pending = '';
+    const buffer = Buffer.allocUnsafe(Math.min(chunkSize, Math.max(stat.size, 1)));
+    let offset = 0, parts = [], partLen = 0, skipping = false, checkedSkip = false;
     while (offset < stat.size) {
       const n = fs.readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - offset), offset);
       if (!n) break;
       offset += n;
-      const text = pending + decoder.write(buffer.subarray(0, n));
-      let start = 0, end;
-      while ((end = text.indexOf('\n', start)) >= 0) {
-        const line = text.slice(start, end);
-        start = end + 1;
-        if (line) consume(line);
+      let start = 0;
+      while (start < n) {
+        const nl = buffer.indexOf(10, start);
+        const end = nl >= 0 && nl < n ? nl : -1;
+        if (skipping) {
+          if (end < 0) { start = n; break; }
+          skipping = false; checkedSkip = false; start = end + 1;
+          continue;
+        }
+        if (end >= 0) {
+          if (!parts.length) {
+            if (end > start && (!skip || !skip(buffer.subarray(start, Math.min(end, start + HEAD_BYTES))))) {
+              consume(buffer.toString('utf8', start, end));
+            }
+          } else {
+            if (end > start) { parts.push(buffer.subarray(start, end)); partLen += end - start; }
+            if (partLen > 0 && (checkedSkip || !skip || !skip(prefixBytes(parts, partLen)))) {
+              consume(Buffer.concat(parts, partLen).toString('utf8'));
+            }
+            parts = []; partLen = 0; checkedSkip = false;
+          }
+          start = end + 1;
+        } else {
+          const tail = Buffer.from(buffer.subarray(start, n));
+          parts.push(tail); partLen += tail.length;
+          if (skip && !checkedSkip && partLen >= HEAD_BYTES) {
+            if (skip(prefixBytes(parts, partLen))) { skipping = true; parts = []; partLen = 0; }
+            else checkedSkip = true;
+          }
+          start = n;
+        }
       }
-      pending = start < text.length ? text.slice(start) : '';
     }
-    const tail = pending + decoder.end();
-    if (tail) consume(tail);
+    if (!skipping && partLen > 0 && (checkedSkip || !skip || !skip(prefixBytes(parts, partLen)))) {
+      consume(Buffer.concat(parts, partLen).toString('utf8'));
+    }
     return true;
   } finally { fs.closeSync(fd); }
 }
 
 // Each reader retains parsed state, not raw rollout records. Re-read only the
 // appended bytes; preserve an incomplete UTF-8/JSON line until the next append.
-function updateJsonLines(fp, cached, initialize, consume) {
+function updateJsonLines(fp, cached, initialize, consume, { skip } = {}) {
   let fd;
   try { fd = fs.openSync(fp, 'r'); } catch { return null; }
   try {
     const stat = fs.fstatSync(fd);
     let extendedEof = false;
     if (cached?.eof && stat.size > cached.offset) {
-      const first = Buffer.alloc(1); fs.readSync(fd, first, 0, 1, cached.offset); extendedEof = first[0] !== 10;
+      const first = Buffer.allocUnsafe(1); fs.readSync(fd, first, 0, 1, cached.offset); extendedEof = first[0] !== 10;
     }
     if (!cached || extendedEof || cached.ino !== stat.ino || cached.dev !== stat.dev || stat.size < cached.offset || (stat.size === cached.offset && stat.mtimeMs !== cached.mtime)) {
-      cached = { ...initialize(), ino: stat.ino, dev: stat.dev, offset: 0, mtime: stat.mtimeMs, pending: '', decoder: new StringDecoder('utf8') };
+      cached = { ...initialize(), ino: stat.ino, dev: stat.dev, offset: 0, mtime: stat.mtimeMs, pending: Buffer.alloc(0), skipping: false };
     }
     const consumeLine = line => {
       let row; try { row = JSON.parse(line); } catch { return false; }
@@ -56,24 +95,63 @@ function updateJsonLines(fp, cached, initialize, consume) {
       consume(cached, row);
       return true;
     };
-    const buffer = Buffer.alloc(Math.min(1024 * 1024, stat.size - cached.offset));
-    if (stat.size > cached.offset) cached.eof = false;
-    while (cached.offset < stat.size) {
-      const n = fs.readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - cached.offset), cached.offset);
-      if (!n) break;
-      cached.offset += n;
-      const text = cached.pending + cached.decoder.write(buffer.subarray(0, n));
-      let start = 0, end;
-      while ((end = text.indexOf('\n', start)) >= 0) {
-        const line = text.slice(start, end); start = end + 1;
-        consumeLine(line);
+    const remaining = stat.size - cached.offset;
+    if (remaining > 0) {
+      cached.eof = false;
+      const buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, remaining));
+      let parts = cached.pending.length ? [cached.pending] : [];
+      let partLen = cached.pending.length;
+      let skipping = !!cached.skipping;
+      let checkedSkip = false;
+      while (cached.offset < stat.size) {
+        const n = fs.readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - cached.offset), cached.offset);
+        if (!n) break;
+        cached.offset += n;
+        let start = 0;
+        while (start < n) {
+          const nl = buffer.indexOf(10, start);
+          const end = nl >= 0 && nl < n ? nl : -1;
+          if (skipping) {
+            if (end < 0) { start = n; break; }
+            skipping = false; checkedSkip = false; start = end + 1;
+            continue;
+          }
+          if (end >= 0) {
+            if (!parts.length) {
+              if (end > start && (!skip || !skip(buffer.subarray(start, Math.min(end, start + HEAD_BYTES))))) {
+                consumeLine(buffer.toString('utf8', start, end));
+              }
+            } else {
+              if (end > start) { parts.push(buffer.subarray(start, end)); partLen += end - start; }
+              if (partLen > 0 && (checkedSkip || !skip || !skip(prefixBytes(parts, partLen)))) {
+                consumeLine(Buffer.concat(parts, partLen).toString('utf8'));
+              }
+              parts = []; partLen = 0; checkedSkip = false;
+            }
+            start = end + 1;
+          } else {
+            const tail = Buffer.from(buffer.subarray(start, n));
+            parts.push(tail); partLen += tail.length;
+            if (skip && !checkedSkip && partLen >= HEAD_BYTES) {
+              if (skip(prefixBytes(parts, partLen))) { skipping = true; parts = []; partLen = 0; }
+              else checkedSkip = true;
+            }
+            start = n;
+          }
+        }
       }
-      cached.pending = text.slice(start);
+      cached.skipping = skipping;
+      cached.pending = !skipping && partLen > 0 ? Buffer.concat(parts, partLen) : Buffer.alloc(0);
     }
     // Historical exports may omit the final newline. Consume a complete JSON
     // record once, but rebuild if a later write extends that same line.
-    if (cached.pending && consumeLine(cached.pending)) { cached.pending = ''; cached.eof = true; }
-    else if (cached.pending) cached.pending = detachString(cached.pending);
+    if (!cached.skipping && cached.pending.length) {
+      if (skip && skip(cached.pending.subarray(0, Math.min(cached.pending.length, HEAD_BYTES)))) {
+        cached.pending = Buffer.alloc(0); cached.eof = true;
+      } else if (consumeLine(cached.pending.toString('utf8'))) {
+        cached.pending = Buffer.alloc(0); cached.eof = true;
+      }
+    }
     cached.mtime = stat.mtimeMs;
     return cached;
   } finally { fs.closeSync(fd); }

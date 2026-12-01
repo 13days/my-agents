@@ -57,3 +57,29 @@ test('later assistant appends refresh inferred timing without mutating an earlie
   assert.equal(first.messages.at(-1).text, 'first part'); assert.equal(first.messages.at(-1).durationMs, 1000);
   assert.equal(next.messages.at(-1).text, 'first part\n\nsecond part'); assert.equal(next.messages.at(-1).durationMs, 2000);
 });
+test('multi-MB compacted lines are skipped at byte level while paged reads clone only the requested slice with intact timing', t => {
+  const { file, id, sessions } = fixture(t);
+  const reply = (text, time) => JSON.stringify({ timestamp: time, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } });
+  const compacted = JSON.stringify({ timestamp: '2026-11-16T00:00:05Z', ordinal: 10, type: 'compacted', payload: { message: '', replacement_history: 'x'.repeat(2 * 1024 * 1024) } });
+  const rows = [
+    record('session_meta', { cwd: '/work' }),
+    JSON.stringify({ timestamp: '2026-11-16T00:00:00Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'turn 1 ("type":"compacted" inside user text)' }] } }),
+    reply('answer 1', '2026-11-16T00:00:02Z'),
+    compacted,
+    JSON.stringify({ timestamp: '2026-11-16T00:00:10Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'turn 2' }] } }),
+    reply('answer 2', '2026-11-16T00:00:13Z'),
+  ];
+  fs.writeFileSync(file, rows.join('\n') + '\n');
+  assert.equal(sessions.list()[0].count, 2);
+  const page = sessions.messages(id, { limit: 1 });
+  assert.equal(page.messageCount, 4);
+  assert.equal(page.truncated, true);
+  assert.equal(page.historyBefore, 3);
+  assert.equal(page.messages.length, 1);
+  assert.equal(page.messages[0].text, 'answer 2');
+  assert.equal(page.messages[0].durationMs, 3000);
+  const older = sessions.messages(id, { before: page.historyBefore, limit: 3 });
+  assert.equal(older.truncated, false);
+  assert.equal(older.historyBefore, 0);
+  assert.deepEqual(older.messages.map(m => m.text), ['turn 1 ("type":"compacted" inside user text)', 'answer 1', 'turn 2']);
+});

@@ -1,6 +1,6 @@
 const { updateJsonLines } = require('./incremental-jsonl');
 const { claudeRelayMessage } = require('./claude-relay-message');
-const { codexRecord, codexUserText, codexAssistantText } = require('../engines/codex/sessions');
+const { codexRecord, codexUserText, codexAssistantText, SKIP_SEARCH } = require('../engines/codex/sessions');
 const { messageTimestamp } = require('../message-timing');
 
 const PAGE_SIZE = 80;
@@ -57,7 +57,7 @@ function createTranscriptSearch({ files, claudeUserText, metadata, harnessSessio
       const { session, path, engine: source } = file;
       paths.add(path);
       if (visible[session]?.deleted || (engine !== 'all' && engine !== source)) continue;
-      const data = updateJsonLines(path, cache.get(path), () => ({ messages: [], project: '' }), (state, row) => consume(state, row, source));
+      const data = updateJsonLines(path, cache.get(path), () => ({ messages: [], project: '' }), (state, row) => consume(state, row, source), source === 'codex' ? { skip: SKIP_SEARCH } : undefined);
       if (!data) { cache.delete(path); continue; }
       cache.set(path, data);
       collect(session, source, data);

@@ -79,6 +79,7 @@ applyFontScale(savedFontScale);
     <button class="btn primary" id="saveBtn" style="display:none">保存</button>
     <button class="btn" id="cancelBtn" style="display:none">取消</button>
     <button class="btn danger" id="delBtn" disabled>删除</button>
+    <div id="chat-toolbar"></div>
     <button type="button" id="displayToggle" popovertarget="displayPanel"><span aria-hidden="true">Aa</span><span id="displayLabel">显示</span></button>
     <div id="displayPanel" popover="auto" role="group" aria-labelledby="displayLabel">
       <div class="display-row"><span id="fontScaleLabel">全局字号</span><div id="fontScaleControls" role="group" aria-labelledby="fontScaleLabel">
@@ -1162,27 +1163,55 @@ function renderSessionEngines() {
     sessionEngine = button.dataset.sessionEngine; localStorage.setItem('panel-session-engine', sessionEngine); renderSessionEngines(); renderList();
   });
 }
-const pendingPins = new Set();
-let pinRevision = 0;
-async function toggleSessionPin(item) {
-  if (pendingPins.has(item.key)) return;
-  pendingPins.add(item.key);
+const pendingMarks = new Set();
+let draggingSession = null;
+let markRevision = 0;
+async function setSessionMark(item, kind, enabled) {
+  const field = kind === 'pin' ? 'pinned' : 'favorite';
+  const timestamp = field === 'pinned' ? 'pinnedAt' : 'favoriteAt';
+  const mark = kind + ':' + (item.pinKey || item.key);
+  if (pendingMarks.has(mark) || !!item[timestamp] === enabled) return;
+  pendingMarks.add(mark);
   try {
-    const pinned = !item.pinnedAt;
     const stages = item.stages || [item];
-    const ids = pinned ? [stages.find(row => row.key === item.pinKey)?.key || item.key] : stages.filter(row => row.pinnedAt).map(row => row.key);
+    const ids = enabled ? [stages.find(row => row.key === item.pinKey)?.key || item.key] : stages.filter(row => row[timestamp]).map(row => row.key);
     for (const id of ids) {
-      const { pinnedAt } = await api('PUT', `sessions/${encodeURIComponent(id)}/pin`, { pinned });
-      pinRevision++;
+      const saved = await api('PUT', `sessions/${encodeURIComponent(id)}/${kind}`, { [field]: enabled });
+      markRevision++;
       const current = state.type === 'sessions' && state.items.find(row => row.key === id);
-      if (current) current.pinnedAt = pinnedAt;
+      if (current) current[timestamp] = saved[timestamp];
     }
     if (state.type !== 'sessions') return;
-    if (pinned) listPage.index = 0;
+    if (enabled) listPage.index = 0;
+    if (enabled && kind === 'favorite') localStorage.setItem('panel-favorites-open', 'true');
     renderList();
-    if (pinned) $('#list').scrollTop = 0;
+    if (enabled) $('#list').scrollTop = 0;
   } catch (error) { toast(error.message, false); }
-  finally { pendingPins.delete(item.key); }
+  finally { pendingMarks.delete(mark); }
+}
+function favoriteFolder(count, reveal) {
+  const folder = document.createElement('details');
+  folder.className = 'favorite-folder';
+  folder.open = reveal || localStorage.getItem('panel-favorites-open') !== 'false';
+  const summary = document.createElement('summary');
+  summary.innerHTML = icon('folder') + '<span></span><small></small>';
+  summary.querySelector('span').textContent = rt('收藏夹', 'Favorites', 'お気に入り');
+  summary.querySelector('small').textContent = count;
+  summary.title = rt('拖入会话即可收藏', 'Drag a conversation here to save it', '会話をドラッグして追加');
+  folder.append(summary);
+  folder.ontoggle = () => { if (folder.isConnected) localStorage.setItem('panel-favorites-open', String(folder.open)); };
+  folder.ondragover = event => {
+    if (!draggingSession) return;
+    event.preventDefault(); event.dataTransfer.dropEffect = 'move';
+    folder.classList.add('drop-target');
+  };
+  folder.ondragleave = event => { if (!folder.contains(event.relatedTarget)) folder.classList.remove('drop-target'); };
+  folder.ondrop = event => {
+    if (!draggingSession) return;
+    event.preventDefault(); folder.classList.remove('drop-target');
+    setSessionMark(draggingSession, 'favorite', true);
+  };
+  return folder;
 }
 let listPage = { key: '', index: 0 };
 const LIST_PAGE_SIZE = 80;
@@ -1200,17 +1229,23 @@ function renderList({ revealCurrent = false } = {}) {
     .filter(it => state.type !== 'inspector' || matchesCaptureFilters(it))
     .filter(it => !kw || (state.type === 'sessions' ? (it.stages || [it]).some(row => kw.trim().split(/\s+/).every(word => [row.name, row.description, row.key, row.cwd, row.gitBranch].filter(Boolean).join(' ').toLowerCase().includes(word))) : it.name.toLowerCase().includes(kw) || (it.description || '').toLowerCase().includes(kw)));
   if (state.type === 'sessions') visibleItems.sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
+  const isSessionList = state.type === 'sessions';
+  const favorites = isSessionList ? visibleItems.filter(item => item.favoriteAt) : [];
+  const ordinary = isSessionList ? visibleItems.filter(item => !item.favoriteAt) : visibleItems;
+  const isCurrent = item => item.key === state.current || item.stages?.some(stage => stage.key === state.current);
+  const folder = isSessionList ? favoriteFolder(favorites.length, revealCurrent && favorites.some(isCurrent)) : null;
+  if (folder) fragment.append(folder);
   const pageKey = JSON.stringify([state.type, state.resourceEngine, state.scope, state.origin, kw, sessionEngine, state.inspectorEngine, state.inspectorSession, state.inspectorPurpose]);
   const samePage = listPage.key === pageKey;
   if (!samePage) listPage = { key: pageKey, index: 0 };
   if (revealCurrent && state.current != null) {
-    const currentIndex = visibleItems.findIndex(item => String(item.key || item.name) === String(state.current));
+    const currentIndex = ordinary.findIndex(item => isCurrent(item) || String(item.key || item.name) === String(state.current));
     if (currentIndex >= 0) listPage.index = Math.floor(currentIndex / LIST_PAGE_SIZE);
   }
-  listPage.index = Math.max(0, Math.min(listPage.index, Math.ceil(visibleItems.length / LIST_PAGE_SIZE) - 1));
-  const start = listPage.index * LIST_PAGE_SIZE, end = Math.min(visibleItems.length, start + LIST_PAGE_SIZE);
+  listPage.index = Math.max(0, Math.min(listPage.index, Math.ceil(ordinary.length / LIST_PAGE_SIZE) - 1));
+  const start = listPage.index * LIST_PAGE_SIZE, end = Math.min(ordinary.length, start + LIST_PAGE_SIZE);
   if (!visibleItems.length) { const note = document.createElement('p'); note.className = 'list-empty'; note.textContent = kw ? ui('没有找到匹配的内容', 'No matching results') : ui('这里还没有内容', 'Nothing here yet'); fragment.append(note); }
-  visibleItems.slice(start, end).forEach(it => {
+  [...favorites, ...ordinary.slice(start, end)].forEach(it => {
       const key = it.key || it.name;
       const div = document.createElement('button');
       div.type = 'button';
@@ -1232,18 +1267,15 @@ function renderList({ revealCurrent = false } = {}) {
       if (state.type === 'sessions') {
         const heading = div.querySelector('.nm');
         const title = document.createElement('span');
-        title.className = 'session-title'; title.textContent = title.title = it.name;
+        title.className = 'session-title'; title.textContent = it.name;
         heading.replaceChildren(title);
         if (it.pinnedAt) {
           const pin = document.createElement('span'); pin.className = 'session-pin'; pin.title = rt('已置顶', 'Pinned'); pin.setAttribute('aria-label', pin.title);
           pin.innerHTML = icon('pin'); heading.append(pin);
         }
-        const meta = document.createElement('span'); meta.className = 'session-meta';
-        meta.append(engineTag(it.engine || LEGACY_ENGINE)); heading.after(meta);
-        const details = div.querySelector('.ds'), path = it.repository || it.cwd || '';
-        const project = path.split(/[\\/]/).filter(Boolean).pop() || path;
-        details.textContent = [it.machineId, project, it.gitBranch].filter(Boolean).join(' · ') || it.description || '';
-        details.title = it.description || details.textContent;
+        div.querySelector('.ds').remove();
+        div.dataset.running = String(!!it.running);
+        div.dataset.description = [it.name, engineLabel(it.engine || LEGACY_ENGINE), it.machineId, it.repository || it.cwd, it.gitBranch].filter(Boolean).join(' · ');
       }
       if (state.type === 'skills' && state.resourceEngine !== defaultResourceEngine()) {
         const shared = resourceCopy('sharedSource') && it.source === resourceCopy('sharedSource');
@@ -1271,36 +1303,40 @@ function renderList({ revealCurrent = false } = {}) {
       div.onclick = () => openItem(key, it.name);
       if (state.type === 'sessions') {
         const row = document.createElement('div'); row.className = 'session-row';
+        div.draggable = true;
+        div.ondragstart = event => {
+          draggingSession = it;
+          event.dataTransfer.setData('text/plain', it.key);
+          event.dataTransfer.effectAllowed = 'move';
+        };
+        div.ondragend = () => { draggingSession = null; folder.classList.remove('drop-target'); };
         const menu = document.createElement('details'); menu.className = 'session-menu';
         const summary = document.createElement('summary'); summary.innerHTML = icon('more');
         summary.title = rt('会话操作', 'Session actions'); summary.setAttribute('aria-label', summary.title);
         const actions = document.createElement('div'); actions.className = 'session-menu-actions';
-        for (const [action, label] of [['pin', it.pinnedAt ? rt('取消置顶', 'Unpin') : rt('置顶', 'Pin')], ['rename', rt('重命名', 'Rename')], ['delete', rt('删除会话', 'Delete session')]]) {
+        for (const [action, label] of [['pin', it.pinnedAt ? rt('取消置顶', 'Unpin') : rt('置顶', 'Pin')], ['favorite', it.favoriteAt ? rt('移出收藏夹', 'Remove from favorites', 'お気に入りから削除') : rt('添加到收藏夹', 'Add to favorites', 'お気に入りに追加')], ...(it.stages ? [['history', rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`)]] : []), ['rename', rt('重命名', 'Rename')], ['delete', rt('删除会话', 'Delete session')]]) {
           const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
           if (action === 'delete') button.className = 'danger';
-          button.onclick = () => { menu.open = false; if (action === 'pin') toggleSessionPin(it); else editSession(it, action); }; actions.append(button);
+          button.onclick = () => { menu.open = false; if (action === 'pin') setSessionMark(it, action, !it.pinnedAt);
+            else if (action === 'favorite') setSessionMark(it, action, !it.favoriteAt);
+            else if (action === 'history') showSessionStages(it);
+            else editSession(it, action); }; actions.append(button);
         }
         menu.append(summary, actions); row.append(div, menu);
-        if (it.stages) {
-          const stages = document.createElement('button'); stages.type = 'button'; stages.className = 'session-stages-link';
-          stages.textContent = rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`);
-          stages.title = rt('查看这次对话接续前后的消息', 'View messages before and after this conversation continued', '引き継ぎ前後のメッセージを見る');
-          stages.onclick = () => showSessionStages(it); row.append(stages);
-        }
-        fragment.append(row);
+        (it.favoriteAt ? folder : fragment).append(row);
       } else fragment.appendChild(div);
     });
   list.replaceChildren(fragment);
   $('#libraryCount').textContent = visibleItems.length + ui(' 项', ' items', ' 件');
   let pager = $('#list-pager');
   if (!pager) { pager = document.createElement('div'); pager.id = 'list-pager'; pager.className = 'list-pager'; pager.setAttribute('aria-label', ui('列表分页', 'List pagination')); list.after(pager); }
-  pager.replaceChildren(); pager.hidden = visibleItems.length <= LIST_PAGE_SIZE;
+  pager.replaceChildren(); pager.hidden = ordinary.length <= LIST_PAGE_SIZE;
   if (!pager.hidden) {
     const previous = document.createElement('button'), next = document.createElement('button'), range = document.createElement('span');
     previous.type = next.type = 'button'; previous.textContent = '‹'; next.textContent = '›';
     previous.setAttribute('aria-label', ui('上一页', 'Previous page')); next.setAttribute('aria-label', ui('下一页', 'Next page'));
-    previous.disabled = start === 0; next.disabled = end === visibleItems.length;
-    range.textContent = `${start + 1}–${end} / ${visibleItems.length}`;
+    previous.disabled = start === 0; next.disabled = end === ordinary.length;
+    range.textContent = `${start + 1}–${end} / ${ordinary.length}`;
     previous.onclick = () => { listPage.index--; renderList(); list.scrollTop = 0; };
     next.onclick = () => { listPage.index++; renderList(); list.scrollTop = 0; };
     pager.append(previous, range, next);
@@ -3124,10 +3160,16 @@ function restoreChatPosition(box, position) {
 }
 const chatPageCache = new Map();
 let sessionNavigation = null;
+function mountChatToolbar() {
+  const actions = $('#render .chat-shell:not(.chat-launch) .chat-settings > .chat-top-actions');
+  $('#chat-toolbar').replaceChildren(...(actions ? [actions] : []));
+}
 function rememberChatPage() {
   if(state.type!=='sessions'||!$('#chat-messages'))return;
   const confirmation = $('#chat-native-queue [data-queue-confirm]');
   if (confirmation && !confirmation.hidden) $('#chat-native-queue [data-queue-cancel]')?.click();
+  const actions = $('#chat-toolbar > .chat-top-actions');
+  if (actions) $('.chat-settings').prepend(actions);
   const key=chatView.sessionId||'__draft__',box=$('#chat-messages');
   chatPageCache.delete(key);
   chatPageCache.set(key,{view:chatView,nodes:Array.from($('#render').childNodes),title:$('#title').firstChild.textContent,path:$('#fpath').textContent,position:captureChatPosition(box), reconcile:!!chatView.run || !!chatView.needsReconcile});
@@ -3139,6 +3181,7 @@ function restoreChatPage(key) {
   chatScrollObserver?.disconnect();chatView=cached.view;
   chatChrome(state.items.find(item=>item.key===key)?.name||cached.title,cached.path);
   $('#render').replaceChildren(...cached.nodes);
+  mountChatToolbar();
   updateChatStopControl(chatView);
   if (!chatView.sessionId && !$('#chat-machine')?.onchange) loadChatExecution(chatView);
   const box=$('#chat-messages');restoreChatPosition(box,cached.position); box.refreshLinks?.(true);
@@ -3172,7 +3215,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && st
 async function refreshSessionList() {
   if (state.type !== 'sessions' || sessionListRefreshing) return;
   const epoch = sessionListEpoch;
-  const pinsAtStart = pinRevision;
+  const marksAtStart = markRevision;
   sessionListRefreshing = true;
   try {
     const firstLoad = !!$('#list [role="status"]');
@@ -3180,8 +3223,8 @@ async function refreshSessionList() {
     if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open]')) return;
     if (chatView.optimisticItem && !items.some(item => item.key === chatView.sessionId)) items.unshift(chatView.optimisticItem);
     else if (items.some(item => item.key === chatView.sessionId)) chatView.optimisticItem = null;
-    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.pinnedAt, item.running, item.previousSessionId, item.last]));
-    if (pinsAtStart !== pinRevision || pendingPins.size || (!firstLoad && signature(items) === signature(state.items))) return;
+    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.pinnedAt, item.favoriteAt, item.running, item.previousSessionId, item.last]));
+    if (marksAtStart !== markRevision || pendingMarks.size || draggingSession || (!firstLoad && signature(items) === signature(state.items))) return;
     const list = $('#list'), scroll = list.scrollTop;
     const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid : '';
     state.items = items; renderList(); list.scrollTop = scroll;
@@ -3199,7 +3242,7 @@ async function refreshOpenChat() {
   if (state.type !== 'sessions' || !v.sessionId || v.run || openChatRefreshes.has(v) || !$('#chat-messages')) return;
   openChatRefreshes.add(v);
   try {
-    const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?limit=${Math.max(80, v.messages.length)}${v.revision ? '&since=' + encodeURIComponent(v.revision) : ''}`);
+    const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?limit=${Math.max(30, v.messages.length)}${v.revision ? '&since=' + encodeURIComponent(v.revision) : ''}`);
     if (chatView !== v || state.type !== 'sessions' || v.run || !$('#chat-messages')) return;
     if (d.unchanged) {
       if (Array.isArray(d.detachedInputs)) { v.detachedInputs = d.detachedInputs; paintNativeQueue(v, null, v.messages); }
@@ -3254,16 +3297,11 @@ function routeOptions(current) {
 }
 function paintRoutes() {
   document.querySelectorAll('#list .item[data-sid]').forEach(el => {
-    const info = routeOf(el.dataset.sid), meta = el.querySelector('.session-meta');
-    let badge = meta.querySelector('.route-badge');
-    if (!info || !(info.accountName || info.pinName)) { badge?.remove(); return; }
-    if (!badge) { badge = document.createElement('span'); meta.append(badge); }
-    badge.className = 'route-badge' + (info.running ? ' running' : '') + (info.pin ? ' pinned' : '');
-    const account = info.running ? (info.accountName || info.pinName) : (info.pinName || info.accountName);
-    const status = info.running ? rt('正在通过此账号运行', 'Running on this account') : info.pin ? rt('已固定到此账号', 'Pinned to this account') : rt('最近一次使用的账号', 'Last used account');
-    const label = (info.pin ? '📌 ' : '') + account;
-    if (badge.textContent !== label) badge.textContent = label;
-    badge.title = status + ' · ' + account;
+    const info = routeOf(el.dataset.sid);
+    const running = info?.running || el.dataset.running === 'true';
+    const account = info?.pinName || info?.accountName;
+    el.classList.toggle('session-running', !!running);
+    el.title = [el.dataset.description, account, running && rt('运行中', 'Running', '実行中')].filter(Boolean).join(' · ');
   });
   const chip = $('#chat-live');
   if (chip && chatView) {
@@ -3531,7 +3569,7 @@ async function openSessionChat(id, { fresh=false } = {}) {
   chatChrome(state.items.find(item => item.key === id)?.name || t('tabs').sessions, '');
   $('#render').innerHTML = `<p class="route-muted">${esc(rt('正在读取会话…', 'Loading session…'))}</p>`;
   try {
-    const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages`), initialEngineLoad]);
+    const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages?limit=30`), initialEngineLoad]);
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
     if (!Array.isArray(d.messages)) throw new Error(rt('会话数据暂未就绪，请稍后重试', 'Session data is not ready. Please try again.'));
     chatView = { sessionId: id, cwd: d.project || '', worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
@@ -3620,11 +3658,11 @@ function paintChatLinks(v) {
   }
   const more = menu.querySelector('.chat-links-more');
   more.hidden = items.length <= (menu.linkLimit || 50);
-  menu.querySelector('.chat-links-note').textContent = v.linkError ? rt('读取失败，点击重试', 'Could not load links. Retry', '読み込めませんでした。再試行')
-    : v.linkBackfill ? rt('正在补全历史链接…', 'Loading earlier links…', '過去のリンクを読み込み中…')
+  menu.querySelector('.chat-links-note').textContent = v.linkError ? rt('读取失败，点击重试', 'Could not load artifacts. Retry', '読み込めませんでした。再試行')
+    : v.linkBackfill ? rt('正在补全历史产物…', 'Loading earlier artifacts…', '過去の成果物を読み込み中…')
     : partial ? rt('执行机器暂未同步，点击重试', 'Execution machine has not synced. Retry', '実行マシンが未同期です。再試行')
-    : !v.linkData ? rt('正在读取链接记录…', 'Loading saved links…', 'リンク履歴を読み込み中…')
-    : !items.length ? rt('暂无链接', 'No saved links', 'リンクはまだありません') : '';
+    : !v.linkData ? rt('正在读取产物…', 'Loading saved artifacts…', '成果物を読み込み中…')
+    : !items.length ? rt('暂无产物', 'No saved artifacts', '成果物はまだありません') : '';
   const retry = menu.querySelector('.chat-links-note');
   retry.hidden = !retry.textContent; retry.disabled = !v.linkError && !partial;
 }
@@ -3640,7 +3678,7 @@ async function readCompatibleChatLinks(v) {
     if (!Array.isArray(saved?.items)) saved = null;
     if (id === v.sessionId && chatView === v && state.type === 'sessions') {
       if (!v.linkData) {
-        if (saved) v.linkData = saved;
+        if (saved) v.linkData = { ...saved, items: saved.items.filter(ConversationState.links.isArtifact) };
         else {
           const recent = new Map();
           ConversationState.links.scanMessages(v.messages, recent);
@@ -3687,7 +3725,7 @@ async function refreshChatLinks(v, force = false) {
     }
     if (v.sessionId !== session) return;
     if (!Array.isArray(data.items)) throw Error();
-    v.linkData = data; v.linkError = false;
+    v.linkData = { ...data, items: data.items.filter(ConversationState.links.isArtifact) }; v.linkError = false;
   } catch { v.linkError = true; }
   finally {
     v.linkRead = v.linkBackfill = false; paintChatLinks(v);
@@ -3706,17 +3744,18 @@ function renderChat(position = null) {
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel(v.engine))}</button>` : '';
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2>${esc(rt('今天想做点什么？', 'What would you like to work on?', '今日は何をしましょうか？'))}</h2></div>` : ''}
-    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-settings-bar"><div class="chat-project-group">${project}<div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div></div>${launch ? '' : engine}<span class="chat-live" id="chat-live" hidden></span><div class="chat-top-actions"><button type="button" class="btn" id="chat-stop" hidden>${esc(rt('停止任务', 'Stop task', 'タスクを停止'))}</button>${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button><details class="chat-links" id="chat-links" hidden><summary title="${esc(rt('会话链接记录', 'Saved conversation links', '会話のリンク履歴'))}">${icon('link')}<span>${esc(rt('链接', 'Links', 'リンク'))}</span><b class="chat-links-count">…</b></summary><section><h3>${esc(rt('会话链接', 'Conversation links', '会話のリンク'))}</h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden>${esc(rt('显示更多链接', 'Show more links', 'さらに表示'))}</button><button type="button" class="chat-links-note" hidden></button></section></details></div></div>
-    <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine">${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}</label><select id="chat-machine" aria-label="${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}"><option value="">${esc(rt('读取中…', 'Loading…'))}</option></select><small id="chat-execution-hint"></small></div><div class="chat-field"><label for="chat-project-map">${esc(rt('项目文件夹', 'Project folder', 'プロジェクトフォルダー'))}</label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory'))}</option></select></div>
+    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled aria-label="${esc(rt('选择项目文件夹','Choose project folder'))}">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder'))}</span><i aria-hidden="true">⌄</i></button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel">${esc(rt('设置', 'Settings'))} ⌄</button><details class="chat-links" id="chat-links" hidden><summary title="${esc(rt('会话产物', 'Saved conversation artifacts', '会話の成果物'))}">${icon('folder')}<span>${esc(rt('产物', 'Artifacts', '成果物'))}</span><b class="chat-links-count">…</b></summary><section><h3>${esc(rt('会话产物', 'Conversation artifacts', '会話の成果物'))}</h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden>${esc(rt('显示更多产物', 'Show more artifacts', 'さらに表示'))}</button><button type="button" class="chat-links-note" hidden></button></section></details></div>
+    <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-settings-context"><div class="chat-project-group">${project}<div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div></div>${launch ? '' : engine}<span class="chat-live" id="chat-live" hidden></span></div><div class="chat-field"><label for="chat-machine">${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}</label><select id="chat-machine" aria-label="${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}"><option value="">${esc(rt('读取中…', 'Loading…'))}</option></select><small id="chat-execution-hint"></small></div><div class="chat-field"><label for="chat-project-map">${esc(rt('项目文件夹', 'Project folder', 'プロジェクトフォルダー'))}</label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory'))}</option></select></div>
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model">${esc(rt('模型', 'Model'))}</label>${can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh">${esc(rt('刷新', 'Refresh'))}</button>` : ''}</div>${can(v.engine, 'accounts') ? `<select id="chat-model" aria-label="${esc(rt('模型', 'Model'))}">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small><details class="chat-custom-model"><summary>${esc(rt('手动输入模型 ID', 'Enter a model ID'))}</summary><input id="chat-custom-model" type="text" aria-label="${esc(rt('自定义模型 ID', 'Custom model ID'))}" placeholder="model-id" value="${esc(chatModel)}"></details>` : `<input id="chat-model" type="text" placeholder="${esc(rt('默认', 'Default'))}" value="${esc(chatModel)}">`}</div>
       <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span>${esc(rt('代理账号', 'Proxy account'))}</span><select id="chat-route" aria-label="${esc(rt('代理账号', 'Proxy account'))}" title="${esc(rt('只影响这个会话；其他会话可以走不同账号', 'Only affects this session; other sessions can use other accounts'))}">${routeOptions(existing ? ((routeInfo && routeInfo.routes[v.sessionId.toLowerCase()]) || '') : (v.accountId || ''))}</select></div>
       <div class="chat-settings-extra">${replay}</div>
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" title="${esc(rt('会话顶部', 'Top of conversation'))}" aria-label="${esc(rt('会话顶部', 'Top of conversation'))}">↑</button><button type="button" id="chat-scroll-bottom" title="${esc(rt('会话底部', 'Bottom of conversation'))}" aria-label="${esc(rt('会话底部', 'Bottom of conversation'))}">↓</button></div></div>
     <form class="chat-compose" id="chat-form"><details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending>${esc(rt('清空待接收消息', 'Clear pending messages', '未受信メッセージをクリア'))}</button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p>${esc(rt('网页会断开本次投递。原终端继续运行，已送达的消息会继续处理。', 'This disconnects the current web delivery. The terminal keeps processing messages it has received.', 'ウェブからの転送を切断します。元の端末では受信済みの処理が続きます。'))}</p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel>${esc(rt('取消','Cancel','キャンセル'))}</button><button type="button" class="btn" data-queue-accept>${esc(rt('确认清空','Confirm clear','クリアする'))}</button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><textarea autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="3" placeholder="${esc(existing ? rt('在这个会话里继续… 可粘贴图片', 'Continue this session… Paste images here') : rt('描述你想完成的任务…', 'Describe what you’d like to get done…', '取り組みたいタスクを入力…'))}"></textarea>
-      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}" aria-label="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button></div>
+      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}" aria-label="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden>${esc(rt('停止任务', 'Stop task', 'タスクを停止'))}</button><button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button></div>
     </form>
   </section>`;
+  mountChatToolbar();
   const settingsPanel = $('#chat-settings-panel'), settingsToggle = $('#chat-settings-toggle');
   if (launch) {
     $('.launch-machine').append($('#chat-machine'));
@@ -3922,7 +3961,7 @@ function startChatHistoryFollow(v) {
       const selection = getSelection();
       if (!v.sessionId || document.hidden || expandedWindow || busy() || (selection && !selection.isCollapsed)) return;
       const id = v.sessionId, run = v.run, seq = run?.lastSeq;
-      const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=${Math.max(80, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`);
+      const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=${Math.max(30, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`);
       if (stopped || !visible() || v.sessionId !== id || v.run !== run || busy() || (!native() && run?.lastSeq !== seq) || data.unchanged || !Array.isArray(data.messages)) return;
       // A CLI may flush its transcript after its completion event. Never let
       // that lag erase a just-submitted web message or its completed answer.
@@ -4129,7 +4168,7 @@ function openChatStop(v) {
     dialog.remove();
     if (turn && dialog.returnValue === 'detach' && chatView === v && v.run === run && pendingChatTurn(run)?.id === turn.id) stopChat(v, run, turn);
   }, { once: true });
-  $('#chat-stop').after(dialog); dialog.showModal();
+  $('.chat-shell').append(dialog); dialog.showModal();
 }
 async function stopChat(v, run, turn) {
   if (!turn || !run || v.run !== run || v.stopRequest || run.stopped) return;

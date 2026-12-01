@@ -50,19 +50,53 @@ function codexRecord(row) {
 function codexAssistantText(content) {
   return (Array.isArray(content) ? content : []).filter(b => b?.type === 'output_text' || b?.type === 'text').map(b => b.text || '').join('');
 }
-function forEachRecord(fp, consume) {
+// Peek top-level envelope type (and payload.type when present) strictly before
+// large payload bodies so multi-MB ignored records (e.g. `compacted`) are
+// skipped at the byte level without UTF-8 decoding or JSON.parse.
+function codexSkipFor(allowedTop, allowedPayload) {
+  return head => {
+    const text = head.toString('utf8');
+    const payloadAt = text.indexOf('"payload"');
+    if (payloadAt < 0) return false;
+    const top = text.slice(0, payloadAt).match(/"type"\s*:\s*"([^"]+)"/)?.[1];
+    if (!top) return false;
+    if (!allowedTop.has(top)) return true;
+    const byPayload = allowedPayload?.[top];
+    if (!byPayload) return false;
+    const sub = text.slice(payloadAt).match(/"payload"\s*:\s*\{\s*"type"\s*:\s*"([^"]+)"/)?.[1];
+    return !!sub && !byPayload.has(sub);
+  };
+}
+const SKIP_SUMMARY = codexSkipFor(
+  new Set(['session_meta', 'turn_context', 'event_msg', 'response_item']),
+  { event_msg: new Set(['thread_settings_applied']), response_item: new Set(['message']) },
+);
+const SKIP_MESSAGES = codexSkipFor(
+  new Set(['session_meta', 'turn_context', 'event_msg', 'response_item']),
+  { event_msg: new Set(['task_complete']) },
+);
+const SKIP_STATS = codexSkipFor(
+  new Set(['turn_context', 'event_msg']),
+  { event_msg: new Set(['token_count', 'thread_settings_applied']) },
+);
+const SKIP_SEARCH = codexSkipFor(
+  new Set(['session_meta', 'turn_context', 'response_item']),
+  { response_item: new Set(['message']) },
+);
+
+function forEachRecord(fp, consume, options) {
   forEachLine(fp, line => {
     let d; try { d = JSON.parse(line); } catch { return; }
     const record = codexRecord(d);
     if (record) consume(record);
-  });
+  }, undefined, options);
 }
 
-function updateRecords(fp, cached, initialize, consume) {
+function updateRecords(fp, cached, initialize, consume, options) {
   return updateJsonLines(fp, cached, initialize, (state, row) => {
     const record = codexRecord(row);
     if (record) consume(state, record);
-  });
+  }, options);
 }
 
 function createCodexSessions({ home } = {}) {
@@ -115,7 +149,7 @@ function createCodexSessions({ home } = {}) {
         if (!state.firstTitle) state.firstTitle = line;
         state.title = line; state.promptAt = at || state.promptAt;
       }
-    });
+    }, { skip: SKIP_SUMMARY });
     if (!state) return null;
     summaryCache.set(fp, state);
     const { title, firstTitle, cwd, count, first, promptAt, model, mtime } = state;
@@ -129,7 +163,7 @@ function createCodexSessions({ home } = {}) {
     return out.sort((a, b) => b.last - a.last);
   }
   const messageCache = new Map();
-  function messages(id) {
+  function messages(id, options) {
     const fp = pathFor(id);
     if (!fp) return null;
     const state = updateRecords(fp, messageCache.get(fp), () => ({ out: [], tools: new Map(), project: '', explicitDuration: new WeakSet() }), (state, { ts, kind, p }) => {
@@ -175,13 +209,23 @@ function createCodexSessions({ home } = {}) {
         const tool = { id, name: 'web_search', input: p.action || {}, state: 'done' };
         tools.set(id, tool); assistant().tools.push(tool);
       }
-    });
+    }, { skip: SKIP_MESSAGES });
     if (!state) { messageCache.delete(fp); return null; }
     messageCache.delete(fp); messageCache.set(fp, state);
-    while (messageCache.size > 3) messageCache.delete(messageCache.keys().next().value);
+    while (messageCache.size > 2) messageCache.delete(messageCache.keys().next().value);
     // Callers retain launch-time replay snapshots. Later appends must not
     // mutate those snapshots through shared cached message/tool objects.
-    return { id, engine: 'codex', project: state.project, messages: structuredClone(annotateMessageTimings(state.out)) };
+    // Slice before structuredClone so paged reads never clone the full rollout.
+    if (options && (options.before !== undefined || (options.limit !== undefined && options.limit !== 0))) {
+      const total = state.out.length;
+      const end = options.before === undefined ? total : Math.max(0, Math.min(total, Number(options.before) || 0));
+      const limit = options.limit ?? 80;
+      const start = Math.max(0, end - limit);
+      const contextStart = Math.max(0, start - 1);
+      const cloned = annotateMessageTimings(structuredClone(state.out.slice(contextStart, end))).slice(start - contextStart);
+      return { id, engine: 'codex', project: state.project, messages: cloned, truncated: start > 0, historyBefore: start, messageCount: total };
+    }
+    return { id, engine: 'codex', project: state.project, messages: annotateMessageTimings(structuredClone(state.out)) };
   }
 
   // Token usage per day/model plus the most recent subscription quota snapshot.
@@ -212,7 +256,7 @@ function createCodexSessions({ home } = {}) {
           row.input += delta.input_tokens; row.cached += delta.cached_input_tokens; row.output += delta.output_tokens; row.reasoning += delta.reasoning_output_tokens; row.turns++;
           map.set(key, row);
         }
-      });
+      }, { skip: SKIP_STATS });
     }
     const value = { daily: [...daily.values()], models: [...models.values()], rateLimits, rateAt };
     statsCache.set(fp, { size: st.size, mtime: st.mtimeMs, value });
@@ -238,4 +282,4 @@ function createCodexSessions({ home } = {}) {
   }
   return { list, messages, pathFor, provider, stats, files };
 }
-module.exports = { createCodexSessions, codexRecord, codexUserText, codexAssistantText, stripGatewayContext };
+module.exports = { createCodexSessions, codexRecord, codexUserText, codexAssistantText, stripGatewayContext, SKIP_SEARCH };
