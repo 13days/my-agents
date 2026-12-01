@@ -40,7 +40,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   const validateInput = input => {
     const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
     const context = typeof input.context === 'string' ? input.context : '';
-    if (context.length > 12000) throw httpError(400, '发送上下文过长');
+    if (context.length > 48000) throw httpError(400, '发送上下文过长');
     let images;
     try { images = imageContent(input.images); } catch (e) { throw httpError(400, e.message); }
     if ((!prompt && !images.length) || prompt.length > 20000) throw httpError(400, '请输入不超过 20000 字的内容，或附带图片');

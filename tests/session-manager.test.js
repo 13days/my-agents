@@ -81,7 +81,7 @@ test('discovered engines start unknown ids fresh and alias the requested id', as
 test('input validation, unknown engines and bad directories are user errors', async () => {
   const { manager } = setup();
   await assert.rejects(manager.start({ prompt: '' }), { status: 400 });
-  await assert.rejects(manager.start({ prompt: 'x', context: 'x'.repeat(12001) }), { status: 400 });
+  await assert.rejects(manager.start({ prompt: 'x', context: 'x'.repeat(48001) }), { status: 400 });
   await assert.rejects(manager.start({ prompt: 'x', engine: 'nope' }), { status: 400 });
   await assert.rejects(manager.start({ prompt: 'x', cwd: path.join(os.tmpdir(), 'missing-' + Date.now()) }), { status: 400 });
   assert.throws(() => manager.send('unknown-session', { prompt: 'x' }), { status: 409 });

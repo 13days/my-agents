@@ -83,6 +83,11 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   let channelEpoch = 0;
   const replyTargets = new Map();
   const contacts = require('./feishu-contacts').createContactDirectory({ inbox, getChannel: () => channel, getAppId: () => config.appId, now });
+  const topicMarks = new Map();
+  const threadContext = require('./core/feishu-thread-context').createThreadContext({
+    client: () => channel?.rawClient, appId: () => config.appId, botName: () => channel?.botIdentity?.name || '',
+    nameOf: id => inbox.userName?.(config.appId, id) || '',
+  });
   const trimObject = (obj, max) => {
     if (!obj || typeof obj !== 'object') return;
     const keys = Object.keys(obj);
@@ -625,7 +630,13 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       images.push({ mimeType, data: buffer.toString('base64') });
     }
     if (!prompt && !images.length) throw new Error('请发送文字或图片');
-    const id = msg.turnId || messageUUID(msg.messageId), view = { text: '', tools: new Map(), reasoning: new Map(), permissions: new Map(), phase: mode === 'queue' ? '已排队' : '正在处理', done: false, accepted: false };
+    const topicKey = binding.id + ':' + (threadOf(msg) || msg.chatId);
+    let topic = { text: '', latest: 0 };
+    try { topic = await threadContext.read(msg, { threadId: threadOf(msg), since: topicMarks.get(topicKey) || 0 }); }
+    catch (error) { topic = { text: `[my-agents 飞书话题消息]\n机器人读取当前话题消息失败：${errorText(error)}。如需上文，请让用户转发相关消息。\n[/my-agents 飞书话题消息]`, latest: 0 }; }
+    const markTopic = () => { if (topic.latest) { topicMarks.delete(topicKey); topicMarks.set(topicKey, topic.latest); while (topicMarks.size > 500) topicMarks.delete(topicMarks.keys().next().value); } };
+    const context = turn => deliveryContext(msg, turn) + (topic.text ? '\n' + topic.text : '');
+    const id = msg.turnId || messageUUID(msg.messageId), view ={ text: '', tools: new Map(), reasoning: new Map(), permissions: new Map(), phase: mode === 'queue' ? '已排队' : '正在处理', done: false, accepted: false };
     const startedAt = now();
     const turn = { sessionId: binding.id, node: nodeOf(binding), engine: engineOf(binding), requestedModel: selectedModel(binding), since: mode === 'queue' ? null : startedAt };
     const watchTurn = listener => panel.watch(binding.id, (event, data = {}) => {
@@ -649,7 +660,8 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       try {
         await reply.start();
         if (reply.closed) return;
-        await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: deliveryContext(msg, turn), ...(proposed ? { allowFailover: false } : {}) });
+        await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) });
+        markTopic();
         reply.attach(watchTurn);
       } catch (e) { await reply.close(); throw e; }
       return;
@@ -678,7 +690,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       persist();
     };
     saveTask(progress());
-    try { await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: deliveryContext(msg, turn), ...(proposed ? { allowFailover: false } : {}) }); }
+    try { await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) }); markTopic(); }
     catch (e) { turn.until ??= now(); view.phase = '失败'; view.text = errorText(e); view.done = true; saveTask(progress()); if (await updateTaskCard(transport, sent.messageId, progress(), true).then(() => true, () => false)) { delete state.taskCards[sent.messageId]; persist(); e.reported = true; } throw e; }
     view.accepted = true;
     let timer, heartbeat, unsub, updating, shuttingDown = false, dirty = false, busy = false, closed = false, updateFailures = 0;
