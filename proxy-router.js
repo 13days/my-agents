@@ -364,11 +364,20 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           }
           const shouldRetry = retry && index < candidates.length && !isOAuth && !delegated;
           const inspectModelError = [400,404].includes(code) && !isOAuth;
+          const maxCaptureBytes = Math.max(256 * 1024, Number(process.env.MY_AGENTS_MAX_CAPTURE_BYTES) || 32 * 1024 * 1024);
           const captured = [];
+          let capturedBytes = 0, captureTruncated = false;
           let finished = false;
-          const saveResponse = incomplete => { if (finished) return; finished = true; saveAttempt(code, Buffer.concat(captured), String(response.headers['content-type']).includes('event-stream'), response.headers['content-encoding'], incomplete); };
+          const saveResponse = incomplete => { if (finished) return; finished = true; saveAttempt(code, Buffer.concat(captured), String(response.headers['content-type']).includes('event-stream'), response.headers['content-encoding'], incomplete || captureTruncated); };
           cancelCapture = () => saveResponse(true);
-          response.on('data', c => captured.push(c));
+          response.on('data', c => {
+            if (inspectModelError || capturedBytes < maxCaptureBytes) {
+              captured.push(c);
+              capturedBytes += c.length;
+            } else {
+              captureTruncated = true;
+            }
+          });
           response.on('end', () => {
             saveResponse(false);
             if(res.destroyed)return;

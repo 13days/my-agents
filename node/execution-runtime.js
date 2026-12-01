@@ -8,6 +8,22 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
     if (!owners.has(id)) owners.set(id, { sessions: new Map(), records: new Map(), peer: null, relay: null });
     return owners.get(id);
   }
+  function sweepIdle() {
+    const now = Date.now();
+    for (const entry of owners.values()) {
+      for (const [key, record] of entry.records) {
+        const session = entry.sessions.get(key);
+        if (!record.closed && session && !session.busy && now - record.updatedAt > 300000) {
+          try { session.close(); } catch {}
+          entry.records.delete(key); entry.sessions.delete(key);
+        } else if (record.closed && now - record.updatedAt > 300000) {
+          entry.records.delete(key); entry.sessions.delete(key);
+        }
+      }
+    }
+  }
+  const sweepTimer = setInterval(sweepIdle, 60000);
+  sweepTimer.unref?.();
   return {
     bind(id, peer) {
       const entry = owner(id); entry.peer = peer;
@@ -68,7 +84,7 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
     },
     record: (id, sid) => owner(id).records.get(sid),
     running: () => [...owners.values()].flatMap(entry => [...entry.sessions].filter(([sid, session]) => !entry.records.get(sid)?.closed && session.busy).map(([sid]) => sid)),
-    shutdown() { for (const entry of owners.values()) for (const session of entry.sessions.values()) { try { session.stop(); } catch {} } },
+    shutdown() { clearInterval(sweepTimer); for (const entry of owners.values()) for (const session of entry.sessions.values()) { try { session.stop(); } catch {} } },
   };
 }
 module.exports = { createExecutionRuntime };

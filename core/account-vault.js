@@ -1,6 +1,23 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { atomicWriteJson } = require('./safe-fs');
+
+const MAX_CODEX_PINS = 300;
+function compactPreferences(prefs, maxPins = MAX_CODEX_PINS) {
+  if (!prefs || typeof prefs !== 'object') return false;
+  const pins = Object.entries(prefs).filter(([key]) => key.startsWith('codex-pin:'));
+  if (pins.length <= maxPins) return false;
+  // Keep manual pins first, then newest auto sticky routes.
+  pins.sort((a, b) => {
+    const am = a[1]?.value?.manual ? 1 : 0, bm = b[1]?.value?.manual ? 1 : 0;
+    if (am !== bm) return bm - am;
+    return (b[1]?.at || 0) - (a[1]?.at || 0) || (b[1]?.revision || 0) - (a[1]?.revision || 0);
+  });
+  let removed = false;
+  for (const [key] of pins.slice(maxPins)) { delete prefs[key]; removed = true; }
+  return removed;
+}
 
 // Replicas merge per-source revisions. A missing source stays cached; an
 // explicit empty revision removes its accounts. Credentials never go in the
@@ -28,11 +45,9 @@ function createAccountVault({ dir, secret, fallbackSecret, nodeId, now = Date.no
   }
   function persist() {
     if (!file) return;
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const temporary = file + '.' + crypto.randomUUID() + '.tmp';
-    try { fs.writeFileSync(temporary, JSON.stringify(seal(state)), { mode: 0o600, flag: 'wx' }); fs.renameSync(temporary, file); }
-    finally { fs.rmSync(temporary, { force: true }); }
+    atomicWriteJson(file, seal(state), { mode: 0o600, dirMode: 0o700 });
   }
+  if (compactPreferences(state.preferences)) migrated = true;
   if (migrated) persist();
   const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
   function observe(payload) {
@@ -47,6 +62,7 @@ function createAccountVault({ dir, secret, fallbackSecret, nodeId, now = Date.no
     let remote;
     try { remote = open(box); } catch { throw new Error('共享账号同步认证失败'); }
     if (!remote.origins || !remote.rotations || !Number.isSafeInteger(remote.clock) || remote.clock < 0) throw new Error('共享账号版本无效');
+    compactPreferences(remote.preferences);
     for (const rows of [remote.origins, remote.rotations, remote.leases || {}, remote.codexAccounts || {}, remote.claudeAccounts || {}, remote.preferences || {}]) {
       if (Object.keys(rows).length > 1000 || Object.values(rows).some(row => !row || !Number.isSafeInteger(row.revision) || row.revision < 0 || row.revision > remote.clock || typeof row.writer !== 'string')) throw new Error('共享账号记录无效');
     }
@@ -55,6 +71,7 @@ function createAccountVault({ dir, secret, fallbackSecret, nodeId, now = Date.no
       if (['__proto__', 'prototype', 'constructor'].includes(id)) throw new Error('共享账号标识无效');
       if (newer(row, state[table][id])) { state[table][id] = row; changed = true; }
     }
+    if (compactPreferences(state.preferences)) changed = true;
     if (changed) { state.clock = Math.max(state.clock, remote.clock); persist(); }
     return changed;
   }
@@ -102,7 +119,9 @@ function createAccountVault({ dir, secret, fallbackSecret, nodeId, now = Date.no
   }
   function preference(id, value) {
     if (value === undefined) return state.preferences[id]?.value;
-    state.preferences[id] = { value, revision: ++state.clock, writer: nodeId, at: now() }; persist(); return value;
+    state.preferences[id] = { value, revision: ++state.clock, writer: nodeId, at: now() };
+    if (id.startsWith('codex-pin:')) compactPreferences(state.preferences);
+    persist(); return value;
   }
   const issued = auth => {
     let time = auth?.claudeAiOauth?.expiresAt || Date.parse(auth?.last_refresh || '') || 0;

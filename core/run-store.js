@@ -1,4 +1,5 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { atomicWriteJson } = require('./safe-fs');
 const ID = /^[\w-]{8,100}$/;
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'unknown']);
 function createRunStore({ dir, now = Date.now }) {
@@ -8,7 +9,7 @@ function createRunStore({ dir, now = Date.now }) {
     const previous = row.jobMeta?.handoff?.previousSessionId;
     if (previous && row.sessionId && previous !== row.sessionId) previousSessions.set(row.sessionId, previous);
   }
-  const atomic = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); const tmp = file + '.' + crypto.randomUUID() + '.tmp'; const fd = fs.openSync(tmp, 'wx', 0o600); try { fs.writeFileSync(fd, JSON.stringify(value)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } fs.renameSync(tmp, file); };
+  const atomic = (file, value) => atomicWriteJson(file, value, { mode: 0o600, dirMode: 0o700, fsync: true });
   let names = []; try { names = fs.readdirSync(root); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   for (const name of names.filter(name => ID.test(name))) {
     try { const row = JSON.parse(fs.readFileSync(path.join(root, name, 'meta.json'), 'utf8')); if (row.id === name) records.set(name, row); }

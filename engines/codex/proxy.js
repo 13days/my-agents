@@ -251,14 +251,20 @@ function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), requ
           if (!delegatedURL) directUnavailableUntil = 0;
           relay?.accepted?.(relayedEgress && selectedAccount ? { ...selectedAccount, explicit: false } : selectedAccount, sessionId);
         }
+        const maxCaptureBytes = Math.max(256 * 1024, Number(process.env.MY_AGENTS_MAX_CAPTURE_BYTES) || 32 * 1024 * 1024);
         const captured = [];
+        let capturedBytes = 0, captureTruncated = false;
         const out = {};
         for (const [k, v] of Object.entries(response.headers)) if (!HOP.has(k.toLowerCase()) || k.toLowerCase() === 'content-length') out[k] = v;
         res.writeHead(response.statusCode, out);
         const stream = String(response.headers['content-type'] || '').includes('event-stream');
-        response.on('data', c => { captured.push(c); res.write(c); });
-        response.on('end', () => { res.end(); save(response.statusCode, Buffer.concat(captured), stream, response.headers['content-encoding'], false); });
-        response.on('close', () => save(response.statusCode, Buffer.concat(captured), stream, response.headers['content-encoding'], !response.complete));
+        response.on('data', c => {
+          if (capturedBytes < maxCaptureBytes) { captured.push(c); capturedBytes += c.length; }
+          else captureTruncated = true;
+          res.write(c);
+        });
+        response.on('end', () => { res.end(); save(response.statusCode, Buffer.concat(captured), stream, response.headers['content-encoding'], captureTruncated); });
+        response.on('close', () => save(response.statusCode, Buffer.concat(captured), stream, response.headers['content-encoding'], !response.complete || captureTruncated));
         response.on('error', () => res.destroy());
       });
       upstream.setTimeout(10 * 60 * 1000, () => upstream.destroy(new Error('upstream timeout')));

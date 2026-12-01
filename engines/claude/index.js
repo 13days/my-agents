@@ -28,6 +28,7 @@ function createClaudeEngine({ accounts = null, transcripts, nativeBusy = null, n
       settingsEnv: clientEnv.ANTHROPIC_BASE_URL ? { ...clientEnv, ...Object.fromEntries(PROVIDER_SWITCHES.map(key => [key, ''])) } : null,
       emit, onIdle, onClosed, timeoutMs,
       transcript: () => transcripts.messages(sessionId),
+      transcriptPath: () => transcripts.path?.(sessionId) || '',
     });
     session.routed = !!clientEnv.ANTHROPIC_BASE_URL;
     return session;

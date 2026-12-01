@@ -25,6 +25,7 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { messageTimestamp, annotateMessageTimings } = require('./message-timing');
 const { forEachLine, detachString } = require('./core/incremental-jsonl');
+const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
 const { noResponseMarker } = require('./engines/claude/result');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
@@ -1321,7 +1322,7 @@ function readPanelConfig() {
   try { return JSON.parse(fs.readFileSync(PANEL_CONFIG, 'utf8')); } catch { return {}; }
 }
 function writePanelConfig(cfg) {
-  fs.writeFileSync(PANEL_CONFIG, JSON.stringify(cfg, null, 2), 'utf8');
+  atomicWriteJson(PANEL_CONFIG, cfg, { spaces: 2, mode: 0o644 });
 }
 
 let _budgetNotifiedDay = '';
@@ -1407,8 +1408,7 @@ function importBundle(bundle) {
       if (typeof content !== 'string' || !safeName(name)) { invalid.push(`${type}/${name}`); continue; }
       const fp = filePathOf(type, name);
       if (fs.existsSync(fp)) { skipped.push(`${type}/${name}`); continue; }
-      fs.mkdirSync(path.dirname(fp), { recursive: true });
-      fs.writeFileSync(fp, content, 'utf8');
+      atomicWriteFile(fp, content, { mode: 0o644 });
       created.push(`${type}/${name}`);
     }
   }
@@ -1962,6 +1962,8 @@ registry.register(createCodexEngine({
   },
 }));
 let cluster;
+let clusterConfig = null;
+try { clusterConfig = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'panel-cluster.json'), 'utf8')); } catch {}
 const machineId = () => clusterConfig?.nodeId || 'local';
 async function waitForMachine(id, timeoutMs) {
   if (!id || id === 'local' || registry.node(id)) return;
@@ -1998,8 +2000,26 @@ function listPanelSessions() {
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
 const { createSessionLinks, validId: validLinkSession } = require('./core/session-links');
 const replyLinks = require('./conversation-state').links;
+let runStore = null;
 const linkArchive = HISTORY_WORKER && createSessionLinks(DATA_DIR, require('./core/session-replies').createReplyReader(
   transcriptPathFor, id => codexSessions.pathFor(id), readHarnessHistory));
+if (HISTORY_WORKER) {
+  parentPort.on('message', async ({ id, type, input }) => {
+    try {
+      const handlers = {
+        sessionList: ({ running, proxyRuns }) => {
+          const active = new Set(running);
+          return collectSessionRows(id => active.has(id), new Set(proxyRuns));
+        },
+        messages: ({ id, page }) => sessionHistoryPage(id, page),
+        sessionLinks: input => linkArchive.sync(input),
+        stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
+      if (!Object.hasOwn(handlers, type)) throw new Error('Unknown history operation');
+      parentPort.postMessage({ id, value: await handlers[type](input) });
+    } catch (error) { parentPort.postMessage({ id, error: error.message }); }
+  });
+  return;
+}
 function localSessionLinks(id, imported) {
   if (!validLinkSession(id)) throw Error('无效的会话 ID');
   return historyWorker.read('sessionLinks', { id, jobs: runStore.sessionJobs(id), imported }, { cache: false });
@@ -2126,7 +2146,7 @@ const resolveSessionReference = require('./core/session-reference').createSessio
 });
 
 const executionRuntime = HISTORY_WORKER ? null : require('./node/execution-runtime').createExecutionRuntime({ dir: path.join(DATA_DIR, 'executor') });
-const runStore = HISTORY_WORKER ? null : require('./core/run-store').createRunStore({ dir: DATA_DIR });
+runStore = HISTORY_WORKER ? null : require('./core/run-store').createRunStore({ dir: DATA_DIR });
 const manager = createSessionManager({
   runStore,
   registry,
@@ -2399,8 +2419,11 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && ['/directory-browser.js', '/heartflow-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
-      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return fs.createReadStream(path.join(__dirname, url.pathname.slice(1))).pipe(res);
+      const assetPath = path.join(__dirname, url.pathname.slice(1));
+      const stream = fs.createReadStream(assetPath);
+      stream.once('open', () => { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
+      stream.once('error', () => { if (!res.headersSent) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Asset not found'); } else res.destroy(); });
+      return;
     }
     if (url.pathname === '/feishu-ui.js' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
@@ -3096,7 +3119,7 @@ const server = http.createServer(async (req, res) => {
         const manifest = readPluginManifest();
         if (!manifest.plugins[fullName]) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
         delete manifest.plugins[fullName];
-        fs.writeFileSync(PLUGIN_MANIFEST, JSON.stringify(manifest, null, 2), 'utf8');
+        atomicWriteJson(PLUGIN_MANIFEST, manifest, { spaces: 2, mode: 0o644 });
         return sendJSON(res, 200, { ok: true, note: T(lang, 'uninstallNote') });
       }
       return sendJSON(res, 405, { error: T(lang, 'errPluginOp') });
@@ -3133,7 +3156,7 @@ const server = http.createServer(async (req, res) => {
         if (file.path.endsWith('.json')) {
           try { JSON.parse(content); } catch (e) { return sendJSON(res, 400, { error: T(lang, 'errJson') + e.message }); }
         }
-        fs.writeFileSync(file.path, content, 'utf8');
+        atomicWriteFile(file.path, content, { mode: 0o644 });
         return sendJSON(res, 200, { ok: true });
       }
       return sendJSON(res, 405, { error: T(lang, 'errConfigOp') });
@@ -3196,7 +3219,7 @@ const server = http.createServer(async (req, res) => {
       if (!fp) return sendJSON(res, 400, { error: T(lang, 'errInvalidName') });
       if (fs.existsSync(fp)) return sendJSON(res, 409, { error: T(lang, 'errExists') });
       fs.mkdirSync(path.dirname(fp), { recursive: true });
-      fs.writeFileSync(fp, content ?? '', 'utf8');
+      atomicWriteFile(fp, content ?? '', { mode: 0o644 });
       return sendJSON(res, 201, { ok: true, path: fp });
     }
 
@@ -3210,7 +3233,7 @@ const server = http.createServer(async (req, res) => {
       if (isInstalled(type, name, scope)) return sendJSON(res, 403, { error: T(lang, 'errInstalledReadonly') });
       const { content } = JSON.parse(await readBody(req) || '{}');
       if (typeof content !== 'string') return sendJSON(res, 400, { error: T(lang, 'errContentStr') });
-      fs.writeFileSync(fp, content, 'utf8');
+      atomicWriteFile(fp, content, { mode: 0o644 });
       return sendJSON(res, 200, { ok: true });
     }
 
@@ -3302,8 +3325,6 @@ async function attachClusterRuntime(id, peer) {
 }
 
 let clusterNetwork = null;
-let clusterConfig = null;
-try { clusterConfig = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'panel-cluster.json'), 'utf8')); } catch {}
 const {createClaudeLogins,createCodexLogins}=require('./core/login-profiles');
 const claudeLogin = createClaudeLogins({dir:process.env.CLAUDE_CONFIG_DIR || CLAUDE_DIR});
 const codexLogins = createCodexLogins({home:CODEX_HOME,readDefault:readCodexAuth});
@@ -3404,6 +3425,8 @@ if (!HISTORY_WORKER) server.listen(PORT, BIND_HOST, () => {
       const rows = Object.values(conversations.read()).filter(row => row.machineId === machineId());
       const results = await Promise.allSettled(rows.map(row => clusterNetwork.call(leader, 'conversations.put', row, { timeout: 5000 })));
       if (results.every(result => result.status === 'fulfilled')) mirroredPeer = peer;
+    } catch (error) {
+      console.warn('会话检查点镜像失败：' + error.message);
     } finally { mirroring = false; }
   }, 5000).unref();
   setTimeout(() => { try {
@@ -3416,34 +3439,34 @@ if (!HISTORY_WORKER) server.listen(PORT, BIND_HOST, () => {
   } catch {} },2000).unref();
   cluster.start().catch(e => console.warn('集群启动：' + e.message));
 });
-const stopPanel = async () => {
-  const forceExit = setTimeout(() => process.exit(0), 8000); forceExit.unref();
+let stoppingPanel = false;
+const stopPanel = async (code = 0) => {
+  if (stoppingPanel) return;
+  stoppingPanel = true;
+  const forceExit = setTimeout(() => process.exit(code), 8000); forceExit.unref();
+  try { server.close(); } catch {}
+  try { proxyServer.close(); } catch {}
+  imWatchdog?.stop?.();
+  subscriptionLogin?.close?.();
   larkSetup.close();
   macRuntime.close();
   codexStats.close();
   historyWorker?.close();
-  conversations.flush();
+  try { conversations.flush(); } catch {}
   await cluster.stop().catch(() => {});
   heartflow?.stop();
   manager.shutdown();
   executionRuntime.shutdown();
   nodeHub.stop();
-  process.exit(0);
+  process.exit(code);
 };
-process.once('SIGTERM', stopPanel);
-process.once('SIGINT', stopPanel);
-
-if (HISTORY_WORKER) parentPort.on('message', async ({ id, type, input }) => {
-  try {
-    const handlers = {
-      sessionList: ({ running, proxyRuns }) => {
-        const active = new Set(running);
-        return collectSessionRows(id => active.has(id), new Set(proxyRuns));
-      },
-      messages: ({ id, page }) => sessionHistoryPage(id, page),
-      sessionLinks: input => linkArchive.sync(input),
-      stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
-    if (!Object.hasOwn(handlers, type)) throw new Error('Unknown history operation');
-    parentPort.postMessage({ id, value: await handlers[type](input) });
-  } catch (error) { parentPort.postMessage({ id, error: error.message }); }
+process.once('SIGTERM', () => stopPanel(0));
+process.once('SIGINT', () => stopPanel(0));
+process.on('unhandledRejection', reason => {
+  console.error('未处理的异步异常：', reason?.stack || reason);
+});
+process.on('uncaughtException', error => {
+  const recoverable = ['EPIPE', 'ECONNRESET', 'ECONNABORTED', 'ERR_STREAM_PREMATURE_CLOSE'].includes(error?.code);
+  console.error(recoverable ? '可恢复流异常：' : '致命未捕获异常：', error?.stack || error);
+  if (!recoverable) stopPanel(1);
 });

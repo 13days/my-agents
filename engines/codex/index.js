@@ -62,9 +62,22 @@ function createCodexEngine({ sessions, nativeSessions = null, capture = () => nu
         stop() {
           stopping = true;
           runner.stop();
-          if (runner.running) runner.kill('SIGTERM'); else close();
+          if (runner.running) {
+            runner.kill('SIGTERM');
+            const force = setTimeout(() => { if (runner.running) runner.kill('SIGKILL'); }, 5000);
+            force.unref?.();
+          } else close();
         },
-        close,
+        close() {
+          stopping = true;
+          runner.stop();
+          if (runner.running) {
+            runner.kill('SIGTERM');
+            const force = setTimeout(() => { if (runner.running) runner.kill('SIGKILL'); }, 5000);
+            force.unref?.();
+          }
+          close();
+        },
         respondPermission() { throw new Error('Codex 会话不需要授权确认'); },
         get currentId() { return runner.currentId; },
         get pendingCount() { return runner.pendingCount; },

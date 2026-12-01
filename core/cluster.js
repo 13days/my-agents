@@ -2,9 +2,10 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { performance } = require('perf_hooks');
+const { atomicWriteFile, atomicWriteJson } = require('./safe-fs');
 
 const load = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
-function atomic(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 }); fs.renameSync(tmp, file); }
+function atomic(file, value) { atomicWriteJson(file, value, { spaces: 2, trailingNewline: true, mode: 0o600, dirMode: 0o700 }); }
 function createCluster({ dir, config, network, gateway = { start: async () => {}, stop: async () => {} }, canTransfer = () => true, now = Date.now, monotonicNow = () => performance.now(), random = Math.random, heartbeatMs = 500, electionMinMs = 2500, leaseMs = 4000, log = console }) {
   const stateFile = path.join(dir, 'panel-cluster-state.json');
   const members = config.members || [], self = members.find(item => item.id === config.nodeId);
@@ -27,23 +28,36 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   const botName = /^panel-feishu-bot-cli_[\w-]{4,100}(-state)?\.json$/;
   const syncable = name => baseNames.includes(name) || botName.test(name);
   const syncNames = () => { let names = []; try { names = fs.readdirSync(dir).filter(name => botName.test(name)); } catch {} return [...baseNames, ...names]; };
+  let snapshotCache = null;
   const localSnapshot = () => {
-    const files = Object.fromEntries(syncNames().flatMap(name => { try { return [[name, fs.readFileSync(path.join(dir, name), 'utf8')]]; } catch { return []; } }));
+    const names = syncNames();
+    const sigParts = [];
+    for (const name of names) {
+      const st = fs.statSync(path.join(dir, name), { throwIfNoEntry: false });
+      if (st) sigParts.push(`${name}:${st.ino}:${st.size}:${st.mtimeMs}`);
+    }
+    const sig = sigParts.join('|');
+    if (snapshotCache && snapshotCache.sig === sig && snapshotCache.term === saved.term) return snapshotCache.snapshot;
+    const files = Object.fromEntries(names.flatMap(name => { try { return [[name, fs.readFileSync(path.join(dir, name), 'utf8')]]; } catch { return []; } }));
     const checksum = crypto.createHash('sha256').update(JSON.stringify(files)).digest('hex');
     if (checksum !== snapshotChecksum) { snapshotChecksum = checksum; saved.snapshotIndex++; persist(); }
-    return { term: saved.term, index: saved.snapshotIndex, checksum, files };
+    const snapshot = { term: saved.term, index: saved.snapshotIndex, checksum, files };
+    snapshotCache = { sig, term: saved.term, snapshot };
+    return snapshot;
   };
   const applySnapshot = async snapshot => {
     if (!snapshot || snapshot.term < saved.term || snapshot.index <= saved.snapshotIndex) return false;
     if (crypto.createHash('sha256').update(JSON.stringify(snapshot.files || {})).digest('hex') !== snapshot.checksum) throw new Error('集群快照校验失败');
     for (const [name, content] of Object.entries(snapshot.files || {})) { if (!syncable(name) || typeof content !== 'string') throw new Error('集群快照文件无效'); JSON.parse(content); }
     for (const name of syncNames()) if (botName.test(name) && !(name in (snapshot.files || {}))) fs.rmSync(path.join(dir, name), { force: true });
-    for (const [name, content] of Object.entries(snapshot.files || {})) { const tmp = path.join(dir, name + '.cluster.tmp'); fs.writeFileSync(tmp, content, { mode: 0o600 }); fs.renameSync(tmp, path.join(dir, name)); }
+    for (const [name, content] of Object.entries(snapshot.files || {})) atomicWriteFile(path.join(dir, name), content, { mode: 0o600, dirMode: 0o700 });
+    snapshotCache = null;
     saved.snapshotIndex = snapshot.index; snapshotChecksum = snapshot.checksum; persist(); await gateway.reload?.(); return true;
   };
-  const persist = () => atomic(stateFile, saved);
+  const persist = () => { try { atomic(stateFile, saved); } catch (error) { log.warn?.('集群状态保存失败：' + error.message); } };
   const gatewayStop = async () => { if (role === 'leader') role = 'fenced'; leaseUntil = 0; clearTimeout(leaseTimer); await gateway.stop(); };
-  const resetElection = () => { clearTimeout(timer); if (stopped || self.witness) return; const delay = electionMinMs + Math.floor(random() * electionMinMs); timer = setTimeout(campaign, delay); timer.unref?.(); };
+  const runCampaign = opts => { campaign(opts).catch(error => { campaigning = false; log.warn?.('集群选主异常：' + error.message); }); };
+  const resetElection = () => { clearTimeout(timer); if (stopped || self.witness) return; const delay = electionMinMs + Math.floor(random() * electionMinMs); timer = setTimeout(() => runCampaign(), delay); timer.unref?.(); };
   const validLeader = () => !stopped && role === 'leader' && monotonicNow() < leaseUntil;
   const watchLease = () => {
     clearTimeout(leaseTimer);
@@ -103,7 +117,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     let votes = 1;
     for (const result of results) if (result.status === 'fulfilled' && result.value.value?.term === electionTerm && result.value.value?.granted && voters.some(v => v.id === result.value.id)) votes++;
     lastCampaign.result = votes >= quorum ? 'won' : `lost ${votes}/${quorum}`;
-    if (votes >= quorum) { role = 'leader'; leaderId = config.nodeId; leaseUntil = 0; clearInterval(heartbeat); heartbeat = setInterval(heartbeatRound, heartbeatMs); heartbeat.unref?.(); await heartbeatRound(); }
+    if (votes >= quorum) { role = 'leader'; leaderId = config.nodeId; leaseUntil = 0; clearInterval(heartbeat); heartbeat = setInterval(() => heartbeatRound().catch(error => log.warn?.('集群心跳异常：' + error.message)), heartbeatMs); heartbeat.unref?.(); await heartbeatRound(); }
     else { role = 'follower'; resetElection(); }
     campaigning = false;
   }
@@ -126,7 +140,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   network.handle('cluster.snapshot', async (from, snapshot) => ({ term: saved.term, applied: from === leaderId && role !== 'leader' && snapshot.term === saved.term ? await applySnapshot(snapshot) : false, snapshotIndex: saved.snapshotIndex }));
   network.handle('cluster.transfer', async (_, request) => {
     if (request.target !== config.nodeId || self.witness || (request.snapshotIndex || 0) > saved.snapshotIndex) return { accepted: false };
-    if (request.term >= saved.term) { saved.term = request.term; saved.votedFor = ''; persist(); clearTimeout(timer); setTimeout(() => campaign({ handover: true }), 0); }
+    if (request.term >= saved.term) { saved.term = request.term; saved.votedFor = ''; persist(); clearTimeout(timer); setTimeout(() => runCampaign({ handover: true }), 0); }
     return { accepted: true };
   });
   network.handle('cluster.move', (_, request) => { if (!validLeader()) throw new Error('当前节点没有有效主节点租约'); return transfer(request.target); });
@@ -149,7 +163,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
       if (!result.accepted) throw new Error('目标节点拒绝接管');
     } catch (error) { resetElection(); throw error; }
     // Stay out of the election long enough for the target to win it.
-    timer = setTimeout(campaign, electionMinMs * 3); timer.unref?.();
+    timer = setTimeout(() => runCampaign(), electionMinMs * 3); timer.unref?.();
     return status();
   }
   function status() {

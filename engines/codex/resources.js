@@ -78,7 +78,7 @@ function createCodexResources({ home, agentsHome, summarize, parseFrontmatter })
     if (item.origin === 'installed' || !writable(item.anchor, item.path)) return fail(403, '已安装或链接资源为只读');
     if (method === 'PUT') {
       if (typeof input.content !== 'string') return fail(400, 'content 必须为字符串');
-      fs.mkdirSync(path.dirname(item.path), { recursive: true }); fs.writeFileSync(item.path, input.content, { mode: 0o600 });
+      require('../../core/safe-fs').atomicWriteFile(item.path, input.content, { mode: 0o600 });
       return { status: 200, data: { ok: true } };
     }
     if (method === 'DELETE' && type === 'skills') {

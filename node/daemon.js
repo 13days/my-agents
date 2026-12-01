@@ -74,23 +74,44 @@ function run(argv, { engines = localEngines(), stderr = process.stderr } = {}) {
   const executionRuntime = require('./execution-runtime').createExecutionRuntime({ dir: path.join(require('../core/data-dir').resolveDataDir({ claudeDir: process.env.CLAUDE_DIR }).dir, 'executor') });
   const WebSocket = require('ws');
   const url = new URL('/api/nodes/connect', args.hub.replace(/^http/, 'ws')).toString();
-  let delay = 1000;
+  let delay = 1000, currentSocket = null, reconnectTimer = null, shuttingDown = false;
   const connect = () => {
-    const socket = new WebSocket(url, { headers: { authorization: `Bearer ${args.token}` } });
+    if (shuttingDown) return;
+    const socket = currentSocket = new WebSocket(url, { headers: { authorization: `Bearer ${args.token}` } });
+    let missed = 0, pingTimer = null;
+    socket.on('pong', () => { missed = 0; });
     socket.on('open', () => {
-      delay = 1000;
+      delay = 1000; missed = 0;
       log(`已连接 Hub：${args.hub}（节点 ${id}）`);
+      pingTimer = setInterval(() => {
+        if (socket.readyState !== 1) return clearInterval(pingTimer);
+        if (++missed >= 3) { clearInterval(pingTimer); try { socket.terminate(); } catch {} return; }
+        try { socket.ping(); } catch {}
+      }, 15000);
+      pingTimer.unref?.();
       const peer = createPeer(wsTransport(socket));
       serveNode({ peer, host, engines, id, label, nativeLogins, runtime: executionRuntime, ownerId: args.hub });
     });
     socket.on('unexpected-response', (_, res) => { log(`Hub 拒绝连接：HTTP ${res.statusCode}${res.statusCode === 401 ? '（令牌无效）' : ''}`); });
     socket.on('error', e => log(`连接失败：${e.message}`));
     socket.on('close', () => {
+      clearInterval(pingTimer);
+      if (shuttingDown) return;
       log(`连接已断开，${Math.round(delay / 1000)} 秒后重连`);
-      setTimeout(connect, delay);
+      reconnectTimer = setTimeout(connect, delay);
       delay = Math.min(delay * 2, 30000);
     });
   };
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    clearTimeout(reconnectTimer);
+    try { currentSocket?.close(); } catch {}
+    executionRuntime.shutdown();
+    process.exit(0);
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
   connect();
   return null;
 }

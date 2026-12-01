@@ -1,4 +1,5 @@
-const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const fs = require('fs'), path = require('path');
+const { atomicWriteJson } = require('./safe-fs');
 // Bounded, portable checkpoints. Native CLI files and worktrees stay on their machines.
 function createConversations({ dir, publish = () => {} }) {
   const file = path.join(dir, 'panel-conversations.json');
@@ -15,10 +16,17 @@ function createConversations({ dir, publish = () => {} }) {
     const sorted = Object.values(all).sort((a,b) => b.updatedAt - a.updatedAt).slice(0,1000);
     let budget = 0;
     for (const row of sorted) { budget += Buffer.byteLength(JSON.stringify(row)); if (budget > 2 * 1024 * 1024) row.messages = []; }
-    const tmp = file + '.' + crypto.randomUUID() + '.tmp'; fs.mkdirSync(dir,{recursive:true});
-    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(sorted.map(row=>[row.id,row]))),{mode:0o600});fs.renameSync(tmp,file);revision='';
+    atomicWriteJson(file, Object.fromEntries(sorted.map(row => [row.id, row])), { mode: 0o600, dirMode: 0o700 });
+    revision = '';
   }
-  function flush() { clearTimeout(timer); timer = null; for (const record of pending.values()) { merge(record); Promise.resolve(publish(record)).catch(()=>{}); } pending.clear(); }
+  function flush() {
+    clearTimeout(timer); timer = null;
+    for (const record of pending.values()) {
+      try { merge(record); } catch (error) { console.warn('会话检查点保存失败：' + error.message); }
+      Promise.resolve(publish(record)).catch(() => {});
+    }
+    pending.clear();
+  }
   function put(id, patch) {
     const record = { ...get(id), ...patch, id, updatedAt:Date.now() }; pending.set(id,record);
     if (!timer) { timer=setTimeout(flush,1000);timer.unref?.(); } return record;

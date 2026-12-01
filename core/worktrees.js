@@ -48,10 +48,19 @@ async function createWorktree(cwd, { baseDir = path.join(require('./data-dir').r
       catch { estimate = null; }
     }
     if (typeof fs.promises.statfs === 'function') {
+      const minReserveMb = Math.max(100, Number(process.env.MY_AGENTS_MIN_FREE_MB) || 1024);
+      const reserve = Math.max(minReserveMb * 1024 * 1024, (estimate || 0) * 2);
       const space = await fs.promises.statfs(parent), available = space.bavail * space.bsize;
-      if (available < (estimate || 0) + 100 * 1024 * 1024) throw Object.assign(new Error(`可用空间约 ${Math.floor(available / 1024 / 1024)} MiB，检出文件估计 ${Math.ceil((estimate || 0) / 1024 / 1024)} MiB，另需保留至少 100 MiB；请释放空间或选择项目原目录`), { code: 'ENOSPC' });
+      if (available < reserve) throw Object.assign(new Error(`可用空间约 ${Math.floor(available / 1024 / 1024)} MiB，检出文件估计 ${Math.ceil((estimate || 0) / 1024 / 1024)} MiB，需预留至少 ${Math.ceil(reserve / 1024 / 1024)} MiB；请释放空间或选择项目原目录`), { code: 'ENOSPC' });
     }
-    await git(root, ['worktree', 'add', '--quiet', '-b', branch, target, base], WORKTREE_TIMEOUT_MS, signal);
+    try {
+      await git(root, ['worktree', 'add', '--quiet', '-b', branch, target, base], WORKTREE_TIMEOUT_MS, signal);
+    } catch (error) {
+      // Remove only the half-created target from this failed checkout; never touch delivered worktrees.
+      try { await fs.promises.rm(target, { recursive: true, force: true }); } catch {}
+      try { await git(root, ['worktree', 'prune'], 15000); } catch {}
+      throw error;
+    }
   });
   checkoutQueues.set(common, checkout);
   const cleanup = () => { if (checkoutQueues.get(common) === checkout) checkoutQueues.delete(common); };

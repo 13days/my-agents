@@ -1,13 +1,21 @@
 const { deliveryMetadata } = require('../../conversation-state').links;
 const crypto = require('crypto');
+const fs = require('fs');
 const { createTurnQueue } = require('../../core/turn-queue');
 const { createPermissionBridge } = require('./permissions');
 const { cliResultError, noResponseMarker } = require('./result');
 const { imageContent, imageMessage } = require('../../core/chat-input');
+const { updateJsonLines } = require('../../core/incremental-jsonl');
+
+const MAX_STDOUT_LINE = 32 * 1024 * 1024;
+const SKIP_NON_USER = head => {
+  const text = head.toString('utf8');
+  return text.includes('"type":"assistant"') || text.includes('"type":"progress"') || text.includes('"type":"system"');
+};
 
 // One long-lived `claude -p --input-format stream-json` process per session.
 // Normalizes the CLI stream-json protocol into panel events.
-function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, settingsEnv, emit, onIdle, onClosed, transcript, timeoutMs = 0 }) {
+function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, settingsEnv, emit, onIdle, onClosed, transcript, transcriptPath, timeoutMs = 0 }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--dangerously-skip-permissions'];
   args.push('--replay-user-messages');
   args.push(resume ? '--resume' : '--session-id', sessionId);
@@ -62,9 +70,34 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
     send('tool_result', { ...(owner ? {messageId: owner} : {}), id, output: block.content, isError: !!block.is_error });
   };
   // Some CLI versions omit user tool_result events from stdout. The transcript
-  // is authoritative and also contains permission failures.
+  // is authoritative and also contains permission failures. Tail incrementally
+  // by byte offset when the transcript path is available to avoid full rescans.
+  let tailState = null, tailFile = '', killTimer;
+  const initTailAtEnd = fp => {
+    try {
+      const st = fs.statSync(fp);
+      tailState = { ino: st.ino, dev: st.dev, offset: st.size, mtime: st.mtimeMs, pending: Buffer.alloc(0), skipping: false };
+      tailFile = fp;
+    } catch {}
+  };
+  if (transcriptPath) { const initial = transcriptPath(); if (initial) initTailAtEnd(initial); }
   const syncToolResults = () => {
-    if (!pendingTools.size || !transcript) return;
+    if (!pendingTools.size) return;
+    if (transcriptPath) {
+      const fp = transcriptPath();
+      if (fp) {
+        if (fp !== tailFile) { tailFile = fp; tailState = null; }
+        try {
+          const next = updateJsonLines(fp, tailState, () => ({}), (_, row) => {
+            if (row.type !== 'user' || !Array.isArray(row.message?.content)) return;
+            for (const block of row.message.content) if (block?.type === 'tool_result') emitToolResult(block);
+          }, { skip: SKIP_NON_USER });
+          if (next) tailState = next;
+          return;
+        } catch {}
+      }
+    }
+    if (!transcript) return;
     try {
       for (const message of transcript() || []) for (const tool of message.tools || []) {
         if (tool.output !== undefined) emitToolResult({ tool_use_id: tool.id, content: tool.output, is_error: tool.state === 'error' });
@@ -165,14 +198,19 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
   };
   child.stdout.on('data', chunk => {
     stdout += chunk;
+    if (stdout.length > MAX_STDOUT_LINE) {
+      const cut = stdout.lastIndexOf('\n');
+      stdout = cut >= 0 ? stdout.slice(cut + 1) : '';
+      return;
+    }
     let cut; while ((cut = stdout.indexOf('\n')) >= 0) { processLine(stdout.slice(0, cut)); stdout = stdout.slice(cut + 1); }
   });
   child.stderr.on('data', chunk => { if (stderr.length < 8000) stderr += chunk.toString('utf8'); });
-  const toolSyncTimer = setInterval(syncToolResults, 1000);
+  const toolSyncTimer = setInterval(syncToolResults, 2500);
   toolSyncTimer.unref?.();
   let stopped = false;
   const end = () => {
-    clearTimeout(timer); clearInterval(toolSyncTimer);
+    clearTimeout(timer); clearTimeout(killTimer); clearInterval(toolSyncTimer);
     permissions.clear(); queue.stop();
     if (!ended) { ended = true; onClosed(); }
   };
@@ -191,8 +229,18 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
   return {
     ready: Promise.resolve(sessionId),
     submit(id, input, steer, onAccept) { queue.submit(id, imageMessage(input.prompt, imageContent(input.images), input.context), steer, onAccept, input.mode === 'insert'); },
-    stop() { stopped = true; queue.stop(); child.kill('SIGTERM'); },
-    close() { child.stdin.end(); },
+    stop() {
+      stopped = true; queue.stop(); child.kill('SIGTERM');
+      clearTimeout(killTimer);
+      killTimer = setTimeout(() => { if (!ended) { try { child.kill('SIGKILL'); } catch {} } }, 5000);
+      killTimer.unref?.();
+    },
+    close() {
+      try { child.stdin.end(); } catch {}
+      clearTimeout(killTimer);
+      killTimer = setTimeout(() => { if (!ended) { try { child.kill('SIGTERM'); } catch {} } }, 5000);
+      killTimer.unref?.();
+    },
     respondPermission: (id, behavior) => permissions.respond(id, behavior),
     get currentId() { return outputId(); },
     get pendingCount() { return queue.pendingCount; },

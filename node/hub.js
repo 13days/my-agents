@@ -26,11 +26,20 @@ function createNodeHub({ registry, token, dir, routing = null, log = console, sp
   let saved = [];
   try { saved = JSON.parse(fs.readFileSync(file, 'utf8')).nodes || []; } catch {}
   const links = new Map(); // ssh node id → { child, timer, error, state }
+  const { atomicWriteJson } = require('../core/safe-fs');
   const persist = () => {
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ nodes: saved }, null, 2) + '\n', { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    atomicWriteJson(file, { nodes: saved }, { spaces: 2, trailingNewline: true, mode: 0o600 });
+  };
+  const keepAlive = ws => {
+    let missed = 0;
+    ws.on('pong', () => { missed = 0; });
+    const ping = setInterval(() => {
+      if (ws.readyState !== 1) return clearInterval(ping);
+      if (++missed >= 3) { clearInterval(ping); try { ws.terminate(); } catch {} return; }
+      try { ws.ping(); } catch {}
+    }, 15000);
+    ping.unref?.();
+    ws.on('close', () => clearInterval(ping));
   };
   let wss = null;
 
@@ -46,6 +55,7 @@ function createNodeHub({ registry, token, dir, routing = null, log = console, sp
     if (!authorized(req)) { socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); return true; }
     if (!wss) { const { WebSocketServer } = require('ws'); wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 }); }
     wss.handleUpgrade(req, socket, head, ws => {
+      keepAlive(ws);
       const peer = createPeer(wsTransport(ws));
       attachRemoteNode({ peer, registry, transport: 'ws', routing, log })
         .then(node => log.log?.(`节点已连接：${node.id}（WebSocket）`))

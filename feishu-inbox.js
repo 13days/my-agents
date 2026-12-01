@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+const { atomicWriteJson } = require('./core/safe-fs');
 
 function createFeishuInbox(dir) {
   const file = path.join(dir, 'panel-feishu-inbox.jsonl'), namesFile = path.join(dir, 'panel-feishu-contacts.json'), labelsFile = path.join(dir, 'panel-feishu-contact-labels.json');
@@ -73,14 +74,13 @@ function createFeishuInbox(dir) {
     if (!name) return;
     const entityKey = key(appId, id); names[entityKey] = String(name);
     for (const map of [users, chats]) if (map.has(entityKey)) map.get(entityKey).name = String(name);
-    const temp = namesFile + '.tmp'; fs.writeFileSync(temp, JSON.stringify(names), { mode: 0o600 }); fs.renameSync(temp, namesFile);
+    atomicWriteJson(namesFile, names, { mode: 0o600 });
   }
   function setAlias(appId, id, label) {
     if (typeof label !== 'string' || label.trim().length > 80) throw new Error('备注名称不能超过 80 个字符');
     const entityKey = key(appId, id), value = label.trim();
     if (value) labels[entityKey] = value; else delete labels[entityKey];
-    fs.mkdirSync(dir, { recursive: true });
-    const temp = labelsFile + '.tmp'; fs.writeFileSync(temp, JSON.stringify(labels), { mode: 0o600 }); fs.renameSync(temp, labelsFile);
+    atomicWriteJson(labelsFile, labels, { mode: 0o600 });
   }
   return { ready, record, contacts, userName: (appId, id) => users.get(key(appId, id))?.name || names[key(appId, id)], messages, setName, setAlias, groupsForUser: (appId, id) => [...new Set(rows.filter(row => row.appId === appId && row.senderId === id && chats.get(key(appId, row.chatId))?.type === 'group').map(row => row.chatId))], chatType: (appId, id) => chats.get(key(appId, id))?.type };
 }
