@@ -726,7 +726,7 @@ function sessionMessages(id, options = {}) {
   if (cached?.revision === revision) return pageSessionMessages(cached.value, options);
   const messages = [];
   const toolsById = new Map(), nativeUsers = new Set(), dropped = new Set();
-  let previousInterrupted;
+  let previousInterrupted, transcriptModel;
   const ok = forEachLine(fp, line => {
     let d; try { d = JSON.parse(line); } catch { return; }
     const relay = claudeRelayMessage(d);
@@ -774,6 +774,10 @@ function sessionMessages(id, options = {}) {
         }
       }
       if (!add && !tools.length) return;
+      const model = d.message.model;
+      if (add && !d.parent_tool_use_id && !d.isApiErrorMessage && typeof model === 'string' && model && model !== '<synthetic>') {
+        transcriptModel = { model, at: timestamp, source: 'reply' };
+      }
       const prev = messages[messages.length - 1];
       if (prev && prev.role === 'assistant') { if (add) { prev.text = prev.text ? prev.text + '\n\n' + add : add; delete prev.noResponse; } prev.tools.push(...tools); if (timestamp) prev.timestamp = timestamp; }
       else messages.push({ role: 'assistant', text: add, tools, ...(timestamp ? { timestamp } : {}) });
@@ -785,7 +789,7 @@ function sessionMessages(id, options = {}) {
     visible = messages.filter(m => !m.interrupted || !nativeUsers.has(m.id));
     visible = restoreInterruptedInputs(id, visible);
   }
-  const value = { id, project, messages: annotateMessageTimings(visible) };
+  const value = { id, project, ...(transcriptModel && { transcriptModel }), messages: annotateMessageTimings(visible) };
   sessionMessageCache.delete(fp);
   sessionMessageCache.set(fp, { revision, value });
   while (sessionMessageCache.size > 2) sessionMessageCache.delete(sessionMessageCache.keys().next().value);
@@ -2014,6 +2018,45 @@ async function conversationLinks(id) {
   }
   return { scope: replyLinks.scope, sessionId: id, items: await localSessionLinks(id, imported), partial };
 }
+function sessionRouteObservation(sessionId, node, window) {
+  const self = machineId();
+  return findTurnObservation({
+    sessionId, node: !node || node === 'local' ? self : node, window,
+    peers: [self, ...(clusterNetwork?.connected() || [])],
+    lookup: (machine, id, window) => machine === self
+      ? proxyObservation.status(id, null, window)
+      : clusterNetwork?.call(machine, 'accounts.observation', { sessionId: id, window }, { timeout: 3000 }),
+  });
+}
+function previousModelChoice(id, meta) {
+  return meta?.sessionId === id && !meta.nativeAttached ? meta.requestedModel : undefined;
+}
+async function sessionModelState(id) {
+  const run = manager.current(id);
+  const live = run?.id === id && !run.stopped && !run.job.closed ? run : null;
+  const metadata = sessionStore.read()[id], saved = conversations.get(id);
+  if (metadata?.deleted) return null;
+  let directory = sessionDirectory.findCached(id);
+  if (!live && !metadata?.engine && !saved?.engine && !directory) {
+    directory = (await sessionDirectory.list()).sessions.find(item => item.id === id);
+  }
+  if (!live && !directory && !metadata && !saved) return null;
+  const owner = live?.job.meta.machineId || live?.node || metadata?.machineId || metadata?.node || saved?.machineId || directory?.machineId || machineId();
+  const engine = live?.engine || metadata?.engine || saved?.engine || directory?.engine || 'claude';
+  const adapter = registry.node(owner === machineId() ? 'local' : owner)?.engines.get(engine);
+  async function control() {
+    if (live) return live.job.meta.nativeAttached ? 'terminal' : 'panel';
+    if (!adapter) return 'unknown';
+    try { return await adapter.nativeSessionAvailable?.(id) ? 'terminal' : 'panel'; }
+    catch { return 'unknown'; }
+  }
+  const [mode, { request }] = await Promise.all([control(), sessionRouteObservation(id, owner)]);
+  const lastMeta = live?.job.meta || runStore.find(id)?.jobMeta;
+  return { sessionId: id, engine, mode, modelChoice: previousModelChoice(id, lastMeta), request: request && {
+    requestedModel: request.requestedModel, model: request.model, responseModel: request.responseModel,
+    state: request.state, at: request.startedAt, proxyName: request.proxyName,
+  } };
+}
 function restoreInterruptedInputs(sessionId, messages) {
   const ids = new Set(messages.filter(m => m.interrupted && !m.text && !m.images?.length).map(m => m.id));
   if (!ids.size) return messages;
@@ -2230,16 +2273,7 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     validModel: (engine, model, node = 'local') => !!(registry.adapter(engine, node) || registry.get(engine))?.validModel(model),
     defaultModel: engine => accountPool?.defaultModels()[engine === 'deepseek' ? 'claude' : engine] || '',
     setDefaultModel: async (engine, model) => { if (!accountPool) throw new Error('账号池未就绪'); return setValidatedDefaultModel(engine, model); },
-    routeObservation: ({ sessionId, node, since, until }) => {
-      const self = machineId();
-      return findTurnObservation({
-        sessionId, node: !node || node === 'local' ? self : node, window: { since, until },
-        peers: [self, ...(clusterNetwork?.connected() || [])],
-        lookup: (machine, id, window) => machine === self
-          ? proxyObservation.status(id, null, window)
-          : clusterNetwork?.call(machine, 'accounts.observation', { sessionId: id, window }, { timeout: 3000 }),
-      });
-    },
+    routeObservation: ({ sessionId, node, since, until }) => sessionRouteObservation(sessionId, node, { since, until }),
     currentModel: id => { const run = manager.get(id); return run && !run.job.closed ? run.job.meta.model || '' : ''; },
     nodes: () => executionMachines().filter(item => item.id !== machineId()).map(item => ({ ...item, connected: item.online, home: registry.node(item.id)?.host.homeDir() })),
     routes: engine => engine === 'codex' ? { ...accountPool.codexStatus(), engine: 'codex', pins: accountPool.codexStatus().routes } : ({ ...accountRouter.status(), pins: accountRouter.sessions().routes }),
@@ -2737,7 +2771,12 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (req.method === 'GET' && parts[2] === 'models' && parts.length === 3) {
-        try { if (url.searchParams.get('engine') === 'codex') return sendJSON(res, 200, await codexPoolModels({ accountId: url.searchParams.get('accountId') || '', sessionId: url.searchParams.get('sessionId') || '', refresh: url.searchParams.get('refresh') === '1' })); return sendJSON(res, 200, await accountRouter.models({ accountId: url.searchParams.get('accountId') || '', sessionId: url.searchParams.get('sessionId') || '', refresh: url.searchParams.get('refresh') === '1' })); }
+        try {
+          const engine = url.searchParams.get('engine') === 'codex' ? 'codex' : 'claude';
+          const options = { accountId: url.searchParams.get('accountId') || '', sessionId: url.searchParams.get('sessionId') || '', refresh: url.searchParams.get('refresh') === '1' };
+          const catalog = engine === 'codex' ? await codexPoolModels(options) : await accountRouter.models(options);
+          return sendJSON(res, 200, { ...catalog, sharedDefault: accountPool?.defaultModels()[engine] || '' });
+        }
         catch (error) { return sendJSON(res, 400, { error: error.message }); }
       }
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
@@ -2992,6 +3031,13 @@ const server = http.createServer(async (req, res) => {
         }));
         return sendJSON(res, 200, { items, unavailable: directory.unavailable });
       }
+      if (req.method === 'GET' && parts.length === 4 && parts[3] === 'model-state') {
+        res.setHeader('Cache-Control', 'no-store');
+        const id = decodeURIComponent(parts[2]);
+        if (!validLinkSession(id)) return sendJSON(res, 400, { error: '无效的会话 ID' });
+        const result = await sessionModelState(id);
+        return result ? sendJSON(res, 200, result) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
+      }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'links') {
         res.setHeader('Cache-Control', 'no-store');
         const id = decodeURIComponent(parts[2]);
@@ -3004,7 +3050,7 @@ const server = http.createServer(async (req, res) => {
         const id = decodeURIComponent(parts[2]), following = url.searchParams.get('source') === 'transcript', running = following ? null : manager.current(id);
         // Passive CLI followers read the current transcript, even while an idle
         // panel connection retains its launch-time baseHistory for SSE replay.
-        if (running && !running.stopped && !running.job.closed && Array.isArray(running.baseMessages) && !url.searchParams.has('before')) return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, messages: running.baseMessages, detachedInputs: runStore.detachedInputs(id), liveReplay: true, jobId: running.job.meta.jobId });
+        if (running && !running.stopped && !running.job.closed && Array.isArray(running.baseMessages) && !url.searchParams.has('before')) return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, messages: running.baseMessages, detachedInputs: runStore.detachedInputs(id), liveReplay: true, machineId: running.job.meta.machineId || running.node, modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
         let directoryItem = sessionDirectory.findCached(id);
         const metadata = sessionStore.read()[id];
         const saved = conversations.get(id);
@@ -3025,7 +3071,7 @@ const server = http.createServer(async (req, res) => {
           const failure = state.lastCodexLoginFailure(diagnosticRun.job.events, r.messages);
           if (failure) lastLoginFailure = { at: failure.timestamp, hint: state.codexLoginHint(failure.error, codexLoginSource(diagnosticRun)) };
         }
-        return sendJSON(res, 200, { ...r, engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, worktree: metadata?.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
+        return sendJSON(res, 200, { ...r, modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, worktree: metadata?.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'replay') {
         const r = sessionReplay(decodeURIComponent(parts[2]));

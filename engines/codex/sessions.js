@@ -73,7 +73,7 @@ const SKIP_SUMMARY = codexSkipFor(
 );
 const SKIP_MESSAGES = codexSkipFor(
   new Set(['session_meta', 'turn_context', 'event_msg', 'response_item']),
-  { event_msg: new Set(['task_complete']) },
+  { event_msg: new Set(['task_complete', 'thread_settings_applied']) },
 );
 const SKIP_STATS = codexSkipFor(
   new Set(['turn_context', 'event_msg']),
@@ -175,6 +175,8 @@ function createCodexSessions({ home } = {}) {
       };
       if (kind === 'session_meta' && !state.project) state.project = p.cwd || '';
       if (kind === 'turn_context' && !state.project) state.project = p.cwd || '';
+      const model = kind === 'turn_context' ? p.model : kind === 'event_msg' && p.type === 'thread_settings_applied' ? p.thread_settings?.model : null;
+      if (typeof model === 'string' && model) state.transcriptModel = { model, at: messageTimestamp(ts), source: 'settings' };
       const timestamp = messageTimestamp(ts || p.timestamp);
       if (kind === 'event_msg' && p.type === 'task_complete') {
         const last = out.at(-1);
@@ -223,9 +225,9 @@ function createCodexSessions({ home } = {}) {
       const start = Math.max(0, end - limit);
       const contextStart = Math.max(0, start - 1);
       const cloned = annotateMessageTimings(structuredClone(state.out.slice(contextStart, end))).slice(start - contextStart);
-      return { id, engine: 'codex', project: state.project, messages: cloned, truncated: start > 0, historyBefore: start, messageCount: total };
+      return { id, engine: 'codex', project: state.project, ...(state.transcriptModel && { transcriptModel: state.transcriptModel }), messages: cloned, truncated: start > 0, historyBefore: start, messageCount: total };
     }
-    return { id, engine: 'codex', project: state.project, messages: annotateMessageTimings(structuredClone(state.out)) };
+    return { id, engine: 'codex', project: state.project, ...(state.transcriptModel && { transcriptModel: state.transcriptModel }), messages: annotateMessageTimings(structuredClone(state.out)) };
   }
 
   // Token usage per day/model plus the most recent subscription quota snapshot.

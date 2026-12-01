@@ -70,11 +70,11 @@ async function findTurnObservation({ sessionId, node, window, peers, lookup }) {
     return row?.sessionId === sessionId && (row.model || row.responseModel) ? withinTurn(row, window) : null;
   }
   const primary = await requestFrom(node).catch(() => null);
-  if (primary) return { request: primary };
+  if (primary && window) return { request: primary };
   const others = [...new Set(peers)].filter(peer => peer !== node);
   const rows = await Promise.all(others.map(peer => requestFrom(peer).catch(() => null)));
   // Arrival sequences are node-local. Compare timestamps across peers.
-  const matches = rows.filter(Boolean).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  const matches = [primary, ...rows].filter(Boolean).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
   return { request: matches[0] || null };
 }
 function createProxyObservation({ lastCapture = () => null, now = Date.now } = {}) {

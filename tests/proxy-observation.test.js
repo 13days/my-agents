@@ -120,3 +120,9 @@ test('background index restores route evidence and final cards can read a comple
   assert.equal(observer.status(SID,null,window).request.requestOrder,1);
   assert.equal(observer.status(SID,null,{since:since+1,until:since+500}).request,null);
 });
+
+test('session model settings follow a newer observation when the proxy moved to another machine', async () => {
+  const lookup = async machine => ({ request: { sessionId: machine === 'other' ? OTHER : SID, model: machine, startedAt: new Date(machine === 'executor' ? 1000 : 2000).toISOString() } });
+  const result = await findTurnObservation({ sessionId: SID, node: 'executor', peers: ['other', 'gateway'], lookup });
+  assert.equal(result.request.model, 'gateway');
+});

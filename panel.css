@@ -342,6 +342,9 @@ table.usage tr.total td { color: var(--text); font-weight: 600; background: #fff
 .chat-model-heading { display: flex; align-items: center; justify-content: space-between; }
 .chat-model-refresh { padding: 0 4px; border: 0; background: transparent; color: var(--accent2); font-size: 0.6875rem; }
 #chat-model-hint { font-size: 0.625rem; line-height: 1.5; overflow-wrap: anywhere; }
+#chat-model-editor { display: grid; gap: 5px; min-width: 0; }
+#chat-model-editor[hidden], #chat-model-status[hidden] { display: none; }
+#chat-model-status { white-space: pre-line; overflow-wrap: anywhere; font-size: 0.6875rem; line-height: 1.6; color: var(--text); }
 .chat-custom-model summary { cursor: pointer; font-size: 0.625rem; }
 .chat-custom-model input { margin-top: 6px; }
 .chat-top input { padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: 0.6875rem var(--mono); }
