@@ -263,6 +263,53 @@ test('an asynchronous Agent keeps the original turn through its progress result,
   await Promise.resolve(); assert.equal(h.session.currentId,'next');
 });
 
+test('SendMessage resuming a completed agent keeps the turn open until the resumed agent finishes, and later autonomous results carry finalText', async t => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'claude-resume-agent-'));
+  const file = path.join(dir, 'transcript.jsonl');
+  fs.writeFileSync(file, '');
+  const append = row => fs.appendFileSync(file, JSON.stringify(row) + '\n');
+  const h = streamHarness(null, { transcriptPath: () => file });
+  t.after(() => { h.child.emit('close', 0); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  // 1. Initial Agent launches and completes.
+  h.session.submit('turn-1', { prompt: 'Fix and create MR' });
+  h.send({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'agent-call', name: 'Agent', input: { description: 'implement' } }] } });
+  append({ type: 'user', toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'worker-1' }, message: { content: [{ type: 'tool_result', tool_use_id: 'agent-call', content: 'launched' }] } });
+  h.send({ type: 'result', subtype: 'success', result: '已派发实现' });
+  assert.equal(h.events().filter(e => e.type === 'done').length, 0);
+
+  // worker-1 completes, then SendMessage resumes the SAME worker-1 before the turn finishes.
+  append({ type: 'user', turnOrigin: 'task_notification', origin: { kind: 'task-notification' }, message: { content: '<task-notification><task-id>worker-1</task-id><status>completed</status></task-notification>' } });
+  h.send({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'resume-call', name: 'SendMessage', input: { to: 'worker-1', content: 'add boundary test' } }] } });
+  h.send({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'resume-call', content: JSON.stringify({ success: true, message: 'Resuming agent worker-1', resumedAgentId: 'worker-1' }) }] } });
+  h.send({ type: 'result', subtype: 'success', result: '还在补最后一条边界回归，合并请求尚未创建。' });
+  // Turn must STILL stay open because worker-1 was resumed.
+  assert.equal(h.events().filter(e => e.type === 'done').length, 0);
+  assert.equal(h.session.currentId, 'turn-1');
+
+  // Resumed worker-1 finishes and main produces final MR reply.
+  append({ type: 'user', turnOrigin: 'task_notification', origin: { kind: 'task-notification' }, message: { content: '<task-notification><task-id>worker-1</task-id><status>completed</status></task-notification>' } });
+  h.partial({ type: 'message_start', message: { id: 'mr-final' } });
+  const mrReply = '已改并提交合并请求：!13689';
+  h.partial({ type: 'content_block_delta', delta: { type: 'text_delta', text: mrReply } });
+  h.send({ type: 'assistant', message: { id: 'mr-final', content: [{ type: 'text', text: mrReply }] } });
+  h.send({ type: 'result', subtype: 'success', result: mrReply });
+  const doneEvents = h.events().filter(e => e.type === 'done');
+  assert.equal(doneEvents.length, 1);
+  assert.equal(doneEvents[0].data.messageId, 'turn-1');
+  assert.equal(doneEvents[0].data.finalText, mrReply);
+  assert.equal(doneEvents[0].data.autonomous, undefined);
+
+  // 2. Later, an autonomous background notification (e.g. CI watcher) wakes Claude after done.
+  h.partial({ type: 'message_start', message: { id: 'ci-followup' } });
+  h.send({ type: 'result', subtype: 'success', result: '远端 CI 已全部通过。' });
+  const allDone = h.events().filter(e => e.type === 'done');
+  assert.equal(allDone.length, 2);
+  assert.equal(allDone[1].data.autonomous, true);
+  assert.equal(allDone[1].data.finalText, '远端 CI 已全部通过。');
+  assert.equal(allDone[1].data.messageId, undefined);
+});
+
 test('a completion notice racing the progress result waits for a subsequent main response; duplicate notices do not rearm it', () => {
   const h = streamHarness();
   h.session.submit('turn', {prompt:'Work'});

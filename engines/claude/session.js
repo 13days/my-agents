@@ -107,12 +107,30 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
 
   const emitToolResult = (block, receipt) => {
     const id = toolAliases.get(block.tool_use_id) || block.tool_use_id;
-    if (!block.is_error && receipt?.isAsync === true && receipt.status === 'async_launched') registerAgent(id, receipt.agentId || receipt.taskId);
+    if (!block.is_error) {
+      if (receipt?.isAsync === true && receipt.status === 'async_launched') registerAgent(id, receipt.agentId || receipt.taskId);
+      const resumedId = resumedAgentIdFrom(block, receipt);
+      if (resumedId) {
+        // SendMessage can wake an already-finished agent; re-arm tracking so the turn
+        // does not finish prematurely before the resumed agent reports back.
+        finishedAgents.delete(resumedId);
+        agentTools.set(id, true);
+        registerAgent(id, resumedId, true);
+      }
+    }
     if (!pendingTools.has(id)) return;
     const owner = pendingTools.get(id)?.messageId;
     pendingTools.delete(id);
     send('tool_result', { ...(owner ? {messageId: owner} : {}), id, output: block.content, isError: !!block.is_error });
   };
+  function resumedAgentIdFrom(block, receipt) {
+    if (typeof receipt?.resumedAgentId === 'string' && receipt.resumedAgentId) return receipt.resumedAgentId;
+    const raw = typeof block.content === 'string' ? block.content
+      : Array.isArray(block.content) ? block.content.filter(b => b?.type === 'text').map(b => b.text).join('') : '';
+    if (!raw || !raw.includes('resumedAgentId')) return '';
+    try { const parsed = JSON.parse(raw); return typeof parsed?.resumedAgentId === 'string' ? parsed.resumedAgentId : ''; }
+    catch { return ''; }
+  }
   // Some CLI versions omit user tool_result events from stdout. The transcript
   // is authoritative and also contains permission failures. Tail incrementally
   // by byte offset when the transcript path is available to avoid full rescans.
@@ -277,7 +295,8 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
       // Settle every accepted message; attribute usage only to the final one.
       for (const id of turnIds.slice(0, -1)) send('done', { messageId: id, continued: true, sessionId });
       if (error) send('error', { error });
-      send('done', { ...(agentTurn && finalText && { finalText }), ...(!error && !interrupted && deliveryMetadata(finalText)), sessionId: msg.session_id || sessionId, cost: msg.total_cost_usd || null, turns: msg.num_turns || 0, usage: msg.usage || null, isError: !!error, error, interrupted, ...(sawNoResponseMarker && !sentText && !error ? { noResponse: true } : {}) });
+      const autonomous = !outputId();
+      send('done', { ...((agentTurn || autonomous) && finalText ? { finalText } : {}), ...(autonomous ? { autonomous: true } : {}), ...(!error && !interrupted && deliveryMetadata(finalText)), sessionId: msg.session_id || sessionId, cost: msg.total_cost_usd || null, turns: msg.num_turns || 0, usage: msg.usage || null, isError: !!error, error, interrupted, ...(sawNoResponseMarker && !sentText && !error ? { noResponse: true } : {}) });
       clearTimeout(timer);
       turnIds.length = 0; clearAgents();
       queue.finish();

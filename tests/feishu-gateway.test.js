@@ -1554,3 +1554,38 @@ test('the final Feishu card and its saved share result use the main answer after
   const saved = JSON.parse(fs.readFileSync(path.join(f.dir,'panel-feishu-state.json')));
   assert.ok(JSON.stringify(saved.cards[f.sent.at(-1).messageId].result).includes('Account | 42'));
 });
+
+test('autonomous follow-up replies after a finished simple-group turn are forwarded to the same Feishu topic until a new turn starts', async t => {
+  const f = await fixture(t); await f.pair();
+  await f.gateway.configure({ allowAllGroups: true });
+  const watchers = new Set();
+  let id;
+  f.panel.submit = async input => { id = input.messageId; };
+  f.panel.watch = (_session, listener) => {
+    watchers.add(listener);
+    return () => watchers.delete(listener);
+  };
+  const emit = (event, data) => { for (const fn of [...watchers]) fn(event, data); };
+  const base = f.sent.length;
+  const topicMsg = f.msg('改代码并提 MR', { chatId: 'oc_topic_grp', chatType: 'group', threadId: 'omt_follow', mentionedBot: true });
+  await f.gateway.receive(topicMsg);
+  emit('text', { messageId: id, text: '先回复一版进度。' });
+  emit('done', { messageId: id, finalText: '先回复一版进度。' });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(f.sent.length - base, 1);
+  assert.match(JSON.stringify(f.sent[base]), /先回复一版进度/);
+
+  // Later, a background task wakes Claude and emits an autonomous done event.
+  emit('done', { autonomous: true, finalText: '合并请求已创建：!13689' });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(f.sent.length - base, 2);
+  assert.match(JSON.stringify(f.sent[base + 1]), /合并请求已创建：!13689/);
+  assert.equal(f.sent[base + 1].options.replyInThread, true);
+
+  // Duplicate autonomous text is ignored, and a new non-Feishu turn detaches the follow-up watcher.
+  emit('done', { autonomous: true, finalText: '合并请求已创建：!13689' });
+  emit('turn', { id: 'web-turn-2' });
+  emit('done', { autonomous: true, finalText: '不应再发到旧话题' });
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(f.sent.length - base, 2);
+});

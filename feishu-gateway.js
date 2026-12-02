@@ -84,6 +84,32 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   const replyTargets = new Map();
   const contacts = require('./feishu-contacts').createContactDirectory({ inbox, getChannel: () => channel, getAppId: () => config.appId, now });
   const topicMarks = new Map();
+  const followUps = new Map(); // sessionId -> cleanup fn for autonomous post-done follow-up replies
+  function attachFollowUp(sessionId, { transport, msg, footer, onDoneText = '' }) {
+    followUps.get(sessionId)?.();
+    let closed = false, lastSent = onDoneText, unsub = null;
+    const stop = () => {
+      if (closed) return;
+      closed = true;
+      if (followUps.get(sessionId) === stop) followUps.delete(sessionId);
+      monitors.delete(stop);
+      unsub?.();
+    };
+    try {
+      unsub = panel.watch(sessionId, (event, data = {}) => {
+        if (closed) return;
+        if (event === 'turn' || event === 'end' || event === 'stopped') { stop(); return; }
+        if (event !== 'done' || !data.autonomous || data.isError || data.interrupted) return;
+        const body = typeof data.finalText === 'string' ? data.finalText.trim() : '';
+        if (!body || body === lastSent) return;
+        lastSent = body;
+        const note = typeof footer === 'function' ? footer() : footer;
+        sendMarkdown(transport, { ...msg, threadId: threadOf(msg) }, body + (note ? '\n\n' + note : ''), { attribution: true }).catch(rememberError);
+      });
+    } catch { return; }
+    followUps.set(sessionId, stop);
+    monitors.add(stop);
+  }
   const threadContext = require('./core/feishu-thread-context').createThreadContext({
     client: () => channel?.rawClient, appId: () => config.appId, botName: () => channel?.botIdentity?.name || '',
     nameOf: id => inbox.userName?.(config.appId, id) || '',
@@ -655,11 +681,18 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       listener(event, data);
     });
     if (!detailed(msg) || replyFormat(msg) === 'markdown') {
-      const reply = createSimpleReply({ channel, msg: { ...msg, threadId: threadOf(msg) }, messageId: id, footer: () => `执行机器：${nodeLabel(nodeOf(binding))} · ${catalog().label(engineOf(binding))} · ${catalog().switchHint(engineOf(binding))} 切换引擎 · 模型：${modelLabel(binding)} · /model 切换模型${detailed(msg) ? ' · /reply wide 改用宽屏卡片（可看思考过程）' : ''}`, onError: rememberError, onClose: () => { turn.until ??= now(); monitors.delete(reply.close); } });
+      const simpleFooter = () => `执行机器：${nodeLabel(nodeOf(binding))} · ${catalog().label(engineOf(binding))} · ${catalog().switchHint(engineOf(binding))} 切换引擎 · 模型：${modelLabel(binding)} · /model 切换模型${detailed(msg) ? ' · /reply wide 改用宽屏卡片（可看思考过程）' : ''}`;
+      const transport = channel;
+      const reply = createSimpleReply({
+        channel, msg: { ...msg, threadId: threadOf(msg) }, messageId: id, footer: simpleFooter, onError: rememberError,
+        onFinish: ({ failed, text }) => { if (!failed) attachFollowUp(binding.id, { transport, msg, footer: simpleFooter, onDoneText: String(text || '').trim() }); },
+        onClose: () => { turn.until ??= now(); monitors.delete(reply.close); },
+      });
       monitors.add(reply.close);
       try {
         await reply.start();
         if (reply.closed) return;
+        followUps.get(binding.id)?.();
         await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) });
         markTopic();
         reply.attach(watchTurn);
@@ -690,7 +723,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       persist();
     };
     saveTask(progress());
-    try { await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) }); markTopic(); }
+    try { followUps.get(binding.id)?.(); await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) }); markTopic(); }
     catch (e) { turn.until ??= now(); view.phase = '失败'; view.text = errorText(e); view.done = true; saveTask(progress()); if (await updateTaskCard(transport, sent.messageId, progress(), true).then(() => true, () => false)) { delete state.taskCards[sent.messageId]; persist(); e.reported = true; } throw e; }
     view.accepted = true;
     let timer, heartbeat, unsub, updating, shuttingDown = false, dirty = false, busy = false, closed = false, updateFailures = 0;
@@ -707,7 +740,13 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
         const card = progress(); saveTask(card);
         updating = updateTaskCard(transport, sent.messageId, card, terminal);
         await updating; updateFailures = 0;
-        if (terminal && !shuttingDown) { delete state.taskCards[sent.messageId]; persist(); }
+        if (terminal && !shuttingDown) {
+          delete state.taskCards[sent.messageId]; persist();
+          if (view.phase === '已完成') {
+            const cardFooter = () => `执行机器：${nodeLabel(nodeOf(binding))} · ${catalog().label(engineOf(binding))} · 模型：${modelLabel(binding)}`;
+            attachFollowUp(binding.id, { transport, msg, footer: cardFooter, onDoneText: String(view.text || '').trim() });
+          }
+        }
       }
       catch (e) {
         rememberError(e); updateFailures++;
