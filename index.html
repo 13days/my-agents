@@ -1437,7 +1437,7 @@ function renderSessionEngines() {
 }
 const pendingMarks = new Set();
 let draggingSession = null;
-let markRevision = 0;
+let sessionListRevision = 0;
 async function setSessionMark(item, kind, enabled) {
   const field = kind === 'pin' ? 'pinned' : 'favorite';
   const timestamp = field === 'pinned' ? 'pinnedAt' : 'favoriteAt';
@@ -1449,7 +1449,7 @@ async function setSessionMark(item, kind, enabled) {
     const ids = enabled ? [stages.find(row => row.key === item.pinKey)?.key || item.key] : stages.filter(row => row[timestamp]).map(row => row.key);
     for (const id of ids) {
       const saved = await api('PUT', `sessions/${encodeURIComponent(id)}/${kind}`, { [field]: enabled });
-      markRevision++;
+      sessionListRevision++;
       const current = state.type === 'sessions' && state.items.find(row => row.key === id);
       if (current) current[timestamp] = saved[timestamp];
     }
@@ -1685,8 +1685,10 @@ function showSessionStages(group) {
 }
 function editSession(item, action) {
   const id = item.key;
-  if (chatView.run?.activeId && (chatView.sessionId === id || chatView.liveId === id)) { toast(rt('请先停止生成，再管理此会话', 'Stop generation before editing this session'), false); return; }
   const removing = action === 'delete';
+  const view = chatView.sessionId === id || chatView.liveId === id ? chatView : null;
+  if (removing && view?.run?.activeId) { toast(rt('请先停止生成，再删除此会话', 'Stop generation before deleting this session'), false); return; }
+  const starting = !removing && view?.run && !view.run.metaSeen ? view.run.ready : null;
   const dialog = document.createElement('dialog'); dialog.className = 'session-dialog';
   dialog.innerHTML = `<form><h3>${esc(removing ? rt('删除会话', 'Delete session') : rt('重命名会话', 'Rename session'))}</h3><p></p><input aria-label="${esc(rt('会话名称', 'Session name'))}" maxlength="80" required><div class="session-dialog-footer"><button type="button" class="btn">${esc(rt('取消', 'Cancel'))}</button><button type="submit" class="btn ${removing ? 'danger' : 'primary'}">${esc(removing ? rt('删除', 'Delete') : rt('保存', 'Save'))}</button></div><p class="session-dialog-error" role="alert"></p></form>`;
   dialog.querySelector('p').textContent = removing ? rt('从面板删除此会话？Claude CLI 的原始记录会保留。', 'Remove this session from the panel? The original Claude CLI records will be kept.') : rt('给这段对话起一个容易找到的名字。', 'Give this conversation a name that is easy to find.');
@@ -1697,12 +1699,16 @@ function editSession(item, action) {
   dialog.querySelector('form').onsubmit = async e => {
     e.preventDefault(); const submit = dialog.querySelector('button[type="submit"]'); submit.disabled = true;
     try {
-      const result = await api(removing ? 'DELETE' : 'PATCH', `sessions/${encodeURIComponent(id)}`, removing ? undefined : { title: input.value });
+      // A new CLI can assign its permanent session ID while the name dialog is open.
+      if (starting) await starting;
+      const target = starting ? view.sessionId : id;
+      const result = await api(removing ? 'DELETE' : 'PATCH', `sessions/${encodeURIComponent(target)}`, removing ? undefined : { title: input.value });
+      sessionListRevision++;
       if (removing) {localStorage.removeItem('panel-link-history:' + id);state.items = state.items.filter(it => it.key !== id);chatPageCache.delete(id);if(sessionNavigation?.current===id)sessionNavigation.current='';}
-      else { item.name = result.title; item.titleSource = 'manual'; const stored = state.items.find(it => it.key === id); if (stored) { stored.name = result.title; stored.titleSource = 'manual'; } }
+      else { item.name = result.title; item.titleSource = 'manual'; const stored = state.items.find(it => it.key === target); if (stored) { stored.name = result.title; stored.titleSource = 'manual'; } }
       if (state.type === 'sessions') {
         renderList(); document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(state.items).length;
-        if (state.current === id) { if (removing) { chatAbort?.abort(); state.current = null; showEmpty(); } else $('#title').firstChild.textContent = result.title; }
+        if (state.current === target) { if (removing) { chatAbort?.abort(); state.current = null; showEmpty(); } else $('#title').firstChild.textContent = result.title; }
       }
       close();
     } catch (err) { dialog.querySelector('.session-dialog-error').textContent = err.message; submit.disabled = false; }
@@ -3616,7 +3622,7 @@ async function refreshSessionList() {
   if (splitFrame) return;
   if (state.type !== 'sessions' || sessionListRefreshing) return;
   const epoch = sessionListEpoch;
-  const marksAtStart = markRevision;
+  const revisionAtStart = sessionListRevision;
   sessionListRefreshing = true;
   try {
     const firstLoad = !!$('#list [role="status"]');
@@ -3625,7 +3631,7 @@ async function refreshSessionList() {
     if (chatView.optimisticItem && !items.some(item => item.key === chatView.sessionId)) items.unshift(chatView.optimisticItem);
     else if (items.some(item => item.key === chatView.sessionId)) chatView.optimisticItem = null;
     const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.pinnedAt, item.favoriteAt, item.running, item.previousSessionId, item.last]));
-    if (marksAtStart !== markRevision || pendingMarks.size || draggingSession || (!firstLoad && signature(items) === signature(state.items))) return;
+    if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession || (!firstLoad && signature(items) === signature(state.items))) return;
     const list = $('#list'), scroll = list.scrollTop;
     const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid : '';
     state.items = items; renderList(); list.scrollTop = scroll;

@@ -25,5 +25,19 @@ test('three real isolated server processes expose build identity and connect the
  }
  assert.ok(states?.every(s => s.quorum?.online === 3 && s.hasQuorum && s.members.every(m => m.runtimeConnected && m.build?.protocolVersion === 2)), 'real cluster runtimes did not finish connecting: ' + JSON.stringify({ states: states?.map(s => ({node:s.nodeId,leader:s.leader,quorum:s.quorum,members:s.members?.map(m=>({id:m.id,runtime:m.runtimeConnected,build:m.build}))})),errors }));
  for (const port of ports) { const response = await fetch(`http://127.0.0.1:${port}/api/health`), health = await response.json(); assert.equal(health.ready, true); assert.equal(health.build.protocolVersion, 2); }
+ const sid = '149381dc-232d-477d-82c6-160fac1a8b3d';
+ const project = path.join(dir, ids[1], 'claude', 'projects', 'remote');
+ fs.mkdirSync(project, { recursive: true });
+ fs.writeFileSync(path.join(project, sid + '.jsonl'), JSON.stringify({ type: 'user', sessionId: sid, cwd: project, message: { role: 'user', content: 'Original question' } }) + '\n');
+ const viewer = `http://127.0.0.1:${ports[0]}/api/sessions`;
+ const renamed = await fetch(viewer + '/' + sid, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Remote title' }) });
+ assert.equal(renamed.status, 200);
+ for (const port of ports.slice(0, 2)) {
+  const response = await fetch(`http://127.0.0.1:${port}/api/sessions?q=${sid}`);
+  const row = (await response.json()).items.find(item => item.key === sid);
+  assert.equal(row?.name, 'Remote title');
+  assert.equal(row.titleSource, 'manual');
+  assert.equal(row.machineId, ids[1]);
+ }
  assert.equal(new Set(states.map(s => s.leader)).size, 1); assert.ok(states.every(s => s.lease.clock === 'monotonic'));
 });

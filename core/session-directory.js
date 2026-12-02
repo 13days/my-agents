@@ -57,9 +57,18 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
     localCache = rows.map(row => normalize(row, selfId(), row.native));
     return { sessions: searchSessions(merge(localCache, cache), query), unavailable };
   }
+  async function peerRenamed(owner, id, title) {
+    // An older history.list may already be in flight. Apply the acknowledged edit
+    // after it lands, including the rows retained when the owner goes offline.
+    await pending;
+    for (const rows of [cache, remoteCache.get(owner) || []]) {
+      for (const row of rows) if (row.id === id && row.machineId === owner) Object.assign(row, { title, titleSource: 'manual' });
+    }
+    at = 0;
+  }
   // Ownership checks used by manager.busy must not call snapshot(): the local
   // listing itself asks manager.busy and would recurse.
-  return { list, snapshot, find: id => snapshot().find(row => row.id === id), findCached: id => merge(localCache.filter(row => row.id === id), cache.filter(row => row.id === id))[0], hasCachedNative: id => cache.some(row => row.id === id && row.native) };
+  return { list, snapshot, peerRenamed, find: id => snapshot().find(row => row.id === id), findCached: id => merge(localCache.filter(row => row.id === id), cache.filter(row => row.id === id))[0], hasCachedNative: id => cache.some(row => row.id === id && row.native) };
 }
 function liveSessionMetadata(meta, item) {
   return item?.native && !item.sourceUnavailable && meta.machineId === item.machineId && item.project ? { ...meta, project: item.project } : meta;

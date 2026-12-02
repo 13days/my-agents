@@ -1992,9 +1992,11 @@ const sessionDirectory = require('./core/session-directory').createSessionDirect
   local: listSessions, localList: listPanelSessions, selfId: machineId,
   peers: () => registry.nodes().filter(node => node.id !== 'local' && node.peer).map(node => ({ id: node.id, peer: clusterNetwork?.peer(node.id) || node.peer })),
 });
+let sessionTitleRevision = 0;
 // Catalog scans can parse many native transcripts. Keep them off the HTTP and gateway event loop.
 function listPanelSessions() {
   return historyWorker.read('sessionList', {
+    titleRevision: sessionTitleRevision,
     running: [...manager.running(), ...executionRuntime.running({ sessionIds: true })],
     proxyRuns: accountRouter.sessions().items.filter(row => row.running).map(row => row.id),
   });
@@ -2021,6 +2023,27 @@ if (HISTORY_WORKER) {
     } catch (error) { parentPort.postMessage({ id, error: error.message }); }
   });
   return;
+}
+function saveSessionName(id, value) {
+  const title = typeof value === 'string' ? value.trim() : '';
+  if (!title || title.length > 80) throw Object.assign(new Error('请输入 1–80 个字符的会话名称'), { status: 400 });
+  sessionStore.update(id, { title, titleSource: 'manual' });
+  sessionTitleRevision++;
+  return { ok: true, title };
+}
+async function renameSession(id, title) {
+  const run = manager.current(id);
+  const row = sessionDirectory.findCached(id) || (!run && (await sessionDirectory.list()).sessions.find(item => item.id === id));
+  if (!row && !run) throw Object.assign(new Error('会话不存在'), { status: 404 });
+  const owner = row?.machineId || run?.job.meta.machineId || run?.node;
+  if (owner !== machineId() && clusterConfig?.members?.some(member => member.id === owner && !member.witness)) {
+    const saved = await clusterNetwork.call(owner, 'sessions.rename', { id, title }, { timeout: 5000 });
+    // A controller can list the conversation before its native transcript appears on the executor.
+    if (sessionStore.read()[id]) saveSessionName(id, saved.title);
+    await sessionDirectory.peerRenamed(owner, id, saved.title);
+    return saved;
+  }
+  return saveSessionName(id, title);
 }
 function localSessionLinks(id, imported) {
   if (!validLinkSession(id)) throw Error('无效的会话 ID');
@@ -2323,7 +2346,7 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     },
     sessionPreviews: items => sessionInspection.previews(items),
     sessionUserPage: (item, page) => sessionInspection.userPage(item, page),
-    rename: (id, title) => { if (!listSessions().some(item => item.id === id)) throw new Error('会话不存在'); if (!title.trim() || title.trim().length > 80) throw new Error('名称需为 1–80 个字符'); sessionStore.update(id, { title: title.trim(), titleSource: 'manual' }); },
+    rename: renameSession,
     stop: async id => { const detached = !!manager.get(id)?.session.nativeAttached; if (!manager.stop(id)) throw new Error('当前没有可停止的 Panel 任务；外部 CLI 进程请在其原入口停止'); return { detached }; },
   },
 });
@@ -3057,17 +3080,15 @@ const server = http.createServer(async (req, res) => {
       }
       if ((req.method === 'PATCH' || req.method === 'DELETE') && parts.length === 3) {
         const id = decodeURIComponent(parts[2]);
-        if (!listSessions().some(s => s.id === id)) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
         if (req.method === 'DELETE') {
+          if (!listSessions().some(s => s.id === id)) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
           sessionStore.update(id, { deleted: true });
           return sendJSON(res, 200, { ok: true });
         }
         let input;
         try { input = JSON.parse(await readBody(req)); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效' }); }
-        const title = typeof input.title === 'string' ? input.title.trim() : '';
-        if (!title || title.length > 80) return sendJSON(res, 400, { error: '请输入 1–80 个字符的会话名称' });
-        sessionStore.update(id, { title, titleSource: 'manual' });
-        return sendJSON(res, 200, { ok: true, title });
+        try { return sendJSON(res, 200, await renameSession(id, input?.title)); }
+        catch (error) { return sendJSON(res, error.status || 503, { error: error.message }); }
       }
       if (req.method === 'GET' && parts.length === 2) {
         res.setHeader('Cache-Control', 'no-store');
@@ -3410,6 +3431,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   clusterNetwork.handle('accounts.exchange', (source, packet) => { if (clusterConfig.members.find(item => item.id === source)?.witness) throw new Error('见证节点不参与凭证同步'); return accountPool.exchangeWire(packet); });
   clusterNetwork.handle('accounts.refresh', (_, input) => accountPool.refreshWire(input));
   clusterNetwork.handle('accounts.renew', (source, packet) => accountPool.renewWire(source, packet));
+  clusterNetwork.handle('sessions.rename', (_, { id, title }) => saveSessionName(id, title));
   for (const [kind, store] of Object.entries(sessionMarks)) clusterNetwork.handle('sessions.' + kind, (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
     return store.set(input);
