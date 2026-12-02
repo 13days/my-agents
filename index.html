@@ -238,6 +238,7 @@ function createSplitWorkspace(app) {
   const primary = document.getElementById('split-primary');
   const frames = new Map(), dividers = new Map(), boxes = new Map();
   const storageKey = 'panel-split-layout-v1', mime = 'application/x-my-agents-session';
+  const paneGap = 1;
   const { tr } = app;
   let tree = '', active = '', dragging = null, resizing = false, picker = null;
   try { tree = readSplitLayout(sessionStorage.getItem(storageKey)); } catch {}
@@ -277,17 +278,21 @@ function createSplitWorkspace(app) {
     if (bar) return bar;
     bar = document.createElement('div'); bar.className = 'split-divider'; bar.tabIndex = 0;
     const horizontal = branch.axis === 'x';
+    let grabOffset = 0;
     bar.setAttribute('role', 'separator'); bar.setAttribute('aria-orientation', horizontal ? 'vertical' : 'horizontal');
     bar.setAttribute('aria-label', tr('调整分屏大小', 'Resize panes'));
     bar.onpointerdown = event => {
       if (event.button !== 0) return;
+      const bounds = bar.getBoundingClientRect();
+      grabOffset = horizontal ? event.clientX - bounds.left : event.clientY - bounds.top;
       event.preventDefault(); bar.focus({ preventScroll:true }); bar.setPointerCapture(event.pointerId);
       resizing = true; surface.classList.add('split-resizing');
     };
     bar.onpointermove = event => {
       if (!bar.hasPointerCapture(event.pointerId)) return;
       const bounds = surface.getBoundingClientRect(), box = bar.splitBox;
-      const ratio = horizontal ? (event.clientX - bounds.left - box.x) / box.w : (event.clientY - bounds.top - box.y) / box.h;
+      const offset = horizontal ? event.clientX - bounds.left - box.x : event.clientY - bounds.top - box.y;
+      const ratio = (offset - grabOffset) / ((horizontal ? box.w : box.h) - paneGap);
       branch.ratio = clampRatio(branch, box, ratio); layout();
     };
     bar.onlostpointercapture = () => { resizing = false; surface.classList.remove('split-resizing'); save(); };
@@ -316,11 +321,11 @@ function createSplitWorkspace(app) {
     }
     function divide(branch, box) {
       if (typeof branch === 'string') { place(branch, box); return; }
-      const horizontal = branch.axis === 'x', gap = 6;
-      const size = horizontal ? box.w : box.h, start = Math.round((size - gap) * clampRatio(branch, box, branch.ratio));
+      const horizontal = branch.axis === 'x';
+      const size = horizontal ? box.w : box.h, start = Math.round((size - paneGap) * clampRatio(branch, box, branch.ratio));
       const first = { ...box }, second = { ...box }, between = { ...box };
-      if (horizontal) { first.w = start; second.x += start + gap; second.w -= start + gap; between.x += start; between.w = gap; }
-      else { first.h = start; second.y += start + gap; second.h -= start + gap; between.y += start; between.h = gap; }
+      if (horizontal) { first.w = start; second.x += start + paneGap; second.w -= start + paneGap; between.x += start; between.w = paneGap; }
+      else { first.h = start; second.y += start + paneGap; second.h -= start + paneGap; between.y += start; between.h = paneGap; }
       const bar = dividerFor(branch);
       bar.splitBox = box; bar.setAttribute('aria-valuenow', Math.round(100 * start / size));
       used.add(branch); coordinates(bar, between);
@@ -330,8 +335,11 @@ function createSplitWorkspace(app) {
     const total = stacked ? Math.max(height, leaves.length * 300) : height;
     surface.style.minHeight = stacked ? total + 'px' : '';
     if (split && stacked) {
-      const size = (total + 6) / leaves.length;
-      leaves.forEach((id, index) => place(id, { x: 0, y: Math.round(index * size), w: width, h: Math.round(size - 6) }));
+      const step = (total + paneGap) / leaves.length;
+      leaves.forEach((id, index) => {
+        const y = Math.round(index * step);
+        place(id, { x: 0, y, w: width, h: Math.round((index + 1) * step) - paneGap - y });
+      });
     } else if (split) divide(tree, { x: 0, y: 0, w: width, h: height });
     else { primary.removeAttribute('style'); boxes.set('', { x: 0, y: 0, w: width, h: height }); }
     for (const [key, bar] of dividers) if (!used.has(key)) { bar.remove(); dividers.delete(key); }
