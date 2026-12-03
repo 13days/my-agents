@@ -61,3 +61,55 @@ test('Markdown delivery replaces progress with the main result when provided', a
   await tick();
   assert.equal(f.events.find(e=>e[0]==='send')[2].post.zh_cn.content[0][0].text,'Full final answer.');
 });
+
+test('long multi-step tasks stream throttled milestone messages into the same thread and keep final reply clean', async () => {
+  let clock = 1_000_000;
+  const events = []; let listener;
+  const channel = {
+    addReaction: async (id, emoji) => { events.push(['add', id, emoji]); return 'r1'; },
+    removeReaction: async (id, reaction) => { events.push(['remove', id, reaction]); },
+    send: async (id, content, options) => { events.push(['send', id, content, options]); },
+  };
+  const reply = createSimpleReply({
+    channel, msg: { messageId: 'incoming', chatId: 'group', threadId: 'topic' }, messageId: 'task',
+    now: () => clock, milestoneDelayMs: 20000, milestoneIntervalMs: 30000, keyMilestoneIntervalMs: 8000,
+  });
+  await reply.start();
+  reply.attach(fn => { listener = fn; return () => {}; });
+  const emit = (event, data = {}) => listener(event, { messageId: 'task', ...data });
+
+  // Early steps (<20s) stay buffered and separate sentences cleanly across tool boundaries.
+  emit('text', { text: '已合入最新主分支，没有冲突。' });
+  emit('tool', { name: 'Bash', input: {} });
+  assert.equal(events.filter(x => x[0] === 'send').length, 0);
+
+  // After 25s, a key milestone (build version) flushes as its own thread message while Typing stays on.
+  clock += 25000;
+  emit('text', { text: 'test 版本 1.0.3.2670 已构建成功。' });
+  emit('tool', { name: 'Bash', input: {} });
+  await tick();
+  let sent = events.filter(x => x[0] === 'send');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][2].post.zh_cn.content[0][0].text, '已合入最新主分支，没有冲突。\n\ntest 版本 1.0.3.2670 已构建成功。');
+  assert.equal(events.some(x => x[0] === 'remove'), false);
+
+  // Another key milestone 10s later (CI passed) flushes separately.
+  clock += 10000;
+  emit('text', { text: 'CI 25 项检查零失败，开始发布 ppe_tag_wcp。' });
+  emit('tool', { name: 'Bash', input: {} });
+  await tick();
+  sent = events.filter(x => x[0] === 'send');
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1][2].post.zh_cn.content[0][0].text, 'CI 25 项检查零失败，开始发布 ppe_tag_wcp。');
+
+  // Final conclusion sends only the new conclusion with attribution, then removes Typing reaction.
+  clock += 15000;
+  emit('text', { text: '已发布到 ppe_tag_wcp，MR #13709 已更新。' });
+  emit('done');
+  await tick();
+  sent = events.filter(x => x[0] === 'send');
+  assert.equal(sent.length, 3);
+  assert.equal(sent[2][2].post.zh_cn.content[0][0].text, '已发布到 ppe_tag_wcp，MR #13709 已更新。');
+  assert.deepEqual(sent[2][2].post.zh_cn.content.at(-1), attribution);
+  assert.equal(events.at(-1)[0], 'remove');
+});

@@ -1,8 +1,19 @@
 const { sendMarkdown } = require('./feishu-markdown');
+
+const KEY_MILESTONE = /(?:MR\s*#?\d+|merge_request|pull\/\d+|\b\d+\.\d+\.\d+(?:\.\d+)?\b|CI\b|PPE|ppe_|构建|编译|单测|测试通过|零失败|发布|部署|升级|合入|已提交|合并请求)/i;
+
 // Simple chats use ordinary rich-text replies and a temporary reaction on the user's
-// message. Capture the transport so cleanup also works while the gateway stops.
-function createSimpleReply({ channel, msg, messageId, footer = '', onError = () => {}, onFinish = () => {}, onClose = () => {} }) {
+// message. Long multi-step tasks stream throttled milestone updates into the same thread
+// so users see key results without waiting 20 minutes for `done`.
+function createSimpleReply({
+  channel, msg, messageId, footer = '',
+  onError = () => {}, onFinish = () => {}, onClose = () => {},
+  now = Date.now, milestoneDelayMs = 20000, milestoneIntervalMs = 30000, keyMilestoneIntervalMs = 8000,
+}) {
+  const startedAt = now();
   let reactionId, unsubscribe, timer, closed = false, closing, text = '', done = false, fallback = '已完成。', permissionPending = false, failed = false, handoverNotice = false;
+  let hadToolSinceText = false, lastMilestoneAt = startedAt, lastMilestoneText = '', sentMilestones = 0;
+  let sendChain = Promise.resolve();
   const errorText = error => msg.chatType === 'group' && /本轮尝试的账号：/.test(error) ? '模型账号暂时不可用，请在面板「AI 账号」查看本轮登录状态。' : error;
   async function clearReaction() {
     if (!reactionId) return;
@@ -17,19 +28,38 @@ function createSimpleReply({ channel, msg, messageId, footer = '', onError = () 
     closed = true; clearTimeout(timer); unsubscribe?.(); onClose();
     closing = clearReaction(); return closing;
   }
-  async function sendText(value) {
-    return sendMarkdown(channel, msg, value);
+  function sendText(value) {
+    sendChain = sendChain.then(() => sendMarkdown(channel, msg, value)).catch(onError);
+    return sendChain;
+  }
+  function maybeSendMilestone({ force = false } = {}) {
+    const chunk = text.trim();
+    if (chunk.length < 12 || chunk === lastMilestoneText) return;
+    const ts = now();
+    if (!force && ts - startedAt < milestoneDelayMs) return;
+    const interval = KEY_MILESTONE.test(chunk) ? keyMilestoneIntervalMs : milestoneIntervalMs;
+    if (!force && ts - lastMilestoneAt < interval) return;
+    lastMilestoneAt = ts;
+    lastMilestoneText = chunk;
+    sentMilestones++;
+    text = '';
+    hadToolSinceText = false;
+    sendText(chunk);
   }
   async function finish() {
     if (closed) return;
     // Stop listening before awaiting the send, so error/done/end cannot send twice.
     closed = true; clearTimeout(timer); unsubscribe?.();
     try {
+      await sendChain;
       const note = typeof footer === 'function' ? footer() : footer;
-      if (text || fallback) await sendMarkdown(channel, msg, (text || fallback) + (note ? '\n\n' + note : ''), { attribution: true });
+      const body = text || (sentMilestones ? '' : fallback);
+      if (body && body.trim() !== lastMilestoneText) {
+        await sendMarkdown(channel, msg, body + (note ? '\n\n' + note : ''), { attribution: true });
+      }
     }
     catch (e) { onError(e); }
-    finally { try { await onFinish({ failed, text: text || fallback }); } catch (e) { onError(e); } await close(); }
+    finally { try { await onFinish({ failed, text: text || lastMilestoneText || fallback }); } catch (e) { onError(e); } await close(); }
   }
   return {
     async start() {
@@ -40,15 +70,29 @@ function createSimpleReply({ channel, msg, messageId, footer = '', onError = () 
       unsubscribe = watch((event, data = {}) => {
         if (closed) return;
         if (event !== 'stopped' && event !== 'end' && data.messageId !== messageId) return;
-        if (event === 'text') text += data.text || '';
+        if (event === 'text') {
+          const chunk = data.text || '';
+          if (chunk) {
+            if (hadToolSinceText && /[。！？.!?]$/.test(text.trimEnd()) && !/^[\s，。！？,.;:：；、）)\]]/.test(chunk)) text += '\n\n';
+            text += chunk;
+            hadToolSinceText = false;
+          }
+        }
+        if (event === 'tool') {
+          maybeSendMilestone();
+          hadToolSinceText = true;
+        }
+        if (event === 'warning' && ['native_background', 'native_summary'].includes(data.kind)) {
+          maybeSendMilestone();
+        }
         if (event === 'warning' && ['native_handoff','native_attachment'].includes(data.kind) && !handoverNotice) {
           handoverNotice = true;
-          sendText(data.kind === 'native_attachment' ? '已连接原终端窗口，消息由原窗口处理，回到终端可直接继续。/stop 只断开 IM 同步。' : '问题已接收，等待原执行机器当前一轮结束后，自动接续同一个会话。/stop 可取消等待。').catch(onError);
+          sendText(data.kind === 'native_attachment' ? '已连接原终端窗口，消息由原窗口处理，回到终端可直接继续。/stop 只断开 IM 同步。' : '问题已接收，等待原执行机器当前一轮结束后，自动接续同一个会话。/stop 可取消等待。');
         }
-        if (event === 'warning' && ['native_approval','native_delivery_pending'].includes(data.kind)) sendText(data.warning).catch(onError);
+        if (event === 'warning' && ['native_approval','native_delivery_pending'].includes(data.kind)) sendText(data.warning);
         if (event === 'permission' && !permissionPending) {
           permissionPending = true;
-          sendText('任务需要工具授权，请在当前任务所在面板中确认后继续。').catch(onError);
+          sendText('任务需要工具授权，请在当前任务所在面板中确认后继续。');
         }
         if (event === 'permission_resolved') permissionPending = false;
         if (event === 'error') { failed = true; text += (text ? '\n' : '') + '未能完成：' + (errorText(data.error) || '执行失败'); done = true; }
