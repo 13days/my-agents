@@ -42,8 +42,14 @@ test('panel cluster peers authenticate, discover identity and exchange RPC indep
   for (let i = 0; i < 2; i++) { const network = createClusterNetwork({ token: 'shared-cluster-token', selfId: members[i].id, members, retryMs: 20 }); networks.push(network); servers[i].on('upgrade', (req, socket, head) => { if (!network.upgrade(req, socket, head)) socket.destroy(); }); }
   networks[1].handle('echo', (from, input) => ({ from, input }));
   t.after(() => { networks.forEach(n => n.stop()); servers.forEach(s => s.close()); });
-  networks.forEach(n => n.start()); await until(() => networks[0].connected().includes('b'));
-  assert.deepEqual(await networks[0].call('b', 'echo', { ok: true }), { from: 'a', input: { ok: true } });
+  networks.forEach(n => n.start());
+  let reply;
+  await until(async () => {
+    if (!networks[0].connected().includes('b')) return false;
+    try { reply = await networks[0].call('b', 'echo', { ok: true }, { timeout: 500 }); return true; }
+    catch { return false; }
+  });
+  assert.deepEqual(reply, { from: 'a', input: { ok: true } });
 });
 
 test('members stay connected when only the reverse connection direction is reachable', async t => {

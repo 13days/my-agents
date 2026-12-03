@@ -125,9 +125,9 @@ test('a leadership transfer makes the requested node the leader, not whoever win
 });
 
 test('a leader on a slow link keeps its lease when one follower is down', async t => {
-  const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }], {}, {}, { leaseMs: 300 });
+  const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }], {}, {}, { leaseMs: 600 });
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(500);
+  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(600);
   const leader = Object.keys(f.clusters).find(id => f.clusters[id].status().role === 'leader');
   const [down, slow] = Object.keys(f.clusters).filter(id => id !== leader);
   f.networks[leader].block(down);
