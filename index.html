@@ -4649,7 +4649,13 @@ async function sendChat(mode = 'auto') {
       await run.ready;
       if (run.stopped) throw new Error(rt('本轮已停止，消息尚未投递', 'Turn stopped before delivery'));
       const delivery = mode === 'auto' ? (supportsLiveInput(v) ? 'insert' : 'queue') : mode;
-      const receipt = await api('POST', `chat/${encodeURIComponent(v.sessionId)}/input`, { prompt, images, cwd: v.cwd, messageId: turn.id, mode: delivery, jobId: run.jobId, resumeIfClosed: true });
+      const postInput = m => api('POST', `chat/${encodeURIComponent(v.sessionId)}/input`, { prompt, images, cwd: v.cwd, messageId: turn.id, mode: m, jobId: run.jobId, resumeIfClosed: true });
+      let receipt;
+      try { receipt = await postInput(delivery); }
+      catch (err) {
+        if (delivery === 'insert' && run.nativeAttached && err.status === 409 && /暂不支持运行中插入消息/.test(err.message)) receipt = await postInput('queue');
+        else throw err;
+      }
       if (receipt?.reconnected) {
         v.revision = ''; v.needsReconcile = true;
         // Read the new job's journal. Its first input already contains this message.
