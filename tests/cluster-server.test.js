@@ -10,6 +10,13 @@ test('three real isolated server processes expose build identity and connect the
  t.after(async () => { await Promise.all(children.map(child => new Promise(resolve => { if (child.exitCode !== null || child.signalCode) return resolve(); const timer = setTimeout(() => child.kill('SIGKILL'), 5000); child.once('exit', () => { clearTimeout(timer); resolve(); }); child.kill('SIGTERM'); }))); fs.rmSync(dir, { recursive: true, force: true }); });
  for (let i = 0; i < ids.length; i++) {
   const home = path.join(dir, ids[i]); fs.mkdirSync(home, { recursive: true });
+  const legacy = { id: 'legacy-agent', name: 'old grant', role: 'read', pairedAt: 1 };
+  fs.writeFileSync(path.join(home, 'panel-external-agents.json'), JSON.stringify([legacy]));
+  if (i === 2) {
+    const receipt = path.join(home, 'runs', 'legacy-receipt');
+    fs.mkdirSync(receipt, { recursive: true });
+    fs.writeFileSync(path.join(receipt, 'meta.json'), JSON.stringify({ id: 'legacy-receipt', state: 'completed', agentRequest: { principal: legacy.id }, node: ids[0] }));
+  }
   fs.writeFileSync(path.join(home, 'panel-cluster.json'), JSON.stringify({ clusterId: 'isolated-boot-audit', nodeId: ids[i], token: 'isolated-test-only', members: ids.map((id, n) => ({ id, url: `http://127.0.0.1:${ports[n]}`, voter: true })) }));
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, MY_AGENTS_HOME: home, CLAUDE_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), MY_AGENTS_BIND: '127.0.0.1', MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '0', PORT: String(ports[i]), PROXY_PORT: String(proxyPorts[i]) }, stdio: ['ignore','ignore','pipe'] }); child.stderr.on('data', bytes => { const lines = bytes.toString().split('\n').filter(line => /集群执行连接|集群运行通道|ReferenceError|TypeError/.test(line)); errors.push(...lines); }); children.push(child);
  }
@@ -40,4 +47,41 @@ test('three real isolated server processes expose build identity and connect the
   assert.equal(row.machineId, ids[1]);
  }
  assert.equal(new Set(states.map(s => s.leader)).size, 1); assert.ok(states.every(s => s.lease.clock === 'monotonic'));
+ const leader = ids.indexOf(states[0].leader), receiver = (leader + 1) % ids.length;
+ const request = (i, route, data, token) => fetch(`http://127.0.0.1:${ports[i]}/api/${route}`, {
+   method: data ? 'POST' : 'GET', body: data && JSON.stringify(data),
+   headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) },
+ });
+ const issuedRes = await request(leader, 'agent-access/pair', { name: 'Example client', role: 'read' });
+ assert.equal(issuedRes.status, 201);
+ const { code } = await issuedRes.json();
+ const redeemed = await request(receiver, 'agent-access/redeem', { code });
+ assert.equal(redeemed.status, 200);
+ const { grant, token } = await redeemed.json();
+ assert.deepEqual(grant.machineIds, [ids[receiver]]);
+ assert.equal((await request(receiver, 'capabilities', null, token)).status, 200);
+ assert.equal((await request(leader, 'agent-access/redeem', { code })).status, 401);
+ const readGrants = async i => (await (await request(i, 'agent-access?machineId=local')).json()).grants;
+ const limit = Date.now() + 8000;
+ let rows;
+ do {
+   rows = await readGrants(leader);
+   if (rows.find(g => g.id === 'legacy-agent')?.machineIds?.length) break;
+   await sleep(150);
+ } while (Date.now() < limit);
+ assert.deepEqual(rows.find(g => g.id === 'legacy-agent')?.machineIds, [ids[2]], 'use the receiving panel of the old job, irrespective of its execution node');
+ assert.deepEqual(rows.find(g => g.id === grant.id)?.machineIds, [ids[receiver]]);
+
+ // An authenticated request through a second panel adds that location to the original grant.
+ assert.equal((await request(leader, 'capabilities', null, token)).status, 200);
+ const freshAccess = async () => (await (await request(receiver, 'agent-access?machineId=local&fresh=1')).json()).grants;
+ const until = Date.now() + 6000;
+ do {
+   rows = await freshAccess();
+   if (rows.find(g => g.id === grant.id)?.machineIds?.includes(ids[leader])) break;
+   await sleep(100);
+ } while (Date.now() < until);
+ assert.deepEqual(rows.find(g => g.id === grant.id)?.machineIds?.sort(), [ids[receiver], ids[leader]].sort());
+ assert.equal((await request(receiver, 'agent-access?fresh=1', null, token)).status, 403);
+
 });

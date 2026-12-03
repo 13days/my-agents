@@ -14,7 +14,7 @@ group('panel', [
   ['export','GET','export','导出配置包','?scope','owner'], ['import','POST','import','导入配置包','完整的配置包','owner'],
 ]);
 group('access', [
-  ['list','GET','agent-access','列出 Agent 授权','','owner'],
+  ['list','GET','agent-access','列出 Agent 授权及已实际接入的面板 machineIds','?machineId（配对地址目标）, fresh=1（读取主节点）','owner'],
   ['pair','POST','agent-access/pair','签发十分钟单次配对码','name, role (read/project/manage), workspaceId (project)','owner'],
   ['revoke','DELETE','agent-access/:id','撤销此面板上的配对或授权','','owner'],
 ]);

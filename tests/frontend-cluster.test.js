@@ -51,7 +51,11 @@ test('cluster response renders health, membership, gateways, and transfer candid
   const context = vm.createContext({
     state: { type: 'proxy' },
     $: selector => controls[selector] || null,
-    api: async (method, route) => route === 'workspaces' ? { machines: [], config: { defaults: {}, projects: [] } } : ({
+    api: async (method, route) => route === 'agent-access?machineId=local' ? { grants: [
+      { name: 'Mobile reviewer', role: 'read', pairedAt: 10, machineIds: ['linux'] },
+      { name: 'Unredeemed code', role: 'manage', machineIds: ['mac'] },
+      { name: 'Historical helper', role: 'read', pairedAt: 4 },
+    ] } : route === 'workspaces' ? { machines: [], config: { defaults: {}, projects: [] } } : ({
       enabled: true, clusterId: 'office', nodeId: 'mac', role: 'leader', leader: { id: 'mac', label: 'Mac' },
       nodeHealth: [
         { id: 'linux', stability: { level: 'yellow', memory: { rssMb: 98 }, disk: { freeMb: 2048 }, degradation: { capturesPaused: true } } },
@@ -82,7 +86,11 @@ test('cluster response renders health, membership, gateways, and transfer candid
   assert.match(mac, /mac\.example:4321/);
   assert.match(mac, /45 MB/);
   assert.match(mac, /0 ms/);
-  assert.match(mac, /Cluster diagnostics/);
+  assert.match(routing, /Cluster diagnostics/);
+  assert.match(routing, /Historical helper/);
+  assert.doesNotMatch(mac, /Cluster diagnostics|Mobile reviewer/);
+  assert.match(linux, /Mobile reviewer/);
+  assert.doesNotMatch(section.innerHTML, /Unredeemed code/);
   assert.doesNotMatch(mac, /98 MB/);
   assert.match(linux, /linux\.example:4321/);
   assert.match(linux, /98 MB/);

@@ -5,8 +5,13 @@ const { atomicWriteJson } = require('../core/safe-fs');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
-const publicGrant = ({ id, name, role, workspaceId, createdAt, pairedAt, expiresAt }) =>
-  ({ id, name, role, workspaceId, createdAt, pairedAt, expiresAt });
+const publicGrant = ({ id, name, role, workspaceId, createdAt, pairedAt, expiresAt, machineIds = [] }) =>
+  ({ id, name, role, workspaceId, createdAt, pairedAt, expiresAt, machineIds });
+function prepareRedemption(code) {
+  if (typeof code !== 'string' || !/^[\w-]{32}$/.test(code)) throw fail(401,'配对码无效、已使用或已过期');
+  const token = 'ma_agent_' + crypto.randomBytes(32).toString('base64url');
+  return { token, proof: { codeHash: digest(code), tokenHash: digest(token) } };
+}
 function createAgentAccess(dir, now = Date.now) {
   const file = path.join(dir, 'panel-external-agents.json');
   let grants = [], revision = '';
@@ -27,6 +32,15 @@ function createAgentAccess(dir, now = Date.now) {
     revision = '';
   }
   const valid = () => load().filter(row => row.pairedAt || row.expiresAt > now());
+  function redeemProof({ codeHash, tokenHash }, machineId) {
+    if (![codeHash, tokenHash].every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))) throw fail(400,'无效的配对请求');
+    const rows = load();
+    const row = rows.find(item => !item.pairedAt && item.expiresAt > now() && item.codeHash === codeHash);
+    if (!row) throw fail(401,'配对码无效、已使用或已过期');
+    const next = { ...publicGrant(row), pairedAt: now(), expiresAt: undefined, machineIds: [machineId], tokenHash };
+    save(rows.map(item => item.id === row.id ? next : item));
+    return publicGrant(next);
+  }
   return {
     list: () => valid().map(publicGrant),
     issue({ name, role, workspaceId = '' }) {
@@ -39,14 +53,20 @@ function createAgentAccess(dir, now = Date.now) {
       save([...rows, row]);
       return { ...publicGrant(row), code };
     },
-    redeem(code) {
-      if (typeof code !== 'string' || !/^[\w-]{32}$/.test(code)) throw fail(401,'配对码无效、已使用或已过期');
-      const current = load(), hash = digest(code), row = current.filter(r => r.pairedAt || r.expiresAt > now()).find(item => item.codeHash === hash);
-      if (!row) throw fail(401,'配对码无效、已使用或已过期');
-      const token = 'ma_agent_' + crypto.randomBytes(32).toString('base64url');
-      const next = { ...publicGrant(row), pairedAt: now(), expiresAt: undefined, tokenHash: digest(token) };
-      save(current.map(item => item.id === row.id ? next : item));
-      return { grant: publicGrant(next), token };
+    redeemProof,
+    redeem(code, machineId = 'local') {
+      const { token, proof } = prepareRedemption(code);
+      return { grant: redeemProof(proof, machineId), token };
+    },
+    recordConnections(ids, machineId) {
+      const wanted = new Set(ids);
+      let changed = false;
+      const next = load().map(row => {
+        if (!row.pairedAt || !wanted.has(row.id) || row.machineIds?.includes(machineId)) return row;
+        changed = true;
+        return { ...row, machineIds: [...(row.machineIds || []), machineId] };
+      });
+      if (changed) save(next);
     },
     authenticate(token) {
       const hash = digest(token);
@@ -61,4 +81,4 @@ function createAgentAccess(dir, now = Date.now) {
     },
   };
 }
-module.exports = { createAgentAccess, fail };
+module.exports = { createAgentAccess, prepareRedemption, fail };

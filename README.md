@@ -48,7 +48,7 @@ npm install --global --ignore-scripts @13days/my-agents
 npx skills add 13days/my-agents --skill my-agents -a codex claude-code
 ```
 
-在面板的 **电脑与 AI 账号 → 连接外部 Agent** 选择授权。要执行任务就选「指定项目的对话与执行」。在调用方终端运行面板显示的 `my-agents remote connect` 命令，按提示输入一次性配对码。重新加载 skill 后，就可以在自己的 Agent 里说上面那句话。[配对、授权和命令示例](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+在面板的 **电脑与 AI 账号 → 连接外部 Agent** 点「新增连接」，选好接入电脑。要让 Agent 在指定项目执行任务，选「单项目协作」。点「生成配对命令」，复制并在调用方终端执行。重新加载 skill 后，就可以在自己的 Agent 里说上面那句话。[配对、授权和命令示例](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
 
 ## 日常使用
 

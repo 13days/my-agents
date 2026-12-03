@@ -2494,6 +2494,26 @@ const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgent
     if (!cluster?.status().enabled || cluster.canStart()) return null;
     const leader = cluster.status().leader;
     if (!leader) throw Object.assign(new Error('当前没有有效主节点，无法变更外部 Agent 授权'), { status: 409 });
+    if (action === 'list') {
+      try { return await clusterNetwork.call(leader, 'agentAccess.list', {}, { timeout: 5000 }); }
+      catch (error) {
+        // A mixed-version leader may still only support the local replicated list.
+        if (error.message === '未知方法：agentAccess.list') return null;
+        throw error;
+      }
+    }
+    if (action === 'observe') return clusterNetwork.call(leader, 'agentAccess.observe', { ids: payload }, { timeout: 5000 });
+    if (action === 'redeem') {
+      // The receiver keeps the bearer token. Only its hash goes to the authoritative grant store.
+      const grant = await clusterNetwork.call(leader, 'agentAccess.redeem', payload, { timeout: 8000 });
+      // The CLI checks its new credentials on this receiver immediately after redeeming.
+      const deadline = Date.now() + 5000;
+      do {
+        if (agentPanel.access.list().some(row => row.id === grant.id && row.pairedAt)) return grant;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (Date.now() < deadline);
+      throw Object.assign(new Error('接入电脑尚未同步授权，请在集群恢复同步后生成新的配对命令'), { status: 503 });
+    }
     if (action === 'pair') return await clusterNetwork.call(leader, 'agentAccess.pair', payload, { timeout: 8000 });
     if (action === 'revoke') { await clusterNetwork.call(leader, 'agentAccess.revoke', { id: payload }, { timeout: 8000 }); return true; }
     return null;
@@ -3620,6 +3640,16 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
     return agentPanel.access.issue(input);
   });
+  clusterNetwork.handle('agentAccess.list', () => agentPanel.access.list());
+  clusterNetwork.handle('agentAccess.redeem', (from, proof) => {
+    if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
+    return agentPanel.access.redeemProof(proof, from);
+  });
+  clusterNetwork.handle('agentAccess.observe', (from, { ids }) => {
+    if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
+    agentPanel.access.recordConnections(ids, from);
+    return true;
+  });
   clusterNetwork.handle('agentAccess.revoke', (_, { id }) => {
     if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
     agentPanel.access.revoke(id);
@@ -3730,6 +3760,8 @@ if (!HISTORY_WORKER) server.listen(PORT, BIND_HOST, () => {
       conversations.put(binding.id,{machineId:binding.machineId,project:binding.cwd,engine:binding.engine||'claude',worktree:binding.worktree,title:native?.title||'历史会话',messages:(native?.messages||[]).slice(-12).map(m=>({role:m.role,text:String(m.text||'').slice(0,1500),timestamp:m.timestamp}))});
     }
   } catch {} },2000).unref();
+  const historicalAgents = runStore.list().map(row => row.agentRequest?.principal).filter(id => id && id !== 'owner');
+  agentPanel.recordConnections(historicalAgents);
   cluster.start().catch(e => console.warn('集群启动：' + e.message));
 });
 let stoppingPanel = false;

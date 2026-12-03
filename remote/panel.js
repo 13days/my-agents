@@ -1,6 +1,6 @@
 const crypto = require('node:crypto');
 const { operations, allowed, match } = require('./catalog');
-const { createAgentAccess, fail } = require('./access');
+const { createAgentAccess, prepareRedemption, fail } = require('./access');
 const { sessionGroups, create: createView, apply: applyView } = require('../conversation-state');
 
 const views = ['sessions','heartflow','im','proxy','commands','skills','agents','plugins','workflows','stats','connections','capabilities','voyage','inspector','config','settings','guide'];
@@ -11,6 +11,25 @@ const receipt = row => ({
 });
 function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, runs, machineId, readBody, sendJSON, connectionInfo, forwardAccess = null }) {
   const access = createAgentAccess(dir);
+  // Older snapshots only contain the grant. A local job receipt or authenticated request
+  // identifies the panel that actually received it, independently of the job's execution node.
+  const pendingConnections = new Set();
+  let connectionFlush = null;
+  function recordConnections(ids) {
+    for (const id of ids) pendingConnections.add(id);
+    if (connectionFlush || !pendingConnections.size) return;
+    async function flush() {
+      const batch = [...pendingConnections];
+      try {
+        const forwarded = await forwardAccess?.('observe', batch);
+        if (!forwarded) access.recordConnections(batch, machineId());
+        for (const id of batch) pendingConnections.delete(id);
+      } finally {
+        connectionFlush = pendingConnections.size ? setTimeout(() => flush().catch(() => {}), 5000).unref() : null;
+      }
+    }
+    connectionFlush = setTimeout(() => flush().catch(() => {}), 0).unref();
+  }
   const body = async (req, max) => {
     let value;
     try { value = JSON.parse(await readBody(req, max) || '{}'); } catch { throw fail(400,'需要有效 JSON 对象'); }
@@ -44,12 +63,17 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
   async function handle(req,res,url,parts,grant) {
     const route = parts.slice(1).join('/'), role = grant?.role || 'owner';
     const display = (code, data) => { res.setHeader('Cache-Control','no-store'); sendJSON(res,code,data); return true; };
+    if (grant?.pairedAt && !grant.machineIds.includes(machineId())) recordConnections([grant.id]);
     if (route === 'capabilities' && req.method === 'GET') return display(200,{ version:1, role, workspaceId:grant?.workspaceId || null, operations:operations.filter(op=>allowed(op,role)) });
     const op = match(req.method,route);
     if (grant && (!op || !allowed(op,role))) throw fail(403,'当前授权不包含此操作');
     if (!op) return false;
     const p = role === 'project' ? project(grant.workspaceId) : null;
-    if (op.name === 'access.list') return display(200,{grants:access.list(), ...await connectionInfo(url.searchParams.get('machineId') || 'auto')});
+    if (op.name === 'access.list') {
+      const fresh = url.searchParams.get('fresh') === '1';
+      const grants = (fresh && forwardAccess ? await forwardAccess('list') : null) ?? access.list();
+      return display(200, { grants, ...await connectionInfo(url.searchParams.get('machineId') || 'auto') });
+    }
     if (op.name === 'access.pair') {
       const input = await body(req,4096);
       if (input.role === 'project') project(input.workspaceId);
@@ -204,6 +228,13 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     }
     return false;
   }
-  return {authenticate,handle,access,redeem:async(req,res)=>{const {code}=await body(req,1024);res.setHeader('Cache-Control','no-store');sendJSON(res,200,access.redeem(code));}};
+  async function redeem(req, res) {
+    const { code } = await body(req, 1024);
+    const { token, proof } = prepareRedemption(code);
+    const grant = await forwardAccess?.('redeem', proof) || access.redeemProof(proof, machineId());
+    res.setHeader('Cache-Control', 'no-store');
+    sendJSON(res, 200, { grant, token });
+  }
+  return { authenticate, handle, access, redeem, recordConnections };
 }
 module.exports = { createAgentPanel };

@@ -154,7 +154,7 @@ function userGuideSections() {
     { id: 'external-agent', title: copy('从外部 Agent 发起任务', 'Start work from an external agent'), lead: copy('让能运行命令的飞书 AI 员工、OpenClaw、Codex 或 Claude Code 使用 my-agents skill，查找原会话、选择执行机器、跟进任务并取回结果。', 'Give a shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code the my-agents skill to find a conversation, choose an execution machine, track work and retrieve results.'), steps: [
       copy('在调用方安装 CLI：npm install --global --ignore-scripts @13days/my-agents。', 'On the caller, install the CLI with npm install --global --ignore-scripts @13days/my-agents.'),
       copy('运行 my-agents skill install both 安装到 Codex 和 Claude Code。其他 Agent 用 my-agents skill install --dir <技能目录>，然后重新加载技能。', 'Run my-agents skill install both for Codex and Claude Code. For other agents use my-agents skill install --dir <skills-directory>, then reload skills.'),
-      copy('在下方配对窗口选择授权。要派发任务，选「指定项目的对话与执行」。在调用方终端运行窗口显示的连接命令，按提示输入配对码。', 'Choose a grant in the pairing dialog below. Select Run tasks in one project to dispatch work. Run the displayed connect command in the caller’s terminal and enter the pairing code when prompted.'),
+      copy('打开下方配对窗口，点「新增连接」。要在指定项目执行任务，选「单项目协作」，再将生成的完整配对命令复制到调用方终端执行。', 'Open New connection in the pairing dialog below. Choose One project to run tasks in a specific project, then copy and run the generated pairing command in the caller’s terminal.'),
     ], target: 'agent-access', action: copy('连接外部 Agent', 'Connect an agent') },
     { id: 'roles', title: copy('面板、主节点、执行机器分别是什么', 'Panels, IM leaders and execution machines'), lead: copy('看页面的机器、接收机器人消息的机器、实际运行代码的机器，可以各不相同。', 'The machine serving the page, the one receiving bot messages, and the one running your code can be different.'), rows: [
       [copy('当前面板', 'This panel'), copy('浏览器正在访问的 my-agents 服务。打开另一台面板，不等于把任务搬到另一台机器。', 'The my-agents service open in your browser. Opening another panel does not move tasks to it.')],
@@ -5449,11 +5449,14 @@ function setupInfrastructure() {
       const engine=knownEngine(localStorage.getItem('panel-connection-engine'));if(['claude','codex'].includes(engine))renderEngineAccountPool(engine,{quiet:true});
     } }, 5000);
 }
-async function renderClusterPanel(savedConfig) {
+async function renderClusterPanel(savedConfig, freshAccess = false) {
   const section = $('#cluster-panel'); if (!section || section.pendingSave) return;
   const revision = section.loadRevision = (section.loadRevision || 0) + 1;
   try {
-    const [data, spaces, nodeList] = await Promise.all([api('GET', 'cluster'), api('GET', 'workspaces').catch(() => null), api('GET', 'nodes').catch(() => ({ nodes: [] }))]);
+    const [data, spaces, nodeList, access] = await Promise.all([
+      api('GET', 'cluster'), api('GET', 'workspaces').catch(() => null), api('GET', 'nodes').catch(() => ({ nodes: [] })),
+      api('GET', 'agent-access?machineId=local' + (freshAccess ? '&fresh=1' : '')).catch(() => null),
+    ]);
     if (!section.isConnected || state.type !== 'proxy' || revision !== section.loadRevision) return;
     if (savedConfig?.projects && spaces) {
       spaces.config = savedConfig;
@@ -5478,6 +5481,16 @@ async function renderClusterPanel(savedConfig) {
       <p>${esc(rt('本机监听', 'Local listener'))} <code>${esc([data.panel?.bind, data.panel?.port].filter(Boolean).join(':') || '—')}</code></p>
     </details>` : '';
     const healthById = new Map((data.nodeHealth || []).map(node => [node.id, node]));
+    const agentsByMachine = new Map(), unassigned = [];
+    for (const grant of access?.grants || []) {
+      if (!grant.pairedAt) continue;
+      if (!grant.machineIds?.length) unassigned.push(grant.name);
+      for (const id of grant.machineIds || []) {
+        if (!agentsByMachine.has(id)) agentsByMachine.set(id, []);
+        agentsByMachine.get(id).push(grant);
+      }
+    }
+    const roles = { read: rt('只读', 'Read only'), project: rt('项目协作', 'Project access'), manage: rt('面板管理', 'Panel manager') };
     const cards = rows.map(member => {
       const machine = machines.find(item => item.id === member.id), directory = machine?.defaultDirectory;
       const local = member.id === selfId, primary = member.id === leaderId;
@@ -5487,6 +5500,12 @@ async function renderClusterPanel(savedConfig) {
       const status = !up ? rt('离线', 'Offline') : member.witness ? rt('在线', 'Online') : runs ? rt('在线，可运行任务', 'Online, ready for tasks') : rt('正在恢复执行连接', 'Reconnecting to run tasks');
       const address = member.liveUrl || (local && data.panel?.lanOrigin);
       const build = [member.platform, member.version && 'v' + String(member.version).replace(/^v/, ''), member.build?.gitCommit?.slice(0, 8), member.onlyRuns && (member.ssh ? 'SSH' : 'WebSocket')].filter(Boolean).join(' · ');
+      const agents = agentsByMachine.get(member.id) || [];
+      const agentSection = agents.length ? `<section class="machine-agents"><strong>${esc(rt('已接入的外部 Agent', 'Paired external agents'))}</strong>
+        <ul>${agents.map(grant => {
+          const project = grant.workspaceId && (spaces?.config.projects.find(p => p.id === grant.workspaceId)?.name || grant.workspaceId);
+          return `<li><button type="button" data-machine-grant="${esc(grant.id)}">${esc(grant.name)}</button><small>${esc([roles[grant.role] || grant.role, project].filter(Boolean).join(' · '))}</small></li>`;
+        }).join('')}</ul></section>` : '';
       return `<article class="machine-card${primary ? ' is-leader' : ''}" data-machine-card="${esc(member.id)}">
         <header><h3>${esc(member.label || member.id)}</h3><div class="machine-roles"><span>${esc(role)}</span>${member.id === preferred ? `<span>${esc(rt('默认执行', 'Default for tasks'))}</span>` : ''}</div></header>
         <div class="machine-identity"><span>${esc(member.id)}</span>${clusterStatusBadge(status, !up ? 'danger' : runs || member.witness ? 'good' : 'warning')}</div>
@@ -5494,7 +5513,7 @@ async function renderClusterPanel(savedConfig) {
         ${globalThis.machineHealthMarkup?.(healthById.get(member.id), up) || ''}
         ${diagnostic?.error ? `<p class="machine-error">${esc(diagnostic.error)}</p>` : ''}
         ${machine ? `<div class="machine-folder"><div><strong>${esc(rt('默认文件夹', 'Default folder'))}</strong><span class="machine-directory-actions">${directory ? `<button type="button" data-copy-directory="${esc(directory)}">${esc(rt('复制', 'Copy'))}</button>` : ''}<button type="button" data-machine-directory="${esc(member.id)}" ${machine.online ? '' : 'disabled'}>${esc(rt('选择目录', 'Choose folder'))}</button></span></div><code title="${esc(directory || '')}">${esc(directory || rt('尚未获取', 'Not available'))}</code></div>${machineProjects(machine, spaces.config.projects)}` : ''}
-        ${local ? diagnostics : ''}
+        ${agentSection}
         <footer><span>${esc(build)}</span>${data.leader && !primary && member.online && !member.witness && !member.onlyRuns ? `<button class="btn" data-cluster-transfer="${esc(member.id)}">${esc(rt('改由此机接收消息', 'Receive chat messages here'))}</button>` : ''}</footer>
       </article>`;
     }).join('');
@@ -5507,10 +5526,12 @@ async function renderClusterPanel(savedConfig) {
       : healthy ? rt(`${connectedCount} 台电脑在线。接收电脑离线时，集群会尝试由其他成员接管。`, `${connectedCount} machines online. If the receiver goes offline, the cluster attempts to hand over to another member.`) : reason;
     section.hidden = false;
     section.innerHTML = `<div class="machine-routing">${selector}
-      <div class="machine-routing-item"><strong>${esc(rt('接收聊天消息的电脑', 'Chat message receiver'))}</strong><div class="machine-receiver">${clusterStatusBadge(heading, healthy ? 'good' : 'warning')}</div><small>${esc(availability)}</small></div>
+      <div class="machine-routing-item"><strong>${esc(rt('接收聊天消息的电脑', 'Chat message receiver'))}</strong><div class="machine-receiver">${clusterStatusBadge(heading, healthy ? 'good' : 'warning')}</div><small>${esc(availability)}</small>${diagnostics}</div>
     </div>
     <div class="machine-section-heading"><h2 id="computers-title">${esc(rt('运行任务的电脑', 'Computers that run tasks', 'タスクを実行するコンピューター'))}</h2>
       <div class="machine-section-actions"><button type="button" class="btn" id="cluster-refresh">${esc(rt('刷新', 'Refresh'))}</button><button type="button" class="btn primary" id="machine-add-node">＋ ${esc(rt('添加电脑', 'Add computer', 'コンピューターを追加'))}</button></div></div>
+    ${unassigned.length ? `<p class="machine-association-note">${esc(rt('下次访问后可确认接入电脑的 Agent', 'Agents awaiting a request to identify their computer'))} · ${esc(unassigned.join('、'))}</p>` : ''}
+    ${!access ? `<p class="machine-association-note">${esc(rt('暂时无法读取外部 Agent 接入记录。', 'External agent connections are temporarily unavailable.'))}</p>` : ''}
     <div class="machine-grid">${cards}</div>`;
     const linkMachine = $('[data-panel-link-machine]');
     if (linkMachine) {
@@ -5538,6 +5559,9 @@ async function renderClusterPanel(savedConfig) {
     };
     const execution = $('#execution-default');
     if (execution) execution.onchange = async () => { execution.disabled = true; await saveSetting({ defaultMachine: execution.value }); };
+    section.querySelectorAll('[data-machine-grant]').forEach(button => button.onclick = () => window.openAgentAccess({
+      api, rt, onClose: () => renderClusterPanel(null, true), focusGrantId: button.dataset.machineGrant, machineId: button.closest('[data-machine-card]').dataset.machineCard,
+    }));
     section.querySelectorAll('[data-machine-directory]').forEach(button => button.onclick = async () => {
       const machine = machines.find(item => item.id === button.dataset.machineDirectory);
       const path = await chooseMachineDirectory(machine, { reset: true });
@@ -5919,7 +5943,7 @@ async function renderProxyTab() {
       <div id="route-notice" role="status"></div>
       <section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量', 'Account usage'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计；历史请求只从代理启用后开始记录。', 'Based on recent requests captured by the local proxy. Tracking starts when the proxy is enabled.'))}</p></div><button class="btn" id="account-usage-refresh">${esc(rt('刷新', 'Refresh'))}</button></div><div id="account-usage-list"><p class="route-muted">${esc(rt('正在读取用量…', 'Loading usage…'))}</p></div></section>
       </section><section class="codex-panel" id="codex-panel" data-connection-panel="codex"><div class="route-heading"><div><h3>Codex</h3><p class="route-muted">${esc(rt('订阅登录自动加入 Codex 账号池，也支持代理账号。CLI 与抓包设置仅影响本机接入。', 'Subscriptions join the Codex pool automatically; proxy accounts are supported too. CLI and capture settings configure local integration.'))}</p></div><button class="btn" id="codex-refresh">${esc(rt('刷新', 'Refresh'))}</button></div><div id="codex-body"><p class="route-muted">${esc(rt('正在读取…', 'Loading…'))}</p></div><section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量','Account usage'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计。','Based on recent requests captured by the local proxy.'))}</p></div><button class="btn" id="codex-usage-refresh">${esc(rt('刷新','Refresh'))}</button></div><div id="codex-account-usage-list"></div></section></section>${ENGINES.filter(engine => !DEDICATED_CONNECTION_PANELS.includes(engine.id)).map(genericConnectionPanel).join('')}`;
-    $('[data-agent-access]').onclick = () => window.openAgentAccess({api,rt,machineId:()=> $('[data-panel-link-machine]')?.value || localStorage.getItem('panel-link-machine') || 'auto'});
+    $('[data-agent-access]').onclick = () => window.openAgentAccess({api,rt,onClose:() => renderClusterPanel(null, true),machineId:()=> $('[data-panel-link-machine]')?.value || localStorage.getItem('panel-link-machine') || 'auto'});
     $('[data-panel-link-settings]').onclick = () => $('#panel-link-options').showModal();
     const copyLink = $('[data-copy-panel-link]');
     copyLink.onclick = () => copyPanelAccessLink(copyLink);

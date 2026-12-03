@@ -13,7 +13,7 @@ Install the CLI on the caller if missing: `npm install --global --ignore-scripts
 ### Mode A — Connect to an existing panel or cluster (recommended for remote/sandbox callers)
 Use when the user already runs `my-agents` on their Mac, Linux host, or cluster (where their repos, Claude/Codex logins, and Feishu/WeCom bots already live).
 1. Ensure the `my-agents` CLI is installed on the caller (see above).
-2. Ask the owner to open **电脑与 AI 账号 → 连接外部 Agent** on their existing panel, choose a grant (`read`, `project`, or `manage`), and click **生成一次性配对码** to get a single-use one-line pairing command (valid 10 minutes).
+2. Ask the owner to open **电脑与 AI 账号 → 连接外部 Agent** on their existing panel, open **新增连接**, choose the receiving computer and a grant (`read`, `project`, or `manage`), and click **生成配对命令** to get a single-use one-line pairing command (valid 10 minutes).
 3. Run that one-line pairing command (`printf '%s\n' '<one-time-code>' | my-agents remote connect <panel-url> --code-stdin`), or run `my-agents remote connect <panel-url>` interactively and paste the code at the hidden prompt. For multiple panels use `--profile <name>` / `MY_AGENTS_PROFILE`. Never echo or log the redeemed long-lived token from `~/.config/my-agents/remote*.json`.
 4. Verify with `my-agents remote whoami`.
 
