@@ -1,6 +1,20 @@
 # Migrating to my-agents
 
-The project and executable are named `my-agents`. Install the public npm package with `npm install -g @wuchupeng/my-agents`, or run a local checkout with `npm install` and `npm start`. [Source repository](https://github.com/13days/my-agents)
+The executable is `my-agents`. Install from the [source repository](https://github.com/13days/my-agents) or use the scoped npm release.
+
+## Switch the npm package
+
+The npm name changed from `@wuchupeng/my-agents` to `@13days/my-agents`. Users of a Git checkout can update their checkout as usual. For npx installations, use `npx --yes @13days/my-agents@latest` on the next launch.
+
+For a global npm installation, check that the new package is published before switching. Run these commands from the same npm prefix that owns the existing installation, when the panel is idle.
+
+```sh
+npm view @13days/my-agents@latest version &&
+  npm uninstall --global @wuchupeng/my-agents &&
+  npm install --global @13days/my-agents@latest
+```
+
+Run `my-agents help` to verify the executable. If a background service points directly into the old package directory, recreate its startup configuration from the new installation using `my-agents service install` on that machine. Keep the existing panel and CLI data directories.
 
 ## Keep your data
 

@@ -7,6 +7,7 @@ const fs = require('fs'), os = require('os'), path = require('path');
 
 const REMOTE_DIR = '"$HOME/repos/my-agents"';
 const PANEL_SOURCE = '"$HOME/.local/share/my-agents/source"';
+const packageNames = [require('../package.json').name, '@wuchupeng/my-agents', 'my-agents'];
 const quote = value => "'" + String(value).replace(/'/g, "'\\''") + "'";
 // Same shell setup as SSH nodes (node/hub.js): interactive login shell, so PATH from .zshrc/.bashrc
 // applies; stdin is parked on fd 3 while the profile runs. Output is read only from marked lines.
@@ -84,7 +85,8 @@ async function provisionMachine({ ssh: target, repoDir = path.resolve(__dirname,
   const installed = !existingCommand && !found.repo && !found.panelSource;
   if (installed) await install(target, { repoDir, hasGit: found.git, step, runtimePath });
   else {
-    const repair = existingCommand ? '' : `cd ${source}; node -e 'if (!["my-agents","@wuchupeng/my-agents"].includes(require("./package.json").name)) process.exit(1)';
+    const checkPackage = `if (!${JSON.stringify(packageNames)}.includes(require("./package.json").name)) process.exit(1)`;
+    const repair = existingCommand ? '' : `cd ${source}; node -e ${quote(checkPackage)};
       node -e 'require("ws")' 2>/dev/null || npm install --omit=dev --no-package-lock --no-audit --no-fund;`;
     await ssh(target, `set -e; ${runtimePath}; ${repair} ${server} node --help`, { timeout: 600000 });
     step('检查飞书和企业微信 CLI');

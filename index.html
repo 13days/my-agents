@@ -2312,7 +2312,7 @@ async function loadReplay(id) {
         wrap.appendChild(note);
       } else {
         // 真没装：给开启方法
-        const cmd = `npx @wuchupeng/my-agents install-proxy`;
+        const cmd = `npx @13days/my-agents install-proxy`;
         note.innerHTML = `${esc(t('replayNoCapTitle'))}<br><br><code style="background:var(--code-bg);border:1px solid var(--border);padding:2px 8px;border-radius:6px;font-family:ui-monospace,monospace;color:var(--accent2)">${esc(cmd)}</code> <button class="btn" id="ncCopy" style="padding:3px 10px;font-size:0.71875rem;margin-left:6px">${esc(t('insCopy'))}</button><br><br>${esc(t('replayNoCapHint'))}`;
         wrap.appendChild(note);
         setTimeout(() => { const b = $('#ncCopy'); if (b) b.onclick = () => { navigator.clipboard.writeText(cmd); toast('✓'); }; }, 0);

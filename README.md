@@ -18,10 +18,10 @@ my-agents 是自托管的 AI 编程工作台。你可以用网页、飞书 / Lar
 curl -fsSL https://raw.githubusercontent.com/13days/my-agents/main/install.sh | sh
 ```
 
-**使用 npm 正式版**，已有 Node.js 18+ 和 npm 时运行下面的命令。npm 的 `latest` 随发版更新。下文的标签搜索、分屏和产物都已进入主分支，npm `0.18.1` 尚未包含这些功能。[查看 npm 当前版本](https://www.npmjs.com/package/@wuchupeng/my-agents)
+**用 npm 运行**需要 Node.js 18+。如果 npm 找不到 `@13days/my-agents`，可用上面的 GitHub 安装命令。已全局安装旧包的用户请按迁移说明切换。[旧包迁移](https://github.com/13days/my-agents/blob/main/docs/migration.md#switch-the-npm-package)
 
 ```sh
-npx --yes @wuchupeng/my-agents@latest
+npx --yes @13days/my-agents@latest
 ```
 
 在执行机器上登录 Codex 或 Claude Code，或在面板配置已有的模型网关。打开 **[localhost:4321](http://localhost:4321)**，点「对话 → 新对话」，选引擎和一个 Git 项目，发一句「把最近几次提交整理成三条更新」。看到三条更新后，就可以用手机接着问第二条。[引擎安装与开机常驻](https://github.com/13days/my-agents/blob/main/docs/agent-install.md)

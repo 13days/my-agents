@@ -18,10 +18,10 @@ my-agents is a self-hosted workspace for Codex, Claude Code and DeepSeek Harness
 curl -fsSL https://raw.githubusercontent.com/13days/my-agents/main/install.sh | sh
 ```
 
-**To run the npm release**, use the command below with Node.js 18+ and npm. The `latest` tag advances with each published release. Tag search, split view and saved artifacts are on GitHub main and first appeared after npm `0.18.1`. [Current npm release](https://www.npmjs.com/package/@wuchupeng/my-agents)
+**To run the npm release**, use Node.js 18+. If npm cannot find `@13days/my-agents`, use the GitHub installer above. If you installed the previous package globally, follow the migration steps. [Switch the npm package](https://github.com/13days/my-agents/blob/main/docs/migration.md#switch-the-npm-package)
 
 ```sh
-npx --yes @wuchupeng/my-agents@latest
+npx --yes @13days/my-agents@latest
 ```
 
 Sign in to Codex or Claude Code on the execution machine, or configure your model gateway in the panel. Open **[localhost:4321](http://localhost:4321)**, choose **Conversations → New conversation**, pick an engine and a Git project, and ask “Summarize the last few commits in three bullets.” Once the reply arrives, you can pick up your phone and ask about the second bullet. [Engine installation and startup services](https://github.com/13days/my-agents/blob/main/docs/agent-install.md)

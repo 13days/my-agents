@@ -94,7 +94,7 @@ function proxyBlock(rcFile) {
   if (rcFile.endsWith('config.fish')) {
     return `${RC_START}
 # Routes \`claude\` through the local inspector proxy when the panel is running.
-# Remove with: npx @wuchupeng/my-agents uninstall-proxy
+# Remove with: npx @13days/my-agents uninstall-proxy
 function claude
     set -l my_agents_cli "$CLAUDE_CLI"
     if test -z "$my_agents_cli"
@@ -115,7 +115,7 @@ ${RC_END}`;
   }
   return `${RC_START}
 # Routes \`claude\` through the local inspector proxy when the panel is running.
-# Falls back to a direct connection when the panel is off. Remove with: npx @wuchupeng/my-agents uninstall-proxy
+# Falls back to a direct connection when the panel is off. Remove with: npx @13days/my-agents uninstall-proxy
 claude() (
   my_agents_cli="$CLAUDE_CLI"
   if [ -z "$my_agents_cli" ]; then
@@ -3424,7 +3424,7 @@ const server = http.createServer(async (req, res) => {
 server.on('error', e => {
   if (e.code === 'EADDRINUSE') {
     console.error(`\n⚠ 端口 ${PORT} 已被占用——面板可能已经在运行了：http://localhost:${PORT}`);
-    console.error(`  直接在浏览器打开即可；或换端口启动：  PORT=其它端口 npx @wuchupeng/my-agents\n`);
+    console.error(`  直接在浏览器打开即可；或换端口启动：  PORT=其它端口 npx @13days/my-agents\n`);
   } else {
     console.error(`启动失败：${e.message}`);
   }
