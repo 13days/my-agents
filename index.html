@@ -4407,6 +4407,12 @@ function startChatHistoryFollow(v) {
         older.textContent = rt('加载更早的消息', 'Load earlier messages'); older.onclick = () => loadOlderChat(v); rendered.append(older);
       }
       messages.forEach(message => { const body = appendChatMessage(rendered, message.role, message.text, message); paintChatImages(body, message.images || []); paintChatReasoning(body, message.reasoning || []); (message.tools || []).forEach(tool => paintChatTool(body, tool)); });
+      if (native()) {
+        const active = run.turns.get(run.activeId);
+        const at = active && !active.finished ? messages.findIndex(message => message.relayMessageId === active.id) : -1;
+        const hasReply = at >= 0 && messages.slice(at + 1).some(message => message.role === 'assistant');
+        if (active && !active.finished && at >= 0 && !hasReply && !run.terminalContinued && active.article) rendered.append(active.article);
+      }
       box.replaceChildren(...rendered.childNodes);
       v.messages = messages; v.truncated = historyBefore > 0; v.historyBefore = historyBefore;
       restoreChatPosition(box, position); box.refreshLinks?.();
@@ -4754,7 +4760,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (kind === 'turn') {
       run.activeId = payload.id; run.terminalContinued = false;
       const current = run.turns.get(payload.id);
-      if (current) { current.nativeConfirmed = true; current.startedAt = Date.parse(payload.timestamp) || current.startedAt; current.label.textContent = rt('正在思考', 'Thinking', '考え中'); current.article.classList.add('is-streaming'); }
+      if (current) { current.nativeConfirmed = true; current.startedAt = Date.parse(payload.timestamp) || current.startedAt; current.phase = rt('正在思考', 'Thinking', '考え中'); current.label.textContent = current.phase; current.article.classList.add('is-streaming'); }
       updateChatSendState(v); updateStatus(); return;
     }
     if (kind === 'idle') { run.activeId = ''; updateChatSendState(v); updateStatus(); return; }
