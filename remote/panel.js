@@ -9,7 +9,7 @@ const receipt = row => ({
   sessionId: row.sessionId || null, sessionPath: row.sessionId ? '/sessions/' + encodeURIComponent(row.sessionId) : null,
   updatedAt: row.updatedAt, error: row.error || row.reason || undefined,
 });
-function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, runs, machineId, readBody, sendJSON, connectionInfo }) {
+function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, runs, machineId, readBody, sendJSON, connectionInfo, forwardAccess = null }) {
   const access = createAgentAccess(dir);
   const body = async (req, max) => {
     let value;
@@ -49,13 +49,18 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     if (grant && (!op || !allowed(op,role))) throw fail(403,'当前授权不包含此操作');
     if (!op) return false;
     const p = role === 'project' ? project(grant.workspaceId) : null;
-    if (op.name === 'access.list') return display(200,{grants:access.list(), ...connectionInfo()});
+    if (op.name === 'access.list') return display(200,{grants:access.list(), ...await connectionInfo(url.searchParams.get('machineId') || 'auto')});
     if (op.name === 'access.pair') {
       const input = await body(req,4096);
       if (input.role === 'project') project(input.workspaceId);
-      return display(201,access.issue(input));
+      const issued = forwardAccess ? await forwardAccess('pair', input) : null;
+      return display(201, issued || access.issue(input));
     }
-    if (op.name === 'access.revoke') { access.revoke(parts[2]); return display(200,{revoked:true}); }
+    if (op.name === 'access.revoke') {
+      const revoked = forwardAccess ? await forwardAccess('revoke', parts[2]) : null;
+      if (!revoked) access.revoke(parts[2]);
+      return display(200,{revoked:true});
+    }
     if (op.name === 'panel.views') return display(200,{views:views.map(name=>({name,path:'/'+name}))});
     if (op.name === 'sessions.find') {
       const {sessions,unavailable} = await directory.list({ cachedPeers: url.searchParams.get('cachedPeers') === '1' });
@@ -199,6 +204,6 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     }
     return false;
   }
-  return {authenticate,handle,redeem:async(req,res)=>{const {code}=await body(req,1024);res.setHeader('Cache-Control','no-store');sendJSON(res,200,access.redeem(code));}};
+  return {authenticate,handle,access,redeem:async(req,res)=>{const {code}=await body(req,1024);res.setHeader('Cache-Control','no-store');sendJSON(res,200,access.redeem(code));}};
 }
 module.exports = { createAgentPanel };

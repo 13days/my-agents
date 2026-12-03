@@ -1,5 +1,5 @@
 // Owner-facing pairing dialog. A secret is displayed only for the single issuance response.
-window.openAgentAccess = async function ({ api, rt }) {
+window.openAgentAccess = async function ({ api, rt, machineId = 'auto' }) {
   const ROLES = [
     {
       id: 'read',
@@ -166,9 +166,13 @@ window.openAgentAccess = async function ({ api, rt }) {
   }
   dialog.addEventListener('close', stopPoll);
   async function refresh() {
-    const { grants, lanOrigin, loopback } = await api('GET', 'agent-access');
-    if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && lanOrigin) panelAddress = lanOrigin;
-    get('[data-host-hint]').textContent = loopback ? rt('当前面板仅监听本机，外部电脑需通过 SSH 隧道接入。', 'This panel listens on loopback only. External callers need an SSH tunnel.') : '';
+    const target = typeof machineId === 'function' ? machineId() : machineId;
+    const query = target && target !== 'auto' ? '?machineId=' + encodeURIComponent(target) : '?machineId=auto';
+    const { grants, lanOrigin, loopback, unavailable } = await api('GET', 'agent-access' + query);
+    if (lanOrigin) panelAddress = lanOrigin;
+    get('[data-host-hint]').textContent = unavailable
+      ? rt('所选接收机器当前不可达，配对命令暂时使用其配置地址；请确认网络后再连接。', 'The selected receiver is unreachable; the command uses its configured address. Check connectivity first.')
+      : loopback ? rt('所选面板仅监听本机，外部电脑需通过 SSH 隧道接入。', 'The selected panel listens on loopback only. External callers need an SSH tunnel.') : '';
     if (!issued.hidden && issued.dataset.id) {
       const matched = grants.find(g => g.id === issued.dataset.id);
       if (matched?.pairedAt) {

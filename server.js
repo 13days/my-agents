@@ -2478,9 +2478,25 @@ function subscribeChat(run, req, res, url) {
 const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgentPanel({
   dir: DATA_DIR, workspaces: workspaceStore, directory: sessionDirectory, tags: sessionTags,
   ownerOf: resolveSessionReference, manager, runs: runStore, machineId, readBody, sendJSON,
-  connectionInfo() {
-    const { lanOrigin, loopback } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
-    return { lanOrigin, loopback };
+  async connectionInfo(requested = 'auto') {
+    const selfId = machineId(), clusterState = cluster?.status();
+    const targetId = !requested || requested === 'auto' ? (clusterState?.enabled && clusterState.leader ? clusterState.leader : selfId) : requested;
+    if (targetId === selfId || targetId === 'local') {
+      const { lanOrigin, loopback } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
+      return { lanOrigin, loopback, machineId: selfId };
+    }
+    const member = clusterConfig?.members?.find(m => m.id === targetId && !m.witness);
+    if (!member || !clusterNetwork?.peer(targetId)) return { lanOrigin: '', loopback: false, machineId: targetId, unavailable: true };
+    try { return await clusterNetwork.call(targetId, 'panel.connectionInfo', {}, { timeout: 5000 }); }
+    catch { return { lanOrigin: member.url || '', loopback: false, machineId: targetId, unavailable: true }; }
+  },
+  async forwardAccess(action, payload) {
+    if (!cluster?.status().enabled || cluster.canStart()) return null;
+    const leader = cluster.status().leader;
+    if (!leader) throw Object.assign(new Error('当前没有有效主节点，无法变更外部 Agent 授权'), { status: 409 });
+    if (action === 'pair') return await clusterNetwork.call(leader, 'agentAccess.pair', payload, { timeout: 8000 });
+    if (action === 'revoke') { await clusterNetwork.call(leader, 'agentAccess.revoke', { id: payload }, { timeout: 8000 }); return true; }
+    return null;
   },
 });
 // ---------- server ----------
@@ -3596,6 +3612,19 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   });
   clusterNetwork.handle('health.snapshot', () => healthMonitor?.snapshot() || null);
   clusterNetwork.handle('health.clean', () => diskJanitor ? diskJanitor.runOnce({ emergency: false }) : { reclaimedBytes: 0 });
+  clusterNetwork.handle('panel.connectionInfo', () => {
+    const { lanOrigin, loopback } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
+    return { lanOrigin, loopback, machineId: machineId() };
+  });
+  clusterNetwork.handle('agentAccess.pair', (_, input) => {
+    if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
+    return agentPanel.access.issue(input);
+  });
+  clusterNetwork.handle('agentAccess.revoke', (_, { id }) => {
+    if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
+    agentPanel.access.revoke(id);
+    return { revoked: true };
+  });
   clusterNetwork.handle('panel.accessLink', () => {
     if (!auth.requireToken) throw new Error('该面板仅监听本机，无法签发跨设备登录链接');
     const { lanOrigin } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
