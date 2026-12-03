@@ -5860,7 +5860,7 @@ async function renderProxyTab() {
     $('#list').innerHTML = '';
     $('#route-dialog')?.remove();
     $('#render').innerHTML = `
-      ${viewHeading('proxy', `<div class="panel-access-buttons"><button type="button" class="btn" data-agent-access>${icon('link')}${esc(rt('连接外部 Agent','Connect an agent'))}</button><div class="panel-access-action">
+      ${viewHeading('proxy', `<div class="panel-access-buttons"><button type="button" class="btn" data-agent-access>${icon('agents')}${esc(rt('连接外部 Agent','Connect an agent'))}</button><div class="panel-access-action">
         <button type="button" class="btn" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
         <small id="panel-access-hint">${esc(rt('在其他设备打开 · 10 分钟内可用一次', 'Open on another device · One use within 10 minutes', '別の端末で開く · 10分以内に1回有効'))}</small>
         <small role="status" data-copy-feedback></small>
