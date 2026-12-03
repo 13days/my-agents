@@ -69,6 +69,7 @@
     "feishu-ui.js",
     "wecom-ui.js",
     "heartflow-ui.js",
+    "toolbox-ui.mjs",
     "health-ui.js",
     "mermaid-ui.js",
     "vendor/mermaid/",
@@ -110,7 +111,8 @@
     "docs/agent-install.md"
   ],
   "dependencies": {
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "yaml": "^2.9.1"
   },
   "optionalDependencies": {
     "@larksuiteoapi/node-sdk": "1.76.0"

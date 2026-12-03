@@ -50,7 +50,7 @@ function localEngines(env = process.env) {
   ];
 }
 
-function run(argv, { engines = localEngines(), stderr = process.stderr } = {}) {
+function run(argv, { engines = localEngines(), toolbox = null, stderr = process.stderr } = {}) {
   const args = parseArgs(argv);
   const log = message => stderr.write(`[my-agents node] ${message}\n`);
   if (args.help || (!args.stdio && !args.hub)) { stderr.write(USAGE + '\n'); return null; }
@@ -65,7 +65,7 @@ function run(argv, { engines = localEngines(), stderr = process.stderr } = {}) {
 
   if (args.stdio) {
     const peer = createPeer(streamTransport(process.stdin, process.stdout));
-    serveNode({ peer, host, engines, id, label, nativeLogins });
+    serveNode({ peer, host, engines, id, label, nativeLogins, toolbox });
     peer.onClose(() => process.exit(0));
     log(`已通过 stdio 就绪（${id}）`);
     return peer;
@@ -90,7 +90,7 @@ function run(argv, { engines = localEngines(), stderr = process.stderr } = {}) {
       }, 15000);
       pingTimer.unref?.();
       const peer = createPeer(wsTransport(socket));
-      serveNode({ peer, host, engines, id, label, nativeLogins, runtime: executionRuntime, ownerId: args.hub });
+      serveNode({ peer, host, engines, id, label, nativeLogins, toolbox, runtime: executionRuntime, ownerId: args.hub });
     });
     socket.on('unexpected-response', (_, res) => { log(`Hub 拒绝连接：HTTP ${res.statusCode}${res.statusCode === 401 ? '（令牌无效）' : ''}`); });
     socket.on('error', e => log(`连接失败：${e.message}`));

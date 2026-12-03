@@ -2,6 +2,18 @@
 
 从具备命令执行能力的飞书 AI 员工、OpenClaw、Codex、Claude Code 等 Agent 发起工作，远端面板负责打开项目、启动引擎、选择账号和保留历史。调用方只需客户端和可达的面板地址。用 `remote sessions find` 查找飞书、企微、网页和终端使用过的会话，用 `remote jobs submit` 续接或新建任务。任务运行时可看进度、追加要求，结束后取回答复和产物。管理授权还可操作模型代理、聊天渠道和工作流。[skill 原文](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md)
 
+## 查看一台电脑上的 Agent 工具
+
+网页从「工作 → 工具箱」进入。CLI 使用面板的所有者或管理授权，先取机器 ID，再读取那台电脑自己的目录。
+
+```sh
+my-agents remote toolbox machines
+my-agents remote toolbox list --machine-id MACHINE --engine codex --kind skills
+my-agents remote toolbox get --machine-id MACHINE --engine codex --kind skills --key RESOURCE_KEY
+```
+
+MACHINE 使用第一步返回的 id，RESOURCE_KEY 使用列表的 key。指定已映射的项目可加 --workspace-id。电脑离线时返回离线状态。三个操作都只读。
+
 ## 第一次连接
 
 **安装到当前 Agent。** 在调用方用 Node.js 18+ 安装 CLI，再选择技能的安装目录。下面的 skills CLI 命令需要 Node.js 22.20+，默认安装到当前项目。

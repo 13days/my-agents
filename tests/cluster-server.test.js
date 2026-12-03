@@ -10,6 +10,8 @@ test('three real isolated server processes expose build identity and connect the
  t.after(async () => { await Promise.all(children.map(child => new Promise(resolve => { if (child.exitCode !== null || child.signalCode) return resolve(); const timer = setTimeout(() => child.kill('SIGKILL'), 5000); child.once('exit', () => { clearTimeout(timer); resolve(); }); child.kill('SIGTERM'); }))); fs.rmSync(dir, { recursive: true, force: true }); });
  for (let i = 0; i < ids.length; i++) {
   const home = path.join(dir, ids[i]); fs.mkdirSync(home, { recursive: true });
+  const dsh = path.join(home,'dsh');
+  fs.writeFileSync(dsh, "#!/bin/sh\ncase \"$1\" in\n--version) echo 1.0.0;;\nheadless) test \"$2\" = --dump-config || exit 1; printf '%s\\n' '- id: local-tools' '  name: test/tools' '  config:' '    secret: private-setting';;\n*) exit 1;;\nesac\n", {mode:0o755});
   const legacy = { id: 'legacy-agent', name: 'old grant', role: 'read', pairedAt: 1 };
   fs.writeFileSync(path.join(home, 'panel-external-agents.json'), JSON.stringify([legacy]));
   if (i === 2) {
@@ -18,7 +20,7 @@ test('three real isolated server processes expose build identity and connect the
     fs.writeFileSync(path.join(receipt, 'meta.json'), JSON.stringify({ id: 'legacy-receipt', state: 'completed', agentRequest: { principal: legacy.id }, node: ids[0] }));
   }
   fs.writeFileSync(path.join(home, 'panel-cluster.json'), JSON.stringify({ clusterId: 'isolated-boot-audit', nodeId: ids[i], token: 'isolated-test-only', members: ids.map((id, n) => ({ id, url: `http://127.0.0.1:${ports[n]}`, voter: true })) }));
-  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, MY_AGENTS_HOME: home, CLAUDE_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), MY_AGENTS_BIND: '127.0.0.1', MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '0', PORT: String(ports[i]), PROXY_PORT: String(proxyPorts[i]) }, stdio: ['ignore','ignore','pipe'] }); child.stderr.on('data', bytes => { const lines = bytes.toString().split('\n').filter(line => /集群执行连接|集群运行通道|ReferenceError|TypeError/.test(line)); errors.push(...lines); }); children.push(child);
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, MY_AGENTS_HOME: home, DSH_CLI: dsh, CLAUDE_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), MY_AGENTS_BIND: '127.0.0.1', MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '0', PORT: String(ports[i]), PROXY_PORT: String(proxyPorts[i]) }, stdio: ['ignore','ignore','pipe'] }); child.stderr.on('data', bytes => { const lines = bytes.toString().split('\n').filter(line => /集群执行连接|集群运行通道|ReferenceError|TypeError/.test(line)); errors.push(...lines); }); children.push(child);
  }
  let states;
  const deadline = Date.now() + 23000;
@@ -52,6 +54,31 @@ test('three real isolated server processes expose build identity and connect the
    method: data ? 'POST' : 'GET', body: data && JSON.stringify(data),
    headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) },
  });
+ // Same key on multiple machines must always read the selected machine's file.
+ for (const id of ids.slice(0,2)) {
+   const folder = path.join(dir,id,'claude','skills','ship');
+   fs.mkdirSync(folder,{recursive:true});
+   fs.writeFileSync(path.join(folder,'SKILL.md'),'# Ship\n'+id);
+ }
+ const inventory = await (await request(0,'toolbox/machines')).json();
+ assert.equal(inventory.selfId, ids[0]);
+ assert.ok(inventory.machines.every(m => m.online && m.supported));
+ for (const id of ids.slice(0,2)) {
+   const query = new URLSearchParams({ machineId:id, engine:'claude', kind:'skills' });
+   const list = await (await request(0,'toolbox/list?'+query)).json();
+   assert.equal(list.items.find(item => item.key==='ship').description,id);
+   query.set('key','ship');
+   const item = await (await request(0,'toolbox/get?'+query)).json();
+   assert.equal(item.machineId,id); assert.equal(item.content,'# Ship\n'+id);
+ }
+ const harness = await (await request(0,'toolbox/list?engine=deepseek&machineId='+ids[1])).json();
+ assert.deepEqual(harness.items.map(x => x.key), ['local-tools']);
+ const harnessTool = await (await request(0,'toolbox/get?engine=deepseek&kind=plugins&key=local-tools&machineId='+ids[1])).json();
+ assert.match(harnessTool.content, /test\/tools/);
+ assert.doesNotMatch(JSON.stringify([harness,harnessTool]), /private-setting/);
+ assert.equal((await request(0,'toolbox/list?machineId=missing')).status,404);
+ assert.equal((await request(0,'toolbox/list?machineId='+ids[1]+'&workspaceId=missing')).status,404);
+ assert.equal((await request(0,'toolbox/get?engine=codex&kind=config&key=settings')).status,400);
  const issuedRes = await request(leader, 'agent-access/pair', { name: 'Example client', role: 'read' });
  assert.equal(issuedRes.status, 201);
  const { code } = await issuedRes.json();
@@ -59,6 +86,7 @@ test('three real isolated server processes expose build identity and connect the
  assert.equal(redeemed.status, 200);
  const { grant, token } = await redeemed.json();
  assert.deepEqual(grant.machineIds, [ids[receiver]]);
+ assert.equal((await request(receiver,'toolbox/list',null,token)).status,403);
  assert.equal((await request(receiver, 'capabilities', null, token)).status, 200);
  assert.equal((await request(leader, 'agent-access/redeem', { code })).status, 401);
  const readGrants = async i => (await (await request(i, 'agent-access?machineId=local')).json()).grants;

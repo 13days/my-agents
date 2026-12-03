@@ -10,10 +10,10 @@ function createHistoryWorker(serverPath, { env = process.env, timeoutMs = 60000,
       env,
       resourceLimits: { maxOldGenerationSizeMb, maxYoungGenerationSizeMb: 64 },
     });
-    current.on('message', ({ id, value, error }) => {
+    current.on('message', ({ id, value, error, status }) => {
       const item = pending.get(id); if (!item) return;
       pending.delete(id); clearTimeout(item.timer);
-      error ? item.reject(new Error(error)) : item.resolve(value);
+      error ? item.reject(Object.assign(new Error(error), { status })) : item.resolve(value);
       if (!pending.size) current.unref();
     });
     const fail = error => {

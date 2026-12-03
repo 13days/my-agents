@@ -21,7 +21,9 @@ for (const suffix of ['NO_PROXY_SETUP', 'RC_FILE', 'CODEX_CAPTURE', 'CHAT_TIMEOU
 }
 const { isMainThread, workerData, parentPort } = require('worker_threads');
 const HISTORY_WORKER = !isMainThread && workerData?.myAgentsHistory;
-const historyWorker = HISTORY_WORKER ? null : require('./history-worker').createHistoryWorker(__filename);
+const historyWorker = HISTORY_WORKER ? null : require('./history-worker').createHistoryWorker(__filename, {
+  env: process.argv[2] === 'node' && process.env.CLAUDE_CONFIG_DIR ? { ...process.env, CLAUDE_DIR:process.env.CLAUDE_CONFIG_DIR } : process.env,
+});
 const http = require('http');
 const zlib = require('zlib');
 const fs = require('fs');
@@ -204,7 +206,7 @@ function ensureProxyInstalled() {
 
 const CLI_CMD = process.argv[2];
 // `my-agents node …` runs only the remote node daemon, never the panel.
-if (CLI_CMD === 'node') { require('./node/daemon').run(process.argv.slice(3)); return; }
+if (CLI_CMD === 'node') { require('./node/daemon').run(process.argv.slice(3), { toolbox: input => historyWorker.read('toolbox', input) }); return; }
 if (CLI_CMD === 'cluster') { require('./node/cluster-cli').run(process.argv.slice(3)); return; }
 if (CLI_CMD === 'service') { require('./node/service-cli').run(process.argv.slice(3)); return; }
 if (CLI_CMD === 'witness') { require('./node/witness').run(process.argv.slice(3)); return; }
@@ -1577,7 +1579,7 @@ function filePathOf(type, name, scope) {
 function isInstalled(type, name, scope) {
   // 软链接视为通过工具安装的资源
   const t = typesFor(scope)[type];
-  const target = t.layout === 'nested' ? path.join(t.dir, name) : path.join(t.dir, name + '.md');
+  const target = t.layout === 'nested' ? path.join(t.dir, name) : path.join(t.dir, name + (t.ext || '.md'));
   try { return fs.lstatSync(target).isSymbolicLink(); } catch { return false; }
 }
 
@@ -1647,6 +1649,66 @@ function listItems(type, scope) {
     }
   }
   return items.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function listClaudeTools(type, scope, lang) {
+  if (type === 'plugins') return listPlugins(lang);
+  const items = listItems(type, scope).map(it => ({ ...it, source: it.origin, key: it.name }));
+  return type === 'commands' && !scope ? items.concat(listPluginCommands(), builtinCommands(lang)) : items;
+}
+
+function readClaudeTool(type, name, scope, lang) {
+  if (type === 'plugins') return pluginDetail(name, lang);
+  // 内置命令：无磁盘文件，返回描述
+  if (type === 'commands' && name.startsWith('b!')) {
+    const b = builtinCommands(lang).find(c => c.key === name);
+    if (!b) return null;
+    const en = lang === 'en';
+    return {
+      name: b.name,
+      path: en ? '(built into Claude Code, no file on disk)' : '(Claude Code 内置命令，无磁盘文件)',
+      meta: {},
+      content: `# /${b.name}\n\n${b.description}\n\n> ${en ? 'This command is built into Claude Code and cannot be edited or deleted here.' : '这是 Claude Code 程序内置的命令，不能在面板中编辑或删除。'}`,
+      origin: 'installed', builtin: true,
+    };
+  }
+  // 插件命令/技能
+  if (type === 'commands' && name.startsWith('p!')) {
+    const fp = pluginCommandPath(name);
+    if (!fp || !fs.existsSync(fp)) return null;
+    const content = fs.readFileSync(fp, 'utf8');
+    const { meta } = parseFrontmatter(content);
+    return { name: name.split('!').pop(), path: fp, meta, content, origin: 'installed' };
+  }
+  const fp = filePathOf(type, name, scope);
+  if (!fp || !fs.existsSync(fp)) return null;
+  const content = fs.readFileSync(fp, 'utf8');
+  const { meta } = parseFrontmatter(content);
+  return {
+    name, path: fp, meta, content,
+    lang: fp.endsWith('.js') ? 'js' : undefined,
+    origin: isInstalled(type, name, scope) ? 'installed' : 'user',
+  };
+}
+
+// Run directory scans in the worker on the machine that owns the files.
+function readToolbox({ engine, kinds, kind, key, scope, lang }) {
+  const adapter = registry.get(engine);
+  const supported = adapter?.capabilities.toolbox || adapter?.capabilities.resources || [];
+  const visible = supported.filter(type => ['skills','commands','agents','plugins','workflows'].includes(type) && kinds.includes(type) && !(scope && type === 'plugins'));
+  if (kind && !visible.includes(kind)) return { status: 400, data: { error: '此引擎或项目不提供该类工具' } };
+  if (adapter?.readTools && visible.length) return adapter.readTools(key, lang);
+  if (scope && kind === 'commands' && /^[bp]!/.test(key)) return { status:404, data:{ error:T(lang,'errNotFound') } };
+  if (key) {
+    if (!kind) return { status: 400, data: { error: '请选择工具类型' } };
+    const item = engine === 'codex' ? codexResources.execute({ type: kind, method: 'GET', key, scope }).data : readClaudeTool(kind, key, scope, lang);
+    return item ? { status: 200, data: item } : { status: 404, data: { error: T(lang, 'errNotFound') } };
+  }
+  const items = (kind ? [kind] : visible).flatMap(type => {
+    const rows = engine === 'codex' ? codexResources.execute({ type, method: 'GET', scope }).data.items : listClaudeTools(type, scope, lang);
+    return rows.map(row => ({ kind: type, key: row.key || row.name, name: row.name, description: row.description, origin: row.origin, source: row.source }));
+  });
+  return { status: 200, data: { kinds: visible, items } };
 }
 
 function sendJSON(res, code, obj) {
@@ -2044,10 +2106,10 @@ if (HISTORY_WORKER) {
         },
         messages: ({ id, page }) => sessionHistoryPage(id, page),
         sessionLinks: input => linkArchive.sync(input),
-        stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
+        toolbox: readToolbox, stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
       if (!Object.hasOwn(handlers, type)) throw new Error('Unknown history operation');
       parentPort.postMessage({ id, value: await handlers[type](input) });
-    } catch (error) { parentPort.postMessage({ id, error: error.message }); }
+    } catch (error) { parentPort.postMessage({ id, error: error.message, status: error.status }); }
   });
   return;
 }
@@ -2549,7 +2611,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth.redeemAccessLink(key, res)) return sendJSON(res, 401, { error: '链接已使用或已失效，请在原面板重新复制。' });
       return sendJSON(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && ['/remote/access-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/remote/access-ui.js', '/toolbox-ui.mjs', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
       const assetPath = path.join(__dirname, url.pathname.slice(1));
       const stream = fs.createReadStream(assetPath);
       stream.once('open', () => { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
@@ -2670,6 +2732,34 @@ const server = http.createServer(async (req, res) => {
         if(op==='reconcile'){await heartflow.deliver();return sendJSON(res,200,{ok:true});}
         return sendJSON(res,404,{error:'接口不存在'});
       }catch(e){return sendJSON(res,e.status||400,{error:e.message});}
+    }
+    if (type === 'toolbox' && parts.length === 3 && req.method === 'GET') {
+      const self = machineId(), machines = executionMachines(), projects = workspaceStore.read().projects;
+      const nodeFor = id => registry.node(id === self ? 'local' : id);
+      const kindsFor = engine => (engine.capabilities.toolbox || engine.capabilities.resources || []).filter(type => type !== 'config');
+      const op = parts[2];
+      if (op === 'machines') return sendJSON(res, 200, { selfId: self, machines: machines.map(machine => {
+        const node = nodeFor(machine.id);
+        return { id: machine.id, label: machine.label, online: !!node, supported: !!node && (!node.remote || node.info.toolbox === true),
+          engines: Array.from(node?.engines.values() || [], engine => ({ id: engine.id, label: engine.meta.label, kinds: kindsFor(engine), manageable: (engine.capabilities.resources || []).filter(type => type !== 'config') })),
+          projects: projects.filter(p => p.paths[machine.id]).map(p => ({ id: p.id, name: p.name })) };
+      }) });
+      if (!['list','get'].includes(op)) return sendJSON(res, 404, { error: '工具箱接口不存在' });
+      const query = url.searchParams, id = query.get('machineId') || self, name = query.get('engine') || 'claude';
+      if (!machines.some(m => m.id === id)) return sendJSON(res, 404, { error: '找不到这台电脑' });
+      const node = nodeFor(id);
+      if (!node) return sendJSON(res, 503, { error: '这台电脑已离线，重新连接后再试' });
+      if (node.remote && !node.info.toolbox) return sendJSON(res, 409, { error: '请更新这台电脑上的 my-agents 并重新连接，以查看工具箱' });
+      const engine = node.engines.get(name), kind = query.get('kind') || '', key = query.get('key') || '', project = query.get('workspaceId');
+      if (!engine) return sendJSON(res, 400, { error: '这台电脑没有此引擎' });
+      if (op === 'get' ? !kind || !key : !!key) return sendJSON(res, 400, { error: '工具查询参数无效' });
+      const projectPath = project ? projects.find(p => p.id === project)?.paths[id] : '';
+      if (project && !projectPath) return sendJSON(res, 404, { error: '此项目在这台电脑上没有配置目录' });
+      const input = { engine: name, kinds: kindsFor(engine), kind, key, scope: projectPath, lang };
+      try {
+        const result = node.remote ? await node.peer.call('toolbox.read', input, { timeout: 30000 }) : await historyWorker.read('toolbox', input);
+        return sendJSON(res, result.status, { ...result.data, machineId: id, engine: name });
+      } catch (error) { return sendJSON(res, error.status || 503, { error: error.message }); }
     }
     if (type === 'health' && req.method === 'GET') return sendJSON(res, 200, {
       build: require('./core/build-info').buildInfo, ready: true,
@@ -3390,10 +3480,7 @@ const server = http.createServer(async (req, res) => {
 
     // GET /api/<type>  → 列表
     if (req.method === 'GET' && parts.length === 2) {
-      let items = listItems(type, scope).map(it => ({ ...it, source: it.origin === 'installed' ? 'installed' : 'user', key: it.name }));
-      if (type === 'commands' && !scope) {  // 项目作用域下只显示项目自己的命令
-        items = items.concat(listPluginCommands(), builtinCommands(lang));
-      }
+      let items = listClaudeTools(type, scope, lang);
       // 合并使用次数（全局作用域下才有意义）
       const usage = !scope ? resourceUsageSnapshot() : null;
       const uc = usage?.[type];
@@ -3401,39 +3488,10 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { items, usagePending: !scope && !usage });
     }
 
-    // GET /api/<type>/<name|key>  → 详情
+    // GET /api/<type>/<name|key> → detail
     if (req.method === 'GET' && parts.length === 3) {
-      const name = decodeURIComponent(parts[2]);
-      // 内置命令：无磁盘文件，返回描述
-      if (type === 'commands' && name.startsWith('b!')) {
-        const b = builtinCommands(lang).find(c => c.key === name);
-        if (!b) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
-        const en = lang === 'en';
-        return sendJSON(res, 200, {
-          name: b.name,
-          path: en ? '(built into Claude Code, no file on disk)' : '(Claude Code 内置命令，无磁盘文件)',
-          meta: {},
-          content: `# /${b.name}\n\n${b.description}\n\n> ${en ? 'This command is built into Claude Code and cannot be edited or deleted here.' : '这是 Claude Code 程序内置的命令，不能在面板中编辑或删除。'}`,
-          origin: 'installed', builtin: true,
-        });
-      }
-      // 插件命令/技能
-      if (type === 'commands' && name.startsWith('p!')) {
-        const fp = pluginCommandPath(name);
-        if (!fp || !fs.existsSync(fp)) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
-        const content = fs.readFileSync(fp, 'utf8');
-        const { meta } = parseFrontmatter(content);
-        return sendJSON(res, 200, { name: name.split('!').pop(), path: fp, meta, content, origin: 'installed' });
-      }
-      const fp = filePathOf(type, name, scope);
-      if (!fp || !fs.existsSync(fp)) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
-      const content = fs.readFileSync(fp, 'utf8');
-      const { meta } = parseFrontmatter(content);
-      return sendJSON(res, 200, {
-        name, path: fp, meta, content,
-        lang: fp.endsWith('.js') ? 'js' : undefined,
-        origin: isInstalled(type, name, scope) ? 'installed' : 'user',
-      });
+      const item = readClaudeTool(type, decodeURIComponent(parts[2]), scope, lang);
+      return item ? sendJSON(res, 200, item) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
     }
 
     // POST /api/<type>  → 新建 { name, content }
@@ -3588,7 +3646,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const self = clusterConfig.members.find(item => item.id === clusterConfig.nodeId);
     if (self?.witness) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
-    require('./node/agent').serveNode({ peer, runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
+    require('./node/agent').serveNode({ peer, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
