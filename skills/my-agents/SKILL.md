@@ -17,6 +17,7 @@ Run the installed `my-agents remote` CLI. If only the skill was copied and the b
 - `remote sessions find [--q <words>] [--tag <label>] [--engine claude|codex] [--machine-id <id>] [--cached-peers 1] [--limit 20]` — find sessions with `updatedAt` and tags
 - `remote search messages --q <words>` — full-text search across historical questions and answers
 - `remote jobs submit --workspace-id <project> --engine codex|claude --prompt <text> --message-id <stable-id>` — start or continue (`--session-id <id>`) a durable job
+- `remote jobs show <jobId>` — inspect compact live `progress` (`phase`, `activeTools`, `toolCount`, `warning`, `pendingPermissions`, `lastEventSeq`, `textPreview`) without pulling full event logs
 - `remote wait <jobId> --timeout 600` → `remote jobs result <jobId>` — wait and read final answer (including background-agent summaries) and artifacts
 - `remote jobs input <jobId> --prompt <text> --message-id <id> [--mode insert|queue|steer]` — send follow-up to a running job
 - `remote panel health` / `remote workspaces list` / `remote engines list` — inspect cluster health, projects and available engines

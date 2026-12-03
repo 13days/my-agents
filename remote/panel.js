@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const { operations, allowed, match } = require('./catalog');
 const { createAgentAccess, fail } = require('./access');
-const { sessionGroups } = require('../conversation-state');
+const { sessionGroups, create: createView, apply: applyView } = require('../conversation-state');
 
 const views = ['sessions','heartflow','im','proxy','commands','skills','agents','plugins','workflows','stats','connections','capabilities','voyage','inspector','config','settings','guide'];
 const receipt = row => ({
@@ -126,7 +126,38 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     }
     const row=runs.byId(parts[2]);
     if (!row || (p && row.agentRequest?.workspaceId!==p.id)) throw fail(404,'任务不存在或未授权');
-    if (op.name==='jobs.show') return display(200,receipt(row));
+    async function summarizeProgress(jobRow) {
+      const view = createView();
+      let lastEventAt = null, lastEventSeq = 0;
+      const liveJob = jobRow.sessionId && manager.current(jobRow.sessionId)?.job;
+      const consume = item => {
+        if (!item) return;
+        if (item.seq) lastEventSeq = Math.max(lastEventSeq, item.seq);
+        const ts = item.timestamp || item.data?.timestamp;
+        if (ts) lastEventAt = typeof ts === 'number' ? new Date(ts).toISOString() : String(ts);
+        applyView(view, item.event, item.data || {});
+      };
+      if (liveJob && liveJob.meta?.jobId === jobRow.id && Array.isArray(liveJob.events)) {
+        for (const item of liveJob.events) consume(item);
+      } else {
+        for await (const item of runs.eventRows(jobRow.id)) consume(item);
+      }
+      const activeTools = [...view.tools.values()].filter(t => t.state === '执行中').map(t => t.name).slice(0, 10);
+      const phase = !view.done && activeTools.length && ['正在处理', '正在思考', '正在输出'].includes(view.phase) ? '正在执行工具' : view.phase;
+      const trimmed = view.text.trim();
+      const textPreview = trimmed.length > 600 ? '…' + trimmed.slice(-600) : trimmed;
+      return {
+        phase,
+        activeTools,
+        toolCount: view.tools.size,
+        pendingPermissions: view.permissions.size,
+        ...(view.warning ? { warning: view.warning } : {}),
+        ...(lastEventAt ? { lastEventAt } : {}),
+        lastEventSeq,
+        ...(textPreview ? { textPreview } : {}),
+      };
+    }
+    if (op.name==='jobs.show') return display(200,{...receipt(row),progress:await summarizeProgress(row)});
     if (op.name==='jobs.result') {
       const id=url.searchParams.get('messageId') || row.messageId;
       if (id!==row.messageId && !row.messageIds?.includes(id)) throw fail(404,'此任务没有该轮消息');

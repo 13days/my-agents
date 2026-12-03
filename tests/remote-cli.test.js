@@ -133,6 +133,9 @@ test('remote catalog defaults to compact group summary, sessions.find includes u
   assert.equal(subRes.status, 202);
   const done = await cli('wait', subRes.data.jobId, '--timeout', '12');
   assert.equal(done.state, 'completed');
+  assert.equal(done.progress.phase, '已完成');
+  assert.equal(done.progress.textPreview, 'final summary reply');
+  assert.ok(done.progress.lastEventSeq >= 1);
   // Persist a native transcript file for fake-claude so standalone session ownership resolves deterministically.
   const projDir = path.join(dir, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
   fs.mkdirSync(projDir, { recursive: true });
