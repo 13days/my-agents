@@ -1,10 +1,12 @@
 ---
 name: my-agents
-description: Operate a user's already-connected remote my-agents workspace. Use when asked to find or continue a real coding-agent conversation, dispatch work to a configured computer, retrieve task results, or manage that panel's IM, assistant, models, resources, or cluster.
+description: Connect an external agent to a user's self-hosted my-agents panel. Use it to find and resume real coding conversations across terminal, web and chat, dispatch work to a project on a Mac or Linux server, inspect live progress, send follow-ups, and retrieve results and artifacts. A management grant also covers model gateways, IM, assistants, workflows and cluster resources.
 ---
 <!-- my-agents remote client -->
 
-Run the installed `my-agents remote` CLI. If only the skill was copied and the binary is missing, install the matching panel build on the caller, e.g. `npm install --global --ignore-scripts github:13days/my-agents#main`, or invoke `node /path/to/my-agents/server.js remote` from a matching checkout. The panel owns its engine accounts, project files and session IDs. Use the panel the user selected. An existing shell login to Codex or Claude on your own machine does not identify their remote panel.
+Use this skill from the calling agent's environment, including a shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code. The remote panel provides the project files, execution machines, engine accounts and existing conversation history. The caller needs a reachable panel and the `my-agents remote` CLI.
+
+If asked to install this skill, install it for the agent making the request and pair with the user's chosen panel. If the CLI is missing, install the public client with `npm install --global --ignore-scripts @13days/my-agents`. For a panel tracking GitHub main, the matching source client is available via `npm install --global --ignore-scripts github:13days/my-agents#main`. From a matching checkout you can also invoke `node /path/to/my-agents/server.js remote`. An existing shell login to Codex or Claude does not identify the user's panel.
 
 ## Connect and discover
 

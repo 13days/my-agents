@@ -1,11 +1,11 @@
 {
   "name": "@13days/my-agents",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Continue Claude Code and Codex terminal sessions from Feishu or the web. Self-hosted workspace with WeCom bots, remote execution and model proxies.",
+  "description": "Self-hosted multi-machine workspace for Codex, Claude Code and DeepSeek Harness. Continue sessions from web or chat, or use the my-agents skill to dispatch jobs, track progress and retrieve results.",
   "main": "server.js",
   "bin": {
     "my-agents": "./server.js"
@@ -38,7 +38,10 @@
     "wecom",
     "self-hosted",
     "coding-agents",
-    "deepseek-harness"
+    "deepseek-harness",
+    "agent-skills",
+    "openclaw",
+    "remote-execution"
   ],
   "author": "13days",
   "license": "MIT",

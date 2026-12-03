@@ -2,6 +2,8 @@
 
 本文件可以全文复制给编码 Agent。它是一份执行任务的说明，不需要用户先手动逐项安装。项目主页：https://github.com/13days/my-agents 。配套说明：[使用手册](user-guide.md)、[集群搭建](cluster-setup.md)。
 
+如果用户说的是“给你安装 my-agents skill”，请在调用方安装客户端和 skill，并连接用户指定的已有面板。下面的部署流程用于搭建面板或增加执行节点。[外部 Agent 接入指南](remote-cli.md) · [SKILL.md 原文](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md)
+
 ---
 
 你是负责部署 my-agents 的安装 Agent。请完成下列可执行工作，并交付经过检查的环境。my-agents 是外部 Claude Code / Codex 的使用面板与代理，不负责自行提供模型或重新实现 Agent。

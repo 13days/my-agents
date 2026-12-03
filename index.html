@@ -151,6 +151,11 @@ function userGuideSections() {
       copy('进入「会话 → 新对话」，确认执行机器、项目和引擎，再发送任务。并发修改同一仓库时，使用独立工作区。', 'Open Sessions → New chat. Check the execution machine, project and engine before sending. Use isolated workspaces for concurrent changes to one repository.'),
       copy('需要从聊天工具使用时，再去「IM 接入」连接机器人、配置权限和默认执行机器。', 'To work from messaging tools, connect a bot under IM connections and configure access and the default execution machine.'),
     ], target: 'sessions', action: copy('打开会话', 'Open sessions') },
+    { id: 'external-agent', title: copy('从外部 Agent 发起任务', 'Start work from an external agent'), lead: copy('让能运行命令的飞书 AI 员工、OpenClaw、Codex 或 Claude Code 使用 my-agents skill，查找原会话、选择执行机器、跟进任务并取回结果。', 'Give a shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code the my-agents skill to find a conversation, choose an execution machine, track work and retrieve results.'), steps: [
+      copy('在调用方安装 CLI：npm install --global --ignore-scripts @13days/my-agents。', 'On the caller, install the CLI with npm install --global --ignore-scripts @13days/my-agents.'),
+      copy('运行 my-agents skill install both 安装到 Codex 和 Claude Code。其他 Agent 用 my-agents skill install --dir <技能目录>，然后重新加载技能。', 'Run my-agents skill install both for Codex and Claude Code. For other agents use my-agents skill install --dir <skills-directory>, then reload skills.'),
+      copy('在下方配对窗口选择授权。要派发任务，选「指定项目的对话与执行」。在调用方终端运行窗口显示的连接命令，按提示输入配对码。', 'Choose a grant in the pairing dialog below. Select Run tasks in one project to dispatch work. Run the displayed connect command in the caller’s terminal and enter the pairing code when prompted.'),
+    ], target: 'agent-access', action: copy('连接外部 Agent', 'Connect an agent') },
     { id: 'roles', title: copy('面板、主节点、执行机器分别是什么', 'Panels, IM leaders and execution machines'), lead: copy('看页面的机器、接收机器人消息的机器、实际运行代码的机器，可以各不相同。', 'The machine serving the page, the one receiving bot messages, and the one running your code can be different.'), rows: [
       [copy('当前面板', 'This panel'), copy('浏览器正在访问的 my-agents 服务。打开另一台面板，不等于把任务搬到另一台机器。', 'The my-agents service open in your browser. Opening another panel does not move tasks to it.')],
       [copy('IM 主节点', 'IM leader'), copy('集群中取得多数派租约、负责机器人连接与共享配置的面板。只有有效主节点接收机器人消息。', 'The panel holding a majority lease for the bot connection and shared configuration. Only a valid leader receives bot messages.')],
@@ -225,7 +230,12 @@ function renderUserGuide() {
   };
   host.querySelectorAll('[data-guide-copy-install]').forEach(button => button.onclick = async () => { try { await navigator.clipboard.writeText(agentInstallPrompt()); toast(rt('已复制安装要求', 'Installation request copied')); } catch { toast(rt('请选中上方安装要求手动复制', 'Select the installation request above and copy it'), false); } });
   host.querySelectorAll('[data-guide-jump]').forEach(button => button.onclick = () => { const section = $('#guide-' + button.dataset.guideJump); section.open = true; section.scrollIntoView({ behavior: 'smooth', block: 'start' }); section.querySelector('summary').focus({ preventScroll: true }); });
-  host.querySelectorAll('[data-guide-target]').forEach(button => button.onclick = () => { if (button.dataset.guideInfra) localStorage.setItem('panel-infra-tab', button.dataset.guideInfra); if (button.dataset.guideChannel) imSelectedChannel = button.dataset.guideChannel; switchType(button.dataset.guideTarget); });
+  host.querySelectorAll('[data-guide-target]').forEach(button => button.onclick = () => {
+    if (button.dataset.guideTarget === 'agent-access') return window.openAgentAccess({api,rt});
+    if (button.dataset.guideInfra) localStorage.setItem('panel-infra-tab', button.dataset.guideInfra);
+    if (button.dataset.guideChannel) imSelectedChannel = button.dataset.guideChannel;
+    switchType(button.dataset.guideTarget);
+  });
 }
 </script>
 <script src="/feishu-help.js"></script>

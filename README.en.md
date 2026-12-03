@@ -1,16 +1,23 @@
 # <img src="https://raw.githubusercontent.com/13days/my-agents/main/assets/my-agents.png" width="38" height="38" alt="Three connected nodes"> my-agents
 
-**Ask Codex to review a change in your terminal. Follow up from your phone. Open the web panel to see what it changed. All three open the same conversation.**
+**A self-hosted workspace where you and your agents can run Codex, Claude Code and DeepSeek Harness on your Macs and Linux servers.**
 
-my-agents is a self-hosted workspace for Codex, Claude Code and DeepSeek Harness. Use the web, Feishu / Lark or WeCom to work on a Mac or Linux server. Files and commands stay on the execution machine you choose. Model requests go through your configured account or gateway.
+People can start from a terminal, the web, Feishu / Lark or WeCom. An external agent, such as a Feishu AI Employee with shell access, uses the **my-agents skill** to join the same project and conversation. The selected machine runs the tools with the model account or proxy configured on the panel.
 
-[Quick start](#quick-start) · [Connect a chat app](#pick-up-a-terminal-session-in-chat) · [Full tour](#tour-and-guides) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
+[Set up a panel](#quick-start) · [Install the skill for my agent](#dispatch-work-from-another-agent) · [Watch the tour](#tour-and-guides) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
 
-[![A terminal produces three release notes, Feishu opens the same session, and the web panel shows the follow-up about the second note](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-handoff-en.gif)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4)
+![Chat, web, terminal and external agents such as a Feishu AI Employee using the skill route through my-agents to execution machines, engines and model proxies](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview.gif)
 
-*Click for the 30-second narrated clip with English and Chinese captions. The demo uses a sample project and the Sketchbook theme.*
+## What you can do
+
+- **Continue the same conversation across apps.** Start a code review in a terminal and follow up from your phone. Use tags or full-text search to find it on the web. [Session handoff](#pick-up-a-terminal-session-in-chat)
+- **Give another agent a real task.** A Feishu AI Employee or OpenClaw can find an existing session, dispatch tests on its machine, check progress and retrieve the report. [Install and pair the skill](#dispatch-work-from-another-agent)
+- **Choose the machine, engine and model.** Run work on Linux from your Mac or use Claude Code’s tools with a Codex subscription proxy. [Machines and model gateways](#choose-where-the-work-runs)
+- **Follow up on chat with context.** The assistant groups related Feishu messages, checks later replies and proposes work for your review. [Assistant and approvals](#let-the-assistant-follow-up-in-feishu)
 
 ## Quick start
+
+### Set up your panel
 
 **To try the latest features from GitHub**, run the installer on a Mac or Linux computer with Git and curl. On first install it downloads the source, installs Node.js if needed and starts the panel.
 
@@ -18,7 +25,7 @@ my-agents is a self-hosted workspace for Codex, Claude Code and DeepSeek Harness
 curl -fsSL https://raw.githubusercontent.com/13days/my-agents/main/install.sh | sh
 ```
 
-**To run the npm release**, use Node.js 18+. If npm cannot find `@13days/my-agents`, use the GitHub installer above. If you installed the previous package globally, follow the migration steps. [Switch the npm package](https://github.com/13days/my-agents/blob/main/docs/migration.md#switch-the-npm-package)
+**To run the npm release**, use Node.js 18+. If you installed the previous package globally, follow the migration steps. [npm package](https://www.npmjs.com/package/@13days/my-agents) · [Switch the npm package](https://github.com/13days/my-agents/blob/main/docs/migration.md#switch-the-npm-package)
 
 ```sh
 npx --yes @13days/my-agents@latest
@@ -26,11 +33,28 @@ npx --yes @13days/my-agents@latest
 
 Sign in to Codex or Claude Code on the execution machine, or configure your model gateway in the panel. Open **[localhost:4321](http://localhost:4321)**, choose **Conversations → New conversation**, pick an engine and a Git project, and ask “Summarize the last few commits in three bullets.” Once the reply arrives, you can pick up your phone and ask about the second bullet. [Engine installation and startup services](https://github.com/13days/my-agents/blob/main/docs/agent-install.md)
 
-## Dispatch work from another agent
+### Dispatch work from another agent
 
-Pair a client under **Computers & AI accounts → Connect an agent**. Install the skill for Codex and Claude Code with `my-agents skill install both`. Run `my-agents remote catalog` to see what this panel and grant support. Find the original chat by project or tag, dispatch a turn on its execution machine, then retrieve the reply and artifacts by job ID. [Client installation, pairing and command reference](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+> Use my-agents to find the Mobile conversation tagged “Product requirements” and run the regression tests on its original machine. Tell me what it’s waiting on, then send me the result and report link.
 
-## Pick up a terminal session in chat
+Your agent can resume work started in chat or a terminal with the original project and engine, or submit a new task in another configured project. With the job ID it can inspect active tools, pending approvals and recent output, send follow-ups, stop work and retrieve the final answer and artifacts. A panel-management grant also covers machines, model proxies, chat channels and workflows. Run `my-agents remote catalog` to discover what the current connection allows.
+
+**Already have a panel? Install the client and skill on the machine running your external agent.** This example uses the skills.sh CLI (Node.js 22.20+) to install the latest skill for Codex and Claude Code in the current project. A Feishu AI Employee, OpenClaw or another agent with shell access can use the same client. [Raw SKILL.md](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md) · [ClawHub releases](https://clawhub.ai/13days/skills/my-agents) · [Installation for other agents](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+
+```sh
+npm install --global --ignore-scripts @13days/my-agents
+npx skills add 13days/my-agents --skill my-agents -a codex claude-code
+```
+
+In **Computers & AI accounts → Connect an agent**, choose **Run tasks in one project** to dispatch work. Run the displayed `my-agents remote connect` command on the client and enter the single-use pairing code at the terminal prompt. Reload the skill in your agent and try the request above. [Pairing, permissions and command examples](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+
+## Everyday workflows
+
+### Pick up a terminal session in chat
+
+[![A terminal produces three release notes, Feishu opens the same session, and the web panel shows the follow-up about the second note](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-handoff-en.gif)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4)
+
+*Click for the 30-second narrated clip with English and Chinese captions. The demo uses a sample project and the Sketchbook theme.*
 
 **Feishu / Lark.** Open **Chat apps → Feishu**. Scan the setup code to create a bot, or pair an existing app with its credentials. DM the bot `/sessions design-kit`, replacing the example with your project name. Choose **Switch** next to the result and ask your follow-up. To share the result with a colleague, generate a read-only card from your completion card. [Feishu commands](https://github.com/13days/my-agents/blob/main/docs/feishu-interaction.md) · [Share card demo](https://raw.githubusercontent.com/13days/my-agents/main/docs/feishu-share.gif)
 
@@ -38,7 +62,7 @@ Pair a client under **Computers & AI accounts → Connect an agent**. Install th
 
 **Back at your terminal.** On the original machine, use the CLI and account that own the session. Run `codex resume <session-id>` or `claude --resume <session-id>` to continue working in the same project. [Terminal handoff](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 
-## Find the work again
+### Find the work again
 
 Suppose the design group asked for a change last week. You remember it was about mobile, but have forgotten the conversation title.
 
@@ -50,17 +74,15 @@ Suppose the design group asked for a change last week. You remember it was about
 
 To move to another computer, select **Copy sign-in link** under **Computers & AI accounts**. Open it on a device that can reach the panel over your LAN or VPN. The link can be redeemed once within ten minutes. After signing in, use the regular panel address. [Cross-device access and session handoff](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 
-## Choose where the work runs
+### Choose where the work runs
 
 Let Claude Code edit the frontend on your Mac while Codex runs tests on Linux. Each conversation keeps its own execution machine, engine and project directory.
-
-![Web, terminal and chat clients connect to the panel cluster, execution machines, CLI engines and model proxies](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview.gif)
 
 - **Connect a Linux server.** Under **Computers & AI accounts → Computers**, choose an SSH host and browse its project folders. Passwordless SSH can install the runner for you. For password or MFA logins, sign in yourself and run the connection command from the panel. [Project folders and worktrees](https://github.com/13days/my-agents/blob/main/docs/execution-workspaces.md)
 - **Use GPT with Claude Code.** Sign in with a ChatGPT subscription that includes Codex, then choose **Use Codex subscription proxy → Set up a Claude Code account**. Claude Code runs the tools and the subscription proxy handles model requests. You can also connect an Anthropic Messages-compatible gateway and reuse it with DeepSeek Harness on machines with `dsh` installed. [Codex subscription proxy](https://github.com/13days/my-agents/blob/main/docs/codex-subscription-proxy.md) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)
 - **Keep receiving messages.** macOS supports idle-sleep prevention and login startup. With three full panels deployed, two online members can elect a new chat receiver. An existing CLI task still depends on the computer that started it. [Cluster setup and takeover](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
 
-## Let the assistant follow up in Feishu
+### Let the assistant follow up in Feishu
 
 Authorize your personal Feishu account under **Assistant** and select the DMs and groups to follow. When a colleague asks for a change in a group and adds details in a DM, see which messages the assistant read, which session it suggests and what happened after approval. Confirm, pick a different session or dismiss the suggestion. Later replies and your review history inform future decisions.
 

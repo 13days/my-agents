@@ -1,17 +1,21 @@
 # 用 CLI 或其他 Agent 操作 my-agents
 
-远端面板负责打开项目、启动引擎、选择账号和保留历史。另一台电脑只需 Node.js 18+、客户端及一个能访问面板的网络地址。Codex、Claude Code 或其他能运行命令的 Agent 都可以使用同一组 CLI 命令。
+从具备命令执行能力的飞书 AI 员工、OpenClaw、Codex、Claude Code 等 Agent 发起工作，远端面板负责打开项目、启动引擎、选择账号和保留历史。调用方只需客户端和可达的面板地址。用 `remote sessions find` 查找飞书、企微、网页和终端使用过的会话，用 `remote jobs submit` 续接或新建任务。任务运行时可看进度、追加要求，结束后取回答复和产物。管理授权还可操作模型代理、聊天渠道和工作流。[skill 原文](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md)
 
 ## 第一次连接
 
-在调用方安装包含远程客户端的主分支版本。已经检出源码时，以下示例中的 `my-agents` 也可换成 `node /源码目录/server.js`。
+**安装到当前 Agent。** 在调用方用 Node.js 18+ 安装 CLI，再选择技能的安装目录。下面的 skills CLI 命令需要 Node.js 22.20+，默认安装到当前项目。
 
 ```sh
-npm install --global --ignore-scripts github:13days/my-agents#main
-my-agents skill install both
+npm install --global --ignore-scripts @13days/my-agents
+npx skills add 13days/my-agents --skill my-agents -a codex claude-code
 ```
 
-`both` 安装到 Codex 和 Claude Code 的用户技能目录。单独安装用 `codex` 或 `claude`，其他兼容 Agent 用 `my-agents skill install --dir <skills-directory>`。重新加载调用方的技能列表，即可使用 `$my-agents`。单独使用 CLI 可以跳过技能安装。
+- **安装到用户技能目录**：`my-agents skill install both` 安装客户端自带的版本，单独安装可把 `both` 换成 `codex` 或 `claude`。
+- **OpenClaw 或其他兼容 Agent**：向该 Agent 使用的技能目录运行 `my-agents skill install --dir <skills-directory>`。重新加载调用方的技能列表，再请它使用 `my-agents`。只有 shell 工具的 Agent 也可以直接调用 CLI。
+- **跟随主分支**：面板使用 GitHub main 时，可用 `npm install --global --ignore-scripts github:13days/my-agents#main` 获取同版本客户端及内置 skill。已有源码也可直接调用 `node /源码目录/server.js remote`。
+
+**连接到已有面板。** 配对后，Agent 发起的任务会在授权的执行机器上运行。
 
 1. 所有者在远端网页打开「电脑与 AI 账号 → 连接外部 Agent」，填写名称，选择只读、指定项目或面板管理，生成配对码。项目模式使用已配置的项目和机器目录映射。
 2. 在调用方执行窗口显示的 `my-agents remote connect <面板地址>`，在隐藏输入提示处粘贴配对码。配对码在十分钟内可用一次。凭证绑定签发它的面板地址，保存在调用方的私有配置文件。
@@ -32,6 +36,8 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 ```
 
 提交后即返回 `jobId`。首次提交时未提供 `messageId`，CLI 会生成一个并先写到标准错误。网络中断后，带相同凭证、相同参数和原 `messageId` 再提交，可取回原任务。执行阶段遇到的错误保存在任务记录里。
+
+执行期间用 `my-agents remote jobs show JOB_ID` 查看任务。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、最近输出或待确认项。这样可以先回答“它在做什么”，需要详细记录时再读事件日志。
 
 ```sh
 my-agents remote wait JOB_ID --timeout 180
