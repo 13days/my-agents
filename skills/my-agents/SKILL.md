@@ -1,25 +1,25 @@
 ---
 name: my-agents
-description: Connect to an existing my-agents panel or cluster, or deploy one on a Mac or Linux host. Use the skill to find and resume coding conversations across terminal, web and chat, dispatch jobs to configured projects and machines, inspect progress, send follow-ups and retrieve results and artifacts. Management grants also cover model gateways, IM, workflows and cluster resources.
+description: Connect an external agent to a user's existing self-hosted my-agents panel/cluster OR deploy a new my-agents panel on the current machine. Use it to find and resume real coding conversations across terminal, web and chat, dispatch work to a project on a Mac or Linux server, inspect live progress, send follow-ups, retrieve results and artifacts, or manage model gateways, IM, assistants, workflows and cluster resources.
 ---
 <!-- my-agents remote client -->
 
-A shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code can operate the workspace with the `my-agents remote` CLI. The selected panel supplies the projects, execution machines and engine accounts.
+Use this skill from the calling agent's environment, including a shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code. It supports **two setup modes**. Always run `my-agents remote whoami` first; if no panel is connected yet, **confirm which mode the user wants** before deploying anything locally (especially in an ephemeral/cloud sandbox, never silently spin up an empty local panel without explaining that it lacks the user's repos, logins and IM bots).
 
-This skill supports **two setup modes**. Always check `my-agents remote whoami` first; if no panel is connected yet, **confirm which mode the user wants** before deploying anything locally (especially in an ephemeral/cloud sandbox, never silently spin up an empty local panel without explaining that it lacks the user's code and accounts):
+Install the CLI on the caller if missing: `npm install --global --ignore-scripts @13days/my-agents` (or `github:13days/my-agents#main` for panels tracking GitHub `main`, or `node /path/to/my-agents/server.js remote` from a matching checkout).
 
 ## Setup: choose one of two modes
 
 ### Mode A — Connect to an existing panel or cluster (recommended for remote/sandbox callers)
 Use when the user already runs `my-agents` on their Mac, Linux host, or cluster (where their repos, Claude/Codex logins, and Feishu/WeCom bots already live).
-1. Install the client on the caller with `npm install --global --ignore-scripts @13days/my-agents` if needed. For a panel tracking GitHub main, use `npm install --global --ignore-scripts github:13days/my-agents#main` or run `node /path/to/my-agents/server.js remote` from a matching checkout.
+1. Ensure the `my-agents` CLI is installed on the caller (see above).
 2. Ask the owner to open **电脑与 AI 账号 → 连接外部 Agent** on their existing panel, choose a grant (`read`, `project`, or `manage`), and generate a 10-minute one-use pairing code + panel root URL.
 3. Pair with `my-agents remote connect <panel-url>` (paste code at the hidden prompt; use `--code-stdin` or `MY_AGENTS_PANEL_URL` + `MY_AGENTS_TOKEN` for non-interactive callers, and `--profile <name>` / `MY_AGENTS_PROFILE` for multiple panels). Keep credentials out of prompts, command arguments and output.
 4. Verify with `my-agents remote whoami`.
 
 ### Mode B — Deploy a new panel on the current machine
 Use when the user has no existing panel and wants to host `my-agents` on this Mac or Linux machine (warn first if running inside a temporary/cloud sandbox that resets on restart and has no local repos or logins).
-1. Install the CLI (`npm install --global --ignore-scripts github:13days/my-agents#main` or clone `https://github.com/13days/my-agents.git`).
+1. Install the CLI (`npm install --global --ignore-scripts @13days/my-agents`, or clone `https://github.com/13days/my-agents.git`).
 2. Follow `my-agents help` (and `docs/agent-install.md` in the repo) to start or install the background service (e.g. `my-agents service install` on Linux, or launchd auto-start on macOS).
 3. On the same host, `my-agents remote whoami` connects as `owner` to `http://127.0.0.1:4321` automatically. Then guide the user through engine logins (Claude/Codex), project directories (`remote workspaces list`), and optional Feishu/WeCom setup.
 
