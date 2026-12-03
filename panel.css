@@ -2057,6 +2057,7 @@ label.tag-choice { cursor:pointer; }
 .agent-access-hint:empty, .agent-access-status:empty { display:none; }
 .agent-access-hint { margin:12px 0 0; font-size:.78rem; color:var(--muted); }
 .agent-access-status { margin:10px 0 0; font-size:.8rem; color:var(--danger); }
+.agent-access-status.is-ok { color:var(--green); }
 .agent-issued-card { margin-top:14px; padding:13px 14px; border-radius:11px; border:1.5px solid var(--text); background:#fff9e6; display:grid; gap:10px; }
 .agent-issued-card[hidden] { display:none; }
 .agent-issued-row { display:grid; gap:5px; }

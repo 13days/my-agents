@@ -65,11 +65,7 @@ window.openAgentAccess = async function ({ api, rt }) {
     <section class="agent-issued-card" data-issued hidden>
       <div class="agent-issued-row">
         <span data-issued-cmd-label></span>
-        <div class="agent-copy-line"><code data-issued-cmd></code><button type="button" class="btn" data-copy-cmd></button></div>
-      </div>
-      <div class="agent-issued-row">
-        <span data-issued-code-label></span>
-        <div class="agent-copy-line"><input readonly data-issued-code><button type="button" class="btn" data-copy-code></button></div>
+        <div class="agent-copy-line"><code data-issued-cmd></code><button type="button" class="btn primary" data-copy-cmd></button></div>
       </div>
     </section>
     <section class="agent-grants-section" data-grants-section hidden>
@@ -109,10 +105,8 @@ window.openAgentAccess = async function ({ api, rt }) {
   get('[data-label-role]').textContent = rt('选择权限等级', 'Permission level');
   get('[data-label-project]').textContent = rt('授权项目', 'Authorized project');
   submit.textContent = rt('生成一次性配对码', 'Create pairing code');
-  get('[data-issued-cmd-label]').textContent = rt('1. 在调用方终端运行连接命令', '1. Run this command on the caller');
-  get('[data-issued-code-label]').textContent = rt('2. 按提示输入配对码（10 分钟内可用一次）', '2. Paste this code at the prompt (one use, 10 min)');
-  get('[data-copy-cmd]').textContent = rt('复制命令', 'Copy');
-  get('[data-copy-code]').textContent = rt('复制配对码', 'Copy');
+  get('[data-issued-cmd-label]').textContent = rt('复制下方命令发给外部 Agent 或在调用方终端执行（10 分钟内有效，配对一次即失效）', 'Copy and run this one-time command on the caller (valid 10 min, single use)');
+  get('[data-copy-cmd]').textContent = rt('一键复制配对命令', 'Copy command');
   get('[data-grants-title]').textContent = rt('已授权的外部 Agent', 'Authorized external agents');
 
   async function copyText(button, value) {
@@ -126,7 +120,6 @@ window.openAgentAccess = async function ({ api, rt }) {
     }
   }
   get('[data-copy-cmd]').onclick = () => copyText(get('[data-copy-cmd]'), get('[data-issued-cmd]').textContent);
-  get('[data-copy-code]').onclick = () => copyText(get('[data-copy-code]'), get('[data-issued-code]').value);
 
   let selectedRole = 'project';
   const roleGrid = get('[data-roles]');
@@ -162,11 +155,29 @@ window.openAgentAccess = async function ({ api, rt }) {
     submit.disabled = missingProject;
   }
 
-  let panelAddress = location.origin;
+  let panelAddress = location.origin, pollTimer = null;
+  function stopPoll() { clearInterval(pollTimer); pollTimer = null; }
+  function syncPoll(hasPending) {
+    if (hasPending && !pollTimer && dialog.open) {
+      pollTimer = setInterval(() => { refresh().catch(() => {}); }, 2000);
+    } else if (!hasPending) {
+      stopPoll();
+    }
+  }
+  dialog.addEventListener('close', stopPoll);
   async function refresh() {
     const { grants, lanOrigin, loopback } = await api('GET', 'agent-access');
     if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && lanOrigin) panelAddress = lanOrigin;
     get('[data-host-hint]').textContent = loopback ? rt('当前面板仅监听本机，外部电脑需通过 SSH 隧道接入。', 'This panel listens on loopback only. External callers need an SSH tunnel.') : '';
+    if (!issued.hidden && issued.dataset.id) {
+      const matched = grants.find(g => g.id === issued.dataset.id);
+      if (matched?.pairedAt) {
+        issued.hidden = true;
+        get('[data-issued-cmd]').textContent = '';
+        status.classList.add('is-ok');
+        status.textContent = rt(`「${matched.name}」已配对成功并连接。`, `"${matched.name}" paired and connected.`);
+      }
+    }
     list.replaceChildren();
     grantsSection.hidden = !grants.length;
     for (const row of grants) {
@@ -190,28 +201,27 @@ window.openAgentAccess = async function ({ api, rt }) {
         remove.disabled = true;
         try {
           await api('DELETE', 'agent-access/' + row.id);
-          if (issued.dataset.id === row.id) { issued.hidden = true; get('[data-issued-code]').value = ''; }
+          if (issued.dataset.id === row.id) { issued.hidden = true; get('[data-issued-cmd]').textContent = ''; }
           await refresh();
         } catch (e) { status.textContent = e.message; remove.disabled = false; }
       };
       item.append(info, remove);
       list.append(item);
     }
+    syncPoll(grants.some(row => !row.pairedAt));
   }
 
   form.onsubmit = async e => {
     e.preventDefault();
     submit.disabled = true;
+    status.classList.remove('is-ok');
     status.textContent = '';
     try {
       const row = await api('POST', 'agent-access/pair', { name: form.elements.name.value, role: selectedRole, workspaceId: selectedRole === 'project' ? project.value : '' });
       issued.hidden = false;
       issued.dataset.id = row.id;
-      get('[data-issued-cmd]').textContent = 'my-agents remote connect ' + panelAddress;
-      const codeInput = get('[data-issued-code]');
-      codeInput.value = row.code;
-      codeInput.focus();
-      codeInput.select();
+      const cmd = `printf '%s\\n' '${row.code}' | my-agents remote connect ${panelAddress} --code-stdin`;
+      get('[data-issued-cmd]').textContent = cmd;
       await refresh();
     } catch (error) {
       status.textContent = error.message;
