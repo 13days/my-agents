@@ -167,7 +167,13 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
           const result = row.toolUseResult, taskId = result?.isAsync === true && result?.status === 'async_launched' ? result.agentId || result.taskId : result?.backgroundTaskId;
           if (!block.is_error && typeof taskId === 'string' && /^[\w-]{1,128}$/.test(taskId)) {
             active.background.set(taskId, block.tool_use_id); backgroundState();
-          } else emit('tool_result', { messageId: active.id, id: block.tool_use_id, output: block.content, isError: block.is_error });
+          } else {
+            // TaskStop or similar tool results may stop an owned background task without a task-notification.
+            const contentText = typeof block.content === 'string' ? block.content : Array.isArray(block.content) ? block.content.map(b => b?.text || '').join('') : '';
+            const stoppedId = result?.task_id || contentText.match(/Successfully stopped task:\s*([\w-]{1,128})/)?.[1];
+            if (!block.is_error && stoppedId && active.background.has(stoppedId)) active.background.delete(stoppedId);
+            emit('tool_result', { messageId: active.id, id: block.tool_use_id, output: block.content, isError: block.is_error });
+          }
         }
       }
     };
@@ -190,15 +196,21 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         // or async agents, so wait for its terminal record and drain the transcript.
         // "shell" = prompt waiting while the window's own background shells run: still ready for input.
         const waiting = current.status === 'idle' || current.status === 'shell' && !nativeTurnBusy(file);
-        if (active?.confirmed && active.endCandidate && !active.background.size && waiting && offset >= size && !fragments) {
-          // Some CLI versions omit turn_duration. The same terminal publishes a timestamped
-          // transition to idle after its final reply. An idle entry from before delivery is stale.
-          const idleAt = current.statusUpdatedAt;
-          const terminalIdle = current.status === 'idle' && Number.isFinite(idleAt)
-            && Number.isFinite(active.answerEndedAt) && active.answerEndedAt >= active.sentAt
-            && idleAt >= active.answerEndedAt && now() - idleAt >= 2 * pollMs
-            && active.results.size === active.tools.size;
-          if (active.turnEnded || terminalIdle) finishTurn();
+        if (active?.confirmed && active.endCandidate && waiting && offset >= size && !fragments) {
+          // If the user explicitly queued a follow-up while the terminal is already waiting
+          // and the previous foreground turn ended, do not let an unsettled background shell/task
+          // deadlock delivery forever.
+          const supersededByFollowUp = active.background.size > 0 && pending.length > 0 && active.turnEnded;
+          if (!active.background.size || supersededByFollowUp) {
+            // Some CLI versions omit turn_duration. The same terminal publishes a timestamped
+            // transition to idle after its final reply. An idle entry from before delivery is stale.
+            const idleAt = current.statusUpdatedAt;
+            const terminalIdle = current.status === 'idle' && Number.isFinite(idleAt)
+              && Number.isFinite(active.answerEndedAt) && active.answerEndedAt >= active.sentAt
+              && idleAt >= active.answerEndedAt && now() - idleAt >= 2 * pollMs
+              && active.results.size === active.tools.size;
+            if (active.turnEnded || terminalIdle) finishTurn();
+          }
         }
         if (active && !active.confirmed && !active.held && !active.deliveryPending
             && offset >= size && now() - active.sentAt > deliveryTimeoutMs) {

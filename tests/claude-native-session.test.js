@@ -261,3 +261,18 @@ test('a later human terminal turn owns its answer when the attached prompt has n
   assert.ok(events.some(row => row.event === 'done' && row.data.terminalTakeover));
   assert.ok(!events.some(row => row.event === 'text'));
 });
+
+test('a follow-up user message is delivered immediately when the terminal is idle after a turn with an unsettled background task', async t => {
+  const f = await observedRequest(t);
+  f.launch('orphan-shell', 'bash-orphan', true);
+  f.ended('Diagnosis complete; waiting for your confirmation to fix.');
+  await until(() => f.events.some(e => e.data.kind === 'native_background'));
+  await sleep(30);
+  assert.equal(f.events.filter(e => e.event === 'done').length, 0);
+
+  // User confirms while the terminal is idle and the previous foreground turn ended.
+  f.session.submit('confirm-fix', { prompt: '修复' });
+  await until(() => f.frames.filter(frame => frame.type === 'user').length === 2);
+  assert.equal(f.events.filter(e => e.event === 'done' && e.data.messageId === 'background-request').length, 1);
+  assert.match(f.frames.filter(frame => frame.type === 'user')[1].message.content, /修复/);
+});
