@@ -1,3 +1,4 @@
+const { toolboxCapabilities } = require('../../core/toolbox');
 const { deliveryMetadata } = require('../../conversation-state').links;
 const fs = require('node:fs');
 const os = require('node:os');
@@ -29,9 +30,12 @@ function createDeepseekEngine({ dir, env = process.env, route } = {}) {
     catch (error) { if (error.code === 'ENOENT') return ''; throw error; }
   }
   return {
-    readTools: (key, lang) => require('./toolbox').profileTools(detect(), key, lang, env),
+    toolbox: {
+      list: (kind, scope, lang) => require('./toolbox').profileTools(detect(), '', lang, env),
+      get: (kind, key, scope, lang) => require('./toolbox').profileTools(detect(), key, lang, env),
+    },
     id: 'deepseek', meta: { label: 'DeepSeek Harness', short: 'DSH', aliases: ['dsh','deepseek-harness'], emblem: '◈', cliEnv: 'DSH_CLI' },
-    capabilities: { sessionId: 'assigned', steer: 'queue', streamingText: false, permissions: 'none', accounts: !!route, images: false, resources: [], toolbox: ['plugins'], capture: !!route, usage: {} },
+    capabilities: { sessionId: 'assigned', steer: 'queue', streamingText: false, permissions: 'none', accounts: !!route, images: false, ...toolboxCapabilities({ global: ['plugins'], managed: false }), capture: !!route, usage: {} },
     detect, owns: id => !!nativeId(id), validModel: model => /^[\w./:\[\]-]{1,100}$/.test(model),
     async open({ host, cwd, model, accountId, sessionId, resume, routeEnv, emit, onIdle, onClosed }) {
       if (!uuid.test(sessionId)) throw Error('DeepSeek Harness 会话 ID 无效');

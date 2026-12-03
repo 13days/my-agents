@@ -86,6 +86,10 @@ function createCodexResources({ home, agentsHome, summarize, parseFrontmatter })
     }
     return fail(405, '不支持此操作');
   }
-  return { execute };
+  const toolbox = {
+    list: (type, scope) => execute({ type, scope, method: 'GET' }).data.items,
+    get: (type, key, scope) => execute({ type, key, scope, method: 'GET' }).data,
+  };
+  return { execute, toolbox };
 }
 module.exports = { createCodexResources };

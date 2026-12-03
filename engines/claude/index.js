@@ -1,3 +1,4 @@
+const { toolboxCapabilities } = require('../../core/toolbox');
 const { resolveClaude, claudeEnvironment } = require('./cli');
 const { openClaudeSession } = require('./session');
 
@@ -14,7 +15,7 @@ async function accountRouteEnv(accounts, { sessionId, accountId }) {
 
 // Claude Code engine adapter. Panel-specific services (account routing,
 // transcript lookup) are injected so the adapter also runs inside a remote node.
-function createClaudeEngine({ accounts = null, transcripts, nativeBusy = null, nativeSessions = null, timeoutMs = Number(process.env.CCP_CHAT_TIMEOUT_MS || 0), env = process.env } = {}) {
+function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nativeBusy = null, nativeSessions = null, timeoutMs = Number(process.env.CCP_CHAT_TIMEOUT_MS || 0), env = process.env } = {}) {
   const handovers = new Map();
   async function openActual({ host, sessionId, resume, cwd, model, accountId, routeEnv, emit, onIdle, onClosed }) {
     // Enabled proxy accounts route through the panel (per-account usage); otherwise the CLI's own login is used.
@@ -34,11 +35,12 @@ function createClaudeEngine({ accounts = null, transcripts, nativeBusy = null, n
     return session;
   }
   return {
+    toolbox,
     id: 'claude',
     meta: { label: 'Claude Code', short: 'Claude', emblem: '✳', color: '#d97757', aliases: ['cc', 'claude-code'], cliEnv: 'CLAUDE_CLI', upstreamHint: '可停止任务后用 /route 切换账号' },
     capabilities: {
       sessionId: 'assigned', steer: 'inject', liveInput: true, streamingText: true, reasoning: true, permissions: 'auto',
-      accounts: !!accounts, images: true, resources: ['skills', 'config', 'commands', 'agents', 'plugins', 'workflows'],
+      accounts: !!accounts, images: true, ...toolboxCapabilities({ project: require('./resources').projectKinds, global: ['plugins'], otherResources: ['config'] }),
       usage: { cost: true }, search: true, wrapped: true, capture: true,
     },
     detect: () => resolveClaude({ env }),

@@ -1,19 +1,45 @@
 const test = require('node:test'), assert = require('node:assert/strict');
-const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const { busyTasks } = require('../scripts/deploy');
 
-test('rolling deployment treats incomplete health and failed HTTP reads as busy', async () => {
-  const src = fs.readFileSync(path.join(__dirname,'../scripts/deploy.js'),'utf8');
-  const ctx = vm.createContext({log(){},quote:s=>s});
-  vm.runInContext(src.slice(src.indexOf('function remoteApi('),src.indexOf('const api =')),ctx);
-  vm.runInContext(src.slice(src.indexOf('async function busyTasks('),src.indexOf('async function waitIdle(')),ctx);
-  const machine = {id:'test',label:'Test',port:4321,home:'~'};
-  for (const raw of [{error:'unavailable'},{ready:true,tasks:{}},{ready:true,tasks:{running:0,preparing:0,executing:'0'}}]) {
-    ctx.api=async()=>raw; assert.ok((await ctx.busyTasks(machine)).length);
+test('rolling deployment treats failed reads, incomplete health and active proxy sessions as busy', async () => {
+  const machine = { label: 'Test' };
+  const idle = { ready: true, tasks: { running: 0, preparing: 0, executing: 0 } };
+  for (const health of [{ error: 'unavailable' }, { ready: true, tasks: {} }, { ...idle, tasks: { ...idle.tasks, executing: '0' } }]) {
+    assert.ok((await busyTasks(machine, async () => health)).length);
   }
-  ctx.ssh = (_,cmd)=>{assert.match(cmd,/curl -fsS/);throw Error('HTTP 503');};
-  ctx.api = ctx.remoteApi; assert.ok((await ctx.busyTasks(machine)).length);
-  ctx.api = async()=>({ready:true,tasks:{running:0,preparing:1,executing:0}});
-  assert.ok((await ctx.busyTasks(machine)).length);
-  ctx.api = async()=>({ready:true,tasks:{running:0,preparing:0,executing:0}});
-  assert.equal((await ctx.busyTasks(machine)).length,0);
+  assert.ok((await busyTasks(machine, async () => { throw Error('HTTP 503'); })).length);
+  for (const blockers of [[], ['proxy'], ['executorPreparation'], ['wecom']]) {
+    assert.deepEqual(await busyTasks(machine, async (_, route) => {
+      assert.equal(route, 'health');
+      return { ...idle, restartBlockers: blockers };
+    }), blockers);
+  }
+  assert.ok((await busyTasks(machine, async () => ({ ...idle, restartBlockers: null }))).length);
+  const withRoutes = items => busyTasks(machine, async (_, route) => route === 'health' ? idle : { items });
+  assert.deepEqual(await withRoutes([{ running: true }]), ['proxy']);
+  assert.deepEqual(await withRoutes([{ running: false }]), []);
+  assert.deepEqual(await withRoutes([]), []);
+  assert.ok((await withRoutes(undefined)).length);
+  assert.ok((await withRoutes([{}])).length);
+  assert.deepEqual(await busyTasks(machine, async () => ({ ...idle, tasks: { ...idle.tasks, preparing: 1 } })), ['preparing']);
+});
+
+test('SSH reads preserve the full query string and the configured token directory', t => {
+  const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+  const { execFileSync } = require('node:child_process');
+  const { remoteApi } = require('../scripts/deploy');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-query-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const home = "panel's settings";
+  fs.mkdirSync(path.join(dir, home));
+  fs.writeFileSync(path.join(dir, home, 'panel-token'), 'test-token');
+  fs.writeFileSync(path.join(dir, 'curl'), `#!/usr/bin/env node
+    const args = process.argv.slice(2);
+    console.log(JSON.stringify({url:args.at(-1), authenticated:args.includes('authorization: Bearer test-token')}));
+  `, { mode: 0o700 });
+  const localShell = (_, script) => execFileSync('/bin/sh', ['-c', script], { encoding: 'utf8',
+    env: { ...process.env, HOME: dir, PATH: dir + path.delimiter + process.env.PATH } });
+  const query = 'toolbox/get?engine=codex&kind=skills&key=a%2Fb';
+  const result = remoteApi({ port: 4321, home: '~/' + home }, query, 'GET', null, localShell);
+  assert.deepEqual(result, { url: 'http://127.0.0.1:4321/api/' + query, authenticated: true });
 });

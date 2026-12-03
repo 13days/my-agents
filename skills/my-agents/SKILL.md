@@ -27,7 +27,7 @@ Use when the user has no existing panel and wants to host `my-agents` on this Ma
 
 - Use `my-agents remote catalog` for a compact group overview, then `my-agents remote catalog <group>` (e.g. `sessions`, `jobs`, `search`) and `my-agents remote describe <group.action>` for exact fields. Avoid dumping `--all` unless needed.
 - Invoke any advertised operation as `my-agents remote <group> <action> [id] [flags]`. Use `--data -` for a JSON object on stdin, and `--query key=value` for explicit query fields.
-- With a manage or owner grant, use `remote toolbox machines`, then `remote toolbox list --machine-id ID --engine ENGINE`. Read one entry with `remote toolbox get --machine-id ID --engine ENGINE --kind KIND --key KEY`. Copy the exact kind and key from the list. Use `--workspace-id` for a mapped project. The web view is `/toolbox`.
+- With a manage or owner grant, use `remote toolbox machines`, then `remote toolbox list --machine-id ID --engine ENGINE`. Read one entry with `remote toolbox get --machine-id ID --engine ENGINE --kind KIND --key KEY`. Copy the exact kind and key from the list. Omit `--engine` to use that machine's `defaultEngine`. For a mapped project, pass `--workspace-id` and choose a kind from the engine's `projectKinds`. The web view is `/toolbox`.
 - Browser views and browser-local interactions are reachable through `my-agents remote panel views`. The panel owns its engine accounts, project files and session IDs; an existing shell login to Codex or Claude on the caller does not identify a remote panel.
 
 ## Common commands

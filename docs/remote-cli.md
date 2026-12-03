@@ -12,7 +12,7 @@ my-agents remote toolbox list --machine-id MACHINE --engine codex --kind skills
 my-agents remote toolbox get --machine-id MACHINE --engine codex --kind skills --key RESOURCE_KEY
 ```
 
-MACHINE 使用第一步返回的 id，RESOURCE_KEY 使用列表的 key。指定已映射的项目可加 --workspace-id。电脑离线时返回离线状态。三个操作都只读。
+MACHINE 使用第一步返回的 id，RESOURCE_KEY 使用列表的 key。省略 `--engine` 时使用目标电脑在 `defaultEngine` 返回的引擎。`kinds` 列出全局工具类型，`projectKinds` 列出可用 `--workspace-id` 查询的项目工具类型。电脑离线时返回离线状态。三个操作都只读。
 
 ## 第一次连接
 

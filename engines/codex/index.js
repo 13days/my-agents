@@ -1,3 +1,4 @@
+const { toolboxCapabilities } = require('../../core/toolbox');
 const { resolveCodex, codexEnvironment } = require('./cli');
 const { createCodexRunner } = require('./runner');
 const { codexRelayConfig, RELAY_TOKEN_ENV } = require('./proxy');
@@ -15,13 +16,14 @@ function codexTurnInput({ prompt, images, context = '' }) {
 // Codex CLI engine adapter. Thread ids are created by the CLI ('discovered').
 // `sessions` answers which threads exist and which provider created them;
 // `capture` decides whether new threads go through the panel proxy.
-function createCodexEngine({ sessions, nativeSessions = null, capture = () => null, accounts = false, env = process.env } = {}) {
+function createCodexEngine({ toolbox = null, sessions, nativeSessions = null, capture = () => null, accounts = false, env = process.env } = {}) {
   return {
+    toolbox,
     id: 'codex',
     meta: { label: 'Codex', short: 'Codex', emblem: '◎', color: '#10a37f', aliases: ['openai-codex'], upstreamHint: '可停止任务后检查网络或登录状态' },
     capabilities: {
       sessionId: 'discovered', steer: 'restart', streamingText: false, reasoning: true, permissions: 'none',
-      accounts: !!accounts, images: true, resources: ['skills', 'config'],
+      accounts: !!accounts, images: true, ...toolboxCapabilities({ project: ['skills'], otherResources: ['config'] }),
       usage: { cost: false }, search: true, wrapped: false, capture: true,
     },
     detect: () => resolveCodex({ env }),

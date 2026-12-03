@@ -118,3 +118,32 @@ test('forEachLine streams multibyte UTF-8 across chunk boundaries and handles mi
   assert.equal(detachString(''), '');
 });
 
+test('retiring a stalled worker cannot cancel reads on its replacement', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'history-restart-'));
+  const script = path.join(dir, 'worker.cjs');
+  fs.writeFileSync(script, `
+    const { parentPort } = require('node:worker_threads');
+    let calls = 0;
+    parentPort.on('message', ({ id, type }) => {
+      if (type !== 'stall') parentPort.postMessage({ id, value: ++calls });
+    });
+  `);
+  const worker = createHistoryWorker(script, { timeoutMs: 1500 });
+  t.after(async () => { await worker.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  assert.equal(await worker.read('counter'), 1);
+  assert.equal(await worker.read('counter'), 1);
+  assert.equal(await worker.read('counter', undefined, { cache: false }), 2);
+  const stalled = worker.read('stall');
+  const sibling = worker.read('stall', 'second');
+  await Promise.all([stalled, sibling].map(p => assert.rejects(p, /timed out/)));
+  assert.equal(await worker.read('replacement'), 1);
+  assert.equal(worker.status().restarts, 1);
+
+  const pending = worker.read('stall');
+  const rejected = assert.rejects(pending, /closed/);
+  const closing = worker.close();
+  const next = worker.read('counter', undefined, { cache: false });
+  await Promise.all([closing, rejected]);
+  assert.equal(await next, 1);
+  assert.equal(worker.status().pending, 0);
+});

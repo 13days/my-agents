@@ -33,7 +33,7 @@ test('three real isolated server processes expose build identity and connect the
   await sleep(150);
  }
  assert.ok(states?.every(s => s.quorum?.online === 3 && s.hasQuorum && s.members.every(m => m.runtimeConnected && m.build?.protocolVersion === 2)), 'real cluster runtimes did not finish connecting: ' + JSON.stringify({ states: states?.map(s => ({node:s.nodeId,leader:s.leader,quorum:s.quorum,members:s.members?.map(m=>({id:m.id,runtime:m.runtimeConnected,build:m.build}))})),errors }));
- for (const port of ports) { const response = await fetch(`http://127.0.0.1:${port}/api/health`), health = await response.json(); assert.equal(health.ready, true); assert.equal(health.build.protocolVersion, 2); }
+ for (const port of ports) { const response = await fetch(`http://127.0.0.1:${port}/api/health`), health = await response.json(); assert.equal(health.ready, true); assert.ok(Array.isArray(health.restartBlockers)); assert.equal(health.build.protocolVersion, 2); }
  const sid = '149381dc-232d-477d-82c6-160fac1a8b3d';
  const project = path.join(dir, ids[1], 'claude', 'projects', 'remote');
  fs.mkdirSync(project, { recursive: true });
@@ -60,6 +60,14 @@ test('three real isolated server processes expose build identity and connect the
    fs.mkdirSync(folder,{recursive:true});
    fs.writeFileSync(path.join(folder,'SKILL.md'),'# Ship\n'+id);
  }
+ const commands = path.join(dir, ids[1], 'claude', 'commands');
+ fs.mkdirSync(commands, { recursive: true });
+ fs.symlinkSync('uninstalled.md', path.join(commands, 'broken.md'));
+ fs.writeFileSync(path.join(commands, 'review.md'), 'Review this change');
+ const remoteCommands = await (await request(0, 'toolbox/list?kind=commands&machineId=' + ids[1])).json();
+ assert.equal(remoteCommands.engine, 'claude');
+ assert.ok(remoteCommands.items.some(item => item.key === 'review'));
+ assert.ok(!remoteCommands.items.some(item => item.key === 'broken'));
  const inventory = await (await request(0,'toolbox/machines')).json();
  assert.equal(inventory.selfId, ids[0]);
  assert.ok(inventory.machines.every(m => m.online && m.supported));

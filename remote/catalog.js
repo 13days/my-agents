@@ -111,7 +111,7 @@ group('updates',[['status','GET','updates','当前安装与更新状态','','rea
 group('usage', ['stats','usage','wrapped','voyage','statusline','live'].map(n=>[n,'GET',n,'读取 '+n+' 用量或回顾',n==='wrapped'?'?days':'','read']));
 group('diagnostics',[['list','GET','inspector','列出请求诊断','?engine, limit'],['get','GET','inspector/:id','查看一次请求'],['navigation','GET','inspector/:id/navigation','定位诊断会话'],['clear','DELETE','inspector','清空请求记录'],['clear-archive','DELETE','inspector/archive','清空旧归档']]);
 group('toolbox', [
-  ['machines','GET','toolbox/machines','列出电脑及其引擎与工具类型'],
+  ['machines','GET','toolbox/machines','列出各电脑的默认引擎、工具类型与项目范围'],
   ['list','GET','toolbox/list','查看指定电脑的工具','?machineId, engine, workspaceId, kind'],
   ['get','GET','toolbox/get','阅读指定电脑的工具详情','?machineId, engine, workspaceId, kind, key'],
 ]);

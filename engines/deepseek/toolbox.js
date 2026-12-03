@@ -17,11 +17,10 @@ function profileTools(cli, key, lang, env) {
     const disabled = isScalar(flag) && !flag.tag && flag.value === 'true';
     const conditional = !!flag && !disabled && (flag.tag || flag.value !== 'false');
     const status = disabled ? (lang === 'en'?'Disabled':'已停用') : conditional ? (lang === 'en'?'Conditional':'按条件加载') : '';
-    const item = { kind:'plugins', name:id, key:id, source:'headless', origin:'installed', description:[description,status].filter(Boolean).join(' · ') };
-    if (key === id) return { status:200, data:{ name:id, origin:'installed', meta:{}, content: [description,status,'DeepSeek Harness · headless'].filter(Boolean).join('\n\n') } };
+    const item = { name:id, key:id, source:'headless', origin:'installed', description:[description,status].filter(Boolean).join(' · ') };
+    if (key === id) return { name:id, origin:'installed', meta:{}, content: [description,status,'DeepSeek Harness · headless'].filter(Boolean).join('\n\n') };
     items.push(item);
   }
-  if (key) return {status:404,data:{error:'扩展不存在'}};
-  return {status:200,data:{kinds:['plugins'],items}};
+  return key ? null : items;
 }
 module.exports = { profileTools };

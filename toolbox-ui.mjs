@@ -5,6 +5,9 @@ export function createToolbox() {
   const page = () => document.querySelector('#render .toolbox');
   const current = () => inventory?.machines.find(m => m.id === pick.machineId);
   const currentEngine = () => current()?.engines.find(e => e.id === pick.engine);
+  // An open browser can still be talking to the previous panel during a rolling upgrade.
+  const defaultEngine = machine => machine?.defaultEngine ?? machine?.engines.find(e => e.kinds.length)?.id ?? '';
+  const hasProjectTools = engine => !!(engine?.projectKinds ?? engine?.kinds)?.length;
   const text = (zh, en, ja) => ui(zh, en, ja);
   const titles = () => ({skills:text('技能','Skills','スキル'),commands:text('命令','Commands','コマンド'),agents:text('专属助手','Agents','エージェント'),plugins:text('扩展','Plugins','プラグイン'),workflows:text('工作流','Workflows','ワークフロー')});
   const option = (id, name, active) => `<option value="${esc(id)}" ${id===active?'selected':''}>${esc(name)}</option>`;
@@ -37,7 +40,7 @@ export function createToolbox() {
     const host = page();
     const machine = current(), engine = currentEngine(), machines = inventory.machines;
     const machineOptions = machines.map(m=>option(m.id, m.label + (!m.online?' · '+text('离线','Offline','オフライン'):''),pick.machineId)).join('');
-    const projects = engine?.kinds.some(k=>k!=='plugins') ? machine.projects : [];
+    const projects = hasProjectTools(engine) ? machine.projects : [];
     host.querySelector('.toolbox-selectors').innerHTML = `<label>${text('电脑','Computer','コンピューター')}<select data-tb-field="machineId">${machine?'':option(pick.machineId,text('找不到这台电脑','Unknown computer','不明なコンピューター'),pick.machineId)}${machineOptions}</select></label>
       ${machine?.engines.length?`<label>${text('引擎','Engine','エンジン')}<select data-tb-field="engine">${engine?'':option(pick.engine,text('此电脑没有该引擎','Unknown engine','不明なエンジン'),pick.engine)}${machine.engines.map(e=>option(e.id,e.label,pick.engine)).join('')}</select></label>`:''}
       ${machine?.online && (projects.length || pick.workspaceId)?`<label>${text('范围','Scope','範囲')}<select data-tb-field="workspaceId">${option('',text('全局工具','Global tools','グローバル'),pick.workspaceId)}${projects.map(p=>option(p.id,p.name,pick.workspaceId)).join('')}${pick.workspaceId&&!projects.some(p=>p.id===pick.workspaceId)?option(pick.workspaceId,text('未配置的项目','Unmapped project','未設定のプロジェクト'),pick.workspaceId):''}</select></label>`:''}`;
@@ -46,20 +49,20 @@ export function createToolbox() {
     manager.hidden = !(machine && machine.id === inventory.selfId && !pick.workspaceId && engine?.manageable?.includes(kind));
     if (!manager.hidden) {
       manager.href = '/' + kind + (pick.key ? '/' + encodeURIComponent(pick.key) : '') + '?engine=' + encodeURIComponent(pick.engine);
-      manager.textContent = text('管理本机','Manage local ','ローカルを管理 · ') + titles()[kind] + ' ↗';
+      manager.textContent = text('管理本机','Manage local ','ローカルを管理 · ') + (titles()[kind] || kind) + ' ↗';
     }
   }
   function tabs() {
     const labels = titles(), counts = new Map();
     for (const row of items) counts.set(row.kind,(counts.get(row.kind)||0)+1);
     page().querySelector('.toolbox-types').innerHTML = ['',...kinds].map(k=>
-      `<button type="button" data-tb-kind="${k}" aria-pressed="${k===pick.kind}">${esc(labels[k] || text('全部','All','すべて'))}<small>${k ? counts.get(k)||0 : items.length}</small></button>`).join('');
+      `<button type="button" data-tb-kind="${esc(k)}" aria-pressed="${k===pick.kind}">${esc(k ? labels[k] || k : text('全部','All','すべて'))}<small>${k ? counts.get(k)||0 : items.length}</small></button>`).join('');
   }
   function rows() {
     const labels=titles(), q=keyword.trim().toLowerCase();
     const matches=items.filter(r=>(!pick.kind || r.kind===pick.kind) && (!q || [r.name,r.description,labels[r.kind],source(r)].some(x=>x?.toLowerCase().includes(q))));
     const list=page().querySelector('.toolbox-list');
-    list.innerHTML=matches.slice(0,limit).map(r=>`<button class="toolbox-row" type="button" data-tb-key="${esc(r.key)}" data-tb-type="${esc(r.kind)}"><span class="toolbox-glyph">${icon(r.kind)}</span><span class="toolbox-row-copy"><strong>${r.kind==='commands'?'/':''}${esc(r.name)}</strong>${r.description?`<span>${esc(r.description)}</span>`:''}</span><small>${esc(labels[r.kind])} · ${esc(source(r))}</small><span aria-hidden="true">›</span></button>`).join('') ||
+    list.innerHTML=matches.slice(0,limit).map(r=>`<button class="toolbox-row" type="button" data-tb-key="${esc(r.key)}" data-tb-type="${esc(r.kind)}"><span class="toolbox-glyph">${icon(r.kind)}</span><span class="toolbox-row-copy"><strong>${r.kind==='commands'?'/':''}${esc(r.name)}</strong>${r.description?`<span>${esc(r.description)}</span>`:''}</span><small>${esc(labels[r.kind] || r.kind)} · ${esc(source(r))}</small><span aria-hidden="true">›</span></button>`).join('') ||
       status(q ? text('没有匹配的工具，试试其他关键词。','No matches. Try another search.','検索結果はありません。') : text('这个范围内还没有此类工具。','No tools in this scope yet.','この範囲にはツールがありません。'));
     if(matches.length>limit) list.insertAdjacentHTML('beforeend',`<button type="button" class="btn toolbox-more" data-tb-more>${text('显示更多','Show more','さらに表示')} · ${limit} / ${matches.length}</button>`);
     page().querySelector('.toolbox-result').textContent = q ? text(`找到 ${matches.length} 项`,`${matches.length} matches`,`${matches.length} 件`) : '';
@@ -117,8 +120,8 @@ export function createToolbox() {
     host.onchange=e=>{
       const field=e.target.dataset.tbField;if(!field)return;
       pick[field]=e.target.value;pick.kind='';pick.key='';pick.itemKind='';keyword='';limit=50;
-      if(field==='machineId'){pick.workspaceId='';if(!current()?.engines.some(x=>x.id===pick.engine))pick.engine=current()?.engines[0]?.id || '';}
-      if(!currentEngine()?.kinds.some(k=>k!=='plugins'))pick.workspaceId='';
+      if(field==='machineId'){pick.workspaceId='';if(!current()?.engines.some(x=>x.id===pick.engine && x.kinds.length))pick.engine=defaultEngine(current());}
+      if(!hasProjectTools(currentEngine()))pick.workspaceId='';
       remember('push');catalog();
     };
     host.oninput=e=>{if(e.target.matches('.toolbox-search')){keyword=e.target.value;limit=50;rows();}};
@@ -132,7 +135,7 @@ export function createToolbox() {
       if(button.hasAttribute('data-tb-close'))return closeReader();
       if(button.hasAttribute('data-tb-more')){limit+=50;rows();return;}
       if(button.hasAttribute('data-tb-kind')){
-        pick.kind=button.dataset.tbKind;pick.key='';limit=50;remember('push');tabs();rows();controls();
+        pick.kind=button.dataset.tbKind;pick.key='';pick.itemKind='';limit=50;remember('push');tabs();rows();controls();
         host.querySelector('.toolbox-types [aria-pressed="true"]')?.focus({preventScroll:true});
       }
       if(button.hasAttribute('data-tb-key')){
@@ -147,7 +150,7 @@ export function createToolbox() {
       if(page()!==host || seq!==revision)return;
       inventory=data;
       if(!pick.machineId)pick.machineId=data.selfId;
-      if(!pick.engine)pick.engine=current()?.engines.find(e=>e.kinds.length)?.id || current()?.engines[0]?.id || '';
+      if(!pick.engine)pick.engine=defaultEngine(current());
       remember('replace'); await catalog();
     } catch(e){if(page()===host&&seq===revision)host.querySelector('.toolbox-catalog').innerHTML=status(e.message,true);}
   }

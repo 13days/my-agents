@@ -43,6 +43,7 @@ const { TRACE_HEADER, createProxyObservation, findTurnObservation, streamOutcome
 const { resolveCodex } = require('./engines/codex/cli');
 const { resolveClaude } = require('./engines/claude/cli');
 const { createCodexSessions } = require('./engines/codex/sessions');
+const { createToolbox, readToolbox } = require('./core/toolbox');
 const { createRegistry } = require('./core/registry');
 const { createSessionManager } = require('./core/session-manager');
 const { createLocalHost } = require('./hosts/local');
@@ -250,12 +251,8 @@ const sessionMarks = { pin: createSessionPins(DATA_DIR), favorite: createSession
 
 const sessionTags = require('./core/session-tags').createSessionTags(DATA_DIR);
 
-const TYPES = {
-  commands:  { dir: path.join(CLAUDE_DIR, 'commands'),  layout: 'flat', ext: '.md' },  // <name>.md
-  skills:    { dir: path.join(CLAUDE_DIR, 'skills'),    layout: 'nested' },            // <name>/SKILL.md
-  agents:    { dir: path.join(CLAUDE_DIR, 'agents'),    layout: 'flat', ext: '.md' },  // <name>.md
-  workflows: { dir: path.join(CLAUDE_DIR, 'workflows'), layout: 'flat', ext: '.js' },  // <name>.js（Workflow 工具的命名工作流）
-};
+const { resourceTypes: claudeResourceTypes, listFiles: listClaudeFiles } = require('./engines/claude/resources');
+const TYPES = claudeResourceTypes(CLAUDE_DIR);
 
 // ---------- i18n 框架 ----------
 // 新增语言：在 STRINGS 里加一个语言字典即可（可以只翻译一部分，缺失的 key 自动回退 en → zh）。
@@ -1500,14 +1497,7 @@ function readStats() {
 
 // scope（项目根路径）→ 各资源目录；scope 为空时用全局 ~/.claude
 function typesFor(scope) {
-  if (!scope) return TYPES;
-  const base = path.join(scope, '.claude');
-  return {
-    commands:  { dir: path.join(base, 'commands'),  layout: 'flat', ext: '.md' },
-    skills:    { dir: path.join(base, 'skills'),    layout: 'nested' },
-    agents:    { dir: path.join(base, 'agents'),    layout: 'flat', ext: '.md' },
-    workflows: { dir: path.join(base, 'workflows'), layout: 'flat', ext: '.js' },
-  };
+  return scope ? claudeResourceTypes(path.join(scope, '.claude')) : TYPES;
 }
 
 // ---------- 配置专区 ----------
@@ -1618,37 +1608,8 @@ function summarize(content) {
 }
 
 function listItems(type, scope) {
-  const t = typesFor(scope)[type];
-  if (!fs.existsSync(t.dir)) return [];
-  const items = [];
-  if (t.layout === 'nested') {
-    for (const name of fs.readdirSync(t.dir)) {
-      const dirPath = path.join(t.dir, name);
-      // 软链接 = 通过 axon-cli 等工具安装；真实目录 = 用户自建
-      const lstat = fs.lstatSync(dirPath);
-      const isLink = lstat.isSymbolicLink();
-      let isDir;
-      try { isDir = fs.statSync(dirPath).isDirectory(); } catch { continue; } // 跳过失效软链接
-      if (!isDir) continue;
-      const fp = path.join(dirPath, 'SKILL.md');
-      if (!fs.existsSync(fp)) continue;
-      const stat = fs.statSync(fp);
-      const content = fs.readFileSync(fp, 'utf8');
-      items.push({ name, description: summarize(content), mtime: stat.mtimeMs, size: stat.size, origin: isLink ? 'installed' : 'user' });
-    }
-  } else {
-    const ext = t.ext || '.md';
-    for (const f of fs.readdirSync(t.dir)) {
-      if (!f.endsWith(ext) || f.startsWith('.')) continue;
-      const fp = path.join(t.dir, f);
-      const isLink = fs.lstatSync(fp).isSymbolicLink();
-      const stat = fs.statSync(fp);
-      const content = fs.readFileSync(fp, 'utf8');
-      const desc = ext === '.js' ? jsMetaDescription(content) : summarize(content);
-      items.push({ name: f.slice(0, -ext.length), description: desc, mtime: stat.mtimeMs, size: stat.size, origin: isLink ? 'installed' : 'user' });
-    }
-  }
-  return items.sort((a, b) => a.name.localeCompare(b.name));
+  const resource = typesFor(scope)[type];
+  return listClaudeFiles(resource, resource.ext === '.js' ? jsMetaDescription : summarize);
 }
 
 function listClaudeTools(type, scope, lang) {
@@ -1689,26 +1650,6 @@ function readClaudeTool(type, name, scope, lang) {
     lang: fp.endsWith('.js') ? 'js' : undefined,
     origin: isInstalled(type, name, scope) ? 'installed' : 'user',
   };
-}
-
-// Run directory scans in the worker on the machine that owns the files.
-function readToolbox({ engine, kinds, kind, key, scope, lang }) {
-  const adapter = registry.get(engine);
-  const supported = adapter?.capabilities.toolbox || adapter?.capabilities.resources || [];
-  const visible = supported.filter(type => ['skills','commands','agents','plugins','workflows'].includes(type) && kinds.includes(type) && !(scope && type === 'plugins'));
-  if (kind && !visible.includes(kind)) return { status: 400, data: { error: '此引擎或项目不提供该类工具' } };
-  if (adapter?.readTools && visible.length) return adapter.readTools(key, lang);
-  if (scope && kind === 'commands' && /^[bp]!/.test(key)) return { status:404, data:{ error:T(lang,'errNotFound') } };
-  if (key) {
-    if (!kind) return { status: 400, data: { error: '请选择工具类型' } };
-    const item = engine === 'codex' ? codexResources.execute({ type: kind, method: 'GET', key, scope }).data : readClaudeTool(kind, key, scope, lang);
-    return item ? { status: 200, data: item } : { status: 404, data: { error: T(lang, 'errNotFound') } };
-  }
-  const items = (kind ? [kind] : visible).flatMap(type => {
-    const rows = engine === 'codex' ? codexResources.execute({ type, method: 'GET', scope }).data.items : listClaudeTools(type, scope, lang);
-    return rows.map(row => ({ kind: type, key: row.key || row.name, name: row.name, description: row.description, origin: row.origin, source: row.source }));
-  });
-  return { status: 200, data: { kinds: visible, items } };
 }
 
 function sendJSON(res, code, obj) {
@@ -2020,11 +1961,13 @@ function codexStatus() {
   return { cli: cli.path, version: cli.version, candidates: cli.candidates, home: CODEX_HOME, authMode: codexAuthMode(), capture: codexCaptureEnabled(), proxyPort: Number(PROXY_PORT), profile: codexProfile.status() };
 }
 // ---------- engines ----------
-const registry = createRegistry({ defaultEngine: 'claude' });
+const registry = createRegistry();
 registry.addNode({ id: 'local', label: '本机', host: createLocalHost() });
 // Registration order matters: Claude transcripts win id collisions with Codex threads.
 const claudeNativeSessions = require('./core/claude-native-session').createClaudeNativeSessions({ home: CLAUDE_DIR, transcriptPath: transcriptPathFor });
 registry.register(createClaudeEngine({
+  toolbox: { list: listClaudeTools, get: (kind, key, scope, lang) =>
+    scope && kind === 'commands' && /^[bp]!/.test(key) ? null : readClaudeTool(kind, key, scope, lang) },
   accounts: accountRouter, nativeSessions: claudeNativeSessions,
   transcripts: { path: transcriptPathFor, messages: id => sessionMessages(id, { limit: 0 })?.messages || [] },
   nativeBusy: id => accountRouter.sessions().items.some(item => item.id === id && item.running) || require('./core/native-turn-state').nativeTurnLive(transcriptPathFor(id)),
@@ -2042,7 +1985,7 @@ async function deepseekRoute({ sessionId, accountId, model } = {}) {
   return env;
 }
 registry.register(createCodexEngine({
-  sessions: codexSessions, accounts: true,
+  toolbox: codexResources.toolbox, sessions: codexSessions, accounts: true,
   nativeSessions: require('./engines/codex/native').createCodexNativeSessions({ home: CODEX_HOME }),
   capture: ({ provider, accountId }) => {
     if (provider !== 'panel' && (!codexCaptureEnabled() || (provider && provider !== 'openai'))) return null;
@@ -2076,6 +2019,8 @@ const executionMachines = () => {
   return [...result.values()];
 };
 const workspaceStore = require('./core/workspaces').createWorkspaces({ dir: DATA_DIR, selfId: machineId, machines: executionMachines, hostFor: id => registry.node(id === machineId() ? 'local' : id)?.host, leaderId: () => cluster?.status().leader || '' });
+const queryToolbox = createToolbox({ registry, machines: executionMachines, selfId: machineId,
+  projects: () => workspaceStore.read().projects, readLocal: input => historyWorker.read('toolbox', input) });
 const conversations = require('./core/conversations').createConversations({ dir: DATA_DIR, publish: record => { const leader = cluster?.status().leader; if (leader && leader !== machineId()) return clusterNetwork?.call(leader, 'conversations.put', record, { timeout: 5000 }); } });
 const sessionDirectory = require('./core/session-directory').createSessionDirectory({
   local: listSessions, localList: listPanelSessions, selfId: machineId,
@@ -2106,7 +2051,7 @@ if (HISTORY_WORKER) {
         },
         messages: ({ id, page }) => sessionHistoryPage(id, page),
         sessionLinks: input => linkArchive.sync(input),
-        toolbox: readToolbox, stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
+        toolbox: input => readToolbox(registry.adapter(input.engine), input), stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
       if (!Object.hasOwn(handlers, type)) throw new Error('Unknown history operation');
       parentPort.postMessage({ id, value: await handlers[type](input) });
     } catch (error) { parentPort.postMessage({ id, error: error.message, status: error.status }); }
@@ -2734,39 +2679,18 @@ const server = http.createServer(async (req, res) => {
       }catch(e){return sendJSON(res,e.status||400,{error:e.message});}
     }
     if (type === 'toolbox' && parts.length === 3 && req.method === 'GET') {
-      const self = machineId(), machines = executionMachines(), projects = workspaceStore.read().projects;
-      const nodeFor = id => registry.node(id === self ? 'local' : id);
-      const kindsFor = engine => (engine.capabilities.toolbox || engine.capabilities.resources || []).filter(type => type !== 'config');
-      const op = parts[2];
-      if (op === 'machines') return sendJSON(res, 200, { selfId: self, machines: machines.map(machine => {
-        const node = nodeFor(machine.id);
-        return { id: machine.id, label: machine.label, online: !!node, supported: !!node && (!node.remote || node.info.toolbox === true),
-          engines: Array.from(node?.engines.values() || [], engine => ({ id: engine.id, label: engine.meta.label, kinds: kindsFor(engine), manageable: (engine.capabilities.resources || []).filter(type => type !== 'config') })),
-          projects: projects.filter(p => p.paths[machine.id]).map(p => ({ id: p.id, name: p.name })) };
-      }) });
-      if (!['list','get'].includes(op)) return sendJSON(res, 404, { error: '工具箱接口不存在' });
-      const query = url.searchParams, id = query.get('machineId') || self, name = query.get('engine') || 'claude';
-      if (!machines.some(m => m.id === id)) return sendJSON(res, 404, { error: '找不到这台电脑' });
-      const node = nodeFor(id);
-      if (!node) return sendJSON(res, 503, { error: '这台电脑已离线，重新连接后再试' });
-      if (node.remote && !node.info.toolbox) return sendJSON(res, 409, { error: '请更新这台电脑上的 my-agents 并重新连接，以查看工具箱' });
-      const engine = node.engines.get(name), kind = query.get('kind') || '', key = query.get('key') || '', project = query.get('workspaceId');
-      if (!engine) return sendJSON(res, 400, { error: '这台电脑没有此引擎' });
-      if (op === 'get' ? !kind || !key : !!key) return sendJSON(res, 400, { error: '工具查询参数无效' });
-      const projectPath = project ? projects.find(p => p.id === project)?.paths[id] : '';
-      if (project && !projectPath) return sendJSON(res, 404, { error: '此项目在这台电脑上没有配置目录' });
-      const input = { engine: name, kinds: kindsFor(engine), kind, key, scope: projectPath, lang };
-      try {
-        const result = node.remote ? await node.peer.call('toolbox.read', input, { timeout: 30000 }) : await historyWorker.read('toolbox', input);
-        return sendJSON(res, result.status, { ...result.data, machineId: id, engine: name });
-      } catch (error) { return sendJSON(res, error.status || 503, { error: error.message }); }
+      try { return sendJSON(res, 200, await queryToolbox(parts[2], url.searchParams, lang)); }
+      catch (error) { return sendJSON(res, error.status || 503, { error: error.message }); }
     }
-    if (type === 'health' && req.method === 'GET') return sendJSON(res, 200, {
-      build: require('./core/build-info').buildInfo, ready: true,
-      captureIndex: captureStore.status(), taskStore: runStore.status(), tasks: { running: manager.running().length, preparing: manager.preparing().length, executing: executionRuntime.running().length },
-      cluster: { leader: cluster?.status().leader, hasQuorum: cluster?.status().hasQuorum },
-      stability: healthMonitor?.snapshot() || null,
-    });
+    if (type === 'health' && req.method === 'GET') {
+      const tasks = panelTaskCounts();
+      return sendJSON(res, 200, {
+        build: require('./core/build-info').buildInfo, ready: true, tasks, restartBlockers: restartBlockers(tasks),
+        captureIndex: captureStore.status(), taskStore: runStore.status(),
+        cluster: { leader: cluster?.status().leader, hasQuorum: cluster?.status().hasQuorum },
+        stability: healthMonitor?.snapshot() || null,
+      });
+    }
     if (type === 'health' && req.method === 'POST' && parts[2] === 'clean') {
       req.resume();
       const result = diskJanitor ? await diskJanitor.runOnce({ emergency: false }) : { reclaimedBytes: 0 };
@@ -3719,10 +3643,18 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     return { path: auth.issueAccessLink(), lanOrigin };
   });
 } else cluster = require('./core/cluster').createStandalone(imGateways);
+function panelTaskCounts() {
+  return { running: manager.running().length, preparing: manager.preparing().length, executing: executionRuntime.running().length };
+}
+function restartBlockers(tasks = panelTaskCounts()) {
+  const activity = { ...tasks, executorPreparation: executionRuntime.preparing(), chatInput: pendingChatInputs,
+    proxy: activeProxyRequests, feishu: feishuGateway.busy(), wecom: wecom.busy() };
+  return Object.keys(activity).filter(key => activity[key]);
+}
 const backgroundPanel = process.env.CCP_BACKGROUND_SERVICE === '1';
 const panelUpdates = HISTORY_WORKER ? null : require('./core/panel-updates').createPanelUpdates({
   dir: DATA_DIR,
-  busy: () => !!(pendingChatInputs || activeProxyRequests || manager.running().length || executionRuntime.preparing() || executionRuntime.running().length || feishuGateway.busy() || wecom.busy()),
+  busy: () => restartBlockers().length > 0,
   restart: backgroundPanel || typeof process.execve === 'function' && process.platform !== 'win32' ? () => stopPanel(0, !backgroundPanel) : null,
   notify: require('./core/update-notices').createUpdateNotices({ dir: DATA_DIR, cluster, network: clusterNetwork, recipient() {
     for (const bot of feishuGateway.bots()) {

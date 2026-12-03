@@ -1,45 +1,68 @@
 const { Worker } = require('worker_threads');
+
 function createHistoryWorker(serverPath, { env = process.env, timeoutMs = 60000, maxOldGenerationSizeMb = 512, onRestart = null } = {}) {
-  let worker, sequence = 0, restarts = 0, lastRestartAt = 0;
-  const pending = new Map(), cache = new Map(), reads = new Map();
+  let active = null, sequence = 0, restarts = 0, lastRestartAt = 0;
+  const cache = new Map();
+
+  function retire(current, error, restarting) {
+    if (active !== current) return;
+    active = null;
+    for (const { timer, reject } of current.pending.values()) {
+      clearTimeout(timer);
+      reject(error);
+    }
+    current.pending.clear();
+    current.reads.clear();
+    if (restarting) {
+      restarts++;
+      lastRestartAt = Date.now();
+      onRestart?.(error);
+    }
+  }
+
   function start() {
-    if (worker) return;
-    const current = worker = new Worker(serverPath, {
-      workerData: { myAgentsHistory: true },
-      argv: [],
-      env,
+    const thread = new Worker(serverPath, {
+      workerData: { myAgentsHistory: true }, argv: [], env,
       resourceLimits: { maxOldGenerationSizeMb, maxYoungGenerationSizeMb: 64 },
     });
-    current.on('message', ({ id, value, error, status }) => {
-      const item = pending.get(id); if (!item) return;
-      pending.delete(id); clearTimeout(item.timer);
-      error ? item.reject(Object.assign(new Error(error), { status })) : item.resolve(value);
-      if (!pending.size) current.unref();
+    const current = active = { thread, pending: new Map(), reads: new Map() };
+    thread.on('message', ({ id, value, error, status }) => {
+      const item = current.pending.get(id);
+      if (!item) return;
+      current.pending.delete(id);
+      clearTimeout(item.timer);
+      if (error) item.reject(Object.assign(new Error(error), { status }));
+      else item.resolve(value);
+      if (!current.pending.size) thread.unref();
     });
-    const fail = error => {
-      if (worker === current) { worker = null; restarts++; lastRestartAt = Date.now(); onRestart?.(error); }
-      for (const item of pending.values()) { clearTimeout(item.timer); item.reject(error); }
-      pending.clear();
-    };
-    current.on('error', fail); current.on('exit', code => fail(new Error(`History worker exited (${code})`)));
-    current.unref();
+    thread.on('error', error => retire(current, error, true));
+    thread.on('exit', code => retire(current, new Error(`History worker exited (${code})`), true));
+    thread.unref();
+    return current;
   }
-  const read = (type, input, { cache: retain = true } = {}) => {
+
+  function read(type, input, { cache: retain = true } = {}) {
     const ttl = type === 'search' ? 10000 : 2000;
-    const key = JSON.stringify([type, input]), hit = cache.get(key);
+    const key = JSON.stringify([type, input]);
+    const hit = retain && cache.get(key);
     if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.value);
-    if (reads.has(key)) return reads.get(key);
-    start();
-    const current = worker;
+    const current = active || start();
+    if (current.reads.has(key)) return current.reads.get(key);
     const id = ++sequence;
     const request = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error('History processing timed out'));
-        // Terminate wedged worker so runaway scans cannot hold CPU/memory forever.
-        if (worker === current) { worker = null; restarts++; lastRestartAt = Date.now(); onRestart?.(new Error('timeout')); current.terminate().catch(() => {}); }
+        retire(current, new Error('History processing timed out'), true);
+        current.thread.terminate().catch(() => {});
       }, timeoutMs);
-      pending.set(id, { resolve, reject, timer }); current.ref(); current.postMessage({ id, type, input });
+      current.pending.set(id, { resolve, reject, timer });
+      current.thread.ref();
+      try { current.thread.postMessage({ id, type, input }); }
+      catch (error) {
+        clearTimeout(timer);
+        current.pending.delete(id);
+        if (!current.pending.size) current.thread.unref();
+        reject(error);
+      }
     }).then(value => {
       if (retain && key.length < 4096) {
         cache.delete(key);
@@ -47,14 +70,20 @@ function createHistoryWorker(serverPath, { env = process.env, timeoutMs = 60000,
         while (cache.size > 40) cache.delete(cache.keys().next().value);
       }
       return value;
-    }).finally(() => reads.delete(key));
-    reads.set(key, request); return request;
-  };
+    }).finally(() => current.reads.delete(key));
+    current.reads.set(key, request);
+    return request;
+  }
+
   return {
-    read,
-    clearCache: () => cache.clear(),
-    status: () => ({ alive: !!worker, pending: pending.size, restarts, lastRestartAt }),
-    close: () => { const current = worker; worker = null; return current?.terminate(); },
+    read, clearCache: () => cache.clear(),
+    status: () => ({ alive: !!active, pending: active?.pending.size || 0, restarts, lastRestartAt }),
+    close() {
+      if (!active) return;
+      const current = active;
+      retire(current, new Error('History worker closed'), false);
+      return current.thread.terminate();
+    },
   };
 }
 module.exports = { createHistoryWorker };

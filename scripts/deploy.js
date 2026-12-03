@@ -12,6 +12,8 @@ const args = process.argv.slice(2);
 const force = args.includes('--force');
 const waitMinutes = Number(args[args.indexOf('--wait') + 1]) > 0 && args.includes('--wait') ? Number(args[args.indexOf('--wait') + 1]) : 60;
 const repo = path.resolve(__dirname, '..');
+const { SERVICE } = require('../node/service-cli');
+const { GATEWAY_LABEL } = require('../mac-runtime');
 const dataDir = require('../core/data-dir').resolveDataDir().dir;
 const port = process.env.PORT || 4321;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -34,9 +36,12 @@ async function localApi(pathname, method = 'GET', body, attempt = 0) {
   return data;
 }
 // Remote panels are reached on their own loopback, so no token leaves the machine.
-function remoteApi(machine, pathname, method = 'GET', body) {
-  const curl = `T=$(cat ${machine.home}/panel-token 2>/dev/null); curl -fsS -m 20 -X ${method} -H "authorization: Bearer $T" ${body ? `-H 'content-type: application/json' --data-binary @-` : ''} http://127.0.0.1:${machine.port}/api/${pathname}`;
-  const out = ssh(machine.host, curl, { input: body ? JSON.stringify(body) : '' });
+function remoteApi(machine, pathname, method = 'GET', body, connect = ssh) {
+  const tokenPath = path.posix.join(machine.home, 'panel-token');
+  const remotePath = tokenPath.startsWith('~/') ? '"$HOME"/' + quote(tokenPath.slice(2)) : quote(tokenPath);
+  const url = quote(`http://127.0.0.1:${machine.port}/api/${pathname}`);
+  const curl = `T=$(cat ${remotePath}) && curl -fsS -m 20 -X ${quote(method)} -H "authorization: Bearer $T" ${body ? "-H 'content-type: application/json' --data-binary @-" : ''} ${url}`;
+  const out = connect(machine.host, curl, { input: body ? JSON.stringify(body) : '' });
   try { return JSON.parse(out); } catch { throw new Error(`${machine.id} 返回无效：${out.slice(0, 200)}`); }
 }
 const api = (machine, ...rest) => machine.local ? localApi(...rest) : Promise.resolve().then(() => remoteApi(machine, ...rest));
@@ -49,17 +54,31 @@ async function machines() {
     const node = nodes.find(item => item.id === member.id);
     const host = overrides[member.id]?.host || node?.ssh || node?.host;
     if (!local && typeof host !== 'string') throw Error(`${member.id} 未配置部署 SSH 地址`);
-    return { id: member.id, label: member.label || member.id, local, port: url.port || 4321,
-      host,
-      home: overrides[member.id]?.home || '~/.my-agents', repo: local ? repo : overrides[member.id]?.repo || ssh(host, 'systemctl --user show my-agents-panel.service -p WorkingDirectory --value') };
+    const platform = local ? process.platform : member.platform || node?.platform ||
+      ({ Darwin: 'darwin', Linux: 'linux' })[ssh(host, 'uname -s')];
+    if (!['linux', 'darwin'].includes(platform)) throw Error(`${member.id} 暂不支持此系统的服务部署`);
+    const workingDirectory = platform === 'linux'
+      ? `systemctl --user show ${SERVICE} -p WorkingDirectory --value`
+      : `plutil -extract WorkingDirectory raw -o - "$HOME/Library/LaunchAgents/${GATEWAY_LABEL}.plist"`;
+    return { id: member.id, label: member.label || member.id, local, port: url.port || 4321, host, platform,
+      home: overrides[member.id]?.home || '~/.my-agents', repo: local ? repo : overrides[member.id]?.repo || ssh(host, workingDirectory) };
   });
 }
 
-async function busyTasks(machine) {
+async function busyTasks(machine, request = api) {
   try {
-    const health = await api(machine, 'health');
+    const health = await request(machine, 'health');
     if (health?.ready !== true || !['running','preparing','executing'].every(key => Number.isSafeInteger(health.tasks?.[key]) && health.tasks[key] >= 0)) throw Error('任务计数缺失或无效');
-    return Object.keys(health.tasks).filter(key => health.tasks[key] > 0);
+    const tasks = Object.keys(health.tasks).filter(key => health.tasks[key] > 0);
+    if (tasks.length) return tasks;
+    if ('restartBlockers' in health) {
+      if (!Array.isArray(health.restartBlockers) || !health.restartBlockers.every(key => typeof key === 'string' && key.length)) throw Error('重启状态无效');
+      return health.restartBlockers;
+    }
+    // Previous panels expose task counts and the proxy session snapshot separately.
+    const routes = await request(machine, 'proxy/sessions');
+    if (!Array.isArray(routes.items) || routes.items.some(row => typeof row?.running !== 'boolean')) throw Error('代理会话状态缺失或无效');
+    return routes.items.some(row => row.running) ? ['proxy'] : [];
   } catch (error) { log(`  ${machine.label}: 无法读取任务状态（${error.message}），按忙碌处理`); return ['unknown']; }
 }
 async function waitIdle(machine) {
@@ -95,8 +114,11 @@ function update(machine, commit, bundle) {
   if (ssh(machine.host, `cd ${remoteRepo} && git rev-parse HEAD`) !== commit) throw new Error(`${machine.label} 代码未能更新到 ${commit.slice(0, 7)}`);
 }
 function restart(machine) {
-  if (machine.local) run('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/io.my-agents.gateway`]);
-  else ssh(machine.host, 'systemctl --user restart my-agents-panel.service');
+  if (machine.platform === 'darwin') {
+    if (machine.local) run('launchctl', ['kickstart', '-k', `gui/${process.getuid()}/${GATEWAY_LABEL}`]);
+    else ssh(machine.host, `launchctl kickstart -k "gui/$(id -u)/${GATEWAY_LABEL}"`);
+  } else if (machine.local) run('systemctl', ['--user', 'restart', SERVICE]);
+  else ssh(machine.host, `systemctl --user restart ${SERVICE}`);
 }
 async function waitHealthy(machine, commit) {
   const deadline = Date.now() + 3 * 60000;
@@ -127,7 +149,7 @@ async function waitGateway(avoidLeader) {
   throw new Error('2 分钟内未确认移交完成（最后状态：' + (last || '未知') + '）');
 }
 
-(async () => {
+async function deploy() {
   if (run('git', ['status', '--porcelain', '--untracked-files=no']).split('\n').some(line => line && !line.endsWith('package-lock.json'))) throw new Error('有未提交的改动，请先提交');
   if (run('git', ['rev-parse', 'HEAD']) !== run('git', ['rev-parse', 'main'])) throw new Error('当前检出不是 main 最新提交，已停止部署');
   run('git', ['push', '-q', 'origin', 'main'], { timeout: 60000 });
@@ -162,4 +184,7 @@ async function waitGateway(avoidLeader) {
   }
   const view = await waitGateway();
   log(`完成。IM 主节点：${view.cluster?.leader}；机器人：${(view.bots || []).map(b => b.appId.slice(-6) + ' ' + b.phase).join('，')}`);
-})().catch(error => { console.error('部署中止：' + error.message); process.exit(1); });
+}
+
+module.exports = { busyTasks, remoteApi };
+if (require.main === module) deploy().catch(error => { console.error('部署中止：' + error.message); process.exit(1); });
