@@ -25,3 +25,27 @@ test('labels persist across sessions, stages and independent writers', t => {
   assert.deepEqual(a.apply({ action:'delete', id:tag.id }).tags,[second]);
   assert.deepEqual(createSessionTags(dir).read(),b.read());
 });
+
+test('Feishu origins stay distinct across equal prefixes and respect manual edits during name lookup', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feishu-origin-'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const tags = createSessionTags(dir);
+  const orig = { appId:'bot', chatId:'group-1', chatType:'group', sessionId:'session-one' };
+  tags.attachFeishu(orig);
+  const fallback = tags.read().tags[0];
+  assert.equal(fallback.name,'飞书 · 群聊');
+  tags.apply({ action:'detach', id:fallback.id, sessions:[orig.sessionId] });
+  tags.attachFeishu({ ...orig, chatName:'新的产品需求对齐讨论群里的设计师', resolveNameOnly:true });
+  const resolved = tags.read().tags[0];
+  assert.equal(resolved.name,'飞书 · 新的产品需求对齐讨论群里…');
+  assert.deepEqual(resolved.sessions,[]);
+  const fresh = { ...orig, chatId:'group-2', sessionId:'session-two', chatName:'新的产品需求对齐讨论群里的产品组' };
+  tags.attachFeishu(fresh);
+  assert.notEqual(tags.read().tags[1].name,resolved.name);
+  tags.apply({ action:'rename', id:resolved.id, name:'自定来源' });
+  tags.attachFeishu({ ...orig, sessionId:'session-new', chatName:'群名已改' });
+  assert.equal(tags.read().tags[0].name,'自定来源');
+  tags.apply({ action:'delete', id:resolved.id });
+  tags.attachFeishu({ ...orig, chatName:'迟到的群名', resolveNameOnly:true });
+  assert.equal(tags.read().tags.length,1);
+});

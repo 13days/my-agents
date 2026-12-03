@@ -1592,3 +1592,41 @@ test('autonomous follow-up replies after a finished simple-group turn are forwar
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal(f.sent.length - base, 2);
 });
+
+test('only successful first Feishu turns tag the real session, including group form callbacks and delayed names', async t => {
+  const f = await fixture(t); await f.pair(); enableFormFixture(f);
+  const tags = require('../core/session-tags').createSessionTags(f.dir);
+  f.panel.tagFeishuSession = input => tags.attachFeishu(input);
+  const submit = f.panel.submit;
+  let failed = true;
+  f.panel.submit = async input => {
+    if (failed) { failed = false; throw Error('fixture: unavailable'); }
+    const id = input.prompt === 'new group task' ? 'real-codex-session' : input.sessionId;
+    await submit({ ...input, sessionId:id }); return { sessionId:id };
+  };
+  await f.gateway.receive(f.msg('failed start'));
+  assert.equal(tags.read().tags.length,0);
+  await f.gateway.receive(f.msg('private start'));
+  const dm = tags.read().tags[0];
+  assert.equal(dm.name,'飞书 · 私聊');
+  tags.apply({action:'detach', id:dm.id, sessions:dm.sessions});
+  await f.gateway.receive(f.msg('private continuation'));
+  assert.deepEqual(tags.read().tags[0].sessions,[]);
+  await f.gateway.receive(f.msg('/switch First session'));
+  await f.gateway.receive(f.msg('resume existing session'));
+  assert.deepEqual(tags.read().tags[0].sessions,[]);
+
+  await f.gateway.configure({ allowAllGroups:true });
+  const group = { chatType:'group', chatId:'oc_group_label', threadId:'omt_first', mentionedBot:true };
+  let resolve;
+  f.channel.getChatInfo = () => new Promise(r => { resolve = r; });
+  await f.gateway.receive(f.msg('/new', group));
+  const card = f.sent.at(-1), value = formSubmitValue(card);
+  assert.equal(tags.read().tags.length,1);
+  await f.gateway.action({ messageId:card.messageId, chatId:group.chatId, chatType:'group', operator:{openId:'ou_owner'}, action:{value,form_value:formFields('new group task')} });
+  assert.deepEqual(tags.read().tags[1].sessions,['real-codex-session']);
+  assert.equal(tags.read().tags[1].name,'飞书 · 群聊');
+  resolve({name:'产品需求讨论'});
+  await new Promise(setImmediate);
+  assert.equal(tags.read().tags[1].name,'飞书 · 产品需求讨论');
+});

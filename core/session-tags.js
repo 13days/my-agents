@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { atomicWriteJson } = require('./safe-fs');
 const { validId } = require('./session-links');
 
@@ -9,6 +9,39 @@ function createSessionTags(dir) {
   function read() {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') return { revision: 0, tags: [] }; throw error; }
+  }
+  function save(catalog) {
+    catalog.revision++;
+    atomicWriteJson(file, catalog);
+    return catalog;
+  }
+  function attachFeishu({ sessionId, appId, chatId, chatType, chatName, resolveNameOnly = false }) {
+    if (!validId(sessionId) || !['group','p2p'].includes(chatType) || !chatId || !appId) throw Error('无效的飞书来源');
+    const group = chatType === 'group';
+    const origin = group ? createHash('sha256').update(JSON.stringify([appId, chatId])).digest('hex') : 'p2p';
+    const catalog = read();
+    let tag = catalog.tags.find(row => row.feishuOrigin === origin);
+    const title = group && typeof chatName === 'string' && chatName !== chatId
+      ? chatName.normalize('NFKC').replace(/[\s\u0000-\u001f\u007f]+/gu, ' ').trim() : '';
+    if (resolveNameOnly && (!tag?.awaitingGroupName || !title)) return;
+    let changed = false;
+    if (!tag || (tag.awaitingGroupName && title)) {
+      let snippet = '', count = 0;
+      for (const { segment } of new Intl.Segmenter().segment(title)) {
+        if (count++ === 12 || snippet.length + segment.length > 32) { snippet += '…'; break; }
+        snippet += segment;
+      }
+      const base = '飞书 · ' + (snippet || (group ? '群聊' : '私聊'));
+      let name = base, suffix = 1;
+      const names = new Set(catalog.tags.filter(row => row !== tag).map(row => row.name.toLowerCase()));
+      while (names.has(name.toLowerCase())) name = base + ' (' + ++suffix + ')';
+      if (!tag) { tag = { id: randomUUID(), feishuOrigin: origin, sessions: [] }; catalog.tags.push(tag); }
+      tag.name = name;
+      tag.awaitingGroupName = group && !title;
+      changed = true;
+    }
+    if (!resolveNameOnly && !tag.sessions.includes(sessionId)) { tag.sessions.push(sessionId); changed = true; }
+    if (changed) save(catalog);
   }
   function apply({ action, id, name, sessions = [] }) {
     const catalog = read();
@@ -31,6 +64,7 @@ function createSessionTags(dir) {
       } else {
         if (existing && existing !== tag) throw Error('已有同名标签');
         changed = tag.name !== name;
+        if (changed) delete tag.awaitingGroupName;
         tag.name = name;
       }
     }
@@ -49,12 +83,8 @@ function createSessionTags(dir) {
       catalog.tags = catalog.tags.filter(t => t !== tag);
       changed = true;
     }
-    if (changed) {
-      catalog.revision++;
-      atomicWriteJson(file, catalog);
-    }
-    return catalog;
+    return changed ? save(catalog) : catalog;
   }
-  return { read, apply };
+  return { read, apply, attachFeishu };
 }
 module.exports = { createSessionTags };

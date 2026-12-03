@@ -82,6 +82,7 @@ function createFeishuInbox(dir) {
     if (value) labels[entityKey] = value; else delete labels[entityKey];
     atomicWriteJson(labelsFile, labels, { mode: 0o600 });
   }
-  return { ready, record, contacts, userName: (appId, id) => users.get(key(appId, id))?.name || names[key(appId, id)], messages, setName, setAlias, groupsForUser: (appId, id) => [...new Set(rows.filter(row => row.appId === appId && row.senderId === id && chats.get(key(appId, row.chatId))?.type === 'group').map(row => row.chatId))], chatType: (appId, id) => chats.get(key(appId, id))?.type };
+  const chatName = (appId, id) => chats.get(key(appId, id))?.name || names[key(appId, id)] || '';
+  return { ready, record, contacts, chatName, userName: (appId, id) => users.get(key(appId, id))?.name || names[key(appId, id)], messages, setName, setAlias, groupsForUser: (appId, id) => [...new Set(rows.filter(row => row.appId === appId && row.senderId === id && chats.get(key(appId, row.chatId))?.type === 'group').map(row => row.chatId))], chatType: (appId, id) => chats.get(key(appId, id))?.type };
 }
 module.exports = { createFeishuInbox };

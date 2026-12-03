@@ -53,7 +53,7 @@ applyFontScale(savedFontScale);
 </nav><div id="navUtilities"><button type="button" class="tab" data-type="settings" title="设置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">设置</span><span class="cnt"></span></button><button type="button" class="tab" data-type="guide" title="使用指南"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/></svg><span class="nav-label">帮助</span><span class="cnt"></span></button><button type="button" id="updates-open" aria-haspopup="dialog" aria-controls="updates-dialog" title="检查更新"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span class="nav-label">检查更新</span></button></div><div id="navFooter"><strong><span class="status-dot"></span><span id="localLabel">本地工作区</span></strong><p>PRIVATE BY DESIGN</p></div></div></aside>
 <aside id="sidebar"><div class="library-header"><span id="libraryTitle">资源</span><span id="libraryCount"></span><button type="button" id="libraryCollapse" class="panel-toggle" aria-label="收起列表" title="收起列表"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="projbar"><select id="projSel"><option value="">全局</option></select></div>
-  <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button><button type="button" id="session-tag-filter" aria-haspopup="dialog"></button></div>
+  <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button></div>
   <button type="button" id="session-tag-clear" hidden></button>
   <button type="button" id="search-project-clear" hidden></button>
   <div id="session-engines" hidden></div>
@@ -495,7 +495,7 @@ function createSplitWorkspace(app) {
 <script>
 // Tags belong to a conversation, including its earlier execution stages.
 function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
-  const trigger = document.querySelector('#session-tag-filter');
+  const trigger = document.querySelector('#conversation-search-open');
   const clear = document.querySelector('#session-tag-clear');
   let revision = -1, tags = [], bySession = new Map();
   const filters = new Set();
@@ -529,9 +529,6 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
   }
   function chrome() {
     const names = tags.filter(tag => filters.has(tag.id)).map(tag => tag.name);
-    trigger.innerHTML = icon('tag') + '<span>' + esc(rt('标签', 'Tags', 'タグ')) + '</span>';
-    trigger.title = rt('按标签筛选或管理标签', 'Filter or manage tags', 'タグの絞り込みと管理');
-    trigger.classList.toggle('tag-filter-active', !!names.length);
     clear.hidden = !names.length;
     clear.textContent = names.join(' + ') + '  ×';
     clear.title = rt('清除标签筛选', 'Clear tag filters', '絞り込みを解除');
@@ -539,7 +536,11 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
   }
   function clearFilters() { filters.clear(); chrome(); changed(); }
   clear.onclick = () => { clearFilters(); trigger.focus(); };
-  trigger.onclick = () => open();
+  function toggle(id) {
+    if (filters.has(id)) filters.delete(id); else filters.add(id);
+    chrome(); changed();
+  }
+
   function tone(tag) { return ['accent2','green','orange','muted'][parseInt(tag.id.slice(0,2),16) % 4]; }
   function dot(tag) { return '<i aria-hidden="true" class="tag-dot" style="--tag-color:var(--'+tone(tag)+')"></i>'; }
   function decorate(heading, item) {
@@ -552,7 +553,7 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     heading.append(chip);
   }
 
-  function open(item = null, permanentKey = null) {
+  function open(item = null, permanentKey = null, onClose, rows = groups) {
     const dialog = document.createElement('dialog');
     dialog.className = 'session-dialog tag-dialog';
     dialog.setAttribute('aria-labelledby', 'session-tag-title');
@@ -562,7 +563,7 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
       '<footer><button type="button" class="tag-view-switch"></button><button type="button" class="btn primary" data-done></button></footer>';
     document.body.append(dialog);
     const el = s => dialog.querySelector(s), query = el('input'), options = el('.tag-options'), add = el('[data-create]');
-    const base = item ? 'assign' : 'filter';
+    const base = item ? 'assign' : 'manage';
     let mode = base, editor = null, busy = false;
     function report(message) {
       const error = el('[role=alert]'); error.textContent = message; error.hidden = !message;
@@ -610,19 +611,19 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     }
     function paint() {
       const manage = mode === 'manage', assign = mode === 'assign';
-      el('h3').textContent = manage ? rt('管理标签','Manage tags','タグを管理') : assign ? rt('编辑会话标签','Edit conversation tags','会話のタグを編集') : rt('按标签筛选','Filter by tag','タグで絞り込み');
+      el('h3').textContent = manage ? rt('管理标签','Manage tags','タグを管理') : rt('编辑会话标签','Edit conversation tags','会話のタグを編集');
       const context = el('.tag-context');
-      context.textContent = manage ? '' : assign ? item.name : rt('多选时，仅显示同时含有所选标签的对话。','Select multiple tags to find chats with all of them.','選んだタグをすべて含む会話を表示します。');
+      context.textContent = manage ? '' : item.name;
       context.hidden = !context.textContent;
-      query.placeholder = assign || manage ? rt('查找或新建标签…','Find or create a tag…','検索または新規作成…') : rt('查找标签…','Find a tag…','タグを検索…');
+      query.placeholder = rt('查找或新建标签…','Find or create a tag…','検索または新規作成…');
       query.setAttribute('aria-label',query.placeholder);
       const search = fold(query.value);
       const found = tags.filter(t => fold(t.name).includes(search));
-      add.hidden = !(assign || manage) || !search || tags.some(t => fold(t.name) === search);
+      add.hidden = !search || tags.some(t => fold(t.name) === search);
       add.textContent = rt('新建','Create','作成');
       const assigned = new Set(item ? forItem(item).map(t => t.id) : []);
       const counts = new Map();
-      if (!assign) for (const group of groups()) for (const tag of forItem(group)) counts.set(tag.id, (counts.get(tag.id) || 0) + 1);
+      if (!assign) for (const group of rows()) for (const tag of forItem(group)) counts.set(tag.id, (counts.get(tag.id) || 0) + 1);
       options.replaceChildren();
       for (const tag of found) {
         const row = document.createElement('div'); row.className = 'tag-option';
@@ -655,20 +656,18 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
             }
           } else {
             const box = choice.querySelector('input'); box.dataset.focus = tag.id;
-            box.checked = (assign ? assigned : filters).has(tag.id);
-            box.onchange = () => {
-              if (assign) save({action:box.checked?'attach':'detach',id:tag.id,sessions:keys(item)});
-              else { if (box.checked) filters.add(tag.id); else filters.delete(tag.id); chrome(); changed(); }
-            };
+            box.checked = assigned.has(tag.id);
+            box.onchange = () => save({action:box.checked?'attach':'detach',id:tag.id,sessions:keys(item)});
           }
         }
         options.append(row);
       }
       if (!found.length) {
         const empty=document.createElement('p');empty.className='tag-empty';
-        empty.textContent=search ? rt('没有匹配的标签','No matching tags','一致するタグはありません') : mode==='filter' ? rt('还没有标签。可在「管理标签」中新建。','No tags yet. Open Manage tags to create one.','「タグを管理」からタグを作成できます。') : rt('输入名称即可新建，例如「产品需求」。','Enter a name to create a tag, such as Product requests.','名前を入力して新規作成します。');
+        empty.textContent=search ? rt('没有匹配的标签','No matching tags','一致するタグはありません') : rt('输入名称即可新建，例如「产品需求」。','Enter a name to create a tag, such as Product requests.','名前を入力して新規作成します。');
         options.append(empty);
       }
+      el('.tag-view-switch').hidden = !item;
       el('.tag-view-switch').textContent = manage ? rt('返回','Back','戻る') : rt('管理标签','Manage tags','タグを管理');
       el('[data-done]').textContent = rt('完成','Done','完了');
       el('[data-close]').setAttribute('aria-label',rt('关闭','Close','閉じる'));
@@ -687,12 +686,12 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     dialog.onclose = () => {
       dialog.remove();
       const origin = item && [...document.querySelectorAll('#list [data-sid]')].find(button => button.dataset.sid === item.key.toLowerCase());
-      (origin || trigger).focus({preventScroll:true});
+      if (onClose) onClose(); else (origin || trigger).focus({preventScroll:true});
     };
     paint(); dialog.showModal(); focusQuery();
     api('GET','session-tags').then(snapshot => { if (dialog.open && sync(snapshot)) { changed(); paint(); } }).catch(error => { if (dialog.open) report(error.message); });
   }
-  return { open, sync, chrome, decorate, matches, forItem, clearFilters, filterKey: () => [...filters].join(',') };
+  return { open, sync, chrome, decorate, matches, forItem, toggle, available: () => tags, selected: id => filters.has(id), filterKey: () => [...filters].join(',') };
 }
 
 // The dialog reads the same session directory, transcripts and task records as the chat panel.
@@ -700,8 +699,8 @@ function createConversationSearch() {
   const dialog = document.createElement('dialog');
   dialog.className = 'conversation-finder';
   dialog.innerHTML = `<div class="finder-input"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><input type="search" role="combobox" aria-autocomplete="list" aria-controls="finder-list" aria-expanded="true" maxlength="512" autocomplete="off"><button type="button" data-close>Esc</button></div>
-    <div class="finder-toolbar"><div data-tabs></div><button type="button" data-scope hidden></button></div>
-    <div class="finder-states" data-states hidden></div><div class="finder-results"><div id="finder-list" role="listbox"></div><p class="finder-note" role="status"></p></div>
+    <div class="finder-toolbar"><div data-tabs></div><button type="button" data-scope hidden></button><button type="button" data-manage-tags hidden></button></div>
+    <div class="finder-tag-scope" data-tag-scope hidden></div><div class="finder-states" data-states hidden></div><div class="finder-results"><div id="finder-list" role="listbox"></div><p class="finder-note" role="status"></p></div>
     <footer><span data-key-help></span></footer>`;
   document.body.append(dialog);
   const get = selector => dialog.querySelector(selector), input = get('input'), list = get('[role=listbox]');
@@ -711,7 +710,7 @@ function createConversationSearch() {
   let version = 0, timer, queryVersion = 0, search = {}, loadNotes = [], loading = false;
   let options = [], active = 0, limit = 40;
   const tr = (zh,en) => rt(zh,en);
-  const modes = () => [['all',tr('全部','All')],['projects',tr('项目','Projects')],['chats',tr('对话','Chats')],['messages',tr('问答','Messages')],['tasks',tr('任务','Tasks')]];
+  const modes = () => [['all',tr('全部','All')],['projects',tr('项目','Projects')],['chats',tr('对话','Chats')],['tags',tr('标签','Tags')],['messages',tr('问答','Messages')],['tasks',tr('任务','Tasks')]];
   const states = () => [['',tr('全部状态','All states')],['active',tr('进行中','Active')],['attention',tr('需要处理','Needs attention')],['completed',tr('已完成','Completed')],['cancelled',tr('已停止','Stopped')]];
   const stateGroup = s => ['running','executing','queued','preparing','preparing_workspace'].includes(s) ? 'active' : ['failed','unknown','blocked','interrupted'].includes(s) ? 'attention' : s;
   const stateLabel = s => states().find(([id]) => id === stateGroup(s))?.[1] || s || '';
@@ -729,7 +728,7 @@ function createConversationSearch() {
   function inProject(p) { return !project || (p && (p.key === project.key || (p.node === project.node && p.path === project.path))); }
   function matchesProject(item) { return inProject(where(item)); }
   function syncTrigger() {
-    trigger.querySelector('span').textContent = tr('搜索对话、项目、任务','Search chats, projects, tasks');
+    trigger.querySelector('span').textContent = tr('搜索对话、标签、项目…','Search chats, tags, projects…');
     trigger.querySelector('kbd').textContent = shortcut;
     trigger.setAttribute('aria-keyshortcuts','Meta+K Control+K');
     clear.hidden = !project || state.type !== 'sessions';
@@ -760,6 +759,18 @@ function createConversationSearch() {
   }
   function chrome() {
     buttons(get('[data-tabs]'), modes(), tab, id => changeTab(id));
+    const manage = get('[data-manage-tags]');
+    manage.hidden = tab !== 'tags'; manage.textContent = tr('管理标签','Manage tags');
+    const tagScope = get('[data-tag-scope]');
+    const selected = sessionTagView.available().filter(tag => sessionTagView.selected(tag.id));
+    tagScope.hidden = !selected.length;
+    tagScope.replaceChildren(...selected.map(tag => {
+      const chip = document.createElement('button');
+      chip.type = 'button'; chip.textContent = '#' + tag.name + ' ×';
+      chip.setAttribute('aria-label', tr('移除筛选','Remove filter')+' · '+tag.name);
+      chip.onclick = () => selectTag(tag, false);
+      return chip;
+    }));
     const filters = get('[data-states]'); filters.hidden = tab !== 'tasks';
     if (!filters.hidden) buttons(filters,states(),status,id => { status=id; limit=40; active=0; paint(); chrome(); });
     const chip = get('[data-scope]'); chip.hidden = !project;
@@ -769,10 +780,16 @@ function createConversationSearch() {
   function changeTab(id) {
     tab=id; detail=null; limit=40; active=0; chrome(); query();
   }
+  function selectTag(tag, fromResult) {
+    sessionTagView.toggle(tag.id);
+    if (fromResult) input.value = '';
+    changeTab(fromResult && tab !== 'tags' ? 'chats' : tab);
+    input.focus();
+  }
   function query() {
     clearTimeout(timer);
     const q = input.value.trim(), token = ++queryVersion;
-    search = { results:[], q, pending:!!q && ['all','messages'].includes(tab) };
+    search = { results:[], q, pending:!!q && (tab==='messages' || (tab==='all' && !q.startsWith('#'))) };
     paint();
     if (search.pending) timer = setTimeout(() => fetchHits(token),230);
   }
@@ -801,10 +818,6 @@ function createConversationSearch() {
     if (state.type !== 'sessions') await switchType('sessions',false,id);
     if (state.type !== 'sessions') return;
     const item = sessions.find(row => row.key === id);
-    if (item && sessionTagView.filterKey()) {
-      const group = ConversationState.sessionGroups(sessions).find(row => row.key === id || row.stages?.some(stage => stage.key === id));
-      if (group && !sessionTagView.matches(group)) sessionTagView.clearFilters();
-    }
     if (item && !matchesSessionEngine(item)) { resetEngineFilter(); renderList(); }
     state.sessionDetail = false;
     if (id && chatView.sessionId === id && !hit && $('#chat-messages')) return;
@@ -815,6 +828,10 @@ function createConversationSearch() {
     const words=q.split(/\s+/).filter(Boolean);
     const matches = (...values) => { const hay=values.filter(Boolean).join(' ').toLowerCase(); return words.every(w=>hay.includes(w)); };
     const entries=[], markup=[], notes=[...loadNotes], byId = new Map(sessions.map(s=>[s.key,s]));
+    const groups = ConversationState.sessionGroups(sessions);
+    const scoped = sessionTagView.filterKey() ? groups.filter(group => sessionTagView.matches(group)) : groups;
+    const scopedIds = scoped === groups ? null : new Set(scoped.flatMap(group => (group.stages || [group]).map(stage => stage.key)));
+    const inTags = id => !scopedIds || scopedIds.has(id);
     function row(key,type,title,meta,run) {
       const i=entries.length; entries.push({key,run});
       markup.push(`<div id="finder-option-${i}" role="option" data-i="${i}" class="finder-option"><span class="finder-icon">${icon(type)}</span><span class="finder-copy"><strong>${esc(title)}</strong>${meta ? '<small>'+esc(meta)+'</small>':''}</span><span class="finder-enter" aria-hidden="true">↵</span></div>`);
@@ -836,21 +853,34 @@ function createConversationSearch() {
         return where(session || {}) || where({cwd:t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd,node:t.jobMeta?.machineId || t.node});
       };
       const addProject = p => { if(p && !projects.has(p.key)) projects.set(p.key,p); };
-      sessions.forEach(s=>addProject(where(s))); tasks.forEach(t=>addProject(taskPlace(t)));
-      for (const registered of workspaces.config?.projects || []) {
+      sessions.forEach(s=>{if(inTags(s.key)) addProject(where(s));}); tasks.forEach(t=>{if(inTags(taskSession(t))) addProject(taskPlace(t));});
+      for (const registered of scopedIds ? [] : workspaces.config?.projects || []) {
         const paths = Object.entries(registered.paths || {}).filter(([,path])=>path);
         const preferred = paths.find(([id])=>id === (workspaces.config.defaultMachine || workspaces.selfId)) || paths[0];
         if (preferred) addProject(where({machineId:preferred[0],cwd:preferred[1]}));
       }
-      if (tab==='projects' || (tab==='all' && !project)) {
+      if (tab==='projects' || (tab==='all' && !project && !q.startsWith('#'))) {
         const found=[...projects.values()].filter(p=>matches(p.name,p.path,machineLabel(p.node)));
         section(tr('切换项目','Switch project'),found,tab==='all'?3:limit,p=>row('p'+p.key,'folder',p.name,[machineLabel(p.node),p.path].join(' · '),()=>{
           scope(p); input.value=''; changeTab('chats'); input.focus();
         }),'projects');
       }
-      if (tab==='all' || tab==='chats') {
-        const found=ConversationState.sessionGroups(sessions).filter(group => (group.stages || [group]).some(s=>matchesProject(s) && matches(s.name,s.description,s.key,s.cwd,s.repository,s.engine,...sessionTagView.forItem(group).map(tag=>'#'+tag.name))));
-        section(q?tr('对话','Chats'):tr('最近对话','Recent chats'),found,tab==='all'?5:limit,s=>row('c'+s.key,'sessions',clean(s.name)||tr('图片对话','Image conversation'),
+      if (tab==='tags' || (tab==='all' && q)) {
+        const counts = new Map();
+        for (const group of groups) if ((group.stages || [group]).some(matchesProject)) {
+          for (const tag of sessionTagView.forItem(group)) counts.set(tag.id, (counts.get(tag.id) || 0) + 1);
+        }
+        const found = sessionTagView.available().filter(tag => matches('#'+tag.name));
+        section(tr('标签','Tags'), found, tab==='all'?3:limit, tag => {
+          const count = counts.get(tag.id) || 0;
+          const meta = (sessionTagView.selected(tag.id) ? tr('已选 · ','Selected · ') : '') + count + tr(' 个对话',' chats');
+          row('tag-'+tag.id, 'tag', tag.name, meta, () => selectTag(tag,true));
+        }, 'tags');
+        if (tab==='tags' && !sessionTagView.available().length && !loading) notes.push(tr('还没有标签，可在「管理标签」中新建。','No tags yet. Choose Manage tags to create one.'));
+      }
+      if (tab==='all' || tab==='chats' || (tab==='tags' && scopedIds && !q)) {
+        const found=scoped.filter(group => (group.stages || [group]).some(s=>matchesProject(s) && matches(s.name,s.description,s.key,s.cwd,s.repository,s.engine,...sessionTagView.forItem(group).map(tag=>'#'+tag.name))));
+        section(scopedIds?tr('符合标签的对话','Matching chats'):q?tr('对话','Chats'):tr('最近对话','Recent chats'),found,tab==='all'?5:limit,s=>row('c'+s.key,'sessions',clean(s.name)||tr('图片对话','Image conversation'),
           [where(s)?.name,machineLabel(s.machineId),engineLabel(s.engine||'claude',true),...sessionTagView.forItem(s).map(tag=>'#'+tag.name)].filter(Boolean).join(' · '),()=>go(s.key)),'chats');
       }
       if (project && tab==='chats' && !q) row('new-project-chat','plus',tr('在此项目新建对话','New chat in this project'),project.name,async ()=>{
@@ -859,7 +889,7 @@ function createConversationSearch() {
         if (state.type==='sessions') openNewChat();
       });
       if (tab==='messages' || tab==='all') {
-        const hits=(search.results || []).filter(h=>matchesProject(byId.get(h.session) || {cwd:h.project,machineId:h.machineId}));
+        const hits=(search.results || []).filter(h=>inTags(h.session) && matchesProject(byId.get(h.session) || {cwd:h.project,machineId:h.machineId}));
         section(tr('问答内容','Messages'),hits,tab==='all'?4:limit,h=>row('h'+h.key,'chat',h.snippet,
           [h.role==='user'?tr('提问','Question'):tr('回答','Answer'),clean(byId.get(h.session)?.name)||basename(h.project||''),machineLabel(h.machineId)].filter(Boolean).join(' · '),()=>go(h.session,h)),'messages');
         if (search.next && !search.pending && hits.length <= (tab==='all'?4:limit)) row('more-hits','arrow',tr('继续查找问答','Load more messages'),'',()=>fetchHits(queryVersion));
@@ -867,8 +897,8 @@ function createConversationSearch() {
         if (search.error) row('retry','arrow',tr('重试问答搜索','Retry message search'),search.error,()=>fetchHits(queryVersion));
         if (search.unavailable?.length) notes.push(tr('未能搜索','Unavailable')+' · '+search.unavailable.join('、'));
       }
-      if (tab==='tasks' || (tab==='all' && q)) {
-        const found=tasks.filter(t=>{const p=taskPlace(t);return inProject(p) && (tab!=='tasks'||!status||stateGroup(t.state)===status) &&
+      if (tab==='tasks' || (tab==='all' && q && !q.startsWith('#'))) {
+        const found=tasks.filter(t=>{const p=taskPlace(t);return inTags(taskSession(t)) && inProject(p) && (tab!=='tasks'||!status||stateGroup(t.state)===status) &&
           matches(t.prompt,t.error,t.reason,t.sessionTitle,byId.get(taskSession(t))?.name,p?.name,p?.path,t.engine,t.node,stateLabel(t.state));});
         section(tr('执行记录','Task history'),found,tab==='all'?4:limit,t=>{
           const p=taskPlace(t), id=t.sessionId || (byId.has(taskSession(t)) ? taskSession(t) : '');
@@ -879,7 +909,7 @@ function createConversationSearch() {
       }
     }
     if (loading) notes.push(tr('正在读取记录…','Loading records…'));
-    if (!entries.length && !loading && !search.pending) notes.unshift(tab==='messages'&&!q?tr('输入关键词搜索提问和回答','Type to search questions and answers'):tr('没有匹配结果','No matches'));
+    if (!entries.length && !loading && !search.pending && !notes.length) notes.unshift(tab==='messages'&&!q?tr('输入关键词搜索提问和回答','Type to search questions and answers'):tr('没有匹配结果','No matches'));
     options=entries;list.innerHTML=markup.join('');
     get('.finder-note').textContent=notes.join(' · ');
     const ix=options.findIndex(o=>o.key===previous);highlight(ix>=0?ix:0);
@@ -894,7 +924,7 @@ function createConversationSearch() {
     get('[data-key-help]').textContent=tr('↑ ↓ 选择　 ↵ 打开','↑ ↓ Select　 ↵ Open');
     if (state.type==='sessions' && state.items.length) sessions=state.items;
     dialog.showModal(); chrome(); query(); input.focus();
-    const reads=[['sessions',v=>{sessions=v.items;if(sessionTagView.sync(v.sessionTags) && state.type==='sessions')renderList();}],['tasks',v=>tasks=v.items],['workspaces',v=>{workspaces=v;if(project) project=where({cwd:project.path,machineId:project.node}) || project;syncTrigger();if(project && state.type==='sessions')renderList();}]];
+    const reads=[['sessions',v=>{sessions=v.items;if(sessionTagView.sync(v.sessionTags)){if(state.type==='sessions')renderList();chrome();}}],['tasks',v=>tasks=v.items],['workspaces',v=>{workspaces=v;if(project) project=where({cwd:project.path,machineId:project.node}) || project;syncTrigger();if(project && state.type==='sessions')renderList();}]];
     await Promise.all(reads.map(async ([key,apply])=>{
       try { const result=await api('GET',key); if(rev===version) apply(result); }
       catch { if(rev===version) loadNotes.push(({sessions:tr('对话暂不可读','Chats unavailable'),tasks:tr('任务暂不可读','Tasks unavailable'),workspaces:tr('项目配置暂不可读','Projects unavailable')})[key]); }
@@ -914,6 +944,9 @@ function createConversationSearch() {
     if(e.key==='Enter' && options[active]){e.preventDefault();options[active].run();}
   };
   list.onclick=e=>{const item=e.target.closest('[data-i]');if(item)options[Number(item.dataset.i)]?.run();};
+  get('[data-manage-tags]').onclick = () => sessionTagView.open(null, null, () => {
+    chrome(); paint(); get('[data-manage-tags]').focus();
+  }, () => ConversationState.sessionGroups(sessions));
   get('[data-close]').onclick=close;
   get('[data-scope]').onclick=()=>{scope(null);chrome();paint();input.focus();};
   clear.onclick=()=>{scope(null);trigger.focus();};
@@ -925,7 +958,7 @@ function createConversationSearch() {
     if (splitFrame) parent.splitWorkspaceView.search();
     else if (dialog.open) close(); else open();
   });
-  return {open,close,matchesProject,syncTrigger,draftLocation};
+  return {open,close,matchesProject,syncTrigger,draftLocation, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
 }
 </script>
 <script src="/directory-browser.js"></script>
@@ -3858,6 +3891,7 @@ async function refreshSessionList() {
     const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.pinnedAt, item.favoriteAt, item.running, item.previousSessionId, item.last]));
     if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession) return;
     const tagsChanged = sessionTagView.sync(sessionTags);
+    if (tagsChanged) conversationSearch.refreshTags();
     if (!firstLoad && !tagsChanged && signature(items) === signature(state.items)) return;
     const list = $('#list'), scroll = list.scrollTop;
     const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid : '';

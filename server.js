@@ -2326,6 +2326,12 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     cluster: { status: () => cluster?.status() || { enabled: false, nodeId: 'local', role: 'leader', leader: 'local' }, transfer: target => cluster?.transfer(target) || Promise.reject(new Error('未配置集群')) },
     running: id => manager.busy(id) || !!accountRouter.sessions().items.find(item => item.id === id)?.running,
     submit: submitIMTurn,
+    async tagFeishuSession(input) {
+      if (cluster.canStart()) return sessionTags.attachFeishu(input);
+      const leader = cluster.status().leader;
+      if (!leader) throw Error('主节点尚未就绪，飞书标签待保存');
+      await clusterNetwork.call(leader, 'sessions.feishuTag', input, { timeout: 5000 });
+    },
     engine: id => sessionEngine(id),
     engines: () => registry.list().map(engine => ({ id: engine.id, ...engine.meta, capabilities: engine.capabilities })),
     engineInfo: (engine, node = 'local') => registry.adapter(engine, node)?.detect?.() || {},
@@ -3488,6 +3494,11 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   clusterNetwork.handle('accounts.refresh', (_, input) => accountPool.refreshWire(input));
   clusterNetwork.handle('accounts.renew', (source, packet) => accountPool.renewWire(source, packet));
   clusterNetwork.handle('sessions.rename', (_, { id, title }) => saveSessionName(id, title));
+  clusterNetwork.handle('sessions.feishuTag', (_, input) => {
+    if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
+    sessionTags.attachFeishu(input);
+    return { ok: true };
+  });
   clusterNetwork.handle('sessions.tags', (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
     return sessionTags.apply(input);

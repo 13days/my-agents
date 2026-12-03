@@ -193,7 +193,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     const key = scope(msg);
     const machine = defaultMachine();
     const project = projectOn(machine) || panel.workspaces?.().config.defaults[machine] || Object.values(state.bindings).filter(item => (item.machineId || panel.machineId?.()) === machine).map(item => item.worktree?.repository || item.cwd).filter(Boolean).at(-1) || panel.defaultDirectory?.(machine) || '';
-    if (!state.bindings[key] && project) { bind(key, { id: crypto.randomUUID(), cwd: project, machineId: machine, engine: defaultEngine() }); }
+    if (!state.bindings[key] && project) { bind(key, freshBinding({ cwd: project, machineId: machine, engine: defaultEngine() })); }
     return state.bindings[key];
   }
   async function send(msg, content) {
@@ -299,6 +299,9 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (!binding) return;
     const engine = engineOf(binding); (state.engineBindings[key] ||= {})[cacheKey(engine, nodeOf(binding))] = { ...binding, engine };
   }
+  function freshBinding(options) {
+    return { ...options, id: options.id || crypto.randomUUID(), pendingSourceTag: options.sourceSessionId ? undefined : 'attach' };
+  }
   function bind(key, binding) {
     rememberEngine(key, state.bindings[key]);
     binding.machineId ||= binding.node && binding.node !== 'local' ? binding.node : panel.machineId?.();
@@ -314,7 +317,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       const cwd = saved?.cwd || current?.cwd || projectOn(defaultMachine()) || panel.defaultDirectory?.(defaultMachine());
       const at = { node };
       if (!cwd || !usable({ ...at, cwd })) return projectsCard(msg, 0, engine, node);
-      bind(key, saved && usable(saved) ? { ...saved } : { id: crypto.randomUUID(), cwd, engine, ...(panel.workspaces && current ? { sourceSessionId: current.id } : {}), ...(node !== 'local' ? at : {}) });
+      bind(key, saved && usable(saved) ? { ...saved } : freshBinding({ cwd, engine, ...(panel.workspaces && current ? { sourceSessionId: current.id } : {}), ...(node !== 'local' ? at : {}) }));
     }
     return prompt ? run(msg, prompt, 'steer') : currentCard(msg, state.bindings[key]);
   }
@@ -340,7 +343,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (cwd && !cwd.startsWith('/') && cwd !== '~' && !cwd.startsWith('~/')) throw new Error('请使用远程电脑上的绝对路径或 ~/ 开头的路径');
       if (!cwd) return projectsCard(msg, 0, engine, node);
     }
-    bind(key, { id: crypto.randomUUID(), cwd, engine, ...(panel.workspaces && current ? { sourceSessionId: current.id } : {}), ...(node !== 'local' ? { node } : {}) });
+    bind(key, freshBinding({ cwd, engine, ...(panel.workspaces && current ? { sourceSessionId: current.id } : {}), ...(node !== 'local' ? { node } : {}) }));
     return currentCard(msg, state.bindings[key]);
   }
   async function nodesCard(msg) {
@@ -460,7 +463,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     waiting.delete(binding.id);
     try { await panel.stop(binding.id); } catch {}
     const { id: _old, started: _s, sourceSessionId: _src, worktree: _wt, ...rest } = binding;
-    bind(key, { ...rest, id: crypto.randomUUID() });
+    bind(key, freshBinding(rest));
     await send(msg, { text: '已另起新会话处理这条消息（同一项目和执行机器）。原会话保留，可用 /sessions 切回。' });
     return processMessage({ ...entry.msg, messageId: entry.msg.messageId, turnId: crypto.randomUUID() });
   }
@@ -542,7 +545,8 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     await send(msg, { text: '配对完成。发送 /sessions 查看会话，/new 选择项目，/help 查看命令。' });
   }
   // 有的引擎（如 Codex）由 CLI 生成会话 ID：提交后改绑到 Panel 返回的真实 ID
-  async function submit(binding, input) {
+  async function submit(binding, input, msg) {
+    const sourceApp = config.appId;
     if (panel.resolveSession && !binding.sourceSessionId && (binding.started || !binding.machineId)) {
       const resolved = await panel.resolveSession(binding.id, binding);
       if (resolved) Object.assign(binding, bindingFor({ ...resolved, started: true }));
@@ -572,6 +576,24 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (!list.includes(result.cwd)) list.push(result.cwd);
     }
     if (result?.worktree) binding.worktree = result.worktree;
+    if (binding.pendingSourceTag && panel.tagFeishuSession) {
+      try {
+        const { chatId, chatType } = msg;
+        const chatName = msg.chatName || inbox.chatName(sourceApp, chatId);
+        const needsName = chatType === 'group' && (!chatName?.trim() || chatName === chatId);
+        const origin = { sessionId: binding.id, appId: sourceApp, chatId, chatType };
+        if (binding.pendingSourceTag === 'attach' || !needsName) {
+          await panel.tagFeishuSession({ ...origin, chatName, resolveNameOnly: binding.pendingSourceTag === 'name' });
+        }
+        if (needsName) binding.pendingSourceTag = 'name'; else delete binding.pendingSourceTag;
+        if (needsName && config.appId === sourceApp) {
+          // A directory lookup can finish after the turn. Only enrich an untouched fallback tag.
+          contacts.lookup('groups', chatId).then(ok => {
+            if (ok) return panel.tagFeishuSession({ ...origin, chatName: inbox.chatName(sourceApp, chatId), resolveNameOnly: true });
+          }).catch(rememberError);
+        }
+      } catch (error) { rememberError(error); }
+    }
     rememberSession(binding);
     for (const [key, saved] of Object.entries(state.engineBindings)) if (saved[engine]?.id === previousId || state.bindings[key] === binding) rememberEngine(key, binding);
     persist();
@@ -622,7 +644,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (!cwd) throw new Error('请填写或选择执行目录');
       if (panel.resolveDirectory) cwd = await panel.resolveDirectory(draft.machineId, cwd);
       if (panel.validateExecution) await panel.validateExecution({ machineId: draft.machineId, engine: draft.engine, cwd });
-      const proposed = { draftId: draft.id, id: draft.sessionId, machineId: draft.machineId, cwd, engine: draft.engine, workspaceId: workspace?.id, worktreeEnabled: draft.worktree };
+      const proposed = freshBinding({ draftId: draft.id, id: draft.sessionId, machineId: draft.machineId, cwd, engine: draft.engine, workspaceId: workspace?.id, worktreeEnabled: draft.worktree });
       if (model) state.sessionModels[proposed.id] = model; else delete state.sessionModels[proposed.id];
       await run({ ...msg, turnId: messageUUID('form_' + draft.id + ':' + draft.revision) }, draft.prompt, 'steer', proposed);
       bind(key, proposed); draft.status = 'submitted'; draft.binding = { ...proposed }; persist();
@@ -693,7 +715,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
         await reply.start();
         if (reply.closed) return;
         followUps.get(binding.id)?.();
-        await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) });
+        await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) }, msg);
         markTopic();
         reply.attach(watchTurn);
       } catch (e) { await reply.close(); throw e; }
@@ -723,7 +745,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       persist();
     };
     saveTask(progress());
-    try { followUps.get(binding.id)?.(); await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) }); markTopic(); }
+    try { followUps.get(binding.id)?.(); await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) }, msg); markTopic(); }
     catch (e) { turn.until ??= now(); view.phase = '失败'; view.text = errorText(e); view.done = true; saveTask(progress()); if (await updateTaskCard(transport, sent.messageId, progress(), true).then(() => true, () => false)) { delete state.taskCards[sent.messageId]; persist(); e.reported = true; } throw e; }
     view.accepted = true;
     let timer, heartbeat, unsub, updating, shuttingDown = false, dirty = false, busy = false, closed = false, updateFailures = 0;
@@ -870,11 +892,11 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (command === 'new' && newNode !== 'local') {
       const node = newNode;
       // Without a target, start fresh in the same directory on that node.
-      if (!newTarget) { bind(key, { id: crypto.randomUUID(), cwd: binding?.cwd || projectOn(node) || panel.defaultDirectory?.(node), engine: newEngine, node }); return currentCard(msg, state.bindings[key]); }
+      if (!newTarget) { bind(key, freshBinding({ cwd: binding?.cwd || projectOn(node) || panel.defaultDirectory?.(node), engine: newEngine, node })); return currentCard(msg, state.bindings[key]); }
       const target = newTarget.replace(/^(["'])(.*)\1$/s, '$2'), rows = nodeProjects(node);
       const cwd = /^\d+$/.test(target) ? rows[Number(target) - 1] : target.startsWith('/') || target === '~' || target.startsWith('~/') ? target : rows.find(folder => path.posix.basename(folder) === target);
       if (!cwd) throw new Error(`未找到该项目。请用 /projects 列出${nodeLabel(node)}上的项目，或用 /new 绝对路径`);
-      bind(key, { id: crypto.randomUUID(), cwd, engine: newEngine, node }); return currentCard(msg, state.bindings[key]);
+      bind(key, freshBinding({ cwd, engine: newEngine, node })); return currentCard(msg, state.bindings[key]);
     }
     if (command === 'new') {
       const rows = projects();
@@ -890,7 +912,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
         cwd = !newTarget ? binding?.cwd || panel.defaultDirectory?.(panel.machineId?.()) || projectOn(panel.machineId?.()) : /^\d+$/.test(newTarget) ? rows[Number(newTarget) - 1] : rows.find(folder => folder === newTarget || path.basename(folder) === newTarget);
       }
       if (!cwd) throw new Error('未找到该项目。请用 /projects 列出可选项目，或用 /new 绝对路径 指定本机已有目录');
-      bind(key, { id: crypto.randomUUID(), cwd, engine: newEngine }); return currentCard(msg, state.bindings[key]);
+      bind(key, freshBinding({ cwd, engine: newEngine })); return currentCard(msg, state.bindings[key]);
     }
     if (command === 'switch') {
       const rows = panel.sessionCatalog ? (await panel.sessionCatalog({ refresh: true })).sessions : panel.sessions(), ids = state.listings[key] || [];
@@ -1021,7 +1043,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (value.action === 'new') {
         const node = typeof value.node === 'string' && value.node !== 'local' ? value.node : 'local';
         if (!nodeProjects(node).includes(value.cwd)) throw new Error('此项目当前不可用');
-        bind(key, { id: crypto.randomUUID(), cwd: value.cwd, engine: catalog().fallback(value.engine, defaultEngine()), ...(node !== 'local' ? { node } : {}) }); return currentCard(msg, state.bindings[key]);
+        bind(key, freshBinding({ cwd: value.cwd, engine: catalog().fallback(value.engine, defaultEngine()), ...(node !== 'local' ? { node } : {}) })); return currentCard(msg, state.bindings[key]);
       }
       const original = state.cards[msg.messageId];
       const repaired = original?.repairedAt && ['view','history','switch','user_messages'].includes(value.action);

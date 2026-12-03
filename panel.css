@@ -1973,16 +1973,12 @@ body[data-nav-collapsed="true"]:not([data-nav-preview="true"]) #updates-open.has
 #updates-dialog [hidden] { display:none; }
 
 /* Conversation tags */
-#session-tag-filter, body:not([data-section="sessions"]) #session-tag-clear { display:none; }
-body[data-section="sessions"] #searchbox { display:flex; align-items:stretch; gap:5px; }
-body[data-section="sessions"] #conversation-search-open { flex:1; min-width:0; }
-body[data-section="sessions"] #session-tag-filter {
-  display:inline-flex; align-items:center; justify-content:center; gap:4px; flex:none; padding:0 8px;
-  border:1px solid var(--border-strong); border-radius:8px; background:var(--panel);
-  color:var(--muted); font:inherit; font-size:.75rem; cursor:pointer;
-}
-#session-tag-filter .svg-icon { width:14px; height:14px; }
-body[data-section="sessions"] #session-tag-filter:is(:hover,:focus-visible,.tag-filter-active) { color:var(--accent2); background:var(--selected); }
+body:not([data-section="sessions"]) #session-tag-clear { display:none; }
+.finder-tag-scope { display:flex; flex-wrap:wrap; gap:5px; padding:8px 18px 0; max-height:18dvh; overflow:auto; }
+.finder-tag-scope[hidden], .finder-toolbar button[hidden] { display:none; }
+.finder-tag-scope button { border:1px solid var(--border); border-radius:6px; padding:3px 7px; background:var(--selected); color:var(--accent2); font:inherit; font-size:.75rem; cursor:pointer; overflow-wrap:anywhere; }
+.finder-toolbar [data-manage-tags] { color:var(--accent2); }
+.tag-dialog footer [data-done] { margin-inline-start:auto; }
 #session-tag-clear { align-self:flex-start; max-width:calc(100% - 32px); margin:0 16px 6px; padding:3px 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:1px solid var(--border); border-radius:6px; color:var(--accent2); background:var(--selected); font-size:.7rem; cursor:pointer; }
 .tag-dot { display:inline-block; flex:none; width:.45rem; height:.45rem; border-radius:50%; background:var(--tag-color); }
 .session-tag-chip { display:inline-flex; align-items:center; gap:3px; flex:0 1 auto; min-width:0; max-width:42%; border-radius:5px; padding:1px 4px; color:var(--muted); background:var(--hover); font-size:.62rem; font-weight:500; line-height:1.45; }

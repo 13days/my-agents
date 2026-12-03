@@ -48,7 +48,7 @@ async function freePort() {
         if (!Array.isArray(sessionTags.tags)) throw Error('Packaged session tags unavailable');
         const page = await fetch(base + '/sessions/example');
         const html = await page.text();
-        if (!page.ok || !['function createConversationSearch()', 'function createSplitWorkspace(', 'id="session-tag-filter"'].every(marker => html.includes(marker))) throw Error('Packaged conversation controls are unavailable');
+        if (!page.ok || !['function createConversationSearch()', 'function createSplitWorkspace(', 'data-manage-tags'].every(marker => html.includes(marker))) throw Error('Packaged conversation controls are unavailable');
         const missing = await fetch(base + '/missing-panel-script.js');
         if (missing.status !== 404 || missing.headers.get('content-type')?.includes('html')) throw Error('Missing scripts must not receive an HTML fallback');
         const runtime = await read('/api/im-runtime');
