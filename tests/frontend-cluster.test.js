@@ -53,12 +53,16 @@ test('cluster response renders health, membership, gateways, and transfer candid
     $: selector => controls[selector] || null,
     api: async (method, route) => route === 'workspaces' ? { machines: [], config: { defaults: {}, projects: [] } } : ({
       enabled: true, clusterId: 'office', nodeId: 'mac', role: 'leader', leader: { id: 'mac', label: 'Mac' },
+      nodeHealth: [
+        { id: 'linux', stability: { level: 'yellow', memory: { rssMb: 98 }, disk: { freeMb: 2048 }, degradation: { capturesPaused: true } } },
+        { id: 'mac', stability: { level: 'green', memory: { rssMb: 45 }, eventLoop: { p99Ms: 0 } } },
+      ],
       quorum: 2, voters: 3, online: 2, hasQuorum: true, term: 8,
       leaseUntil: Date.now() + 12000, automaticFailover: true,
       joinCommand: 'my-agents cluster join --token secret',
       members: [
-        { id: 'mac', label: 'Mac', platform: 'darwin', version: '0.17.0', voter: true, online: true, role: 'leader', gatewayStatus: 'connected', engines: [{ id: 'claude', cli: { version: '2.0' } }] },
-        { id: 'linux', label: 'Linux', platform: 'linux', version: '0.17.0', voter: true, online: true, role: 'follower', gatewayStatus: 'starting', engines: [{ id: 'codex', installed: false }] },
+        { id: 'mac', label: 'Mac', liveUrl: 'http://mac.example:4321', platform: 'darwin', version: '0.17.0', voter: true, online: true, role: 'leader', gatewayStatus: 'connected', engines: [{ id: 'claude', cli: { version: '2.0' } }] },
+        { id: 'linux', label: 'Linux', liveUrl: 'http://linux.example:4321', platform: 'linux', version: '0.17.0', voter: true, online: true, role: 'follower', gatewayStatus: 'starting', engines: [{ id: 'codex', installed: false }] },
       ],
     }),
     rt: (_zh, en) => en,
@@ -67,10 +71,26 @@ test('cluster response renders health, membership, gateways, and transfer candid
     navigator: { clipboard: { writeText: async () => {} } }, toast() {}, confirm: () => true,
   });
   const source = html.slice(html.indexOf('function clusterStatusBadge('), html.indexOf('// Engine runtime nodes:'));
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'health-ui.js'), 'utf8'), context);
   vm.runInContext(source, context);
   await vm.runInContext('renderClusterPanel()', context);
   assert.equal(section.hidden, false);
-  assert.match(section.innerHTML, /Chat apps are handled by Mac/);
+  const routing = section.innerHTML.split('class="machine-grid"')[0];
+  assert.match(routing, /execution-default/);
+  assert.match(routing, /Chat message receiver.*?Mac/s);
+  const [, mac, linux] = section.innerHTML.split(/<article class="machine-card[^"]*"/);
+  assert.match(mac, /mac\.example:4321/);
+  assert.match(mac, /45 MB/);
+  assert.match(mac, /0 ms/);
+  assert.match(mac, /Cluster diagnostics/);
+  assert.doesNotMatch(mac, /98 MB/);
+  assert.match(linux, /linux\.example:4321/);
+  assert.match(linux, /98 MB/);
+  assert.match(linux, /2\.0 GB/);
+  assert.match(linux, /Under pressure · Automatic protection active/);
+  assert.doesNotMatch(linux, /Cluster diagnostics|0 ms/);
+  assert.equal(vm.runInContext('machineHealthMarkup({stability:{level:"green"}}, false)', context), '');
+  assert.match(vm.runInContext('machineHealthMarkup({stability:null}, true)', context), /Waiting for metrics/);
   assert.match(section.innerHTML, /2 machines online/);
   assert.match(section.innerHTML, /majority/);
   assert.match(section.innerHTML, /Receives chat messages/);

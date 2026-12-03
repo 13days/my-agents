@@ -1272,7 +1272,7 @@ function viewDescription(type) {
     stats: ['两个引擎，一个工作空间。随时掌握你的使用情况。', 'Two engines, one workspace. Keep your work and usage in view.'],
     im: ['连接飞书等聊天软件，接收通知、确认建议，并通过聊天发起和跟进任务。个人消息读取需单独授权。', 'Connect chat apps for notifications, approvals and task control. Reading personal messages requires separate authorization.'],
     guide: ['从第一次对话到多机器协作，按任务找到使用方法。', 'Find your way from a first chat to work across machines.'],
-    proxy: ['连接运行任务的电脑，选择任务的默认执行机器、项目文件夹和 AI 账号。', 'Connect a computer to run tasks, choose the default execution machine, project folders and AI accounts.', 'タスクを実行するコンピューターを接続し、プロジェクトフォルダーと AI ツールのアカウント、既定のモデルを設定します。'],
+    proxy: ['管理执行任务的电脑，以及引擎使用的账号和模型。', 'Manage the computers that run your tasks and the accounts and models your engines use.', 'タスクを実行するコンピューターを接続し、プロジェクトフォルダーと AI ツールのアカウント、既定のモデルを設定します。'],
     inspector: ['还原每次模型调用，看清请求、上下文与响应。', 'Inspect every model request, context, and response.'],
     sessions: ['找回工作上下文，继续之前的对话。', 'Find your context and pick up where you left off.'],
     voyage: ['沿着时间，回看你与 Claude 一起完成的工作。', 'Follow the timeline of your work with Claude.'],
@@ -5464,44 +5464,68 @@ async function renderClusterPanel(savedConfig) {
     const machines = spaces?.machines || [], preferred = spaces?.config.defaultMachine || '';
     const label = id => machines.find(item => item.id === id)?.label || members.find(item => item.id === id)?.label || id;
     const healthy = data.enabled === false || !!leaderId && data.hasQuorum;
-    const heading = leaderId ? rt(`聊天软件由「${label(leaderId)}」接入`, `Chat apps are handled by ${label(leaderId)}`) : rt('正在选择接收聊天消息的电脑', 'Choosing a computer to receive chat messages');
-    const reason = data.health?.reason || (data.leader ? rt('会话固定在指定机器执行，切换主节点不会改写工作目录。', 'Sessions stay on their execution machine when leadership changes.') : rt('主节点选举未完成，消息接入暂不可用。下方显示连接与同步故障。', 'Election is incomplete. See connection and replication diagnostics below.'));
+    const heading = leaderId ? label(leaderId) : rt('正在选择接收电脑…', 'Choosing a receiver…');
+    const reason = data.health?.reason || rt('等待集群确认接收电脑，聊天消息暂时无法接入。', 'Chat connections are waiting for the cluster to confirm a receiver.');
     const rows = members.length ? [...members] : [{ id: selfId, label: label(selfId), online: true, runtimeConnected: true }];
     for (const node of nodeList.nodes || []) {
       if (node.remote && !rows.some(member => member.id === node.id)) rows.push({ ...node, onlyRuns: true, online: node.connected, runtimeConnected: node.connected });
     }
+    const diagnosticsOpen = !!section.querySelector?.('.cluster-diagnostics')?.open;
+    const diagnostics = data.enabled ? `<details class="cluster-diagnostics"${diagnosticsOpen ? ' open' : ''}>
+      <summary>${esc(rt('集群连接诊断', 'Cluster diagnostics'))}</summary>
+      <p>${esc(rt(`可达成员 ${data.quorum?.online ?? members.length}/${data.quorum?.total ?? members.length} · 多数派需要 ${data.quorum?.required ?? 1} 个成员`, `Reachable ${data.quorum?.online ?? members.length}/${data.quorum?.total ?? members.length} · majority ${data.quorum?.required ?? 1}`))}</p>
+      <p>${esc(rt(data.hasQuorum ? '主节点已确认' : '主节点待确认', data.hasQuorum ? 'Leader confirmed' : 'Leader confirmation pending'))} · ${esc(rt('任期', 'Term'))} ${esc(data.term ?? '—')} · ${esc(rt('同步版本', 'Snapshot'))} ${esc(data.snapshotIndex ?? '—')}</p>
+      <p>${esc(rt('本机监听', 'Local listener'))} <code>${esc([data.panel?.bind, data.panel?.port].filter(Boolean).join(':') || '—')}</code></p>
+    </details>` : '';
+    const healthById = new Map((data.nodeHealth || []).map(node => [node.id, node]));
     const cards = rows.map(member => {
       const machine = machines.find(item => item.id === member.id), directory = machine?.defaultDirectory;
       const local = member.id === selfId, primary = member.id === leaderId;
       const diagnostic = (data.diagnostics || []).find(item => item.id === member.id);
       const runs = member.runtimeConnected || local, up = member.online || local;
       const role = primary ? rt('接收聊天消息', 'Receives chat messages') : member.witness ? rt('见证节点', 'Witness') : member.onlyRuns ? rt('只运行任务', 'Runs tasks only') : local ? rt('本机', 'This computer') : rt('接收待命', 'On standby');
-      const folder = machine ? `<dt>${esc(rt('默认文件夹', 'Default folder'))}</dt><dd class="machine-directory-actions">${directory ? `<button type="button" data-copy-directory="${esc(directory)}">${esc(rt('复制', 'Copy'))}</button>` : ''}<button type="button" data-machine-directory="${esc(member.id)}" ${machine.online ? '' : 'disabled'}>${esc(rt('选择目录', 'Choose folder'))}</button></dd><dd class="machine-directory">${esc(directory || rt('尚未获取', 'Not available'))}</dd>` : '';
-      return `<article class="machine-card${primary ? ' is-leader' : ''}"><header><div><h3>${esc(member.label || member.id)}</h3><code>${esc(member.id)}</code></div><div class="machine-roles">${clusterStatusBadge(role, primary ? 'good' : 'muted')}${preferred && member.id === preferred ? clusterStatusBadge(rt('默认执行', 'Default for tasks'), 'good') : ''}</div></header><dl><dt>${esc(rt('状态', 'Status'))}</dt><dd>${clusterStatusBadge(!up ? rt('离线', 'Offline') : member.witness ? rt('在线', 'Online') : runs ? rt('在线，可运行任务', 'Online, ready for tasks') : rt('正在恢复执行连接', 'Reconnecting to run tasks'), up ? 'good' : 'danger')}</dd>${folder}</dl>${machine ? machineProjects(machine, spaces.config.projects) : ''}<footer><span class="route-muted">${esc([member.platform, member.version && 'v' + String(member.version).replace(/^v/, ''), member.build?.gitCommit?.slice(0, 8), member.onlyRuns && (member.ssh ? 'SSH' : 'WebSocket')].filter(Boolean).join(' · '))}</span>${data.leader && !primary && member.online && !member.witness && !member.onlyRuns ? `<button class="btn" data-cluster-transfer="${esc(member.id)}">${esc(rt('改由此机接收消息', 'Receive chat messages here'))}</button>` : ''}</footer>${diagnostic?.error ? `<p class="machine-error">${esc(diagnostic.error)}</p>` : ''}</article>`;
+      const status = !up ? rt('离线', 'Offline') : member.witness ? rt('在线', 'Online') : runs ? rt('在线，可运行任务', 'Online, ready for tasks') : rt('正在恢复执行连接', 'Reconnecting to run tasks');
+      const address = member.liveUrl || (local && data.panel?.lanOrigin);
+      const build = [member.platform, member.version && 'v' + String(member.version).replace(/^v/, ''), member.build?.gitCommit?.slice(0, 8), member.onlyRuns && (member.ssh ? 'SSH' : 'WebSocket')].filter(Boolean).join(' · ');
+      return `<article class="machine-card${primary ? ' is-leader' : ''}" data-machine-card="${esc(member.id)}">
+        <header><h3>${esc(member.label || member.id)}</h3><div class="machine-roles"><span>${esc(role)}</span>${member.id === preferred ? `<span>${esc(rt('默认执行', 'Default for tasks'))}</span>` : ''}</div></header>
+        <div class="machine-identity"><span>${esc(member.id)}</span>${clusterStatusBadge(status, !up ? 'danger' : runs || member.witness ? 'good' : 'warning')}</div>
+        ${address ? `<div class="machine-address"><span>${esc(rt('面板地址', 'Panel address'))}</span><code>${esc(address)}</code></div>` : ''}
+        ${globalThis.machineHealthMarkup?.(healthById.get(member.id), up) || ''}
+        ${diagnostic?.error ? `<p class="machine-error">${esc(diagnostic.error)}</p>` : ''}
+        ${machine ? `<div class="machine-folder"><div><strong>${esc(rt('默认文件夹', 'Default folder'))}</strong><span class="machine-directory-actions">${directory ? `<button type="button" data-copy-directory="${esc(directory)}">${esc(rt('复制', 'Copy'))}</button>` : ''}<button type="button" data-machine-directory="${esc(member.id)}" ${machine.online ? '' : 'disabled'}>${esc(rt('选择目录', 'Choose folder'))}</button></span></div><code title="${esc(directory || '')}">${esc(directory || rt('尚未获取', 'Not available'))}</code></div>${machineProjects(machine, spaces.config.projects)}` : ''}
+        ${local ? diagnostics : ''}
+        <footer><span>${esc(build)}</span>${data.leader && !primary && member.online && !member.witness && !member.onlyRuns ? `<button class="btn" data-cluster-transfer="${esc(member.id)}">${esc(rt('改由此机接收消息', 'Receive chat messages here'))}</button>` : ''}</footer>
+      </article>`;
     }).join('');
     const automatic = rt('自动 · 接到任务的面板', 'Automatic · receiving panel');
-    const selector = spaces ? `<label class="machine-default-setting"><span><strong>${esc(rt('新任务默认执行机器', 'Default machine for new tasks'))}</strong><small>${esc(rt('自动模式下，网页任务在当前面板执行，聊天任务在接收消息的电脑执行。会话和机器人单独选过的机器优先。', 'Automatic runs web tasks on this panel and chat tasks on the receiver. Conversation and bot settings take precedence.'))}</small></span><select id="execution-default" aria-label="${esc(rt('新任务默认执行机器', 'Default machine for new tasks'))}"><option value="">${esc(automatic)}</option>${preferred && !machines.some(m => m.id === preferred) ? `<option selected disabled value="${esc(preferred)}">${esc(preferred)} · ${esc(rt('未连接','Disconnected'))}</option>` : ''}${machines.map(m => `<option value="${esc(m.id)}"${m.id === preferred ? ' selected' : ''}${m.online ? '' : ' disabled'}>${esc(m.label || m.id)}${m.online ? '' : ' · ' + esc(rt('离线','Offline'))}</option>`).join('')}</select></label>` : '';
-    section.hidden = false;
-    const connectedCount = (members.filter(member => member.online || member.id === data.nodeId).length || 1)
-      + (nodeList.nodes || []).filter(node => node.remote && node.connected && !members.some(member => member.id === node.id)).length;
+    const selector = spaces ? `<div class="machine-routing-item"><label for="execution-default">${esc(rt('新任务默认执行机器', 'Default machine for new tasks'))}</label>
+      <select id="execution-default" aria-describedby="execution-default-hint"><option value="">${esc(automatic)}</option>${preferred && !machines.some(m => m.id === preferred) ? `<option selected disabled value="${esc(preferred)}">${esc(preferred)} · ${esc(rt('未连接','Disconnected'))}</option>` : ''}${machines.map(m => `<option value="${esc(m.id)}"${m.id === preferred ? ' selected' : ''}${m.online ? '' : ' disabled'}>${esc(m.label || m.id)}${m.online ? '' : ' · ' + esc(rt('离线','Offline'))}</option>`).join('')}</select>
+      <small id="execution-default-hint">${esc(rt('自动模式下，网页任务在当前面板执行，聊天任务在接收电脑执行。会话和机器人可单独指定。', 'Automatic runs web tasks here and chat tasks on the receiver. A conversation or bot can override this.'))}</small></div>` : '';
+    const connectedCount = rows.filter(member => member.online || member.id === selfId).length;
     const availability = !data.enabled ? rt('在「聊天软件」中管理飞书、企业微信等连接。', 'Manage Feishu and WeCom connections in Chat apps.')
-      : healthy ? rt(`${connectedCount} 台电脑在线。接收消息的电脑离线时，集群会选出另一台接管。`, `${connectedCount} machines online. Another takes over chat connections if the receiver goes offline.`) : reason;
-    const diagnosticsOpen = !!section.querySelector?.('.cluster-diagnostics')?.open;
-    section.innerHTML = `<div class="machine-section-heading"><div><h2 id="computers-title">${esc(rt('运行任务的电脑', 'Computers that run tasks', 'タスクを実行するコンピューター'))}</h2><p class="route-muted">${esc(rt('新建对话时，可以选择本机或一台已连接的远程电脑来运行任务。', 'When starting a chat, choose this computer or a connected remote computer to run the task.'))}</p></div><button class="btn primary" id="machine-add-node">＋ ${esc(rt('添加电脑', 'Add computer', 'コンピューターを追加'))}</button></div>${selector}<div class="machine-grid">${cards}</div><section class="cluster-summary cluster-line ${healthy ? 'is-ready' : 'is-blocked'}"><div><h2 id="cluster-title">${esc(heading)}</h2><p>${esc(availability)}</p></div><button class="btn" id="cluster-refresh">${esc(rt('刷新', 'Refresh'))}</button></section><details class="cluster-diagnostics"${diagnosticsOpen ? ' open' : ''}><summary>${esc(rt('连接诊断（高级）', 'Election & connection diagnostics'))}</summary><p>${esc(rt(`可达成员 ${data.quorum?.online ?? members.length} / ${data.quorum?.total ?? members.length}；多数派需要 ${data.quorum?.required ?? 1} 个成员；主节点确认${data.hasQuorum ? '已完成' : '未完成'}`, `Reachable ${data.quorum?.online ?? members.length}/${data.quorum?.total ?? members.length}; majority ${data.quorum?.required ?? 1}; leader confirmation ${data.hasQuorum ? 'valid' : 'pending'}`))}</p><p>${esc(rt(`任期 ${data.term ?? '—'} · 同步版本 ${data.snapshotIndex ?? '—'} · 本机监听 ${data.panel?.bind || '未知'}:${data.panel?.port || ''}`, `Term ${data.term ?? '—'} · snapshot ${data.snapshotIndex ?? '—'} · bind ${data.panel?.bind || '?'}:${data.panel?.port || ''}`))}</p>${members.map(item => `<p><strong>${esc(item.label || item.id)}</strong> ${item.liveUrl ? `<code>${esc(item.liveUrl)}</code>` : `<span class="route-muted">${esc(rt('离线', 'Offline'))}</span>`}</p>`).join('')}</details>`;
+      : healthy ? rt(`${connectedCount} 台电脑在线。接收电脑离线时，集群会尝试由其他成员接管。`, `${connectedCount} machines online. If the receiver goes offline, the cluster attempts to hand over to another member.`) : reason;
+    section.hidden = false;
+    section.innerHTML = `<div class="machine-routing">${selector}
+      <div class="machine-routing-item"><strong>${esc(rt('接收聊天消息的电脑', 'Chat message receiver'))}</strong><div class="machine-receiver">${clusterStatusBadge(heading, healthy ? 'good' : 'warning')}</div><small>${esc(availability)}</small></div>
+    </div>
+    <div class="machine-section-heading"><h2 id="computers-title">${esc(rt('运行任务的电脑', 'Computers that run tasks', 'タスクを実行するコンピューター'))}</h2>
+      <div class="machine-section-actions"><button type="button" class="btn" id="cluster-refresh">${esc(rt('刷新', 'Refresh'))}</button><button type="button" class="btn primary" id="machine-add-node">＋ ${esc(rt('添加电脑', 'Add computer', 'コンピューターを追加'))}</button></div></div>
+    <div class="machine-grid">${cards}</div>`;
     const linkMachine = $('[data-panel-link-machine]');
     if (linkMachine) {
       const currentChoice = linkMachine.value || localStorage.getItem('panel-link-machine') || 'auto';
       const panelMembers = members.filter(item => !item.witness);
-      const leaderMember = panelMembers.find(item => item.id === data.leader);
+      const leaderMember = panelMembers.find(item => item.id === leaderId);
       const opts = [
         `<option value="auto">${esc(rt('跟随接收机器', 'Follow receiver') + (leaderMember ? `（${leaderMember.label || leaderMember.id}）` : ''))}</option>`,
         ...panelMembers.map(item => `<option value="${esc(item.id)}"${item.online || item.id === data.nodeId ? '' : ' disabled'}>${esc((item.label || item.id) + (item.online || item.id === data.nodeId ? '' : ' · ' + rt('离线', 'Offline')))}</option>`),
       ];
       linkMachine.innerHTML = opts.join('');
-      linkMachine.value = panelMembers.some(item => item.id === currentChoice) ? currentChoice : 'auto';
+      linkMachine.value = panelMembers.length > 1 && panelMembers.some(item => item.id === currentChoice) ? currentChoice : 'auto';
       linkMachine.hidden = panelMembers.length <= 1;
+      linkMachine.closest('.panel-link-field').hidden = linkMachine.hidden;
     }
-    globalThis.renderClusterHealth?.(section, data);
     $('#cluster-refresh').onclick = renderClusterPanel;
     const addNode = $('#machine-add-node'); if (addNode) addNode.onclick = openNodeAccess;
     section.querySelectorAll('[data-copy-directory]').forEach(button => button.onclick = async () => { try { await navigator.clipboard.writeText(button.dataset.copyDirectory); toast(rt('已复制完整目录', 'Full path copied')); } catch { toast(rt('请选中下方完整路径手动复制', 'Select the full path below to copy it'), false); } });
@@ -5530,7 +5554,7 @@ async function copyPanelAccessLink(button) {
   button.disabled = true;
   try {
     const picker = button.closest('.panel-access-action')?.querySelector('[data-panel-link-machine]');
-    const machineId = picker && !picker.hidden ? picker.value : 'auto';
+    const machineId = picker?.options.length ? picker.value : localStorage.getItem('panel-link-machine') || 'auto';
     const { path, lanOrigin } = await api('POST', 'panel-access-link', { machineId });
     const localAddress = /^(?:localhost\.?|127\.[\d.]+|0\.0\.0\.0|\[::1?\])$/i.test(location.hostname);
     const origin = lanOrigin || (localAddress ? '' : location.origin);
@@ -5538,10 +5562,7 @@ async function copyPanelAccessLink(button) {
     const link = new URL(path, origin).href;
     try {
       await copyText(link, button);
-      const feedback = button.closest('.panel-access-action').querySelector('[data-copy-feedback]');
-      feedback.textContent = rt('已复制，在另一台设备的浏览器中粘贴即可登录。', 'Copied. Paste into the browser on your other device to sign in.', 'コピーしました。別の端末のブラウザに貼り付けてログインできます。');
-      clearTimeout(feedback.resetTimer);
-      feedback.resetTimer = setTimeout(() => { feedback.textContent = ''; }, 8000);
+      toast(rt('登录链接已复制，在另一台设备上 10 分钟内打开即可。', 'Sign-in link copied. Open it on the other device within 10 minutes.'));
     } catch {
       const dialog = document.createElement('dialog');
       dialog.className = 'session-dialog';
@@ -5876,14 +5897,18 @@ async function renderProxyTab() {
     $('#list').innerHTML = '';
     $('#route-dialog')?.remove();
     $('#render').innerHTML = `
-      ${viewHeading('proxy', `<div class="panel-access-buttons"><button type="button" class="btn" data-agent-access>${icon('agents')}${esc(rt('连接外部 Agent','Connect an agent'))}</button><div class="panel-access-action">
-        <div class="panel-access-link-bar">
-          <select class="panel-link-machine" data-panel-link-machine aria-label="${esc(rt('登录链接目标电脑', 'Target computer for sign-in link'))}" hidden></select>
+      ${viewHeading('proxy', `<div class="panel-access-buttons">
+        <button type="button" class="btn" data-agent-access>${icon('agents')}${esc(rt('连接外部 Agent','Connect an agent'))}</button>
+        <div class="panel-access-action" role="group" aria-label="${esc(rt('跨设备登录', 'Cross-device sign-in'))}">
           <button type="button" class="btn" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
-        </div>
-        <small id="panel-access-hint">${esc(rt('在其他设备打开 · 10 分钟内可用一次', 'Open on another device · One use within 10 minutes', '別の端末で開く · 10分以内に1回有効'))}</small>
-        <small role="status" data-copy-feedback></small>
-      </div></div>`)}
+          <button type="button" class="btn" data-panel-link-settings aria-haspopup="dialog" aria-controls="panel-link-options" aria-label="${esc(rt('登录链接选项', 'Sign-in link options'))}" title="${esc(rt('登录链接选项', 'Sign-in link options'))}">${icon('chevron')}</button>
+          <dialog id="panel-link-options" class="session-dialog" aria-labelledby="panel-link-title"><form method="dialog">
+            <h3 id="panel-link-title">${esc(rt('登录链接选项', 'Sign-in link options'))}</h3>
+            <p id="panel-access-hint">${esc(rt('在另一台设备的浏览器中打开。链接可在 10 分钟内使用一次。', 'Open the link in a browser on your other device. It can be used once within 10 minutes.'))}</p>
+            <label class="panel-link-field" hidden>${esc(rt('目标电脑', 'Target computer'))}<select data-panel-link-machine hidden></select></label>
+            <div class="session-dialog-footer"><button class="btn">${esc(rt('完成', 'Done'))}</button></div>
+          </form></dialog>
+        </div></div>`)}
       <section id="cluster-panel" class="cluster-panel" aria-labelledby="computers-title" hidden></section>
       <div class="account-tool-picker" role="group" aria-labelledby="account-tool-label"${ENGINES.length < 2 ? ' hidden' : ''}>
         <span id="account-tool-label">${esc(rt('选择 AI 工具', 'AI tool', 'AI ツール'))}</span>
@@ -5895,6 +5920,7 @@ async function renderProxyTab() {
       <section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量', 'Account usage'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计；历史请求只从代理启用后开始记录。', 'Based on recent requests captured by the local proxy. Tracking starts when the proxy is enabled.'))}</p></div><button class="btn" id="account-usage-refresh">${esc(rt('刷新', 'Refresh'))}</button></div><div id="account-usage-list"><p class="route-muted">${esc(rt('正在读取用量…', 'Loading usage…'))}</p></div></section>
       </section><section class="codex-panel" id="codex-panel" data-connection-panel="codex"><div class="route-heading"><div><h3>Codex</h3><p class="route-muted">${esc(rt('订阅登录自动加入 Codex 账号池，也支持代理账号。CLI 与抓包设置仅影响本机接入。', 'Subscriptions join the Codex pool automatically; proxy accounts are supported too. CLI and capture settings configure local integration.'))}</p></div><button class="btn" id="codex-refresh">${esc(rt('刷新', 'Refresh'))}</button></div><div id="codex-body"><p class="route-muted">${esc(rt('正在读取…', 'Loading…'))}</p></div><section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量','Account usage'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计。','Based on recent requests captured by the local proxy.'))}</p></div><button class="btn" id="codex-usage-refresh">${esc(rt('刷新','Refresh'))}</button></div><div id="codex-account-usage-list"></div></section></section>${ENGINES.filter(engine => !DEDICATED_CONNECTION_PANELS.includes(engine.id)).map(genericConnectionPanel).join('')}`;
     $('[data-agent-access]').onclick = () => window.openAgentAccess({api,rt});
+    $('[data-panel-link-settings]').onclick = () => $('#panel-link-options').showModal();
     const copyLink = $('[data-copy-panel-link]');
     copyLink.onclick = () => copyPanelAccessLink(copyLink);
     const linkMachineSelect = $('[data-panel-link-machine]');
