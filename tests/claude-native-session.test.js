@@ -292,8 +292,9 @@ test('follow-up messages are delivered immediately while the terminal is working
   await sleep(30);
   assert.equal(f.frames.filter(frame => frame.type === 'user').length, 2, 'explicit queue must wait');
 
-  // Terminal consumes the inserted follow-up mid-turn: M1 must NOT be prematurely closed; both settle together on turn end.
-  f.append({ type: 'user', promptId: 'p2', message: { content: f.frames.filter(frame => frame.type === 'user')[1].message.content } });
+  // Terminal consumes the inserted follow-up mid-turn via Claude Code's queued_command attachment:
+  // M1 must NOT be prematurely closed; both settle together on turn end.
+  f.append({ type: 'attachment', attachment: { type: 'queued_command', prompt: f.frames.filter(frame => frame.type === 'user')[1].message.content } });
   await until(() => f.events.some(e => e.event === 'turn' && e.data.id === 'mid-turn-insert'));
   assert.equal(f.events.filter(e => e.event === 'done').length, 0, 'M1 stays open until merged turn finishes');
 

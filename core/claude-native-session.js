@@ -164,8 +164,10 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
           }
         }
       }
-      if (row.type === 'user' && inFlight.length) {
-        const content = textOf(message);
+      const queuedPrompt = row.type === 'attachment' && row.attachment?.type === 'queued_command' && typeof row.attachment.prompt === 'string'
+        ? row.attachment.prompt : '';
+      if ((row.type === 'user' || queuedPrompt) && inFlight.length) {
+        const content = queuedPrompt || textOf(message);
         const matched = [];
         for (let i = 0; i < inFlight.length; ) {
           if (content.includes(inFlight[i].marker)) matched.push(inFlight.splice(i, 1)[0]);

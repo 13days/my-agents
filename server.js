@@ -736,6 +736,11 @@ function sessionMessages(id, options = {}) {
       const last = messages.at(-1); const duration = d.durationMs ?? d.duration_ms;
       if (last?.role === 'assistant' && typeof duration === 'number' && duration >= 0) last.durationMs = duration;
     }
+    if (relay && d.type === 'attachment') {
+      const timestamp = messageTimestamp(d.timestamp);
+      messages.push({ role: 'user', text: relay.text, images: [], source: relay.source, relayMessageId: relay.relayMessageId, ...(timestamp ? { timestamp } : {}) });
+      return;
+    }
     if (!d.message) return;
     const timestamp = messageTimestamp(d.timestamp);
     if (d.type === 'user') {
