@@ -5,7 +5,7 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
   const owners = new Map();
   const store = dir ? require('../core/run-store').createRunStore({ dir }) : null;
   function owner(id) {
-    if (!owners.has(id)) owners.set(id, { sessions: new Map(), records: new Map(), peer: null, relay: null });
+    if (!owners.has(id)) owners.set(id, { sessions: new Map(), records: new Map(), peer: null, relay: null, preparing: 0 });
     return owners.get(id);
   }
   function sweepIdle() {
@@ -84,6 +84,7 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
     },
     record: (id, sid) => owner(id).records.get(sid),
     prune: options => store?.prune?.(options) || { removed: 0, reclaimedBytes: 0, remaining: 0 },
+    preparing: () => [...owners.values()].some(entry => entry.preparing > 0),
     running({ sessionIds = false } = {}) {
       const ids = [];
       for (const entry of owners.values()) for (const [sid, session] of entry.sessions) {

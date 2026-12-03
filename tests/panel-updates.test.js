@@ -19,24 +19,54 @@ test('stable npm versions sort numerically, including an installed prerelease', 
   assert.throws(() => newerRelease('other','1.1.0'));
 });
 test('version checks coalesce and cache, a failed secondary source does not hide the npm update', async t => {
-  let checks = 0, restarts = 0, installs = 0, busy = true, finish;
+  let checks = 0, restarts = 0, installs = 0, preparations = 0, busy = true, finish;
   const dir = temp(t), build = { version:'1.0.0', gitCommit:'' };
   const installer = { source:async () => 'npm', github:async () => { throw Error('offline'); },
     npm:async () => { checks++; return { value:'1.1.0', newer:true }; },
+    prepare: async () => { preparations++; },
     install: async () => { installs++; await new Promise(resolve => { finish = resolve; }); } };
   const updates = createPanelUpdates({ dir, build, installer, busy:() => busy, restart:() => { restarts++; } });
+  t.after(() => updates.stop());
   const [a,b] = await Promise.all([updates.check(),updates.check(true)]);
   assert.equal(a.target,b.target); assert.equal(a.github.error,'offline');
   await updates.check(true); assert.equal(checks,1);
   assert.throws(() => updates.apply('1.2.0'),/检查/);
-  assert.throws(() => updates.apply(a.target),/任务/);
-  busy = false; assert.equal(updates.apply(a.target).job.phase,'installing');
-  assert.throws(() => updates.apply(a.target),/进行/);
-  await new Promise(setImmediate); assert.equal(installs,1);
+  assert.equal(updates.apply(a.target).job.phase,'preparing');
+  assert.equal(updates.apply(a.target).job.phase,'preparing');
+  await new Promise(setImmediate);
+  assert.equal(updates.status().job.phase,'queued');
+  assert.equal(preparations,1); assert.equal(installs,0); assert.equal(restarts,0);
+  assert.equal(createPanelUpdates({ dir, build }).status().job.phase,'queued');
+  busy = false;
+  await waitFor(() => installs === 1);
+  assert.equal(updates.apply(a.target).job.phase,'installing');
+  busy = true;
   finish(); await new Promise(setImmediate);
+  assert.equal(updates.status().job.phase,'installed'); assert.equal(restarts,0);
+  busy = false;
+  await waitFor(() => restarts > 0);
   assert.equal(restarts,1); assert.equal(updates.status().job.phase,'restarting');
   assert.equal(createPanelUpdates({ dir, build }).status().job.phase,'failed');
   assert.equal(createPanelUpdates({ dir, build:{...build, version:a.target} }).status().job.phase,'done');
+});
+async function waitFor(predicate, timeout = 7000) {
+  const until = Date.now() + timeout;
+  while (!predicate()) {
+    if (Date.now() > until) assert.fail('Update did not advance');
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+test('a persisted update resumes after startup without another click or notification', async t => {
+  const dir = temp(t), build = { version:'1.0.0', gitCommit:'' };
+  fs.writeFileSync(path.join(dir, 'panel-update-install.json'), JSON.stringify({ source:'npm', from:'1.0.0', target:'1.1.0', phase:'queued' }));
+  let installs = 0, notices = 0;
+  const installer = { source:async () => 'npm', github:async () => ({}), npm:async () => ({ value:'1.2.0', newer:true }),
+    install:async (kind, target) => { assert.equal(target,'1.1.0'); installs++; } };
+  const updates = createPanelUpdates({ dir, build, installer, notify:async () => { notices++; } });
+  t.after(() => updates.stop());
+  updates.start();
+  await waitFor(() => updates.status().job.phase === 'manual', 15000);
+  assert.equal(installs,1); assert.equal(notices,0);
 });
 test('GitHub installation fast-forwards the reviewed main commit and keeps unrelated edits', async t => {
   const dir = temp(t), remote = path.join(dir,'origin'), root = path.join(dir,'panel');
@@ -55,13 +85,18 @@ test('GitHub installation fast-forwards the reviewed main commit and keeps unrel
   }});
   assert.equal(await installer.source(),'git');
   assert.deepEqual(await installer.github(base,true),{value:target,newer:true});
+  fs.writeFileSync(path.join(remote,'b'),'newer');
+  git(remote,'commit','-am','newer');
+  await installer.prepare('git',target,{gitCommit:base});
   assert.equal(git(root,'rev-parse','HEAD'),base);
   fs.writeFileSync(path.join(root,'a'),'local');
   fs.writeFileSync(path.join(root,'b'),'conflict');
-  await assert.rejects(installer.install('git',target,{gitCommit:base}));
+  await assert.rejects(installer.install('git',target,{gitCommit:base},() => true));
   assert.equal(fs.readFileSync(path.join(root,'b'),'utf8'),'conflict');
   fs.writeFileSync(path.join(root,'b'),'base');
-  await installer.install('git',target,{gitCommit:base});
+  assert.equal(await installer.install('git',target,{gitCommit:base},() => false),false);
+  assert.equal(git(root,'rev-parse','HEAD'),base);
+  await installer.install('git',target,{gitCommit:base},() => true);
   assert.equal(git(root,'rev-parse','HEAD'),target); assert.equal(fs.readFileSync(path.join(root,'a'),'utf8'),'local');
 });
 test('npm and npx update their own installation and verify the installed package', async t => {
@@ -74,13 +109,16 @@ test('npm and npx update their own installation and verify the installed package
     const installer = createInstaller({root,run: async (cmd,args) => {
       assert.equal(cmd,'npm');
       if (args[0] === 'root') return modules;
+      if (args[0] === 'cache') { assert.equal(args[1],'add'); assert.equal(args.at(-1),pack + '@1.1.0'); return; }
       assert.equal(args[0],'install');assert.equal(args.at(-1),pack + '@1.1.0');
       if (kind === 'npx') assert.ok(args.includes(prefix)); else assert.ok(args.includes('--global'));
       fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({version: ++calls === 1 ? '1.0.0' : '1.1.0'}));
     }});
     assert.equal(await installer.source(),kind);
-    await assert.rejects(installer.install(kind,'1.1.0',{version:'1.0.0'}),/版本/);
-    await installer.install(kind,'1.1.0',{version:'1.0.0'});
+    await installer.prepare(kind,'1.1.0',{version:'1.0.0'});
+    assert.equal(calls,0);
+    await assert.rejects(installer.install(kind,'1.1.0',{version:'1.0.0'},() => true),/版本/);
+    await installer.install(kind,'1.1.0',{version:'1.0.0'},() => true);
   }
 });
 test('one rolling daily allowance survives a restart, a channel change and a lost acknowledgment', async t => {

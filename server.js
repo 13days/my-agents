@@ -1891,7 +1891,15 @@ upstreams.add({ id: 'codex-subscription-relay', engine: 'codex', match: url => u
   req.url = req.url.replace('/codex-subscription/internal/', '/backend-api/codex/');
   return subscriptionProxy.handle(req, res);
 } });
-const proxyServer = http.createServer(upstreams.handle);
+let activeProxyRequests = 0, pendingChatInputs = 0;
+function trackProxyResponse(res) {
+  activeProxyRequests++;
+  res.once('close', () => { activeProxyRequests--; });
+}
+const proxyServer = http.createServer((req, res) => {
+  trackProxyResponse(res);
+  return upstreams.handle(req, res);
+});
 proxyServer.on('upgrade', require('./engines/codex/proxy').codexHttpUpgrade);
 // Panel-started Codex runs go through the capture proxy unless disabled.
 const codexCaptureEnabled = () => process.env.CCP_CODEX_CAPTURE !== '0' && readPanelConfig().codexCapture !== false;
@@ -2449,7 +2457,10 @@ function subscribeChat(run, req, res, url) {
 }
 // ---------- server ----------
 const server = http.createServer(async (req, res) => {
-  if (req.url.split('?')[0].startsWith('/codex-subscription/')) return codexBridge.handle(req, res);
+  if (req.url.split('?')[0].startsWith('/codex-subscription/')) {
+    trackProxyResponse(res);
+    return codexBridge.handle(req, res);
+  }
   // 仅本机访问
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const parts = url.pathname.split('/').filter(Boolean); // e.g. ['api','skills','lark']
@@ -2770,10 +2781,11 @@ const server = http.createServer(async (req, res) => {
           return sendJSON(res, 200, { ok: true, stopped: manager.stop(id, input) });
         } catch (error) { return sendJSON(res, 400, { error: error.message }); }
       }
-      let input;
-      try { input = JSON.parse(await readBody(req, 30 * 1024 * 1024)); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效或请求过大' }); }
-      if (typeof input.gatewayContext === 'string' && input.context === undefined) input.context = input.gatewayContext;
+      pendingChatInputs++;
       try {
+        let input;
+        try { input = JSON.parse(await readBody(req, 30 * 1024 * 1024)); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效或请求过大' }); }
+        if (typeof input.gatewayContext === 'string' && input.context === undefined) input.context = input.gatewayContext;
         if (parts.length === 4 && parts[3] === 'clear-pending') {
           return sendJSON(res, 200, { detachedInputs: manager.clearPendingInputs(id, input) });
         }
@@ -2788,7 +2800,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         if (!e.status) console.warn('会话启动失败：', e.message);
         return sendJSON(res, e.status || 400, { error: e.message });
-      }
+      } finally { pendingChatInputs--; }
     }
 
     // One management contract, separate account pools and routing for each engine.
@@ -3483,7 +3495,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
 const backgroundPanel = process.env.CCP_BACKGROUND_SERVICE === '1';
 const panelUpdates = HISTORY_WORKER ? null : require('./core/panel-updates').createPanelUpdates({
   dir: DATA_DIR,
-  busy: () => !!(manager.running().length || manager.preparing().length || executionRuntime.running().length || accountRouter.sessions().items.some(item => item.running)),
+  busy: () => !!(pendingChatInputs || activeProxyRequests || manager.running().length || executionRuntime.preparing() || executionRuntime.running().length || feishuGateway.busy() || wecom.busy()),
   restart: backgroundPanel || typeof process.execve === 'function' && process.platform !== 'win32' ? () => stopPanel(0, !backgroundPanel) : null,
   notify: require('./core/update-notices').createUpdateNotices({ dir: DATA_DIR, cluster, network: clusterNetwork, recipient() {
     for (const bot of feishuGateway.bots()) {

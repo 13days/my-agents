@@ -29,6 +29,7 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
   let config, saved, socket, generation = 0, phase = 'disabled', lastError = '';
   let saving = Promise.resolve();
   const starting = new Map(), watches = new Set(), choices = new Map();
+  let pendingMessages = 0;
 
   function reload() {
     config = read(configFile, defaults);
@@ -87,9 +88,10 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
         });
       },
       onMessage(body, reply, sendToChat) {
+        pendingMessages++;
         receive(body, reply, sendToChat, epoch).catch(() => {
           if (epoch === generation) lastError = '消息处理或回复失败，请在面板「对话」核对本轮结果。';
-        });
+        }).finally(() => { pendingMessages--; });
       },
     });
   }
@@ -156,9 +158,10 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
     let content = '', done = false, unwatch, delivery = Promise.resolve();
     // Serialize frames with the same callback request ID, including permission and terminal events.
     function send(text, finish) {
+      pendingMessages++;
       delivery = delivery.then(() => authorized() && answer(text, finish)).catch(() => {
         if (authorized()) lastError = '回复投递失败，完整记录请查看面板「对话」。';
-      });
+      }).finally(() => { pendingMessages--; });
     }
     function cancel() { done = true; unwatch?.(); watches.delete(cancel); }
     watches.add(cancel);
@@ -337,7 +340,7 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
     if (!canStart() || phase !== 'connected' || !owner()) throw Error('企业微信 Owner 尚未连接');
     return socket.sendMarkdown(owner(), text);
   }
-  return { status, start, stop, reload, configure, notifyOwner, models: input => panel.models(input) };
+  return { status, start, stop, reload, configure, notifyOwner, busy: () => !!(pendingMessages || watches.size), models: input => panel.models(input) };
 }
 
 module.exports = { createWecom };

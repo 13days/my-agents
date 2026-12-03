@@ -93,12 +93,15 @@ test('WeCom long connection authenticates, fences membership and resumes only th
   assert.equal(turns.length,0);
   send('a','one'); send('a','one'); send('b','two');
   const one = await waitTurn('one'), two = await waitTurn('two');
+  assert.equal(gateway.busy(),true);
   assert.equal(one.engine,'claude'); assert.equal(one.workspaceId,'design');
   assert.equal(two.sessionId,one.sessionId); assert.equal(two.mode,'queue');
   sessions.get(one.sessionId).publish('permission',{messageId:one.messageId,id:'approval'});
   finish(one,'first result'); finish(two,'second result');
+  assert.equal(gateway.busy(),true);
   assert.equal((await final('a')).body.stream.content,'first result');
   assert.equal((await final('b')).body.stream.content,'second result\n\n执行机器：devbox · codex');
+  await until(() => !gateway.busy());
   assert.deepEqual(frames('a').map(f => f.body.stream.finish),[false,false,true]);
   assert.equal(new Set(frames('a').map(f => f.body.stream.id)).size,1);
   assert.equal(frames('invalid').length + frames('group-stranger').length,0);

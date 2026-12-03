@@ -1569,14 +1569,17 @@ test('autonomous follow-up replies after a finished simple-group turn are forwar
   const base = f.sent.length;
   const topicMsg = f.msg('改代码并提 MR', { chatId: 'oc_topic_grp', chatType: 'group', threadId: 'omt_follow', mentionedBot: true });
   await f.gateway.receive(topicMsg);
+  assert.equal(f.gateway.busy(), true);
   emit('text', { messageId: id, text: '先回复一版进度。' });
   emit('done', { messageId: id, finalText: '先回复一版进度。' });
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal(f.sent.length - base, 1);
   assert.match(JSON.stringify(f.sent[base]), /先回复一版进度/);
+  assert.equal(f.gateway.busy(), false);
 
   // Later, a background task wakes Claude and emits an autonomous done event.
   emit('done', { autonomous: true, finalText: '合并请求已创建：!13689' });
+  assert.equal(f.gateway.busy(), true);
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal(f.sent.length - base, 2);
   assert.match(JSON.stringify(f.sent[base + 1]), /合并请求已创建：!13689/);

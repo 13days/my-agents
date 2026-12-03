@@ -66,6 +66,7 @@ function createFeishuBots({ dir, create = createFeishuGateway, ...options }) {
   return {
     ...primary,
     status, bots, addOrConfigure, removeBot,
+    busy: () => all().some(gateway => gateway.busy()),
     bot: appId => find(appId) || null,
     async start() { await syncExtras(); await each(gateway => gateway.start()); },
     async stop() { await Promise.allSettled(all().map(gateway => gateway.stop())); },

@@ -23,6 +23,11 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   const sessionOf = sid => { const session = sessions.get(sid); if (!session) throw Object.assign(new Error('节点上的会话已结束'), { status: 409 }); return session; };
   const relay = retained?.relay || createRelayClient(peer);
   const state = session => ({ currentId: session?.currentId || '', pendingCount: session?.pendingCount || 0, busy: !!session?.busy });
+  const handlePreparation = (method, handler) => peer.handle(method, async input => {
+    if (!retained) return handler(input);
+    retained.preparing++;
+    try { return await handler(input); } finally { retained.preparing--; }
+  });
 
   peer.handle('hello', () => ({
     runtimeCapabilities: { sessionRecovery: !!runtime }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
@@ -54,14 +59,14 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   }
   peer.handle('host.resolveDir', ({ dir }) => host.resolveDir(dir));
   if (host.listDirectories) peer.handle('host.listDirectories', options => host.listDirectories(options));
-  peer.handle('host.createWorktree', async ({ dir, operationId }) => {
+  handlePreparation('host.createWorktree', async ({ dir, operationId }) => {
     const controller = new AbortController(); if (operationId) worktrees.set(operationId, controller);
     try { return await host.createWorktree(await host.resolveDir(dir), { signal: controller.signal }); }
     finally { if (operationId) worktrees.delete(operationId); }
   });
   peer.handle('host.cancelWorktree', ({ operationId }) => { worktrees.get(operationId)?.abort(); return true; });
 
-  peer.handle('session.open', async ({ sid, engine: name, sessionId, resume, cwd, model, routeEnv, nativeOnly = false }) => {
+  handlePreparation('session.open', async ({ sid, engine: name, sessionId, resume, cwd, model, routeEnv, nativeOnly = false }) => {
     if (nativeOnly && !await engineOf(name).nativeSessionAvailable?.(sessionId)) throw new Error('原终端会话已退出或切换，未另起执行进程');
     if (sessions.has(sid) && !runtime?.record(ownerId, sid)?.closed) return { routed: !!sessions.get(sid).routed, nativeAttached: !!sessions.get(sid).nativeAttached };
     await beforeOpen(sessionId, { engine: name });

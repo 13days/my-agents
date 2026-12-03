@@ -75,14 +75,27 @@ function createInstaller({ root = path.resolve(__dirname, '..'), run, fetchJson 
     const release = await fetchJson(registry + '/' + encodeURIComponent(pkg.name) + '/latest');
     return { value: release.version, newer: newerRelease(release.version, version) };
   }
-  async function install(kind, target, build) {
+  async function prepare(kind, target, build) {
+    if (kind !== await source()) throw Error('安装来源已变化，请重新检查');
+    if (kind === 'git') {
+      if (!sha.test(target) || !sha.test(build.gitCommit)) throw Error('目标提交无效');
+      const latest = await github(build.gitCommit, true);
+      if (!latest.newer || target === build.gitCommit) throw Error('GitHub 版本已变化，请重新检查');
+      // main may advance while the update is queued. Keep the approved commit.
+      await git('merge-base', '--is-ancestor', build.gitCommit, target);
+      await git('merge-base', '--is-ancestor', target, latest.value);
+    } else if (kind === 'npm' || kind === 'npx') {
+      if (!newerRelease(target, build.version)) throw Error('目标版本无效');
+      await run('npm', ['cache', 'add', '--registry', registry, '--ignore-scripts', pkg.name + '@' + target], 300000);
+    } else throw Error('当前安装由外部工具管理，请使用原安装方式更新');
+  }
+  async function install(kind, target, build, idle) {
     if (kind !== await source()) throw Error('安装来源已变化，请重新检查');
     if (kind === 'git') {
       if (!sha.test(target) || !sha.test(build.gitCommit)) throw Error('目标提交无效');
       const before = await git('rev-parse', 'HEAD');
       if (before !== build.gitCommit && before !== target) throw Error('磁盘版本已变化，请先重启面板');
-      const latest = await github(build.gitCommit, true);
-      if (latest.value !== target || !latest.newer) throw Error('GitHub 版本已变化，请重新检查');
+      if (!idle()) return false;
       // Git refuses overlapping tracked/untracked changes, including ignored files.
       await git('merge', '--ff-only', '--no-overwrite-ignore', target);
       if (await git('rev-parse', 'HEAD') !== target) throw Error('Git 提交校验失败');
@@ -92,11 +105,12 @@ function createInstaller({ root = path.resolve(__dirname, '..'), run, fetchJson 
     } else if (kind === 'npm' || kind === 'npx') {
       if (!newerRelease(target, build.version)) throw Error('目标版本无效');
       const args = kind === 'npm' ? ['--global'] : ['--prefix', npxDir, '--save-exact'];
-      await run('npm', ['install', ...args, '--registry', registry, '--no-audit', '--no-fund', pkg.name + '@' + target], 300000);
+      if (!idle()) return false;
+      await run('npm', ['install', ...args, '--registry', registry, '--prefer-offline', '--no-audit', '--no-fund', pkg.name + '@' + target], 300000);
       if (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version !== target) throw Error('安装后的版本与请求不符');
     } else throw Error('当前安装由外部工具管理，请使用原安装方式更新');
   }
-  return { source, github, npm, install };
+  return { source, github, npm, prepare, install };
 }
 
 function createPanelUpdates({ dir, build = buildInfo, installer = createInstaller(), now = Date.now,
@@ -104,11 +118,13 @@ function createPanelUpdates({ dir, build = buildInfo, installer = createInstalle
   const file = path.join(dir, 'panel-update-install.json');
   const current = { version: build.version, commit: build.gitCommit };
   let state = { current, source: '', checkedAt: 0, github: null, npm: null, target: '', job: null };
-  let checking, applying, initial, timer;
-  const runningTarget = (kind, value) => (kind === 'git' ? current.commit : current.version) === value;
+  let checking, advancing, initial, timer, retry, stopped = false;
+  const runningVersion = kind => kind === 'git' ? current.commit : current.version;
+  const active = () => ['preparing','queued','installing','installed','manual','restarting'].includes(state.job?.phase);
   try {
     const job = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (runningTarget(job.source, job.target)) state.job = { ...job, phase: 'done', error: '' };
+    if (runningVersion(job.source) === job.target) state.job = { ...job, phase: 'done', error: '' };
+    else if (['preparing','queued'].includes(job.phase) && runningVersion(job.source) === job.from) state.job = job;
     else if (job.phase !== 'done') state.job = { ...job, phase: 'failed', error: job.error || '更新中断，请重新检查运行版本' };
   } catch {}
   function saveJob(job) { atomicWriteJson(file, job); state.job = job; }
@@ -129,29 +145,48 @@ function createPanelUpdates({ dir, build = buildInfo, installer = createInstalle
     return checking;
   }
   function apply(expected) {
-    if (applying || ['installing','installed','manual','restarting'].includes(state.job?.phase)) throw Error('更新正在进行');
+    if (active()) {
+      if (expected === state.job.target) return state;
+      throw Error('已有其他版本的更新正在进行');
+    }
     if (!expected || expected !== state.target || !['git','npm','npx'].includes(state.source)) throw Error('请先检查并选择当前可用的更新');
-    if (busy()) throw Error('当前面板有运行中的任务或代理请求，请在结束后更新');
     const source = state.source, target = state.target;
-    const job = { source, target, phase: 'installing', at: now() };
-    saveJob(job);
-    applying = Promise.resolve().then(async () => {
-      await installer.install(source, target, build);
-      saveJob({ ...job, phase: 'installed' });
-      resume();
-    }).catch(error => saveJob({ ...job, phase: 'failed', error: error.message })).finally(() => { applying = null; });
+    saveJob({ source, target, from: runningVersion(source), phase: 'preparing', at: now() });
+    resume();
     return state;
   }
   function resume() {
-    if (state.job?.phase !== 'installed' || busy()) return;
-    if (!restart) { saveJob({ ...state.job, phase: 'manual' }); return; }
-    saveJob({ ...state.job, phase: 'restarting' });
-    restart();
+    const job = state.job;
+    if (stopped || advancing || !['preparing','queued','installed'].includes(job?.phase)) return advancing;
+    const idle = () => !stopped && !busy();
+    advancing = Promise.resolve().then(async () => {
+      if (job.phase === 'preparing') {
+        await installer.prepare(job.source, job.target, build);
+        saveJob({ ...job, phase: 'queued' });
+      }
+      if (!idle()) return;
+      if (state.job.phase === 'queued') {
+        saveJob({ ...job, phase: 'installing' });
+        const installed = await installer.install(job.source, job.target, build, idle);
+        saveJob({ ...job, phase: installed === false ? 'queued' : 'installed' });
+        if (installed === false || !idle()) return;
+      }
+      saveJob({ ...job, phase: restart ? 'restarting' : 'manual' });
+      if (restart) await restart();
+    }).catch(error => saveJob({ ...job, phase: 'failed', error: error.message })).finally(() => {
+      advancing = null;
+      clearTimeout(retry);
+      if (!stopped && ['queued','installed'].includes(state.job.phase)) {
+        retry = setTimeout(resume, 3000);
+        retry.unref();
+      }
+    });
+    return advancing;
   }
   async function tick() {
     resume();
     const snapshot = await check();
-    if (snapshot.target && !['installing','installed','manual','restarting'].includes(state.job?.phase)) {
+    if (snapshot.target && !active()) {
       await notify(snapshot);
     }
   }
@@ -160,6 +195,6 @@ function createPanelUpdates({ dir, build = buildInfo, installer = createInstalle
     initial = setTimeout(work, 10000); initial.unref();
     timer = setInterval(work, 60000); timer.unref();
   }
-  return { status: () => state, check, apply, start, stop() { clearTimeout(initial); clearInterval(timer); } };
+  return { status: () => state, check, apply, start, stop() { stopped = true; clearTimeout(retry); clearTimeout(initial); clearInterval(timer); } };
 }
 module.exports = { createInstaller, createPanelUpdates, newerRelease };

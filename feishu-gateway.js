@@ -85,6 +85,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   const contacts = require('./feishu-contacts').createContactDirectory({ inbox, getChannel: () => channel, getAppId: () => config.appId, now });
   const topicMarks = new Map();
   const followUps = new Map(); // sessionId -> cleanup fn for autonomous post-done follow-up replies
+  let followUpDeliveries = 0;
   function attachFollowUp(sessionId, { transport, msg, footer, onDoneText = '' }) {
     followUps.get(sessionId)?.();
     let closed = false, lastSent = onDoneText, unsub = null;
@@ -92,7 +93,6 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (closed) return;
       closed = true;
       if (followUps.get(sessionId) === stop) followUps.delete(sessionId);
-      monitors.delete(stop);
       unsub?.();
     };
     try {
@@ -104,11 +104,11 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
         if (!body || body === lastSent) return;
         lastSent = body;
         const note = typeof footer === 'function' ? footer() : footer;
-        sendMarkdown(transport, { ...msg, threadId: threadOf(msg) }, body + (note ? '\n\n' + note : ''), { attribution: true }).catch(rememberError);
+        followUpDeliveries++;
+        sendMarkdown(transport, { ...msg, threadId: threadOf(msg) }, body + (note ? '\n\n' + note : ''), { attribution: true }).catch(rememberError).finally(() => { followUpDeliveries--; });
       });
     } catch { return; }
-    followUps.set(sessionId, stop);
-    monitors.add(stop);
+    if (closed) unsub?.(); else followUps.set(sessionId, stop);
   }
   const threadContext = require('./core/feishu-thread-context').createThreadContext({
     client: () => channel?.rawClient, appId: () => config.appId, botName: () => channel?.botIdentity?.name || '',
@@ -1117,6 +1117,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   }
   async function stop() {
     channelEpoch++;
+    for (const stopFollowUp of followUps.values()) stopFollowUp();
     await Promise.allSettled([...monitors].map(finish => finish()));
     const old = channel; channel = null;
     if (old) await old.disconnect().catch(() => {});
@@ -1193,6 +1194,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   }
   return {
     start, stop, configure, status, receive, action, repairCard, sendReply, labelContact, refreshContacts,
+    busy: () => !!(inFlight.size || locks.size || monitors.size || followUpDeliveries),
     bootstrapRuntime: applyRuntime,
     async reload() { await stop(); reloadFiles(); applyRuntime(); return status(); },
     async heartflowNotice({owner,card,messageId}) {

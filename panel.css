@@ -1645,7 +1645,9 @@ body[data-sidebar-collapsed="true"] #emptyBrowse { display: inline-flex; }
 .launch-folder:hover,.chat-launch .panel-select-trigger:hover,.chat-launch #chat-settings-toggle:hover { background:var(--hover); color:var(--text); }
 .launch-folder span,.launch-machine .panel-select-value,.launch-model .panel-select-value { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .launch-folder { max-width:38%; }
-.launch-folder i { font-style:normal; }
+#chat-settings-toggle { display:inline-flex; align-items:center; justify-content:center; gap:4px; }
+#chat-settings-toggle > svg, .launch-folder > svg:last-child { display:block; width:1em; height:1em; stroke-width:2; }
+#chat-settings-toggle[aria-expanded="true"] > svg { transform:rotate(180deg); }
 .launch-machine { max-width:48%; }
 .chat-launch .panel-select { min-width:0; width:auto; max-width:100%; }
 .chat-launch .chat-top:not([hidden]) { max-height:33vh; overflow:auto; border:1px solid var(--border); border-radius:12px; margin-bottom:8px; padding:12px; background:var(--panel); }
