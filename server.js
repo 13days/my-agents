@@ -2455,6 +2455,20 @@ const server = http.createServer(async (req, res) => {
   if (scope && !knownProjects().includes(scope)) scope = '';
 
   try {
+    if (url.pathname === '/panel-access') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" });
+        return res.end(fs.readFileSync(path.join(__dirname, 'http/panel-access.html')));
+      }
+      if (req.method !== 'POST') return sendJSON(res, 405, { error: 'method not allowed' });
+      if (req.headers['sec-fetch-site'] === 'cross-site' || !String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 403, { error: '拒绝跨站请求' });
+      let key;
+      try { ({ key } = JSON.parse(await readBody(req, 1024))); } catch { return sendJSON(res, 400, { error: '无效的访问链接' }); }
+      if (!auth.redeemAccessLink(key, res)) return sendJSON(res, 401, { error: '链接已使用或已失效，请在原面板重新复制。' });
+      return sendJSON(res, 200, { ok: true });
+    }
     if (req.method === 'GET' && ['/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
       const assetPath = path.join(__dirname, url.pathname.slice(1));
       const stream = fs.createReadStream(assetPath);
@@ -2477,7 +2491,7 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] !== 'api') {
       // 静态页面
       if (auth.login(req, res, url)) { res.writeHead(302, { Location: '/' }); return res.end(); }
-      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌：请用启动日志中的链接打开面板'); }
+      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已打开的面板进入「连接电脑」，点击「复制面板访问链接」，或使用启动日志中的登录链接。'); }
       // A missing script must never receive the SPA document during a rolling update.
       if (/\.(?:js|mjs|css|woff2?|png|svg|ico|map)$/i.test(url.pathname) && (parts.length === 1 || ['assets', 'vendor'].includes(parts[0]))) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -2491,6 +2505,12 @@ const server = http.createServer(async (req, res) => {
     // Every API route shares one Host/Origin/token guard.
     const denied = auth.check(req);
     if (denied) return sendJSON(res, 403, { error: denied });
+    if (url.pathname === '/api/panel-access-link' && req.method === 'POST') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!auth.requireToken) return sendJSON(res, 409, { error: '此面板仅监听本机。请在启动配置中设置 MY_AGENTS_BIND 为局域网地址并重启面板。' });
+      const { lanOrigin } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
+      return sendJSON(res, 201, { path: auth.issueAccessLink(), lanOrigin });
+    }
     if (parts[1] === 'codex-bridge' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
       try { const catalog = await subscriptionModels(); return sendJSON(res, 200, { basePath: '/codex-subscription', token: bridgeToken, ...catalog }); }

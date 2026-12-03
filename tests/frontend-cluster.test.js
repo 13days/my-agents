@@ -76,6 +76,8 @@ test('cluster response renders health, membership, gateways, and transfer candid
   assert.match(section.innerHTML, /Receives chat messages/);
   assert.match(section.innerHTML, /On standby/);
   assert.match(section.innerHTML, /data-cluster-transfer="linux"/);
+  assert.equal(section.innerHTML.match(/data-copy-panel-link/g)?.length, 1);
+  assert.match(section.innerHTML.split('</article>')[0], /data-copy-panel-link/);
   assert.doesNotMatch(section.innerHTML, /IM ingress|Agent runtime|Panel link/, 'no internal jargon');
 });
 

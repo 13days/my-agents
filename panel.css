@@ -73,7 +73,8 @@ button, a, input, select, textarea, summary { outline-offset: 3px; }
 .machine-directory-actions { display:flex; justify-content:flex-end; gap:10px; }
 .machine-directory-actions button { padding:0; border:0; background:none; color:var(--accent); font:inherit; cursor:pointer; }
 .machine-directory-actions button:hover { text-decoration:underline; }
-.machine-card footer { padding-top:12px; border-top:1px solid var(--border); font-size:0.625rem; }
+.machine-card footer { padding-top:12px; border-top:1px solid var(--border); font-size:0.625rem; flex-wrap:wrap; }
+.machine-card footer .route-muted { margin-inline-end:auto; }
 .machine-error { margin-top:14px; color:var(--danger); font-size:0.6875rem; overflow-wrap:anywhere; }
 .cluster-diagnostics,.runtime-advanced { margin:22px 0; padding:16px 18px; background:var(--panel); border:1px solid var(--border); border-radius:10px; }
 .cluster-diagnostics summary,.runtime-advanced > summary { color:var(--muted); cursor:pointer; font-size:0.75rem; }

@@ -5089,6 +5089,7 @@ async function renderClusterPanel(savedConfig) {
     for (const node of nodeList.nodes || []) {
       if (node.remote && !rows.some(member => member.id === node.id)) rows.push({ ...node, onlyRuns: true, online: node.connected, runtimeConnected: node.connected });
     }
+    const copyLinkButton = `<button type="button" class="btn" data-copy-panel-link title="${esc(rt('在另一台电脑上登录此面板。链接可使用一次，10 分钟内有效。', 'Sign in to this panel on another computer. The link works once within 10 minutes.'))}">${esc(rt('复制面板访问链接', 'Copy panel access link'))}</button>`;
     const cards = rows.map(member => {
       const machine = machines.find(item => item.id === member.id), directory = machine?.defaultDirectory;
       const local = member.id === selfId, primary = member.id === leaderId;
@@ -5096,7 +5097,7 @@ async function renderClusterPanel(savedConfig) {
       const runs = member.runtimeConnected || local, up = member.online || local;
       const role = primary ? rt('接收聊天消息', 'Receives chat messages') : member.witness ? rt('见证节点', 'Witness') : member.onlyRuns ? rt('只运行任务', 'Runs tasks only') : local ? rt('本机', 'This computer') : rt('接收待命', 'On standby');
       const folder = machine ? `<dt>${esc(rt('默认文件夹', 'Default folder'))}</dt><dd class="machine-directory-actions">${directory ? `<button type="button" data-copy-directory="${esc(directory)}">${esc(rt('复制', 'Copy'))}</button>` : ''}<button type="button" data-machine-directory="${esc(member.id)}" ${machine.online ? '' : 'disabled'}>${esc(rt('选择目录', 'Choose folder'))}</button></dd><dd class="machine-directory">${esc(directory || rt('尚未获取', 'Not available'))}</dd>` : '';
-      return `<article class="machine-card${primary ? ' is-leader' : ''}"><header><div><h3>${esc(member.label || member.id)}</h3><code>${esc(member.id)}</code></div><div class="machine-roles">${clusterStatusBadge(role, primary ? 'good' : 'muted')}${preferred && member.id === preferred ? clusterStatusBadge(rt('默认执行', 'Default for tasks'), 'good') : ''}</div></header><dl><dt>${esc(rt('状态', 'Status'))}</dt><dd>${clusterStatusBadge(!up ? rt('离线', 'Offline') : member.witness ? rt('在线', 'Online') : runs ? rt('在线，可运行任务', 'Online, ready for tasks') : rt('正在恢复执行连接', 'Reconnecting to run tasks'), up ? 'good' : 'danger')}</dd>${folder}</dl>${machine ? machineProjects(machine, spaces.config.projects) : ''}<footer><span class="route-muted">${esc([member.platform, member.version && 'v' + String(member.version).replace(/^v/, ''), member.build?.gitCommit?.slice(0, 8), member.onlyRuns && (member.ssh ? 'SSH' : 'WebSocket')].filter(Boolean).join(' · '))}</span>${data.leader && !primary && member.online && !member.witness && !member.onlyRuns ? `<button class="btn" data-cluster-transfer="${esc(member.id)}">${esc(rt('改由此机接收消息', 'Receive chat messages here'))}</button>` : ''}</footer>${diagnostic?.error ? `<p class="machine-error">${esc(diagnostic.error)}</p>` : ''}</article>`;
+      return `<article class="machine-card${primary ? ' is-leader' : ''}"><header><div><h3>${esc(member.label || member.id)}</h3><code>${esc(member.id)}</code></div><div class="machine-roles">${clusterStatusBadge(role, primary ? 'good' : 'muted')}${preferred && member.id === preferred ? clusterStatusBadge(rt('默认执行', 'Default for tasks'), 'good') : ''}</div></header><dl><dt>${esc(rt('状态', 'Status'))}</dt><dd>${clusterStatusBadge(!up ? rt('离线', 'Offline') : member.witness ? rt('在线', 'Online') : runs ? rt('在线，可运行任务', 'Online, ready for tasks') : rt('正在恢复执行连接', 'Reconnecting to run tasks'), up ? 'good' : 'danger')}</dd>${folder}</dl>${machine ? machineProjects(machine, spaces.config.projects) : ''}<footer><span class="route-muted">${esc([member.platform, member.version && 'v' + String(member.version).replace(/^v/, ''), member.build?.gitCommit?.slice(0, 8), member.onlyRuns && (member.ssh ? 'SSH' : 'WebSocket')].filter(Boolean).join(' · '))}</span>${local ? copyLinkButton : ''}${data.leader && !primary && member.online && !member.witness && !member.onlyRuns ? `<button class="btn" data-cluster-transfer="${esc(member.id)}">${esc(rt('改由此机接收消息', 'Receive chat messages here'))}</button>` : ''}</footer>${diagnostic?.error ? `<p class="machine-error">${esc(diagnostic.error)}</p>` : ''}</article>`;
     }).join('');
     const automatic = rt('自动 · 接到任务的面板', 'Automatic · receiving panel');
     const selector = spaces ? `<label class="machine-default-setting"><span><strong>${esc(rt('新任务默认执行机器', 'Default machine for new tasks'))}</strong><small>${esc(rt('自动模式下，网页任务在当前面板执行，聊天任务在接收消息的电脑执行。会话和机器人单独选过的机器优先。', 'Automatic runs web tasks on this panel and chat tasks on the receiver. Conversation and bot settings take precedence.'))}</small></span><select id="execution-default" aria-label="${esc(rt('新任务默认执行机器', 'Default machine for new tasks'))}"><option value="">${esc(automatic)}</option>${preferred && !machines.some(m => m.id === preferred) ? `<option selected disabled value="${esc(preferred)}">${esc(preferred)} · ${esc(rt('未连接','Disconnected'))}</option>` : ''}${machines.map(m => `<option value="${esc(m.id)}"${m.id === preferred ? ' selected' : ''}${m.online ? '' : ' disabled'}>${esc(m.label || m.id)}${m.online ? '' : ' · ' + esc(rt('离线','Offline'))}</option>`).join('')}</select></label>` : '';
@@ -5109,6 +5110,7 @@ async function renderClusterPanel(savedConfig) {
     globalThis.renderClusterHealth?.(section, data);
     $('#cluster-refresh').onclick = renderClusterPanel;
     const addNode = $('#machine-add-node'); if (addNode) addNode.onclick = openNodeAccess;
+    section.querySelectorAll('[data-copy-panel-link]').forEach(button => button.onclick = () => copyPanelAccessLink(button));
     section.querySelectorAll('[data-copy-directory]').forEach(button => button.onclick = async () => { try { await navigator.clipboard.writeText(button.dataset.copyDirectory); toast(rt('已复制完整目录', 'Full path copied')); } catch { toast(rt('请选中下方完整路径手动复制', 'Select the full path below to copy it'), false); } });
     const saveSetting = async (input, propagate = false) => {
       section.pendingSave = true; ++section.loadRevision;
@@ -5130,6 +5132,28 @@ async function renderClusterPanel(savedConfig) {
     });
     section.querySelectorAll('[data-cluster-transfer]').forEach(button => button.onclick = async () => { button.disabled = true; try { await api('POST', 'cluster/transfer', { target: button.dataset.clusterTransfer }); toast(rt('已请求移交聊天软件连接', 'Chat connection transfer requested')); await renderClusterPanel(); } catch (error) { toast(error.message, false); } finally { if (button.isConnected) button.disabled = false; } });
   } catch (error) { if (section.isConnected) { section.hidden = false; section.innerHTML = `<p class="cluster-warning" role="alert">${esc(error.message)}</p>`; } }
+}
+async function copyPanelAccessLink(button) {
+  button.disabled = true;
+  try {
+    const { path, lanOrigin } = await api('POST', 'panel-access-link', {});
+    const localAddress = /^(?:localhost\.?|127\.[\d.]+|0\.0\.0\.0|\[::1?\])$/i.test(location.hostname);
+    const origin = localAddress ? lanOrigin : location.origin;
+    if (!origin) throw new Error(rt('未找到可供其他电脑访问的面板地址，请检查局域网连接。', 'No LAN address is available for this panel. Check the network connection.'));
+    const link = new URL(path, origin).href;
+    try {
+      await copyText(link, button);
+      toast(rt('已复制。在另一台电脑上打开，10 分钟内有效。', 'Copied. Open on your other computer within 10 minutes.'));
+    } catch {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'session-dialog';
+      dialog.innerHTML = `<form method="dialog"><label>${esc(rt('手动复制面板访问链接', 'Copy the panel access link manually'))}<input readonly></label><p>${esc(rt('在另一台电脑上打开。链接可使用一次，10 分钟内有效。', 'Open on your other computer. The link works once within 10 minutes.'))}</p><div class="session-dialog-footer"><button class="btn">${esc(rt('关闭', 'Close'))}</button></div></form>`;
+      const input = dialog.querySelector('input'); input.value = link;
+      dialog.onclose = () => dialog.remove();
+      document.body.append(dialog); dialog.showModal(); input.select();
+    }
+  } catch (error) { toast(error.message, false); }
+  finally { button.disabled = false; }
 }
 function machineProjects(machine, projects) {
   const linked = projects.filter(p => p.paths[machine.id]);
@@ -5671,6 +5695,23 @@ async function renderProxyTab() {
 
 // ---------- 全站内容窗口 ----------
 let expandedWindow = null;
+async function copyText(text, anchor) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    // Remote HTTP panels may not have Clipboard API access. Copy only on
+    // this explicit click, using a temporary field inside the active dialog.
+    const focus = document.activeElement, selection = getSelection();
+    const ranges = Array.from({ length: selection?.rangeCount || 0 }, (_, i) => selection.getRangeAt(i).cloneRange());
+    const field = document.createElement('textarea'); field.value = text;
+    field.style.cssText = 'position:fixed;left:0;top:0;opacity:0;pointer-events:none';
+    (anchor.closest('dialog') || document.body).append(field);
+    try { field.select(); if (!document.execCommand('copy')) throw new Error('copy failed'); }
+    finally {
+      field.remove(); focus?.focus({ preventScroll: true });
+      if (selection) { selection.removeAllRanges(); ranges.forEach(range => selection.addRange(range)); }
+    }
+  }
+}
 function codeCopyButton(node) {
   const button = document.createElement('button'); button.type = 'button'; button.className = 'btn code-copy';
   button.textContent = ui('复制', 'Copy'); button.title = ui('复制完整代码', 'Copy complete code');
@@ -5679,21 +5720,7 @@ function codeCopyButton(node) {
     e.stopPropagation();
     const text = (node.querySelector('code') || node).textContent;
     try {
-      try { await navigator.clipboard.writeText(text); }
-      catch {
-        // Remote HTTP panels may not have Clipboard API access. Copy only on
-        // this explicit click, using a temporary field inside the active dialog.
-        const focus = document.activeElement, selection = getSelection();
-        const ranges = Array.from({ length: selection?.rangeCount || 0 }, (_, i) => selection.getRangeAt(i).cloneRange());
-        const field = document.createElement('textarea'); field.value = text;
-        field.style.cssText = 'position:fixed;left:0;top:0;opacity:0;pointer-events:none';
-        (node.closest('dialog') || document.body).append(field);
-        try { field.select(); if (!document.execCommand('copy')) throw new Error('copy failed'); }
-        finally {
-          field.remove(); focus?.focus({ preventScroll: true });
-          if (selection) { selection.removeAllRanges(); ranges.forEach(range => selection.addRange(range)); }
-        }
-      }
+      await copyText(text, node);
       button.textContent = ui('已复制', 'Copied');
       setTimeout(() => { button.textContent = ui('复制', 'Copy'); }, 1500);
     } catch { toast(ui('复制失败，请选中代码手动复制', 'Copy failed. Select the code and copy manually.'), false); }

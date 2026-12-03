@@ -9,7 +9,7 @@ const isLoopback = host => LOOPBACK.has(String(host || '').replace(/^\[|\]$/g, '
 // - Host must be an expected name (blocks DNS rebinding).
 // - A browser Origin, when present, must be the panel itself (blocks CSRF).
 // - Off-loopback binds additionally require the install token (cookie or Bearer).
-function createAuth({ port, bindHost = '127.0.0.1', dir, publicHosts = [] }) {
+function createAuth({ port, bindHost = '127.0.0.1', dir, publicHosts = [], now = Date.now }) {
   const tokenFile = path.join(dir, 'panel-token');
   let token;
   try { token = fs.readFileSync(tokenFile, 'utf8').trim(); } catch {}
@@ -24,10 +24,30 @@ function createAuth({ port, bindHost = '127.0.0.1', dir, publicHosts = [] }) {
   const cookieToken = req => (String(req.headers.cookie || '').match(/(?:^|;\s*)my_agents_token=([a-f0-9]+)/) || [])[1] || '';
   const bearer = req => (String(req.headers.authorization || '').match(/^Bearer\s+(\S+)$/i) || [])[1] || '';
   const hasToken = req => [cookieToken(req), bearer(req)].some(value => value && matches(value, token));
+  const accessLinks = new Map();
+  function setSessionCookie(res) {
+    res.setHeader('Set-Cookie', `my_agents_token=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`);
+  }
 
   return {
     token,
     requireToken,
+    issueAccessLink() {
+      const time = now();
+      for (const [key, expiry] of accessLinks) if (expiry <= time) accessLinks.delete(key);
+      if (accessLinks.size >= 256) accessLinks.delete(accessLinks.keys().next().value);
+      const key = crypto.randomBytes(32).toString('hex');
+      accessLinks.set(key, time + 10 * 60000);
+      return '/panel-access#' + key;
+    },
+    redeemAccessLink(key, res) {
+      const expiry = accessLinks.get(key);
+      if (!expiry) return false;
+      accessLinks.delete(key);
+      if (expiry <= now()) return false;
+      setSessionCookie(res);
+      return true;
+    },
     // Returns an error string, or '' when the request may proceed.
     check(req) {
       if (!hosts.has(String(req.headers.host || '')) && !requireToken) return '仅允许通过本机地址访问面板';
@@ -45,7 +65,7 @@ function createAuth({ port, bindHost = '127.0.0.1', dir, publicHosts = [] }) {
     login(req, res, url) {
       const supplied = url.searchParams.get('token');
       if (!supplied || !matches(supplied, token)) return false;
-      res.setHeader('Set-Cookie', `my_agents_token=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`);
+      setSessionCookie(res);
       return true;
     },
     pageAllowed(req) { return !requireToken || localRequest(req) || hasToken(req); },

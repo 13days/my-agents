@@ -123,6 +123,25 @@ test('auth: loopback needs no token but blocks foreign hosts and cross-site orig
   assert.doesNotThrow(() => remote.check({ headers: { host: 'dev-box:4321', authorization: 'Bearer ' + '中'.repeat(remote.token.length) } }));
 });
 
+test('panel access links expire, redeem once on the issuing panel, and establish its existing login cookie', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-link-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let time = 100;
+  const auth = createAuth({ dir, port: 4321, bindHost: '0.0.0.0', now: () => time });
+  const link = () => new URL(auth.issueAccessLink(), 'http://panel.test').hash.slice(1);
+  let cookie;
+  const res = { setHeader: (_, value) => { cookie = value; } };
+  const key = link(), expiring = link();
+  assert.notEqual(key, auth.token);
+  assert.equal(createAuth({ dir, port: 4321 }).redeemAccessLink(key, res), false);
+  assert.equal(auth.redeemAccessLink(key, res), true);
+  assert.equal(auth.redeemAccessLink(key, res), false);
+  assert.match(cookie, /HttpOnly/);
+  assert.equal(auth.check({ headers: { host: 'panel.test:4321', cookie } }), '');
+  time += 10 * 60000;
+  assert.equal(auth.redeemAccessLink(expiring, res), false);
+});
+
 test('fresh tasks open in their isolated directory and resume keeps its persisted directory', async () => {
   const { manager, registry, opened, touched } = setup();
   const host = registry.node('local').host;

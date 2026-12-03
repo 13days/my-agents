@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 my-agents</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.6 system-ui, sans-serif; }
+  body { margin: 15vh auto; max-width: 30rem; padding: 0 1.5rem; }
+  h1 { font-size: 1.25rem; }
+</style>
+<h1>my-agents</h1>
+<p role="status">正在打开面板…</p>
+<script>
+  (async () => {
+    const key = location.hash.slice(1);
+    history.replaceState(null, '', location.pathname);
+    const status = document.querySelector('[role=status]');
+    if (!key) { status.textContent = '链接缺少密钥，请在原面板重新复制。'; return; }
+    try {
+      const response = await fetch('/panel-access', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key })
+      });
+      if (!response.ok) { status.textContent = (await response.json()).error; return; }
+      location.replace('/');
+    } catch { status.textContent = '无法连接面板，请确认两台电脑的网络连接后重新打开链接。'; }
+  })();
+</script>
+</html>
