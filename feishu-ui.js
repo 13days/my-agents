@@ -18,7 +18,7 @@ async function renderFeishuGateway(revision = ++imRenderRevision) {
   const commands = feishuHelp(ENGINES.map(engine => engine.id), { copy: rt }).flatMap(group => group.rows).filter(([command]) => shortcuts.has(command));
   const c = data.config, cliSetup = data.cliSetup || { available: false, phase: 'idle' };
   $('#empty').style.display = 'none'; $('#metabar').style.display = 'none'; $('#render').classList.add('wide'); $('#render').style.display = 'block';
-  $('#title').firstChild.textContent = rt('IM 接入', 'IM connections'); $('#fpath').textContent = '';
+  $('#title').firstChild.textContent = rt('聊天软件', 'Messaging apps'); $('#fpath').textContent = '';
   $('#editBtn').disabled = $('#delBtn').disabled = true;
   $('#render').innerHTML = `${imHeader(data)}
     <div class="gateway-status chart"><div><span id="feishu-phase" class="route-badge"></span><p id="feishu-connection-note" class="route-muted"></p></div><div class="gateway-runtime" id="feishu-runtime"></div></div>
@@ -356,6 +356,7 @@ async function renderFeishuGateway(revision = ++imRenderRevision) {
   const paint = d => {
     if (!activeView() || !$('#feishu-phase')) return;
     status.dataset.phase = d.phase;
+    updateIMChannelPhase('feishu', d.phase);
     $('#gateway-service-name').textContent = d.config.domain === 'lark' ? 'Lark' : '飞书';
     $('#gateway-allowed-count').textContent = d.config.allowAllUsers ? rt('所有用户', 'All users') : String(d.config.allowedUserIds.length);
     $('#gateway-message-count').textContent = String(d.inbox?.messageCount || 0);

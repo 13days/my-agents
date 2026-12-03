@@ -14,9 +14,10 @@ test('conversation cache is bounded and does not restore a missing or evicted vi
 });
 function setupRefresh(api){
  const box={scrollTop:20,scrollHeight:200,clientHeight:100,querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0})};
+ const send={disabled:true}, steer={disabled:true};
  const prompt={value:'draft',selectionStart:2,selectionEnd:2,setSelectionRange(){}};
- const context={state:{type:'sessions'},chatView:{sessionId:'a',messages:[],lastReplayJobId:'same-job'},document:{querySelector:()=>null},api,renderChat(){context.renders++;},renders:0,streamChat(v,options){context.streams.push({v,options});v.run={};},streams:[],rt:zh=>zh,$:id=>({'#chat-messages':box,'#chat-prompt':prompt,'#chat-model':{value:'codex'},'#chat-status':{textContent:''}}[id])};
- vm.createContext(context);vm.runInContext(html.slice(html.indexOf('function captureChatPosition('), html.indexOf('const chatPageCache ='))+'const openChatRefreshes = new WeakSet();\n'+html.slice(html.indexOf('async function refreshOpenChat()'),html.indexOf('async function refreshRoutes()')),context);
+ const context={state:{type:'sessions'},chatView:{sessionId:'a',messages:[],lastReplayJobId:'same-job'},document:{querySelector:()=>null},api,renderChat(){context.renders++;},renders:0,streamChat(v,options){context.streams.push({v,options});v.run={};},streams:[],rt:zh=>zh,$:id=>({'#chat-messages':box,'#chat-prompt':prompt,'#chat-send':send,'#chat-steer':steer,'#chat-model':{value:'codex'},'#chat-status':{textContent:''}}[id])};
+ vm.createContext(context);vm.runInContext(html.slice(html.indexOf('function syncChatDraftButtons('),html.indexOf('function updateChatSendState('))+html.slice(html.indexOf('function captureChatPosition('), html.indexOf('const chatPageCache ='))+'const openChatRefreshes = new WeakSet();\n'+html.slice(html.indexOf('async function refreshOpenChat()'),html.indexOf('async function refreshRoutes()')),context);
  return context;
 }
 test('returning to the same running job reconnects once without submitting a prompt',async()=>{
@@ -25,6 +26,7 @@ test('returning to the same running job reconnects once without submitting a pro
  assert.equal(c.streams.length,1);assert.equal(c.streams[0].options.reconnect,true);
  assert.equal(c.renders,0);
  c.streams[0].options.paintHistory();assert.equal(c.renders,1);
+ assert.equal(c.$('#chat-send').disabled,false,'the restored draft is ready to send');
 });
 test('a pending refresh in another conversation does not block the current conversation',async()=>{
  let resolveA;const c=setupRefresh(url=>url);c.api=(_method,url)=>url.includes('/a/')?new Promise(resolve=>{resolveA=resolve;}):Promise.resolve({messages:[],liveReplay:true,jobId:'b-job'});

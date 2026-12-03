@@ -120,8 +120,7 @@ async function renderWecom(revision) {
       const phase = rt(...(phaseLabels[status.phase] || phaseLabels.error));
       section.querySelector('[data-phase]').textContent = phase;
       section.querySelector('[data-phase]').dataset.online = String(status.phase === 'connected');
-      const badge = document.querySelector('[data-im-channel="wecom"] .im-channel-state');
-      if (badge) badge.textContent = phase;
+      updateIMChannelPhase('wecom', status.phase);
       section.querySelector('[data-owner]').textContent = status.ownerUserId ? 'Owner · ' + status.ownerUserId : rt('等待首位发消息的成员', 'Waiting for the first sender');
       const stages = { received: ['已收信', 'Received'], restricted: ['成员无执行权限', 'Member access restricted'],
         submitted: ['已提交任务，等待回复', 'Task submitted, awaiting reply'], replied: ['企微已确认回复', 'Reply accepted by WeCom'],

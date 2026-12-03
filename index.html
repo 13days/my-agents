@@ -51,6 +51,7 @@ applyFontScale(savedFontScale);
 <button type="button" class="tab" data-type="inspector" title="诊断工具"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="nav-label">诊断工具</span><span class="cnt"></span></button>
 <button type="button" class="tab product-hidden" data-type="config" title="配置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">配置</span><span class="cnt"></span></button>
 </nav><div id="navUtilities"><button type="button" class="tab" data-type="settings" title="设置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">设置</span><span class="cnt"></span></button><button type="button" class="tab" data-type="guide" title="使用指南"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/></svg><span class="nav-label">帮助</span><span class="cnt"></span></button><button type="button" id="updates-open" aria-haspopup="dialog" aria-controls="updates-dialog" title="检查更新"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span class="nav-label">检查更新</span></button></div><div id="navFooter"><strong><span class="status-dot"></span><span id="localLabel">本地工作区</span></strong><p>PRIVATE BY DESIGN</p></div></div></aside>
+<dialog id="mobile-nav-drawer" aria-label="主导航"></dialog>
 <aside id="sidebar"><div class="library-header"><span id="libraryTitle">资源</span><span id="libraryCount"></span><button type="button" id="libraryCollapse" class="panel-toggle" aria-label="收起列表" title="收起列表"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="projbar"><select id="projSel"><option value="">全局</option></select></div>
   <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button></div>
@@ -59,8 +60,8 @@ applyFontScale(savedFontScale);
   <div id="session-engines" hidden></div>
   <div id="capture-filters" hidden></div>
   <div id="filterbar">
-    <div class="fbtn active" data-origin="user">仅自建</div>
-    <div class="fbtn" data-origin="all">全部</div>
+    <button type="button" class="fbtn active" data-origin="user" aria-pressed="true">仅自建</button>
+    <button type="button" class="fbtn" data-origin="all" aria-pressed="false">全部</button>
   </div>
   <button id="newbtn">＋ 新建</button>
   <div id="list"></div>
@@ -82,6 +83,7 @@ applyFontScale(savedFontScale);
 <main id="main">
   <div id="split-surface"><section id="split-primary">
   <div id="toolbar">
+    <button type="button" id="mobile-nav-open" class="workspace-tool" aria-haspopup="dialog" aria-controls="mobile-nav-drawer" aria-expanded="false" aria-label="打开主导航"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <button class="btn" id="libraryToggle" type="button" aria-label="展开列表" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m3-11 3 3-3 3"/></svg></button>
     <div id="toolbarIdentity"><div id="sectionCrumb">工作空间</div><div id="chat-trail"><button type="button" data-field="chat-project-map"></button><i aria-hidden="true">/</i><button type="button" data-field="chat-engine-picker"></button><i aria-hidden="true">/</i></div><div id="title">未选择<span id="fpath"></span></div></div>
     <span id="workspaceScope" class="scope-label"></span>
@@ -94,6 +96,7 @@ applyFontScale(savedFontScale);
     <button type="button" id="split-open" class="split-control" aria-haspopup="dialog" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M10 4v12"/></svg><span>分屏</span></button>
     <div id="chat-toolbar"></div>
     <button type="button" id="split-close" class="split-control" hidden>×</button>
+    <button type="button" id="workspace-search" class="workspace-tool" aria-haspopup="dialog" aria-label="搜索对话"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></svg></button>
     <button type="button" id="displayToggle" popovertarget="displayPanel"><span aria-hidden="true">Aa</span><span id="displayLabel">显示</span></button>
     <div id="displayPanel" popover="auto" role="group" aria-labelledby="displayLabel">
       <div class="display-row"><span id="fontScaleLabel">全局字号</span><div id="fontScaleControls" role="group" aria-labelledby="fontScaleLabel">
@@ -149,7 +152,7 @@ function userGuideSections() {
       copy('先在执行机器安装需要的 CLI，再配置共享账号池或完成正常登录。面板不会替你创建模型服务账号。', 'Install and sign in to the CLIs on the execution machine. Confirm they work in a terminal; the panel does not create model-service accounts.'),
       copy('打开「电脑与 AI 账号 → 连接电脑」查看哪些电脑在线，在同页选择默认执行机器和项目文件夹。', 'Open Computers & AI accounts → Computers to see which computers are online. Choose the default execution machine and project folders on the same page.'),
       copy('进入「会话 → 新对话」，确认执行机器、项目和引擎，再发送任务。并发修改同一仓库时，使用独立工作区。', 'Open Sessions → New chat. Check the execution machine, project and engine before sending. Use isolated workspaces for concurrent changes to one repository.'),
-      copy('需要从聊天工具使用时，再去「IM 接入」连接机器人、配置权限和默认执行机器。', 'To work from messaging tools, connect a bot under IM connections and configure access and the default execution machine.'),
+      copy('需要从聊天工具使用时，再去「聊天软件」连接机器人、配置权限和默认执行机器。', 'To work from messaging tools, connect a bot under Messaging apps and configure access and the default execution machine.'),
     ], target: 'sessions', action: copy('打开会话', 'Open sessions') },
     { id: 'external-agent', title: copy('从外部 Agent 发起任务', 'Start work from an external agent'), lead: copy('让能运行命令的飞书 AI 员工、OpenClaw、Codex 或 Claude Code 使用 my-agents skill，查找原会话、选择执行机器、跟进任务并取回结果。', 'Give a shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code the my-agents skill to find a conversation, choose an execution machine, track work and retrieve results.'), steps: [
       copy('在调用方安装 CLI：npm install --global --ignore-scripts @13days/my-agents。', 'On the caller, install the CLI with npm install --global --ignore-scripts @13days/my-agents.'),
@@ -198,7 +201,7 @@ function userGuideSections() {
     ], target: 'im', channel: 'wecom', action: copy('打开聊天软件', 'Open chat apps') },
     { id: 'diagnostics', title: copy('没有回应、目录报错和节点离线', 'Troubleshoot missing replies, paths and offline nodes'), lead: copy('先分清失败发生在哪一层，再决定是否需要切换。', 'Identify the failing layer before deciding what to switch.'), rows: [
       [copy('页面打不开', 'The page will not open'), copy('检查当前访问的那台面板服务和端口。localhost 只表示你当前这台电脑；它关闭后，需要访问另一台在线面板的地址。', 'Check the service and port of the panel you are visiting. localhost refers to your current computer; use another online panel’s address if it is off.')],
-      [copy('机器人没回', 'The bot does not reply'), copy('在「连接电脑」查看是否有有效 IM 主节点，再检查「IM 接入」实际连接状态、权限和消息记录。成员可达不代表已经取得主节点租约。', 'Check for a valid IM leader under Computers, then inspect the actual IM connection, access rules and message records. Reachable peers do not by themselves imply a valid leader lease.')],
+      [copy('机器人没回', 'The bot does not reply'), copy('在「连接电脑」查看是否有有效 IM 主节点，再检查「聊天软件」实际连接状态、权限和消息记录。成员可达不代表已经取得主节点租约。', 'Check for a valid IM leader under Computers, then inspect the actual IM connection, access rules and message records. Reachable peers do not by themselves imply a valid leader lease.')],
       [copy('工作目录不存在', 'Working directory does not exist'), copy('核对卡片上的执行机器，以及「项目文件夹」中这台机器的真实路径。不要在 Linux 上创建一个同名 Mac 路径来绕过检查。', 'Check the execution machine and its real path under Project folders. Do not create a Mac-shaped path on Linux just to bypass validation.')],
       [copy('执行机器离线', 'Execution machine offline'), copy('下一轮会尝试转到有效 IM 主节点。检查目标机器的项目映射和 CLI；对话检查点可接续，但文件、未提交改动和原生会话不会自动复制。', 'Restore the machine’s node or panel service, network and CLI. Other machines can run new tasks but do not automatically acquire its files or native sessions.')],
       [copy('502 / 上游超时', '502 / upstream timeout'), copy('检查代理账号、网络和上游服务，再到「抓包」查看请求状态与耗时。抓包需要请求经过代理；未接入的历史调用无法补抓。', 'Check the provider account, network and upstream service, then inspect request status and timing in Inspector. Only requests routed through the proxy can be captured; past uncaptured calls cannot be recovered.')],
@@ -220,16 +223,34 @@ function renderUserGuide() {
   $('#title').firstChild.textContent = rt('使用指南', 'User guide'); $('#fpath').textContent = '';
   const sections = userGuideSections();
   const terms = rows => `<dl>${rows.map(([title, body]) => `<div><dt>${esc(title)}</dt><dd>${esc(body)}</dd></div>`).join('')}</dl>`;
-  $('#render').innerHTML = `${viewHeading('guide')}<div class="user-guide"><div class="guide-search"><label for="guide-search">${esc(rt('查找使用方法', 'Find instructions'))}</label><input id="guide-search" type="search" placeholder="${esc(rt('搜索服务器、目录、模型、飞书、离线…', 'Search: machines, directories, models, IM, offline…'))}"><span id="guide-result" role="status" aria-live="polite"></span></div><nav class="guide-contents" aria-label="${esc(rt('指南目录', 'Guide contents'))}">${sections.map(section => `<button type="button" data-guide-jump="${section.id}">${esc(section.title)}</button>`).join('')}</nav><div class="guide-sections">${sections.map((section, index) => `<details class="guide-section" id="guide-${section.id}" ${index === 0 ? 'open' : ''}><summary>${esc(section.title)}</summary><div class="guide-section-body"><p>${esc(section.lead)}</p>${section.steps ? `<ol>${section.steps.map(step => `<li>${esc(step)}</li>`).join('')}</ol>` : ''}${section.rows ? terms(section.rows) : ''}${section.groups ? section.groups.map(group => `<h4>${esc(group.title)}</h4>${terms(group.rows)}`).join('') : ''}${section.note ? `<p class="guide-note">${esc(section.note)}</p>` : ''}${section.manuals ? `<p><a href="https://github.com/13days/my-agents/blob/main/docs/user-guide.md" target="_blank" rel="noopener noreferrer">${esc(rt('完整使用手册', 'Full user guide'))}</a> · <a href="https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md" target="_blank" rel="noopener noreferrer">${esc(rt('集群搭建手册', 'Cluster setup'))}</a> · <a href="https://github.com/13days/my-agents/blob/main/docs/agent-install.md" target="_blank" rel="noopener noreferrer">${esc(rt('Agent 安装协议', 'Agent installation protocol'))}</a></p><pre class="guide-install-prompt" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(agentInstallPrompt())}</pre><button type="button" class="btn" data-guide-copy-install>${esc(rt('复制给 Agent 安装', 'Copy Agent installation request'))}</button>` : ''}${section.target ? `<button type="button" class="btn" data-guide-target="${section.target}" data-guide-channel="${section.channel || ''}" data-guide-infra="${section.infra || ''}">${esc(section.action)} →</button>` : ''}</div></details>`).join('')}</div><p id="guide-no-results" class="route-muted" hidden>${esc(rt('没有匹配内容，请换一个关键词。', 'No matches. Try another keyword.'))}</p></div>`;
-  const host = $('#render'), filter = $('#guide-search');
+  $('#render').innerHTML = `${viewHeading('guide')}<div class="user-guide"><div class="guide-search"><label for="guide-search">${esc(rt('查找使用方法', 'Find instructions'))}</label><input id="guide-search" type="search" placeholder="${esc(rt('搜索指南，如「模型」', 'Search the guide, e.g. models'))}"><select id="guide-jump" aria-label="${esc(rt('跳至章节','Jump to section'))}"><option value="">${esc(rt('章节目录','Contents'))}</option>${sections.map(section => `<option value="${esc(section.id)}">${esc(section.title)}</option>`).join('')}</select></div><p id="guide-result" role="status"></p><div class="guide-sections">${sections.map((section, index) => `<details class="guide-section" id="guide-${section.id}" ${index === 0 ? 'open' : ''}><summary>${esc(section.title)}</summary><div class="guide-section-body"><p>${esc(section.lead)}</p>${section.steps ? `<ol>${section.steps.map(step => `<li>${esc(step)}</li>`).join('')}</ol>` : ''}${section.rows ? terms(section.rows) : ''}${section.groups ? section.groups.map(group => `<h4>${esc(group.title)}</h4>${terms(group.rows)}`).join('') : ''}${section.note ? `<p class="guide-note">${esc(section.note)}</p>` : ''}${section.manuals ? `<p><a href="https://github.com/13days/my-agents/blob/main/docs/user-guide.md" target="_blank" rel="noopener noreferrer">${esc(rt('完整使用手册', 'Full user guide'))}</a> · <a href="https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md" target="_blank" rel="noopener noreferrer">${esc(rt('集群搭建手册', 'Cluster setup'))}</a> · <a href="https://github.com/13days/my-agents/blob/main/docs/agent-install.md" target="_blank" rel="noopener noreferrer">${esc(rt('Agent 安装协议', 'Agent installation protocol'))}</a></p><pre class="guide-install-prompt" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(agentInstallPrompt())}</pre><button type="button" class="btn" data-guide-copy-install>${esc(rt('复制给 Agent 安装', 'Copy Agent installation request'))}</button>` : ''}${section.target ? `<button type="button" class="btn" data-guide-target="${section.target}" data-guide-channel="${section.channel || ''}" data-guide-infra="${section.infra || ''}">${esc(section.action)} →</button>` : ''}</div></details>`).join('')}</div><p id="guide-no-results" class="route-muted" hidden>${esc(rt('没有匹配内容，请换一个关键词。', 'No matches. Try another keyword.'))}</p></div>`;
+  const host = $('#render'), filter = $('#guide-search'), jump = $('#guide-jump');
+  const chapters = [...host.querySelectorAll('.guide-section')];
+  let expanded = null;
   filter.oninput = () => {
-    const query = filter.value.trim().toLocaleLowerCase(); let count = 0;
-    host.querySelectorAll('.guide-section').forEach(section => { const visible = !query || section.textContent.toLocaleLowerCase().includes(query); section.hidden = !visible; if (query && visible) section.open = true; if (visible) count++; });
-    host.querySelectorAll('[data-guide-jump]').forEach(button => { button.hidden = $('#guide-' + button.dataset.guideJump).hidden; });
-    $('#guide-no-results').hidden = !!count; $('#guide-result').textContent = query ? rt(`找到 ${count} 个主题`, `${count} topics found`) : '';
+    const query = filter.value.trim().toLocaleLowerCase();
+    if (query && !expanded) expanded = new Set(chapters.filter(section => section.open));
+    let count = 0;
+    for (const section of chapters) {
+      section.hidden = !!query && !section.textContent.toLocaleLowerCase().includes(query);
+      if (query) section.open = !section.hidden;
+      else if (expanded) section.open = expanded.has(section);
+      if (!section.hidden) count++;
+    }
+    if (!query) expanded = null;
+    jump.replaceChildren(jump.options[0], ...sections.filter(section => !$('#guide-' + section.id).hidden).map(section => new Option(section.title, section.id)));
+    jump.disabled = !count;
+    $('#guide-no-results').hidden = !!count;
+    $('#guide-result').textContent = query && count ? rt(`找到 ${count} 个主题`, `${count} topics found`) : '';
   };
-  host.querySelectorAll('[data-guide-copy-install]').forEach(button => button.onclick = async () => { try { await navigator.clipboard.writeText(agentInstallPrompt()); toast(rt('已复制安装要求', 'Installation request copied')); } catch { toast(rt('请选中上方安装要求手动复制', 'Select the installation request above and copy it'), false); } });
-  host.querySelectorAll('[data-guide-jump]').forEach(button => button.onclick = () => { const section = $('#guide-' + button.dataset.guideJump); section.open = true; section.scrollIntoView({ behavior: 'smooth', block: 'start' }); section.querySelector('summary').focus({ preventScroll: true }); });
+  jump.onchange = () => {
+    const section = $('#guide-' + jump.value);
+    if (!section) return;
+    section.open = true;
+    jump.value = '';
+    requestAnimationFrame(() => { section.scrollIntoView({block:'start'}); section.querySelector('summary').focus({preventScroll:true}); });
+  };
+  host.querySelectorAll('[data-guide-copy-install]').forEach(button => button.onclick = async () => { try { await copyText(agentInstallPrompt(),button); toast(rt('已复制安装要求', 'Installation request copied')); } catch { toast(rt('请选中上方安装要求手动复制', 'Select the installation request above and copy it'), false); } });
   host.querySelectorAll('[data-guide-target]').forEach(button => button.onclick = () => {
     if (button.dataset.guideTarget === 'agent-access') return window.openAgentAccess({api,rt,machineId:()=>localStorage.getItem('panel-link-machine') || 'auto'});
     if (button.dataset.guideInfra) localStorage.setItem('panel-infra-tab', button.dataset.guideInfra);
@@ -710,7 +731,7 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
 function createConversationSearch() {
   const dialog = document.createElement('dialog');
   dialog.className = 'conversation-finder';
-  dialog.innerHTML = `<div class="finder-input"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><input type="search" role="combobox" aria-autocomplete="list" aria-controls="finder-list" aria-expanded="true" maxlength="512" autocomplete="off"><button type="button" data-close>Esc</button></div>
+  dialog.innerHTML = `<div class="finder-input"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><input type="search" role="combobox" aria-autocomplete="list" aria-controls="finder-list" aria-expanded="true" maxlength="512" autocomplete="off"><button type="button" data-close><span aria-hidden="true">Esc</span><span aria-hidden="true">×</span></button></div>
     <div class="finder-toolbar"><div data-tabs></div><button type="button" data-scope hidden></button><button type="button" data-manage-tags hidden></button></div>
     <div class="finder-tag-scope" data-tag-scope hidden></div><div class="finder-states" data-states hidden></div><div class="finder-results"><div id="finder-list" role="listbox"></div><p class="finder-note" role="status"></p></div>
     <footer><span data-key-help></span></footer>`;
@@ -788,6 +809,10 @@ function createConversationSearch() {
   function syncTrigger() {
     trigger.querySelector('span').textContent = tr('搜索对话、标签、项目…','Search chats, tags, projects…');
     trigger.querySelector('kbd').textContent = shortcut;
+    const globalTrigger = $('#workspace-search');
+    globalTrigger.setAttribute('aria-keyshortcuts','Meta+K Control+K');
+    globalTrigger.setAttribute('aria-label', tr('搜索对话、项目和问答','Search chats, projects and messages'));
+    globalTrigger.title = globalTrigger.getAttribute('aria-label') + ' · ' + shortcut;
     trigger.setAttribute('aria-keyshortcuts','Meta+K Control+K');
     clear.hidden = !project || state.type !== 'sessions';
     clear.textContent = project ? project.name + '  ×' : '';
@@ -1053,6 +1078,7 @@ function createConversationSearch() {
   get('[data-scope]').onclick=()=>{scope(null);chrome();paint();input.focus();};
   clear.onclick=()=>{scope(null);trigger.focus();};
   trigger.onclick=()=>open();
+  $('#workspace-search').onclick = () => open();
   document.addEventListener('keydown',e=>{
     if (e.isComposing || e.altKey || e.shiftKey || !(e.metaKey||e.ctrlKey) || e.key.toLowerCase()!=='k') return;
     if (!dialog.open && (document.querySelector('dialog[open]') || $('#modal').style.display==='flex')) return;
@@ -1072,21 +1098,37 @@ function createConversationSearch() {
 <script>
 // IM entry points. A planned channel never receives an active configuration form.
 const IM_CHANNELS = [
-  { id: 'feishu', name: ['飞书 / Lark', 'Feishu / Lark'], available: true, description: ['机器人接入，支持私聊、群聊与话题', 'Bot access for private chats, groups and topics'] },
-  { id: 'wecom', name: ['企业微信', 'WeCom'], available: true, description: ['私聊或群聊发任务、找会话、查进度', 'Send tasks, find sessions and check progress in chat'] },
+  { id: 'feishu', name: ['飞书 / Lark', 'Feishu / Lark'] },
+  { id: 'wecom', name: ['企业微信', 'WeCom'] },
 ];
 let imSelectedChannel = localStorage.getItem('panel-im-channel') || 'feishu', imRenderRevision = 0;
 if (!IM_CHANNELS.some(channel => channel.id === imSelectedChannel)) imSelectedChannel = 'feishu';
 if (localStorage.getItem('panel-section') === 'feishu') localStorage.setItem('panel-section', 'im');
 function isFeishuView() { return state.type === 'im' && imSelectedChannel === 'feishu'; }
+function imPhaseLabel(phase) {
+  const labels = {
+    disabled: ['未启用','Off'], connecting: ['正在连接','Connecting'], connected: ['已连接','Connected'],
+    reconnecting: ['正在重连','Reconnecting'], error: ['连接异常','Connection error'],
+  };
+  return rt(...(labels[phase] || ['状态待确认','Status unknown']));
+}
 function imHeader(data) {
-  return viewHeading('im') + `<div class="im-channels" role="group" aria-label="${esc(rt('IM 渠道', 'IM channels'))}">${IM_CHANNELS.map(channel => {
-    const status = !channel.available ? rt('尚未接入', 'Not available') : channel.id === imSelectedChannel && data?.phase === 'connected' ? rt('已连接', 'Connected') : rt('可接入', 'Available');
-    return `<button type="button" class="im-channel" data-im-channel="${channel.id}" aria-pressed="${channel.id === imSelectedChannel}"><span class="im-channel-icon">${icon('chat')}</span><span class="im-channel-copy"><strong>${esc(rt(...channel.name))}</strong><small>${esc(rt(...channel.description))}</small></span><span class="im-channel-state${channel.available ? ' available' : ''}">${esc(status)}</span></button>`;
+  return viewHeading('im') + `<div class="im-channels" role="group" aria-label="${esc(rt('选择聊天软件', 'Choose a messaging app'))}">${IM_CHANNELS.map(channel => {
+    const selected = channel.id === imSelectedChannel;
+    const phase = selected && data?.phase;
+    return `<button type="button" class="im-channel" data-im-channel="${channel.id}" aria-pressed="${selected}"><strong>${esc(rt(...channel.name))}</strong>${selected ? `<span class="im-channel-state" data-im-phase="${esc(phase || '')}" ${phase ? '' : 'hidden'}>${phase ? esc(imPhaseLabel(phase)) : ''}</span>` : ''}</button>`;
   }).join('')}</div>`;
+}
+function updateIMChannelPhase(channel, phase) {
+  const badge = document.querySelector(`[data-im-channel="${channel}"] .im-channel-state`);
+  if (!badge) return;
+  badge.hidden = !phase;
+  badge.dataset.imPhase = phase || '';
+  badge.textContent = phase ? imPhaseLabel(phase) : '';
 }
 function bindIMChannelControls() {
   document.querySelectorAll('[data-im-channel]').forEach(button => button.onclick = () => {
+    if (button.dataset.imChannel === imSelectedChannel) return;
     imSelectedChannel = button.dataset.imChannel;
     localStorage.setItem('panel-im-channel', imSelectedChannel);
     writeRoute(); renderIMAccess();
@@ -1095,12 +1137,13 @@ function bindIMChannelControls() {
 function prepareIMPage() {
   $('#empty').style.display = 'none'; $('#metabar').style.display = 'none';
   $('#render').classList.add('wide'); $('#render').style.display = 'block';
-  $('#title').firstChild.textContent = rt('IM 接入', 'IM connections'); $('#fpath').textContent = '';
+  $('#title').firstChild.textContent = rt('聊天软件', 'Messaging apps'); $('#fpath').textContent = '';
   $('#editBtn').disabled = $('#delBtn').disabled = true;
 }
 function imChannelError(message) {
-  $('#render').innerHTML = imHeader() + `<section class="chart im-channel-placeholder" role="alert"><p>${esc(message)}</p><button type="button" class="btn" data-im-channel="${imSelectedChannel}">${esc(rt('重试', 'Retry'))}</button></section>`;
+  $('#render').innerHTML = imHeader() + `<section class="chart im-channel-placeholder" role="alert"><p>${esc(message)}</p><button type="button" class="btn" data-im-retry>${esc(rt('重试', 'Retry'))}</button></section>`;
   bindIMChannelControls();
+  $('[data-im-retry]').onclick = renderIMAccess;
 }
 let heartflowLoadPromise;
 async function openHeartflow() {
@@ -2985,9 +3028,14 @@ function syncPanelToggles() {
   const navClosed = document.body.dataset.navCollapsed === 'true';
   const sidebarClosed = document.body.dataset.sidebarCollapsed === 'true';
   const preview = document.body.dataset.navPreview === 'true';
-  const navLabel = !navClosed || (preview && window.matchMedia('(max-width: 560px)').matches)
+  const mobileOpener = $('#mobile-nav-open'), drawer = $('#mobile-nav-drawer');
+  mobileOpener.title = ui('打开主导航', 'Open navigation', 'ナビゲーションを開く');
+  mobileOpener.setAttribute('aria-label', mobileOpener.title);
+  mobileOpener.setAttribute('aria-expanded', String(drawer.open));
+  drawer.setAttribute('aria-label', ui('主导航','Main navigation','メインナビゲーション'));
+  const navLabel = drawer.open || !navClosed || (preview && window.matchMedia('(max-width: 560px)').matches)
     ? ui('收起导航', 'Collapse navigation') : preview ? ui('固定展开导航', 'Pin navigation open') : ui('展开导航', 'Expand navigation');
-  $('#navToggle').title = navLabel; $('#navToggle').setAttribute('aria-label', navLabel); $('#navToggle').setAttribute('aria-expanded', String(!navClosed || preview));
+  $('#navToggle').title = navLabel; $('#navToggle').setAttribute('aria-label', navLabel); $('#navToggle').setAttribute('aria-expanded', String(drawer.open || !navClosed || preview));
   const mobile = window.matchMedia('(max-width: 560px)').matches;
   const listPreview = document.body.dataset.sidebarPreview === 'true';
   const listOpen = mobile ? document.body.dataset.libraryOpen === 'true' : !sidebarClosed || listPreview;
@@ -3002,19 +3050,44 @@ function setSidebarCollapsed(collapsed) {
 document.body.dataset.sidebarCollapsed = localStorage.getItem('panel-sidebar-collapsed') || 'false';
 const narrowNav = window.matchMedia('(max-width: 560px)'), compactNav = window.matchMedia('(max-width: 1000px)');
 const navRail = $('#navrail'), navToggle = $('#navToggle'), navMenu = $('#navMenu');
+const mobileDrawer = $('#mobile-nav-drawer'), mobileNavOpen = $('#mobile-nav-open');
 let navCloseTimer;
+function closeMobileNavigation() {
+  if (!mobileDrawer.open) return;
+  mobileDrawer.close();
+  mobileDrawer.before(navRail);
+  syncPanelToggles();
+}
+mobileNavOpen.onclick = () => {
+  if (!narrowNav.matches || mobileDrawer.open) return;
+  toggleLibrary(false);
+  mobileDrawer.append(navRail);
+  mobileDrawer.showModal();
+  syncPanelToggles();
+  navToggle.focus();
+};
+mobileDrawer.addEventListener('cancel', event => { event.preventDefault(); closeMobileNavigation(); });
+mobileDrawer.addEventListener('click', event => {
+  if (event.target !== mobileDrawer) return;
+  const r = mobileDrawer.getBoundingClientRect();
+  if (event.clientX < r.left || event.clientX >= r.right || event.clientY < r.top || event.clientY >= r.bottom) closeMobileNavigation();
+});
+navMenu.addEventListener('click', event => {
+  if (mobileDrawer.open && event.target.closest('.tab,#updates-open')) closeMobileNavigation();
+}, true);
 function previewNavigation(show) {
   clearTimeout(navCloseTimer);
   document.body.dataset.navPreview = String(show);
   syncPanelToggles();
 }
 function restoreNavigation() {
+  if (!narrowNav.matches) closeMobileNavigation();
   const saved = localStorage.getItem('panel-nav-collapsed');
   document.body.dataset.navCollapsed = String(narrowNav.matches || (saved === null ? compactNav.matches : saved === 'true'));
   previewNavigation(false);
 }
 navToggle.onclick = () => {
-  if (narrowNav.matches) { previewNavigation(document.body.dataset.navPreview !== 'true'); return; }
+  if (narrowNav.matches) { closeMobileNavigation(); return; }
   const collapsed = document.body.dataset.navCollapsed !== 'true';
   document.body.dataset.navCollapsed = String(collapsed);
   localStorage.setItem('panel-nav-collapsed', String(collapsed));
@@ -3069,7 +3142,7 @@ $('#libraryCollapse').onclick = () => {
 syncPanelToggles();
 document.querySelectorAll('.fbtn').forEach(b => b.onclick = () => {
   state.origin = b.dataset.origin;
-  document.querySelectorAll('.fbtn').forEach(x => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.fbtn').forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', String(x === b)); });
   renderList();
   loadCounts();
 });
@@ -3632,6 +3705,7 @@ function applyLang() {
   $('#split-open span').textContent = rt('分屏', 'Split', '分割');
   $('#split-close').title = $('#split-close').ariaLabel = rt('关闭此分屏', 'Close this pane', 'このペインを閉じる');
   $('#displayLabel').textContent = ui('显示', 'Display', '表示');
+  $('#displayToggle').title = $('#displayToggle').ariaLabel = ui('显示设置', 'Display settings', '表示設定');
   $('#fontScaleLabel').textContent = ui('全局字号', 'Text size', '文字サイズ');
   $('#fontSmaller').setAttribute('aria-label', ui('缩小字号', 'Decrease text size', '文字を小さく'));
   $('#fontLarger').setAttribute('aria-label', ui('放大字号', 'Increase text size', '文字を大きく'));
@@ -4042,7 +4116,7 @@ async function refreshOpenChat() {
       v.messages = d.messages; v.truncated = d.truncated; v.historyBefore = d.historyBefore;
       v.needsReconcile = false;
       renderChat(position);
-      $('#chat-prompt').value = view.draft; $('#chat-prompt').setSelectionRange(view.start, view.end);
+      $('#chat-prompt').value = view.draft; syncChatDraftButtons(v); $('#chat-prompt').setSelectionRange(view.start, view.end);
       if (view.focus && document.hasFocus()) document.getElementById(view.focus)?.focus({ preventScroll: true });
       return position;
     };
@@ -4637,10 +4711,8 @@ function renderChat(position = null) {
   $('#chat-attach').onclick = () => $('#chat-image-file').click();
   $('#chat-image-file').onchange = e => { addImages(Array.from(e.target.files)); e.target.value = ''; };
   if (v.detachedInputs?.length) paintNativeQueue(v, null, v.messages);
-  if (launch) {
-    $('#chat-prompt').oninput = () => updateChatSendState(v);
-    updateChatSendState(v);
-  }
+  $('#chat-prompt').oninput = () => syncChatDraftButtons(v);
+  updateChatSendState(v);
   if (!splitFrame && !splitWorkspace?.multiple() && !window.matchMedia('(pointer: coarse)').matches) $('#chat-prompt').focus({ preventScroll: true });
   restoreChatPosition(box, position);
   startChatHistoryFollow(v);
@@ -4842,21 +4914,23 @@ function paintChatAttachments(v) {
 function supportsLiveInput(v) {
   return can(v.engine, 'liveInput');
 }
+function syncChatDraftButtons(v) {
+  const disabled = !!v.readingImages || (!$('#chat-prompt').value.trim() && !v.attachments?.length);
+  $('#chat-send').disabled = disabled;
+  $('#chat-steer').disabled = disabled;
+}
 function updateChatSendState(v) {
   if (chatView !== v || !$('#chat-send')) return;
-  if ($('.chat-launch')) {
-    $('#chat-send').disabled = !!v.readingImages || (!$('#chat-prompt').value.trim() && !v.attachments?.length);
-    return;
-  }
+  syncChatDraftButtons(v);
+  if ($('.chat-launch')) return;
   const running = !!v.run && Array.from(v.run.turns.values()).some(turn => !turn.finished);
   const row = $('#list .item.active[data-sid]');
   if (row) paintSessionActivity(row);
   const native = !!(v.run?.nativeAttached || v.run?.taskState?.nativeAttached);
-  $('#chat-send').disabled = !!v.readingImages;
   const sendLabel = running ? (supportsLiveInput(v) ? rt('插入消息', 'Insert message') : rt('排队发送', 'Queue message', '順番に送信')) : rt('发送', 'Send', '送信');
   $('#chat-send').textContent = sendLabel; $('#chat-send').setAttribute('aria-label', sendLabel);
   $('#chat-send').title = running ? (supportsLiveInput(v) ? (native ? rt('立即投递给原终端，原终端会在下一个可处理节点接收', 'Deliver to the original terminal now; it will consume the message at the next available point') : rt('回车插入当前任务，Ctrl+Enter 中断并立即发送', 'Enter to insert into this task, Ctrl+Enter to interrupt and send now')) : rt('等当前回复完成后发送', 'Send after the current reply', '現在の応答が終わったら送信')) : '';
-  $('#chat-steer').hidden = !running || native || can(v.engine, 'steer', 'queue'); $('#chat-steer').disabled = !!v.readingImages;
+  $('#chat-steer').hidden = !running || native || can(v.engine, 'steer', 'queue');
   updateChatStopControl(v);
 }
 function registerChatInSidebar(v, prompt) {
@@ -5005,7 +5079,7 @@ async function sendChat(mode = 'auto') {
     renderChat();
   }
   const turn = createChatTurn(v, prompt, images);
-  v.attachments = []; paintChatAttachments(v); $('#chat-prompt').value = '';
+  v.attachments = []; paintChatAttachments(v); $('#chat-prompt').value = ''; syncChatDraftButtons(v);
   if (v.deliveryRun || v.run) {
     const run = v.deliveryRun || v.run;
     v.deliveryRun = run;
