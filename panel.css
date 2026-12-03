@@ -1933,6 +1933,22 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
 :is(.is-split #split-primary, html[data-split-pane]) .chat-compose-footer #chat-status { flex:1 1 20px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 :is(.is-split #split-primary, html[data-split-pane]) .chat-shell:not(.chat-launch) .chat-compose-footer .btn { min-height:36px; }
 
+@media (max-width:980px) and (pointer:coarse) {
+  body[data-section="sessions"] #split-open span { display:none; }
+  .chat-shell:not(.chat-launch) .chat-compose { padding:8px 10px max(8px,env(safe-area-inset-bottom)); }
+  .chat-shell:not(.chat-launch) #chat-prompt { font-size:max(16px,1rem); height:3.8em; min-height:2.7em; padding:7px 10px; line-height:1.4; resize:none; }
+  @supports (field-sizing:content) {
+    .chat-shell:not(.chat-launch) #chat-prompt { field-sizing:content; height:auto; max-height:min(8em,25dvh); }
+  }
+  .chat-shell:not(.chat-launch) .chat-compose-footer { justify-content:flex-start; flex-wrap:wrap; gap:4px; margin-top:5px; }
+  .chat-shell:not(.chat-launch) .chat-compose-footer::after { content:''; flex:1 0 0; }
+  #chat-form .chat-compose-footer :is(#chat-send,#chat-stop,#chat-steer) { order:1; }
+  .chat-shell:not(.chat-launch) #chat-form .chat-compose-footer .btn { min-width:44px; min-height:44px; padding-inline:8px; }
+  .chat-shell:not(.chat-launch) #chat-form #chat-status { order:2; flex:1 0 100%; min-width:0; white-space:normal; overflow-wrap:anywhere; }
+  #chat-form #chat-status:has(.chat-keyboard-hint), #chat-form #chat-status:empty { display:none; }
+  .chat-launch #chat-form :is(#chat-send,#chat-attach) { width:44px; height:44px; }
+}
+
 #updates-open { display:flex; align-items:center; gap:11px; position:relative; width:100%; padding:9px 12px; min-height:36px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--muted); font:inherit; font-size:.8125rem; text-align:left; }
 #updates-open .svg-icon { width:17px; height:17px; flex:none; }
 #updates-open:hover { color:var(--text); background:var(--hover); }

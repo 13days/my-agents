@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>my-agents</title>
 <link rel="icon" type="image/png" sizes="256x256" href="/assets/my-agents.png?v=b892636c45">
 <script>
@@ -4147,7 +4147,7 @@ function renderChat(position = null) {
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" title="${esc(rt('会话顶部', 'Top of conversation'))}" aria-label="${esc(rt('会话顶部', 'Top of conversation'))}">↑</button><button type="button" id="chat-scroll-bottom" title="${esc(rt('会话底部', 'Bottom of conversation'))}" aria-label="${esc(rt('会话底部', 'Bottom of conversation'))}">↓</button></div></div>
     <form class="chat-compose" id="chat-form"><details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending>${esc(rt('清空待接收消息', 'Clear pending messages', '未受信メッセージをクリア'))}</button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p>${esc(rt('网页会断开本次投递。原终端继续运行，已送达的消息会继续处理。', 'This disconnects the current web delivery. The terminal keeps processing messages it has received.', 'ウェブからの転送を切断します。元の端末では受信済みの処理が続きます。'))}</p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel>${esc(rt('取消','Cancel','キャンセル'))}</button><button type="button" class="btn" data-queue-accept>${esc(rt('确认清空','Confirm clear','クリアする'))}</button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><textarea autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="3" placeholder="${esc(existing ? rt('在这个会话里继续… 可粘贴图片', 'Continue this session… Paste images here') : rt('描述你想完成的任务…', 'Describe what you’d like to get done…', '取り組みたいタスクを入力…'))}"></textarea>
-      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}" aria-label="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span>${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden>${esc(rt('停止任务', 'Stop task', 'タスクを停止'))}</button><button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button></div>
+      <div class="chat-compose-footer"><button type="button" class="btn chat-web-open" id="chat-browser-open" title="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}" aria-label="${esc(rt('在独立窗口打开网页', 'Open a website in a new window', '別ウィンドウでウェブページを開く'))}">${icon('web')}</button><button type="button" class="btn chat-attach" id="chat-attach"${can(v.engine, 'images') ? '' : ' hidden'}>${esc(rt('＋ 图片', '+ Image'))}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}<span id="chat-status"><span class="chat-keyboard-hint">${esc(rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line'))}</span></span>${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden>${esc(rt('停止任务', 'Stop task', 'タスクを停止'))}</button><button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button></div>
     </form>
   </section>`;
   mountChatToolbar();
@@ -4240,14 +4240,15 @@ function renderChat(position = null) {
   $('#chat-model-refresh')?.addEventListener('click', () => v.sessionId && !v.switchMachine ? refreshChatModelState(v, { fresh: true, refreshCatalog: true }) : loadChatModels(true));
   paintChatModel(v); refreshChatModelState(v); loadChatModels();
   $('#chat-stop').onclick = () => openChatStop(v);
+  const submitChat = mode => sendChat(mode).catch(error => toast(rt('发送失败：', 'Send failed: ') + error.message, false));
   $('#chat-prompt').onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
-    if (e.ctrlKey && !$('#chat-steer').hidden) sendChat('steer');
+    if (e.ctrlKey && !$('#chat-steer').hidden) submitChat('steer');
     else $('#chat-form').requestSubmit();
   };
-  $('#chat-form').onsubmit = e => { e.preventDefault(); sendChat(); };
-  $('#chat-steer').onclick = () => sendChat('steer');
+  $('#chat-form').onsubmit = e => { e.preventDefault(); return submitChat(); };
+  $('#chat-steer').onclick = () => submitChat('steer');
   v.attachments ||= [];
   paintChatAttachments(v);
   const addImages = async files => {
@@ -4272,7 +4273,7 @@ function renderChat(position = null) {
     $('#chat-prompt').oninput = () => updateChatSendState(v);
     updateChatSendState(v);
   }
-  if (!splitFrame && !splitWorkspace?.multiple() && (!launch || !window.matchMedia('(pointer: coarse)').matches)) $('#chat-prompt').focus({ preventScroll: true });
+  if (!splitFrame && !splitWorkspace?.multiple() && !window.matchMedia('(pointer: coarse)').matches) $('#chat-prompt').focus({ preventScroll: true });
   restoreChatPosition(box, position);
   startChatHistoryFollow(v);
 }
@@ -4485,7 +4486,7 @@ function updateChatSendState(v) {
   updateChatStopControl(v);
 }
 function registerChatInSidebar(v, prompt) {
-  if (!v.sessionId) v.sessionId = crypto.randomUUID();
+  if (!v.sessionId) v.sessionId = ConversationState.createChatId();
   if (!state.items.some(item => item.key === v.sessionId)) {
     const name = ConversationState.titleText(prompt).slice(0, 80) || rt('图片对话', 'Image conversation');
     v.optimisticItem = { key: v.sessionId, name, description: `${v.cwd.split('/').filter(Boolean).pop() || '/'} · ${new Date().toLocaleDateString('sv-SE')}`, origin: 'user', titleSource: 'auto', engine: v.engine };
@@ -4501,7 +4502,7 @@ function registerChatInSidebar(v, prompt) {
   state.current = v.sessionId; routeView = ''; writeRoute(); renderList();
   document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(state.items).length;
 }
-function createChatTurn(v, prompt, images, id = crypto.randomUUID(), fromStream = false) {
+function createChatTurn(v, prompt, images, id = ConversationState.createChatId(), fromStream = false) {
   const box = $('#chat-messages');
   const follow = !fromStream || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const user = { role: 'user', messageId: id, text: prompt, images, timestamp: new Date().toISOString() }, answer = { role: 'assistant', messageId: id, text: '', tools: [] };

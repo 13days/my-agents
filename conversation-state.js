@@ -3,6 +3,15 @@
   if (typeof module === 'object' && module.exports) module.exports = value;
   else root.ConversationState = value;
 })(typeof globalThis === 'object' ? globalThis : this, function () {
+  // LAN HTTP and some embedded browsers expose getRandomValues but not randomUUID.
+  function createChatId(crypto = globalThis.crypto) {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+  }
   // Native CLIs include attachment descriptors in user text. Historical titles
   // may end inside a descriptor because older clients clipped the raw prompt.
   function titleText(text) {
@@ -204,5 +213,5 @@
     return '';
   }
 
-  return { splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

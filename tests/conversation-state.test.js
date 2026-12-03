@@ -1,4 +1,11 @@
 const test=require('node:test'),assert=require('node:assert/strict'),state=require('../conversation-state');
+test('chat IDs on LAN HTTP are distinct UUIDv4 values without randomUUID', () => {
+  const { webcrypto } = require('node:crypto');
+  const httpCrypto = { getRandomValues: bytes => webcrypto.getRandomValues(bytes) };
+  const ids = new Set(Array.from({ length: 64 }, () => state.createChatId(httpCrypto)));
+  assert.equal(ids.size, 64);
+  for (const id of ids) assert.match(id, /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+});
 test('Web and IM preserve approval and reconnect states until delivery or completion',()=>{
  const view=state.create();state.apply(view,'warning',{kind:'native_approval',warning:'approval'});assert.equal(view.phase,'等待原窗口确认');assert.equal(view.done,false);
  state.apply(view,'warning',{kind:'node_reconnecting',warning:'reconnecting'});assert.equal(view.phase,'等待节点重连');

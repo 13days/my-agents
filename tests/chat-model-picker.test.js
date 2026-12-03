@@ -62,7 +62,7 @@ test('Enter inserts a Claude follow-up, Ctrl+Enter steers and an attached native
   ctx.updateChatSendState = () => {};
   ctx.api = async (method, url, input) => modes.push([input.prompt, input.mode]);
   controls['#chat-form'].requestSubmit = () => controls['#chat-form'].onsubmit({ preventDefault() {} });
-  const handlers = html.slice(html.indexOf("  $('#chat-prompt').onkeydown"), html.indexOf("  v.attachments ||= [];"));
+  const handlers = html.slice(html.indexOf('  const submitChat = mode =>'), html.indexOf("  v.attachments ||= [];"));
   vm.runInContext(handlers, ctx);
   assert.ok(html.includes('type="button" id="chat-steer"'));
   prompt.onkeydown({ key: 'Enter', preventDefault() {} });
