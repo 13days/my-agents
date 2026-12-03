@@ -10,7 +10,7 @@ People can start from a terminal, the web, Feishu / Lark or WeCom. An external a
 
 ## What you can do
 
-- **Continue the same conversation across apps.** Start a code review in a terminal and follow up from your phone. Use tags or full-text search to find it on the web. [Session handoff](#pick-up-a-terminal-session-in-chat)
+- **Continue the same conversation across apps.** Start a code review in a terminal. When you head out, follow up in Feishu or use your signed-in phone browser to check progress and send another message. Find the original wording with tags or full-text search. [Chat handoff](#pick-up-a-terminal-session-in-chat) · [Mobile web](#continue-in-your-phone-browser)
 - **Give another agent a real task.** A Feishu AI Employee or OpenClaw can find an existing session, dispatch tests on its machine, check progress and retrieve the report. [Install and pair the skill](#dispatch-work-from-another-agent)
 - **Choose the machine, engine and model.** Run work on Linux from your Mac or use Claude Code’s tools with a Codex subscription proxy. [Machines and model gateways](#choose-where-the-work-runs)
 - **Follow up on chat with context.** The assistant groups related Feishu messages, checks later replies and proposes work for your review. [Assistant and approvals](#let-the-assistant-follow-up-in-feishu)
@@ -72,7 +72,9 @@ Suppose the design group asked for a change last week. You remember it was about
 
 ![Sketchbook search with the Product and Feishu Design tags selected, showing two matching conversations](https://raw.githubusercontent.com/13days/my-agents/main/docs/tag-search-en.png)
 
-To move to another computer, select **Copy sign-in link** under **Computers & AI accounts**. Open it on a device that can reach the panel over your LAN or VPN. The link can be redeemed once within ten minutes. After signing in, use the regular panel address. [Cross-device access and session handoff](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
+### Continue in your phone browser
+
+Keep the Mac or Linux server hosting the panel online. Connect your phone to the same LAN, or use a VPN that can reach the panel while you’re away. In your signed-in panel, select **Computers & AI accounts → Copy sign-in link**. Send the link to yourself and open it in your phone browser. Select the original conversation to see tool progress or send a follow-up. The link can be redeemed once within ten minutes. After signing in, bookmark the regular panel address in that browser. You can connect another computer the same way. [Cross-device access](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 
 ### Choose where the work runs
 

@@ -5518,7 +5518,7 @@ async function copyPanelAccessLink(button) {
     const { path, lanOrigin } = await api('POST', 'panel-access-link', {});
     const localAddress = /^(?:localhost\.?|127\.[\d.]+|0\.0\.0\.0|\[::1?\])$/i.test(location.hostname);
     const origin = localAddress ? lanOrigin : location.origin;
-    if (!origin) throw new Error(rt('未找到可供其他电脑访问的面板地址，请检查局域网连接。', 'No LAN address is available for this panel. Check the network connection.'));
+    if (!origin) throw new Error(rt('未找到可供其他设备访问的面板地址，请检查局域网连接。', 'No LAN address is available for this panel. Check the network connection.'));
     const link = new URL(path, origin).href;
     try {
       await copyText(link, button);
@@ -5529,7 +5529,7 @@ async function copyPanelAccessLink(button) {
     } catch {
       const dialog = document.createElement('dialog');
       dialog.className = 'session-dialog';
-      dialog.innerHTML = `<form method="dialog"><label>${esc(rt('手动复制面板访问链接', 'Copy the panel access link manually'))}<input readonly></label><p>${esc(rt('在另一台电脑上打开。链接可使用一次，10 分钟内有效。', 'Open on your other computer. The link works once within 10 minutes.'))}</p><div class="session-dialog-footer"><button class="btn">${esc(rt('关闭', 'Close'))}</button></div></form>`;
+      dialog.innerHTML = `<form method="dialog"><label>${esc(rt('手动复制面板访问链接', 'Copy the panel access link manually'))}<input readonly></label><p>${esc(rt('在能访问面板的手机或电脑浏览器中打开。链接在 10 分钟内可用一次。', 'Open in a phone or computer browser that can reach the panel. The link works once within 10 minutes.'))}</p><div class="session-dialog-footer"><button class="btn">${esc(rt('关闭', 'Close'))}</button></div></form>`;
       const input = dialog.querySelector('input'); input.value = link;
       dialog.onclose = () => dialog.remove();
       document.body.append(dialog); dialog.showModal(); input.select();
