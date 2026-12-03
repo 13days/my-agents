@@ -22,11 +22,17 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     if (!item) throw fail(403,'授权项目不存在');
     return item;
   }
+  const normDir = value => {
+    const s = String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    return s || (String(value || '').startsWith('/') ? '/' : '');
+  };
   function within(p, row) {
     if (!row) return false;
     const machine = row.machineId || row.node;
-    const root = p.paths[machine && machine !== 'local' ? machine : machineId()];
-    return !!root && root === (row.worktree?.repository || row.repository || row.project || row.cwd);
+    const root = normDir(p.paths[machine && machine !== 'local' ? machine : machineId()]);
+    const target = normDir(row.worktree?.repository || row.repository || row.project || row.cwd);
+    if (!root || !target) return false;
+    return target === root || (root === '/' ? target.startsWith('/') : target.startsWith(root + '/'));
   }
   async function ensureSession(p, id) {
     if (!id || !within(p,await ownerOf(id))) throw fail(403,'会话不在授权项目');
@@ -52,18 +58,26 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     if (op.name === 'access.revoke') { access.revoke(parts[2]); return display(200,{revoked:true}); }
     if (op.name === 'panel.views') return display(200,{views:views.map(name=>({name,path:'/'+name}))});
     if (op.name === 'sessions.find') {
-      const {sessions,unavailable} = await directory.list();
+      const {sessions,unavailable} = await directory.list({ cachedPeers: url.searchParams.get('cachedPeers') === '1' });
       const byId = new Map();
       for (const tag of tags.read().tags) for (const key of tag.sessions) {
         if (!byId.has(key)) byId.set(key,[]);
         byId.get(key).push(tag.name);
       }
       const wanted=url.searchParams.getAll('tag'), words=(url.searchParams.get('q')||'').toLowerCase().split(/\s+/).filter(Boolean);
+      const engineFilter = (url.searchParams.get('engine') || '').trim().toLowerCase();
+      const machineFilter = (url.searchParams.get('machineId') || '').trim();
       const rows=sessions.filter(row=>!p||within(p,row)).map(row=>({...row,key:row.id,name:row.title||row.id}));
       const found=sessionGroups(rows).map(group=>{
         const labels=[...new Set((group.stages||[group]).flatMap(row=>byId.get(row.key)||[]))];
-        return {id:group.key,title:group.name,engine:group.engine,machineId:group.machineId,project:group.project,running:!!group.running,tags:labels};
-      }).filter(row=>wanted.every(tag=>row.tags.includes(tag)) && words.every(word=>[row.id,row.title,row.engine,row.project,...row.tags].join(' ').toLowerCase().includes(word)));
+        const last = Number(group.last) || 0;
+        return {id:group.key,title:group.name,engine:group.engine,machineId:group.machineId,project:group.project,running:!!group.running,tags:labels,last,updatedAt:last?new Date(last).toISOString():null};
+      }).filter(row=>
+        (!engineFilter || engineFilter === 'all' || String(row.engine || '').toLowerCase() === engineFilter) &&
+        (!machineFilter || row.machineId === machineFilter) &&
+        wanted.every(tag=>row.tags.includes(tag)) &&
+        words.every(word=>[row.id,row.title,row.engine,row.project,...row.tags].join(' ').toLowerCase().includes(word))
+      );
       const offset=Math.max(0,Number(url.searchParams.get('offset'))||0), limit=Math.max(1,Math.min(200,Number(url.searchParams.get('limit'))||40));
       return display(200,{items:found.slice(offset,offset+limit),total:found.length,...(!p && {unavailable})});
     }
@@ -82,6 +96,14 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
       }
       const previous=runs.byMessage(input.messageId);
       if (previous) return retry(previous);
+      if (input.sessionId) {
+        const existingOwner = await ownerOf(input.sessionId);
+        if (!existingOwner) throw fail(404, '目标会话不存在，未自动新建（如需新建请不要传 sessionId）');
+        if (input.engine && existingOwner.engine && input.engine !== existingOwner.engine) throw fail(409, `会话引擎不匹配：原会话为 ${existingOwner.engine}，请求为 ${input.engine}`);
+        if (input.machineId && existingOwner.machineId && input.machineId !== existingOwner.machineId && !(input.machineId === 'local' && existingOwner.machineId === machineId())) {
+          throw fail(409, `会话所在机器不匹配：原会话在 ${existingOwner.machineId}，请求在 ${input.machineId}`);
+        }
+      }
       if (p) {
         const fields=['messageId','prompt','images','engine','model','sessionId','machineId','workspaceId','worktree'];
         if (Object.keys(input).some(k=>!fields.includes(k)) || (input.workspaceId && input.workspaceId!==p.id)) throw fail(403,'请求超出授权项目');
@@ -117,13 +139,19 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
           if (text.length+data.text.length>max) truncated=true;
           text+=data.text.slice(0,Math.max(0,max-text.length));
         }
-        if (event.event==='done'||event.event==='error') {finished=true;error=data.error||error;artifacts=data.replyArtifacts||[];}
+        if (event.event==='done'||event.event==='error') {
+          if (event.event==='done' && typeof data.finalText==='string' && data.finalText && !data.isError && !data.interrupted) {
+            truncated = data.finalText.length > max;
+            text = data.finalText.slice(0, max);
+          }
+          finished=true;error=data.error||error;artifacts=data.replyArtifacts||[];
+        }
       }
       return display(200,{...receipt(row),messageId:id,finished,text,artifacts,error,truncated});
     }
     if (op.name==='jobs.input') {
       const input=await body(req,30*1024*1024);
-      if (!input.messageId || !/^[-\w]{8,100}$/.test(input.messageId) || !['insert','queue',undefined].includes(input.mode)) throw fail(400,'需要有效 messageId 和投递模式');
+      if (!input.messageId || !/^[-\w]{8,100}$/.test(input.messageId) || !['insert','queue','steer',undefined].includes(input.mode)) throw fail(400,'需要有效 messageId 和投递模式');
       if (!row.sessionId || manager.current(row.sessionId)?.job.meta.jobId!==row.id) throw fail(409,'任务已结束或已被另一轮取代');
       return display(202,await manager.continueInput(row.sessionId,{prompt:input.prompt,images:input.images,messageId:input.messageId,mode:input.mode||'insert'}));
     }

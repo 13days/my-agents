@@ -9,14 +9,24 @@ const publicGrant = ({ id, name, role, workspaceId, createdAt, pairedAt, expires
   ({ id, name, role, workspaceId, createdAt, pairedAt, expiresAt });
 function createAgentAccess(dir, now = Date.now) {
   const file = path.join(dir, 'panel-external-agents.json');
-  let grants;
-  try { grants = JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; grants = []; }
+  let grants = [], revision = '';
+  function load() {
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) { grants = []; revision = ''; return grants; }
+    const nextRev = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+    if (nextRev !== revision) {
+      grants = JSON.parse(fs.readFileSync(file, 'utf8'));
+      revision = nextRev;
+    }
+    return grants;
+  }
+  load();
   function save(next) {
     atomicWriteJson(file, next, { fsync: true });
     grants = next;
+    revision = '';
   }
-  const valid = () => grants.filter(row => row.pairedAt || row.expiresAt > now());
+  const valid = () => load().filter(row => row.pairedAt || row.expiresAt > now());
   return {
     list: () => valid().map(publicGrant),
     issue({ name, role, workspaceId = '' }) {
@@ -31,22 +41,22 @@ function createAgentAccess(dir, now = Date.now) {
     },
     redeem(code) {
       if (typeof code !== 'string' || !/^[\w-]{32}$/.test(code)) throw fail(401,'配对码无效、已使用或已过期');
-      const hash = digest(code), row = valid().find(item => item.codeHash === hash);
+      const current = load(), hash = digest(code), row = current.filter(r => r.pairedAt || r.expiresAt > now()).find(item => item.codeHash === hash);
       if (!row) throw fail(401,'配对码无效、已使用或已过期');
       const token = 'ma_agent_' + crypto.randomBytes(32).toString('base64url');
       const next = { ...publicGrant(row), pairedAt: now(), expiresAt: undefined, tokenHash: digest(token) };
-      save(grants.map(item => item.id === row.id ? next : item));
+      save(current.map(item => item.id === row.id ? next : item));
       return { grant: publicGrant(next), token };
     },
     authenticate(token) {
       const hash = digest(token);
-      const row = grants.find(item => item.tokenHash === hash);
+      const row = load().find(item => item.tokenHash === hash);
       if (!row) throw fail(401,'Agent 凭证无效或已撤销');
       return publicGrant(row);
     },
     revoke(id) {
-      const next = grants.filter(item => item.id !== id);
-      if (next.length === grants.length) throw fail(404,'授权不存在');
+      const current = load(), next = current.filter(item => item.id !== id);
+      if (next.length === current.length) throw fail(404,'授权不存在');
       save(next);
     },
   };

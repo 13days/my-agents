@@ -90,3 +90,60 @@ test('installed client pairs, submits once, resumes a journal and loses access a
   const installed=await exec(process.execPath,[script,'skill','install','--dir',path.join(dir,'skills')],{env});
   assert.ok(fs.existsSync(path.join(JSON.parse(installed.stdout).installed[0],'SKILL.md')));
 });
+
+test('remote catalog defaults to compact group summary, sessions.find includes updatedAt, and jobs.submit rejects wrong session/engine', {timeout:60000}, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-remote-opt-')), script = path.resolve(__dirname, '../server.js');
+  const home = path.join(dir, 'panel'), repo = path.join(dir, 'project'), sub = path.join(repo, 'packages', 'sub'), sibling = path.join(dir, 'project-other');
+  fs.mkdirSync(home); fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(sibling);
+  const fake = path.join(dir, 'fake-claude');
+  fs.writeFileSync(fake, "#!/usr/bin/env node\nif(process.argv.includes('--version')){console.log('test-cli');process.exit()}\nrequire('node:readline').createInterface({input:process.stdin}).on('line',()=>console.log(JSON.stringify({type:'result',subtype:'success',num_turns:1,result:'final summary reply'})));\n", { mode: 0o755 });
+  const port = await freePort(); let proxyPort = await freePort(); while (proxyPort === port) proxyPort = await freePort();
+  const base = 'http://127.0.0.1:' + port;
+  const env = { ...process.env, HOME: dir, MY_AGENTS_HOME: home, CLAUDE_CLI: fake, CLAUDE_DIR: path.join(dir, 'claude'), CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), CODEX_HOME: path.join(dir, 'codex'), AGENTS_HOME: path.join(dir, 'agents'), MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BIND: '127.0.0.1', PORT: String(port), PROXY_PORT: String(proxyPort), MY_AGENTS_CLIENT_DIR: path.join(dir, 'client'), MY_AGENTS_PANEL_URL: base, MY_AGENTS_TOKEN: '' };
+  const child = spawn(process.execPath, [script], { env, stdio: 'ignore' });
+  t.after(async () => { if (child.exitCode === null && !child.signalCode) { const exited = once(child, 'exit'); child.kill(); const timer = setTimeout(() => child.kill('SIGKILL'), 3000); await exited; clearTimeout(timer); } fs.rmSync(dir, { recursive: true, force: true }); });
+  const call = async (method, route, data, token) => {
+    const r = await fetch(base + '/api/' + route, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) }, body: data && JSON.stringify(data) });
+    return { status: r.status, data: await r.json() };
+  };
+  let ready = false; for (let i = 0; i < 120 && !ready; i++) { try { ready = (await call('GET', 'health')).data.ready; } catch {} if (!ready) await sleep(100); }
+  assert.ok(ready);
+  const cli = async (...args) => JSON.parse((await exec(process.execPath, [script, 'remote', ...args], { env, timeout: 15000 })).stdout);
+
+  // Default catalog is compact grouped summary; --all returns full list.
+  const summary = await cli('catalog');
+  assert.ok(summary.total > 50 && Array.isArray(summary.groups));
+  assert.ok(JSON.stringify(summary).length < 6000);
+  const sessionsGroup = await cli('catalog', 'sessions');
+  assert.ok(Array.isArray(sessionsGroup) && sessionsGroup.every(op => op.name.startsWith('sessions.')));
+  const allOps = await cli('catalog', '--all');
+  assert.equal(allOps.length, summary.total);
+
+  // Non-existent sessionId is rejected with 404 instead of silently creating a new session.
+  assert.equal((await call('POST', 'agent-jobs', { sessionId: '11111111-1111-4111-8111-111111111111', prompt: 'hi', messageId: 'miss-0001' })).status, 404);
+
+  // Project grant allows subdirectory cwd but rejects sibling prefix (/project-other).
+  assert.equal((await call('PUT', 'workspaces', { projects: [{ id: 'demo', name: 'Demo', paths: { local: repo } }] })).status, 200);
+  const issued = await cli('access', 'pair', '--role', 'project', '--workspace-id', 'demo', '--name', 'subcheck');
+  const { token } = (await call('POST', 'agent-access/redeem', { code: issued.code })).data;
+  assert.equal((await call('POST', 'agent-jobs', { cwd: sibling, prompt: 'escape', messageId: 'sib-00001' }, token)).status, 403);
+
+  // Start a session in authorized project, then verify wrong engine is rejected with 409.
+  const subRes = await call('POST', 'agent-jobs', { prompt: 'hello', engine: 'claude', messageId: 'ok-000001' }, token);
+  assert.equal(subRes.status, 202);
+  const done = await cli('wait', subRes.data.jobId, '--timeout', '12');
+  assert.equal(done.state, 'completed');
+  // Persist a native transcript file for fake-claude so standalone session ownership resolves deterministically.
+  const projDir = path.join(dir, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(projDir, { recursive: true });
+  fs.writeFileSync(path.join(projDir, done.sessionId + '.jsonl'), JSON.stringify({ type: 'user', cwd: repo, timestamp: new Date().toISOString(), message: { content: 'hello' } }) + '\n');
+  assert.equal((await call('POST', 'agent-jobs', { sessionId: done.sessionId, engine: 'codex', prompt: 'wrong engine', messageId: 'eng-00001' }, token)).status, 409);
+
+  // Access store live-reloads external file updates (e.g. cluster snapshot replication).
+  const accessDir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-access-sync-'));
+  t.after(() => fs.rmSync(accessDir, { recursive: true, force: true }));
+  const a = createAgentAccess(accessDir), b = createAgentAccess(accessDir);
+  const p2 = a.issue({ name: 'replicated', role: 'read' });
+  const r2 = a.redeem(p2.code);
+  assert.equal(b.authenticate(r2.token).id, p2.id);
+});

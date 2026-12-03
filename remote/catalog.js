@@ -19,7 +19,7 @@ group('access', [
   ['revoke','DELETE','agent-access/:id','撤销此面板上的配对或授权','','owner'],
 ]);
 group('sessions', [
-  ['find','GET','agent-sessions','按标题、项目和多个标签查找会话','?q, tag (可重复), limit, offset','project'],
+  ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
   ['list','GET','sessions','列出会话和标签','?q, cachedPeers','read'],
   ['get','GET','sessions/:id','会话详情','','read'],
   ['messages','GET','sessions/:id/messages','读取对话消息','?source=transcript, before, since, limit','project'],
@@ -35,7 +35,7 @@ group('jobs', [
   ['show','GET','agent-jobs/:id','读取指定任务的状态及会话链接','','project'],
   ['result','GET','agent-jobs/:id/result','读取指定一轮的答复、错误和产物','?messageId (默认首轮)','project'],
   ['events','GET','agent-jobs/:id/events','分页读取指定任务持久事件','?after (数字游标), limit','project'],
-  ['input','POST','agent-jobs/:id/input','向同一运行中的任务补充消息','prompt, messageId, mode?','project'],
+  ['input','POST','agent-jobs/:id/input','向同一运行中的任务补充消息','prompt, messageId, mode? (insert/queue/steer)','project'],
   ['stop','POST','agent-jobs/:id/stop','按任务标识停止对应执行','','project'],
   ['list','GET','tasks','列出任务和准备中的执行','','read'],
 ]);
