@@ -12,7 +12,7 @@
 
 - **换入口，继续同一条对话。** 在终端开始代码审查，出门用飞书追问，也可以在已授权的手机浏览器里看进度、接着发消息。记不住对话标题时，用标签或全文搜索找回原话。[聊天软件接手](#用聊天软件接手终端会话) · [手机网页续聊](#用手机浏览器续聊)
 - **把真实任务交给另一个 Agent。** 飞书 AI 员工或 OpenClaw 可以找到原会话，让原机器跑测试，查看进度，再把报告带回来。[安装 skill 并配对](#从另一个-agent-调度)
-- **自由组合机器、引擎和模型。** 从 Mac 调度 Linux 服务器，也可以让 Claude Code 的工具配合 Codex 订阅代理工作。[多机执行与模型代理](#让不同机器和模型各做一件事)
+- **从 Mac 调度 Linux，同一个引擎可接多个模型。** 例如，在 Linux 服务器上运行 Claude Code，每个会话都可以按任务选模型。模型可以来自自定义网关，也可以是 Codex 订阅代理提供的 GPT。[多机执行与模型选择](#让不同机器和模型各做一件事)
 - **让助理跟上聊天里的变化。** 把飞书群聊和私聊里的相关消息合在一起，结合后续回复判断是否还有事要做，再由你确认。[助理与审批](#让助理留意飞书里的后续)
 
 ## 快速开始
@@ -81,7 +81,8 @@ npx skills add 13days/my-agents --skill my-agents -a codex claude-code
 例如，让 Mac 上的 Claude Code 改界面，同时让 Linux 服务器上的 Codex 跑测试。每条会话都记得自己的执行机器、引擎和项目目录。
 
 - **加一台 Linux 服务器。** 在「电脑与 AI 账号 → 连接电脑」选择 SSH 主机并浏览项目文件夹。免密 SSH 可以直接接入，远端无需预装 my-agents。密码或多因素登录可先自行登录，再运行面板生成的命令。[机器、项目目录与独立工作区](https://github.com/13days/my-agents/blob/main/docs/execution-workspaces.md)
-- **给 Claude Code 用 GPT。** 在「AI 账号」登录带 Codex 权限的 ChatGPT 订阅，选「使用 Codex 订阅代理 → 填入 Claude Code 账号」。工具和命令由 Claude Code 执行，模型请求走订阅代理。已有兼容 Anthropic Messages 的网关也可以接入，安装了 `dsh` 的 DeepSeek Harness 能复用它。[Codex 订阅代理](https://github.com/13days/my-agents/blob/main/docs/codex-subscription-proxy.md) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)
+- **为不同会话选不同模型。** 在「电脑与 AI 账号 → AI 账号 → Claude Code」连接兼容 Anthropic Messages 的自定义网关。在代理账号的「选择模型」里选「不固定，使用客户端请求模型」，然后在「对话 → 新对话」选 Claude Code 和网关支持的模型。装有 `dsh` 的机器也可以在 DeepSeek Harness 里复用这个网关。[模型与账号设置](https://github.com/13days/my-agents/blob/main/docs/user-guide.md#claude-代理账号的模型列表) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)
+- **用 Codex 订阅给 Claude Code 提供 GPT。** 在「AI 账号」登录带 Codex 权限的 ChatGPT 订阅，选「使用 Codex 订阅代理 → 填入 Claude Code 账号」。订阅提供可用的 GPT 模型，读写文件和执行命令仍由所选机器上的 Claude Code 完成。[Codex 订阅代理](https://github.com/13days/my-agents/blob/main/docs/codex-subscription-proxy.md)
 - **让机器人持续在线。** Mac 支持防闲置睡眠和登录自启。部署三台完整面板时，两台在线即可选出新的消息接收节点。已经启动的 CLI 任务继续依赖原执行机器。[集群部署与接管](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
 
 ### 让助理留意飞书里的后续
