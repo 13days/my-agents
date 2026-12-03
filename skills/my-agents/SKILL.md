@@ -1,16 +1,31 @@
 ---
 name: my-agents
-description: Operate a user's already-connected remote my-agents workspace. Use when asked to find or continue a real coding-agent conversation, dispatch work to a configured computer, retrieve task results, or manage that panel's IM, assistant, models, resources, or cluster.
+description: Connect to an existing my-agents panel/cluster OR deploy a new my-agents panel on the current machine, then operate its coding-agent conversations, tasks, models, IM bots, resources, or cluster via `my-agents remote`.
 ---
 <!-- my-agents remote client -->
 
-Run the installed `my-agents remote` CLI. If only the skill was copied and the binary is missing, install the matching panel build on the caller, e.g. `npm install --global --ignore-scripts github:13days/my-agents#main`, or invoke `node /path/to/my-agents/server.js remote` from a matching checkout. The panel owns its engine accounts, project files and session IDs. Use the panel the user selected. An existing shell login to Codex or Claude on your own machine does not identify their remote panel.
+This skill supports **two setup modes**. Always check `my-agents remote whoami` first; if no panel is connected yet, **confirm which mode the user wants** before deploying anything locally (especially in an ephemeral/cloud sandbox, never silently spin up an empty local panel without explaining that it lacks the user's code and accounts):
 
-## Connect and discover
+## Setup: choose one of two modes
 
-1. Run `my-agents remote whoami` and check the panel, role and project (use `--profile <name>` or `MY_AGENTS_PROFILE` for multiple panels). For first pairing, have the owner use **电脑与 AI 账号 → 连接外部 Agent**. Run `my-agents remote connect <panel-url>` in a terminal and paste the one-use code at the hidden prompt. For an injected secret use `--code-stdin` or supply the panel URL and bearer through the caller's secret store. Keep credentials out of prompts, command arguments and output.
-2. Use `my-agents remote catalog` for a compact group overview, then `my-agents remote catalog <group>` (e.g. `sessions`, `jobs`, `search`) and `my-agents remote describe <group.action>` for exact fields. Avoid dumping `--all` unless needed. Invoke any advertised operation as `my-agents remote <group> <action> [id] [flags]`. Use `--data -` for a JSON object on stdin, and `--query key=value` for explicit query fields.
-3. For machine-local service installation, node enrollment and cluster bootstrap on a host you administer, use `my-agents help` on that host. Browser views and browser-local interactions are reachable through the links in `remote panel views`.
+### Mode A — Connect to an existing panel or cluster (recommended for remote/sandbox callers)
+Use when the user already runs `my-agents` on their Mac, Linux host, or cluster (where their repos, Claude/Codex logins, and Feishu/WeCom bots already live).
+1. Ensure the CLI is available on the caller: `npm install --global --ignore-scripts github:13days/my-agents#main` (or run `node /path/to/my-agents/server.js remote` from a matching checkout).
+2. Ask the owner to open **电脑与 AI 账号 → 连接外部 Agent** on their existing panel, choose a grant (`read`, `project`, or `manage`), and generate a 10-minute one-use pairing code + panel root URL.
+3. Pair with `my-agents remote connect <panel-url>` (paste code at the hidden prompt; use `--code-stdin` or `MY_AGENTS_PANEL_URL` + `MY_AGENTS_TOKEN` for non-interactive callers, and `--profile <name>` / `MY_AGENTS_PROFILE` for multiple panels). Keep credentials out of prompts, command arguments and output.
+4. Verify with `my-agents remote whoami`.
+
+### Mode B — Deploy a new panel on the current machine
+Use when the user has no existing panel and wants to host `my-agents` on this Mac or Linux machine (warn first if running inside a temporary/cloud sandbox that resets on restart and has no local repos or logins).
+1. Install the CLI (`npm install --global --ignore-scripts github:13days/my-agents#main` or clone `https://github.com/13days/my-agents.git`).
+2. Follow `my-agents help` (and `docs/agent-install.md` in the repo) to start or install the background service (e.g. `my-agents service install` on Linux, or launchd auto-start on macOS).
+3. On the same host, `my-agents remote whoami` connects as `owner` to `http://127.0.0.1:4321` automatically. Then guide the user through engine logins (Claude/Codex), project directories (`remote workspaces list`), and optional Feishu/WeCom setup.
+
+## Discover capabilities
+
+- Use `my-agents remote catalog` for a compact group overview, then `my-agents remote catalog <group>` (e.g. `sessions`, `jobs`, `search`) and `my-agents remote describe <group.action>` for exact fields. Avoid dumping `--all` unless needed.
+- Invoke any advertised operation as `my-agents remote <group> <action> [id] [flags]`. Use `--data -` for a JSON object on stdin, and `--query key=value` for explicit query fields.
+- Browser views and browser-local interactions are reachable through `my-agents remote panel views`. The panel owns its engine accounts, project files and session IDs; an existing shell login to Codex or Claude on the caller does not identify a remote panel.
 
 ## Common commands
 
