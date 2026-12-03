@@ -53,7 +53,8 @@ applyFontScale(savedFontScale);
 </nav><div id="navUtilities"><button type="button" class="tab" data-type="settings" title="设置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">设置</span><span class="cnt"></span></button><button type="button" class="tab" data-type="guide" title="使用指南"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/></svg><span class="nav-label">帮助</span><span class="cnt"></span></button><button type="button" id="updates-open" aria-haspopup="dialog" aria-controls="updates-dialog" title="检查更新"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span class="nav-label">检查更新</span></button></div><div id="navFooter"><strong><span class="status-dot"></span><span id="localLabel">本地工作区</span></strong><p>PRIVATE BY DESIGN</p></div></div></aside>
 <aside id="sidebar"><div class="library-header"><span id="libraryTitle">资源</span><span id="libraryCount"></span><button type="button" id="libraryCollapse" class="panel-toggle" aria-label="收起列表" title="收起列表"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="projbar"><select id="projSel"><option value="">全局</option></select></div>
-  <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button></div>
+  <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button><button type="button" id="session-tag-filter" aria-haspopup="dialog"></button></div>
+  <button type="button" id="session-tag-clear" hidden></button>
   <button type="button" id="search-project-clear" hidden></button>
   <div id="session-engines" hidden></div>
   <div id="capture-filters" hidden></div>
@@ -492,6 +493,208 @@ function createSplitWorkspace(app) {
 }
 </script>
 <script>
+// Tags belong to a conversation, including its earlier execution stages.
+function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
+  const trigger = document.querySelector('#session-tag-filter');
+  const clear = document.querySelector('#session-tag-clear');
+  let revision = -1, tags = [], bySession = new Map();
+  const filters = new Set();
+  const fold = text => text.normalize('NFKC').trim().toLowerCase();
+  function keys(item) {
+    return [...new Set([item.pinKey || item.previousSessionId || item.key, ...(item.stages || [item]).map(stage => stage.key)])];
+  }
+  function forItem(item) {
+    const found = new Set();
+    for (const key of keys(item)) for (const tag of bySession.get(key) || []) found.add(tag);
+    return [...found];
+  }
+  function matches(item) {
+    if (!filters.size) return true;
+    const ids = new Set(forItem(item).map(tag => tag.id));
+    return [...filters].every(id => ids.has(id));
+  }
+  function sync(snapshot) {
+    if (!snapshot || snapshot.revision <= revision) return false;
+    revision = snapshot.revision;
+    tags = snapshot.tags.slice().sort((a,b) => a.name.localeCompare(b.name));
+    bySession = new Map();
+    for (const tag of tags) for (const key of tag.sessions) {
+      if (!bySession.has(key)) bySession.set(key, []);
+      bySession.get(key).push(tag);
+    }
+    const ids = new Set(tags.map(tag => tag.id));
+    for (const id of filters) if (!ids.has(id)) filters.delete(id);
+    chrome();
+    return true;
+  }
+  function chrome() {
+    const names = tags.filter(tag => filters.has(tag.id)).map(tag => tag.name);
+    trigger.innerHTML = icon('tag') + '<span>' + esc(rt('标签', 'Tags', 'タグ')) + '</span>';
+    trigger.title = rt('按标签筛选或管理标签', 'Filter or manage tags', 'タグの絞り込みと管理');
+    trigger.classList.toggle('tag-filter-active', !!names.length);
+    clear.hidden = !names.length;
+    clear.textContent = names.join(' + ') + '  ×';
+    clear.title = rt('清除标签筛选', 'Clear tag filters', '絞り込みを解除');
+    clear.setAttribute('aria-label', clear.title + ' ' + names.join('、'));
+  }
+  function clearFilters() { filters.clear(); chrome(); changed(); }
+  clear.onclick = () => { clearFilters(); trigger.focus(); };
+  trigger.onclick = () => open();
+  function tone(tag) { return ['accent2','green','orange','muted'][parseInt(tag.id.slice(0,2),16) % 4]; }
+  function dot(tag) { return '<i aria-hidden="true" class="tag-dot" style="--tag-color:var(--'+tone(tag)+')"></i>'; }
+  function decorate(heading, item) {
+    const labels = forItem(item);
+    if (!labels.length) return;
+    const chip = document.createElement('span'); chip.className = 'session-tag-chip';
+    chip.title = labels.map(t => t.name).join('、');
+    chip.setAttribute('aria-label', chip.title);
+    chip.innerHTML = dot(labels[0]) + '<span>' + esc(labels[0].name) + '</span>' + (labels.length > 1 ? '<small>+' + (labels.length-1) + '</small>' : '');
+    heading.append(chip);
+  }
+
+  function open(item = null, permanentKey = null) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'session-dialog tag-dialog';
+    dialog.setAttribute('aria-labelledby', 'session-tag-title');
+    dialog.innerHTML = '<header><div><h3 id="session-tag-title"></h3><p class="tag-context"></p></div><button type="button" class="tag-close" data-close>×</button></header>' +
+      '<div class="tag-query"><input type="search" maxlength="48" autocomplete="off"><button type="button" class="btn" data-create hidden></button></div>' +
+      '<div class="tag-options"></div><p class="session-dialog-error" role="alert" hidden></p>' +
+      '<footer><button type="button" class="tag-view-switch"></button><button type="button" class="btn primary" data-done></button></footer>';
+    document.body.append(dialog);
+    const el = s => dialog.querySelector(s), query = el('input'), options = el('.tag-options'), add = el('[data-create]');
+    const base = item ? 'assign' : 'filter';
+    let mode = base, editor = null, busy = false;
+    function report(message) {
+      const error = el('[role=alert]'); error.textContent = message; error.hidden = !message;
+    }
+    function focusQuery() { query.focus({ preventScroll: true }); }
+    async function save(input, after) {
+      if (busy) return;
+      busy = true; report('');
+      const focus = document.activeElement?.dataset.focus;
+      dialog.setAttribute('aria-busy', 'true');
+      dialog.inert = true;
+      try {
+        if (input.sessions?.length && permanentKey) {
+          const key = await permanentKey();
+          item = { ...item, key };
+          input.sessions = keys(item);
+          permanentKey = null;
+        }
+        sync(await api('POST', 'session-tags', input));
+        changed();
+        after?.();
+      } catch (error) { report(error.message); }
+      finally {
+        busy = false; dialog.inert = false; dialog.removeAttribute('aria-busy');
+        if (dialog.open) {
+          paint();
+          const target = focus && [...options.querySelectorAll('[data-focus]')].find(button => button.dataset.focus === focus);
+          (target || options.querySelector('input[data-name]') || query).focus({ preventScroll:true });
+        }
+      }
+    }
+    function create() {
+      const name = query.value.trim();
+      if (!name || add.hidden) return;
+      save({ action:'create', name, sessions:mode === 'assign' ? keys(item) : [] }, () => { query.value = ''; });
+    }
+    function edit(id, action) {
+      editor = { id, action, value:tags.find(tag => tag.id === id).name };
+      report(''); paint();
+      const input = options.querySelector('[data-name]');
+      if (input) { input.focus(); input.select(); } else options.querySelector('[data-cancel]').focus();
+    }
+    function finishEdit() {
+      editor = null; report(''); paint(); focusQuery();
+    }
+    function paint() {
+      const manage = mode === 'manage', assign = mode === 'assign';
+      el('h3').textContent = manage ? rt('管理标签','Manage tags','タグを管理') : assign ? rt('编辑会话标签','Edit conversation tags','会話のタグを編集') : rt('按标签筛选','Filter by tag','タグで絞り込み');
+      const context = el('.tag-context');
+      context.textContent = manage ? '' : assign ? item.name : rt('多选时，仅显示同时含有所选标签的对话。','Select multiple tags to find chats with all of them.','選んだタグをすべて含む会話を表示します。');
+      context.hidden = !context.textContent;
+      query.placeholder = assign || manage ? rt('查找或新建标签…','Find or create a tag…','検索または新規作成…') : rt('查找标签…','Find a tag…','タグを検索…');
+      query.setAttribute('aria-label',query.placeholder);
+      const search = fold(query.value);
+      const found = tags.filter(t => fold(t.name).includes(search));
+      add.hidden = !(assign || manage) || !search || tags.some(t => fold(t.name) === search);
+      add.textContent = rt('新建','Create','作成');
+      const assigned = new Set(item ? forItem(item).map(t => t.id) : []);
+      const counts = new Map();
+      if (!assign) for (const group of groups()) for (const tag of forItem(group)) counts.set(tag.id, (counts.get(tag.id) || 0) + 1);
+      options.replaceChildren();
+      for (const tag of found) {
+        const row = document.createElement('div'); row.className = 'tag-option';
+        if (manage && editor?.id === tag.id) {
+          const rename = editor.action === 'rename';
+          row.classList.add('tag-edit-row');
+          row.innerHTML = (rename ? '<input data-name maxlength="48" aria-label="'+esc(rt('标签名称','Tag name','タグ名'))+'">' :
+            '<span>'+esc(rt('从所有会话移除「'+tag.name+'」？','Remove “'+tag.name+'” from all chats?','すべての会話から「'+tag.name+'」を削除しますか？'))+'</span>') +
+            '<button type="button" class="btn" data-cancel>'+esc(rt('取消','Cancel','キャンセル'))+'</button><button type="button" class="btn '+(rename?'primary':'danger')+'" data-save>'+esc(rename?rt('保存','Save','保存'):rt('删除','Delete','削除'))+'</button>';
+          const input = row.querySelector('input');
+          if (input) {
+            input.value = editor.value;
+            input.oninput = () => { editor.value = input.value; };
+            input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) row.querySelector('[data-save]').click(); };
+          }
+          row.querySelector('[data-cancel]').onclick = finishEdit;
+          row.querySelector('[data-save]').onclick = () => save({ action:editor.action, id:tag.id, name:editor.value }, () => { editor=null; });
+        } else {
+          const choice = document.createElement(manage ? 'div' : 'label'); choice.className = 'tag-choice';
+          choice.innerHTML = (manage ? '' : '<input type="checkbox">') + dot(tag) + '<span>' + esc(tag.name) + '</span>';
+          choice.title = tag.name; row.append(choice);
+          if (!assign) {
+            const n = document.createElement('small'); n.textContent = String(counts.get(tag.id) || 0); choice.append(n);
+          }
+          if (manage) {
+            for (const [action, label] of [['rename',rt('改名','Rename','名前を変更')],['delete',rt('删除','Delete','削除')]]) {
+              const b = document.createElement('button'); b.type='button'; b.className='tag-text-action'; b.textContent=label;
+              b.setAttribute('aria-label', label+' · '+tag.name);
+              b.onclick=()=>edit(tag.id,action); row.append(b);
+            }
+          } else {
+            const box = choice.querySelector('input'); box.dataset.focus = tag.id;
+            box.checked = (assign ? assigned : filters).has(tag.id);
+            box.onchange = () => {
+              if (assign) save({action:box.checked?'attach':'detach',id:tag.id,sessions:keys(item)});
+              else { if (box.checked) filters.add(tag.id); else filters.delete(tag.id); chrome(); changed(); }
+            };
+          }
+        }
+        options.append(row);
+      }
+      if (!found.length) {
+        const empty=document.createElement('p');empty.className='tag-empty';
+        empty.textContent=search ? rt('没有匹配的标签','No matching tags','一致するタグはありません') : mode==='filter' ? rt('还没有标签。可在「管理标签」中新建。','No tags yet. Open Manage tags to create one.','「タグを管理」からタグを作成できます。') : rt('输入名称即可新建，例如「产品需求」。','Enter a name to create a tag, such as Product requests.','名前を入力して新規作成します。');
+        options.append(empty);
+      }
+      el('.tag-view-switch').textContent = manage ? rt('返回','Back','戻る') : rt('管理标签','Manage tags','タグを管理');
+      el('[data-done]').textContent = rt('完成','Done','完了');
+      el('[data-close]').setAttribute('aria-label',rt('关闭','Close','閉じる'));
+    }
+    query.oninput = () => { editor=null; report(''); paint(); };
+    query.onkeydown = e => { if (e.key==='Enter' && !e.isComposing && e.keyCode!==229) { e.preventDefault(); create(); } };
+    add.onclick = create;
+    el('.tag-view-switch').onclick=()=>{ mode=mode==='manage'?base:'manage'; editor=null; query.value=''; report(''); paint(); focusQuery(); };
+    el('[data-close]').onclick = el('[data-done]').onclick = () => dialog.close();
+    dialog.oncancel = e => { if (busy) e.preventDefault(); };
+    dialog.onclick = event => {
+      if (busy || event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+    };
+    dialog.onclose = () => {
+      dialog.remove();
+      const origin = item && [...document.querySelectorAll('#list [data-sid]')].find(button => button.dataset.sid === item.key.toLowerCase());
+      (origin || trigger).focus({preventScroll:true});
+    };
+    paint(); dialog.showModal(); focusQuery();
+    api('GET','session-tags').then(snapshot => { if (dialog.open && sync(snapshot)) { changed(); paint(); } }).catch(error => { if (dialog.open) report(error.message); });
+  }
+  return { open, sync, chrome, decorate, matches, forItem, clearFilters, filterKey: () => [...filters].join(',') };
+}
+
 // The dialog reads the same session directory, transcripts and task records as the chat panel.
 function createConversationSearch() {
   const dialog = document.createElement('dialog');
@@ -598,6 +801,10 @@ function createConversationSearch() {
     if (state.type !== 'sessions') await switchType('sessions',false,id);
     if (state.type !== 'sessions') return;
     const item = sessions.find(row => row.key === id);
+    if (item && sessionTagView.filterKey()) {
+      const group = ConversationState.sessionGroups(sessions).find(row => row.key === id || row.stages?.some(stage => stage.key === id));
+      if (group && !sessionTagView.matches(group)) sessionTagView.clearFilters();
+    }
     if (item && !matchesSessionEngine(item)) { resetEngineFilter(); renderList(); }
     state.sessionDetail = false;
     if (id && chatView.sessionId === id && !hit && $('#chat-messages')) return;
@@ -642,9 +849,9 @@ function createConversationSearch() {
         }),'projects');
       }
       if (tab==='all' || tab==='chats') {
-        const found=ConversationState.sessionGroups(sessions).filter(group => (group.stages || [group]).some(s=>matchesProject(s) && matches(s.name,s.description,s.key,s.cwd,s.repository,s.engine)));
+        const found=ConversationState.sessionGroups(sessions).filter(group => (group.stages || [group]).some(s=>matchesProject(s) && matches(s.name,s.description,s.key,s.cwd,s.repository,s.engine,...sessionTagView.forItem(group).map(tag=>'#'+tag.name))));
         section(q?tr('对话','Chats'):tr('最近对话','Recent chats'),found,tab==='all'?5:limit,s=>row('c'+s.key,'sessions',clean(s.name)||tr('图片对话','Image conversation'),
-          [where(s)?.name,machineLabel(s.machineId),engineLabel(s.engine||'claude',true)].filter(Boolean).join(' · '),()=>go(s.key)),'chats');
+          [where(s)?.name,machineLabel(s.machineId),engineLabel(s.engine||'claude',true),...sessionTagView.forItem(s).map(tag=>'#'+tag.name)].filter(Boolean).join(' · '),()=>go(s.key)),'chats');
       }
       if (project && tab==='chats' && !q) row('new-project-chat','plus',tr('在此项目新建对话','New chat in this project'),project.name,async ()=>{
         close();
@@ -681,13 +888,13 @@ function createConversationSearch() {
     if (dialog.open) { input.focus(); return; }
     const rev=++version; active=0; options=[]; status=''; detail=null; limit=40; tab=mode;
     loading=true; loadNotes=[]; input.value='';
-    input.placeholder=tr('搜索项目、对话、提问和回答…','Search projects, chats, questions and answers…');
+    input.placeholder=tr('搜索项目、对话、标签或问答…','Search projects, chats, tags or messages…');
     input.setAttribute('aria-label',input.placeholder);dialog.setAttribute('aria-label',tr('搜索工作空间','Search workspace'));
     get('[data-close]').setAttribute('aria-label',tr('关闭搜索','Close search'));
     get('[data-key-help]').textContent=tr('↑ ↓ 选择　 ↵ 打开','↑ ↓ Select　 ↵ Open');
     if (state.type==='sessions' && state.items.length) sessions=state.items;
     dialog.showModal(); chrome(); query(); input.focus();
-    const reads=[['sessions',v=>sessions=v.items],['tasks',v=>tasks=v.items],['workspaces',v=>{workspaces=v;if(project) project=where({cwd:project.path,machineId:project.node}) || project;syncTrigger();if(project && state.type==='sessions')renderList();}]];
+    const reads=[['sessions',v=>{sessions=v.items;if(sessionTagView.sync(v.sessionTags) && state.type==='sessions')renderList();}],['tasks',v=>tasks=v.items],['workspaces',v=>{workspaces=v;if(project) project=where({cwd:project.path,machineId:project.node}) || project;syncTrigger();if(project && state.type==='sessions')renderList();}]];
     await Promise.all(reads.map(async ([key,apply])=>{
       try { const result=await api('GET',key); if(rev===version) apply(result); }
       catch { if(rev===version) loadNotes.push(({sessions:tr('对话暂不可读','Chats unavailable'),tasks:tr('任务暂不可读','Tasks unavailable'),workspaces:tr('项目配置暂不可读','Projects unavailable')})[key]); }
@@ -796,6 +1003,7 @@ async function renderIMAccess() {
 const $ = s => document.querySelector(s);
 
 const ICONS = {im: '<path d="M4 4h16v12H9l-5 4V4Z"/>', "terminal": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "stats": "<path d=\"M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6\"/>", "proxy": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"6\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"18\" height=\"6\" rx=\"2\"/><path d=\"M7 7h.01M7 17h.01M12 10v4\"/>", "inspector": "<path d=\"M3 12h4l3-7 4 14 3-7h4\"/>", "sessions": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "voyage": "<path d=\"m3 17 9 4 9-4M5 15l7-3 7 3M12 3v9M12 3l7 6h-7M5 15v3m14-3v3\"/>", "commands": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "skills": "<path d=\"m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z\"/>", "agents": "<rect x=\"4\" y=\"7\" width=\"16\" height=\"14\" rx=\"3\"/><path d=\"M12 3v4M8 12h.01M16 12h.01M9 17h6M1 12v5m22-5v5\"/>", "plugins": "<path d=\"M9 3v4m6-4v4M7 7h10v5a5 5 0 0 1-10 0V7Zm5 10v4\"/>", "workflows": "<rect x=\"8\" y=\"2\" width=\"8\" height=\"5\" rx=\"1\"/><rect x=\"2\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><rect x=\"15\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><path d=\"M12 7v5M5.5 17v-5h13v5\"/>", "config": "<path d=\"M4 7h16M4 17h16M8 4v6m8 4v6\"/>", "chat": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "folder": "<path d=\"M3 8a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9H3V8Z\"/>", "arrow": "<path d=\"M5 12h14m-6-6 6 6-6 6\"/>"};
+ICONS.tag = '<path d="M3.5 4h8.2l8.4 8.4a1.7 1.7 0 0 1 0 2.4l-5.8 5.8a1.7 1.7 0 0 1-2.4 0l-8.4-8.4Z"/><circle cx="8.1" cy="8.5" r="1"/>';
 ICONS.pin = '<path d="m15 3 6 6-3 1-4 4v3l-2 2-7-7 2-2h3l4-4 1-3ZM9 15l-6 6"/>';
 ICONS.more = '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>';
 ICONS.web = '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>';
@@ -967,6 +1175,7 @@ function updateWorkspaceChrome() {
   renderResourceEngines();
   renderSessionEngines();
   conversationSearch.syncTrigger();
+  sessionTagView.chrome();
   $('#projbar').hidden = !SCOPED.includes(state.type);
   $('#libraryToggle').hidden = dashboard;
   document.body.dataset.libraryOpen = 'false';
@@ -1510,8 +1719,9 @@ function renderList({ revealCurrent = false } = {}) {
   const visibleItems = rows
     .filter(it => matchOrigin(it))
     .filter(it => state.type !== 'sessions' || (it.stages || [it]).some(row => matchesSessionEngine(row) && conversationSearch.matchesProject(row)))
+    .filter(it => state.type !== 'sessions' || sessionTagView.matches(it))
     .filter(it => state.type !== 'inspector' || matchesCaptureFilters(it))
-    .filter(it => !kw || (state.type === 'sessions' ? (it.stages || [it]).some(row => kw.trim().split(/\s+/).every(word => [row.name, row.description, row.key, row.cwd, row.gitBranch].filter(Boolean).join(' ').toLowerCase().includes(word))) : it.name.toLowerCase().includes(kw) || (it.description || '').toLowerCase().includes(kw)));
+    .filter(it => !kw || (state.type === 'sessions' ? (it.stages || [it]).some(row => kw.trim().split(/\s+/).every(word => [row.name, row.description, row.key, row.cwd, row.gitBranch, ...sessionTagView.forItem(it).map(tag => tag.name)].filter(Boolean).join(' ').toLowerCase().includes(word))) : it.name.toLowerCase().includes(kw) || (it.description || '').toLowerCase().includes(kw)));
   if (state.type === 'sessions') visibleItems.sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
   const isSessionList = state.type === 'sessions';
   const favorites = isSessionList ? visibleItems.filter(item => item.favoriteAt) : [];
@@ -1519,7 +1729,7 @@ function renderList({ revealCurrent = false } = {}) {
   const isCurrent = item => item.key === state.current || item.stages?.some(stage => stage.key === state.current);
   const folder = isSessionList ? favoriteFolder(favorites.length, revealCurrent && favorites.some(isCurrent)) : null;
   if (folder) fragment.append(folder);
-  const pageKey = JSON.stringify([state.type, state.resourceEngine, state.scope, state.origin, kw, sessionEngine, state.inspectorEngine, state.inspectorSession, state.inspectorPurpose]);
+  const pageKey = JSON.stringify([state.type, state.resourceEngine, state.scope, state.origin, kw, sessionEngine, sessionTagView.filterKey(), state.inspectorEngine, state.inspectorSession, state.inspectorPurpose]);
   const samePage = listPage.key === pageKey;
   if (!samePage) listPage = { key: pageKey, index: 0 };
   if (revealCurrent && state.current != null) {
@@ -1528,7 +1738,7 @@ function renderList({ revealCurrent = false } = {}) {
   }
   listPage.index = Math.max(0, Math.min(listPage.index, Math.ceil(ordinary.length / LIST_PAGE_SIZE) - 1));
   const start = listPage.index * LIST_PAGE_SIZE, end = Math.min(ordinary.length, start + LIST_PAGE_SIZE);
-  if (!visibleItems.length) { const note = document.createElement('p'); note.className = 'list-empty'; note.textContent = kw ? ui('没有找到匹配的内容', 'No matching results') : ui('这里还没有内容', 'Nothing here yet'); fragment.append(note); }
+  if (!visibleItems.length) { const note = document.createElement('p'); note.className = 'list-empty'; note.textContent = kw || (isSessionList && sessionTagView.filterKey()) ? ui('没有找到匹配的内容', 'No matching results') : ui('这里还没有内容', 'Nothing here yet'); fragment.append(note); }
   [...favorites, ...ordinary.slice(start, end)].forEach(it => {
       const key = it.key || it.name;
       const div = document.createElement('button');
@@ -1553,6 +1763,7 @@ function renderList({ revealCurrent = false } = {}) {
         const title = document.createElement('span');
         title.className = 'session-title'; title.textContent = it.name;
         heading.replaceChildren(title);
+        sessionTagView.decorate(heading, it);
         if (it.pinnedAt) {
           const pin = document.createElement('span'); pin.className = 'session-pin'; pin.title = rt('已置顶', 'Pinned'); pin.setAttribute('aria-label', pin.title);
           pin.innerHTML = icon('pin'); heading.append(pin);
@@ -1603,14 +1814,17 @@ function renderList({ revealCurrent = false } = {}) {
         const summary = document.createElement('summary'); summary.innerHTML = icon('more');
         summary.title = rt('会话操作', 'Session actions'); summary.setAttribute('aria-label', summary.title);
         const actions = document.createElement('div'); actions.className = 'session-menu-actions';
-        for (const [action, label] of [['pin', it.pinnedAt ? rt('取消置顶', 'Unpin') : rt('置顶', 'Pin')], ['favorite', it.favoriteAt ? rt('移出收藏夹', 'Remove from favorites', 'お気に入りから削除') : rt('添加到收藏夹', 'Add to favorites', 'お気に入りに追加')], ...(it.stages ? [['history', rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`)]] : []), ['rename', rt('重命名', 'Rename')], ['delete', rt('删除会话', 'Delete session')]]) {
+        for (const [action, label] of [['pin', it.pinnedAt ? rt('取消置顶', 'Unpin') : rt('置顶', 'Pin')], ['favorite', it.favoriteAt ? rt('移出收藏夹', 'Remove from favorites', 'お気に入りから削除') : rt('添加到收藏夹', 'Add to favorites', 'お気に入りに追加')], ['tags', rt('编辑标签', 'Edit tags', 'タグを編集')], ...(it.stages ? [['history', rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`)]] : []), ['rename', rt('重命名', 'Rename')], ['delete', rt('删除会话', 'Delete session')]]) {
           const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
           if (action === 'delete') button.className = 'danger';
           button.onclick = () => {
             menu.open = false;
             if (action === 'pin') setSessionMark(it, action, !it.pinnedAt);
             else if (action === 'favorite') setSessionMark(it, action, !it.favoriteAt);
-            else if (action === 'history') showSessionStages(it);
+            else if (action === 'tags') {
+              const view = chatView, starting = view.optimisticItem === it && !view.run?.metaSeen ? view.run?.ready : null;
+              sessionTagView.open(it, starting ? async () => { await starting; return view.sessionId; } : null);
+            } else if (action === 'history') showSessionStages(it);
             else editSession(it, action);
           };
           actions.append(button);
@@ -1892,6 +2106,8 @@ async function createItem() {
 }
 $('#newName').addEventListener('keydown', e => { if (e.key === 'Enter') createItem(); });
 
+const sessionTagView = createSessionTagView({ api, rt, esc, icon, groups: () => ConversationState.sessionGroups(state.items),
+  changed: () => { sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const conversationSearch = createConversationSearch();
 let hitNavigation = 0;
 async function openSearchHit(hit) {
@@ -3635,12 +3851,14 @@ async function refreshSessionList() {
   sessionListRefreshing = true;
   try {
     const firstLoad = !!$('#list [role="status"]');
-    const { items } = await api('GET', firstLoad ? 'sessions?cachedPeers=1' : 'sessions');
+    const { items, sessionTags } = await api('GET', firstLoad ? 'sessions?cachedPeers=1' : 'sessions');
     if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open]')) return;
     if (chatView.optimisticItem && !items.some(item => item.key === chatView.sessionId)) items.unshift(chatView.optimisticItem);
     else if (items.some(item => item.key === chatView.sessionId)) chatView.optimisticItem = null;
     const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.pinnedAt, item.favoriteAt, item.running, item.previousSessionId, item.last]));
-    if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession || (!firstLoad && signature(items) === signature(state.items))) return;
+    if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession) return;
+    const tagsChanged = sessionTagView.sync(sessionTags);
+    if (!firstLoad && !tagsChanged && signature(items) === signature(state.items)) return;
     const list = $('#list'), scroll = list.scrollTop;
     const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid : '';
     state.items = items; renderList(); list.scrollTop = scroll;

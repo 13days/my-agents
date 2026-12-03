@@ -39,15 +39,16 @@ async function freePort() {
           if (!response.ok) throw Error(`Packaged panel returned ${response.status} for ${pathname}`);
           return response.json();
         };
-        const [engines, wecom, folders, initial] = await Promise.all([
-          read('/api/engines'), read('/api/wecom'), read('/api/workspaces/directories?machineId=local&path=~'), read('/api/heartflow'),
+        const [engines, wecom, folders, initial, sessionTags] = await Promise.all([
+          read('/api/engines'), read('/api/wecom'), read('/api/workspaces/directories?machineId=local&path=~'), read('/api/heartflow'), read('/api/session-tags'),
         ]);
         if (!engines.engines.some(engine => engine.id === 'deepseek') || !wecom.config || !Array.isArray(folders.directories)) {
           throw Error('Packaged engine, WeCom or directory browser unavailable');
         }
+        if (!Array.isArray(sessionTags.tags)) throw Error('Packaged session tags unavailable');
         const page = await fetch(base + '/sessions/example');
         const html = await page.text();
-        if (!page.ok || !['function createConversationSearch()', 'function createSplitWorkspace('].every(marker => html.includes(marker))) throw Error('Packaged conversation controls are unavailable');
+        if (!page.ok || !['function createConversationSearch()', 'function createSplitWorkspace(', 'id="session-tag-filter"'].every(marker => html.includes(marker))) throw Error('Packaged conversation controls are unavailable');
         const missing = await fetch(base + '/missing-panel-script.js');
         if (missing.status !== 404 || missing.headers.get('content-type')?.includes('html')) throw Error('Missing scripts must not receive an HTML fallback');
         const runtime = await read('/api/im-runtime');

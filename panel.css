@@ -1971,3 +1971,52 @@ body[data-nav-collapsed="true"]:not([data-nav-preview="true"]) #updates-open.has
 #updates-note { font-size:.75rem; }
 #updates-dialog footer { justify-content:flex-end; border-top:1px solid var(--border); margin-top:16px; padding-top:14px; }
 #updates-dialog [hidden] { display:none; }
+
+/* Conversation tags */
+#session-tag-filter, body:not([data-section="sessions"]) #session-tag-clear { display:none; }
+body[data-section="sessions"] #searchbox { display:flex; align-items:stretch; gap:5px; }
+body[data-section="sessions"] #conversation-search-open { flex:1; min-width:0; }
+body[data-section="sessions"] #session-tag-filter {
+  display:inline-flex; align-items:center; justify-content:center; gap:4px; flex:none; padding:0 8px;
+  border:1px solid var(--border-strong); border-radius:8px; background:var(--panel);
+  color:var(--muted); font:inherit; font-size:.75rem; cursor:pointer;
+}
+#session-tag-filter .svg-icon { width:14px; height:14px; }
+body[data-section="sessions"] #session-tag-filter:is(:hover,:focus-visible,.tag-filter-active) { color:var(--accent2); background:var(--selected); }
+#session-tag-clear { align-self:flex-start; max-width:calc(100% - 32px); margin:0 16px 6px; padding:3px 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:1px solid var(--border); border-radius:6px; color:var(--accent2); background:var(--selected); font-size:.7rem; cursor:pointer; }
+.tag-dot { display:inline-block; flex:none; width:.45rem; height:.45rem; border-radius:50%; background:var(--tag-color); }
+.session-tag-chip { display:inline-flex; align-items:center; gap:3px; flex:0 1 auto; min-width:0; max-width:42%; border-radius:5px; padding:1px 4px; color:var(--muted); background:var(--hover); font-size:.62rem; font-weight:500; line-height:1.45; }
+.session-tag-chip > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.session-tag-chip small { font:inherit; flex:none; }
+.session-tag-chip .tag-dot { width:4px; height:4px; }
+.tag-dialog { width:min(400px,calc(100vw - 24px)); max-height:min(80dvh,580px); padding:0; overflow:hidden; border-color:var(--border-strong); background:var(--panel); }
+.tag-dialog[open] { display:flex; flex-direction:column; }
+.tag-dialog header, .tag-dialog footer, .tag-query { display:flex; align-items:center; gap:8px; flex:none; }
+.tag-dialog header { justify-content:space-between; padding:17px 18px 12px; }
+.tag-dialog header > div { min-width:0; }
+.tag-dialog h3 { margin:0; font-size:1rem; }
+.tag-dialog .tag-context { margin:4px 0 0; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tag-dialog .tag-close, .tag-text-action, .tag-view-switch { border:0; background:transparent; color:var(--muted); cursor:pointer; font:inherit; }
+.tag-dialog .tag-close { width:30px; height:30px; flex:none; font-size:1.3rem; border-radius:6px; }
+.tag-query { margin:0 18px 9px; }
+.tag-dialog input:not([type=checkbox]) { min-width:0; height:34px; font:inherit; font-size:.8rem; }
+.tag-dialog .btn { flex:none; min-height:30px; padding:4px 10px; font-size:.77rem; }
+.tag-options { min-height:0; overflow:auto; padding:0 11px 8px; }
+.tag-option { display:flex; align-items:center; gap:5px; min-height:36px; border-radius:7px; padding-inline:7px; }
+.tag-option:hover, .tag-dialog .tag-close:hover, .tag-text-action:hover { background:var(--hover); }
+.tag-choice { display:flex; align-items:center; min-width:0; flex:1; gap:8px; padding-block:7px; font-size:.83rem; }
+label.tag-choice { cursor:pointer; }
+.tag-choice span { min-width:0; overflow-wrap:anywhere; }
+.tag-choice small { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; }
+.tag-choice input[type=checkbox] { flex:none; width:16px; height:16px; margin:0 2px 0 0; padding:0; accent-color:var(--accent); }
+.tag-text-action, .tag-view-switch { padding:5px; border-radius:5px; font-size:.75rem; }
+.tag-text-action { flex:none; }
+.tag-view-switch { color:var(--accent2); }
+.tag-edit-row { padding-block:5px; }
+.tag-edit-row > span { min-width:0; flex:1; font-size:.79rem; overflow-wrap:anywhere; }
+.tag-dialog .tag-empty { margin:12px 7px; }
+.tag-dialog .session-dialog-error { margin:2px 18px 8px; }
+.tag-dialog footer { justify-content:space-between; border-top:1px solid var(--border); padding:10px 16px; }
+@media (pointer:coarse) {
+  .tag-option, .tag-choice, .tag-text-action, .tag-dialog .btn, .tag-view-switch, .tag-dialog .tag-close { min-height:40px; }
+}

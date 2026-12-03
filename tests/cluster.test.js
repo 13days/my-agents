@@ -64,15 +64,20 @@ test('two panels plus witness keep automatic failover and witness never starts g
 });
 
 
-test('the leader replicates versioned Feishu configuration and state', async t => {
+test('the leader replicates versioned Feishu state and conversation tags', async t => {
   const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
   for (const dir of Object.values(f.dirs)) { fs.writeFileSync(path.join(dir, 'panel-feishu.json'), '{"enabled":true}'); fs.writeFileSync(path.join(dir, 'panel-feishu-state.json'), '{"bindings":{}}'); }
   await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(220);
   const leader = Object.keys(f.clusters).find(id => f.clusters[id].status().role === 'leader');
   fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), '{"bindings":{"topic":{"id":"s"}}}');
+  const labels = require('../core/session-tags').createSessionTags;
+  const catalog = labels(f.dirs[leader]).apply({ action:'create', name:'产品需求', sessions:['test-session'] });
   await sleep(140);
-  for (const id of Object.keys(f.clusters).filter(id => id !== leader)) assert.match(fs.readFileSync(path.join(f.dirs[id], 'panel-feishu-state.json'), 'utf8'), /topic/);
+  for (const id of Object.keys(f.clusters).filter(id => id !== leader)) {
+    assert.match(fs.readFileSync(path.join(f.dirs[id], 'panel-feishu-state.json'), 'utf8'), /topic/);
+    assert.deepEqual(labels(f.dirs[id]).read(), catalog);
+  }
 });
 
 

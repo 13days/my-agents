@@ -239,6 +239,8 @@ const sessionStore = createSessionStore(DATA_DIR);
 const { createSessionPins } = require('./core/session-pins');
 const sessionMarks = { pin: createSessionPins(DATA_DIR), favorite: createSessionPins(DATA_DIR, 'favorite') };
 
+const sessionTags = require('./core/session-tags').createSessionTags(DATA_DIR);
+
 const TYPES = {
   commands:  { dir: path.join(CLAUDE_DIR, 'commands'),  layout: 'flat', ext: '.md' },  // <name>.md
   skills:    { dir: path.join(CLAUDE_DIR, 'skills'),    layout: 'nested' },            // <name>/SKILL.md
@@ -3100,6 +3102,23 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, importBundle(bundle));
     }
 
+    if (type === 'session-tags' && parts.length === 2) {
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method === 'GET') return sendJSON(res, 200, sessionTags.read());
+      if (req.method !== 'POST') return sendJSON(res, 405, { error: 'method not allowed' });
+      let input;
+      try { input = JSON.parse(await readBody(req, 128 * 1024)); }
+      catch { return sendJSON(res, 400, { error: '无效的标签请求' }); }
+      if (!cluster.canStart()) {
+        const leader = cluster.status().leader;
+        if (!leader) return sendJSON(res, 503, { error: '主节点尚未就绪，请稍后重试' });
+        try { return sendJSON(res, 200, await clusterNetwork.call(leader, 'sessions.tags', input, { timeout: 5000 })); }
+        catch (error) { return sendJSON(res, error.status || 503, { error: error.message }); }
+      }
+      try { return sendJSON(res, 200, sessionTags.apply(input)); }
+      catch (error) { return sendJSON(res, 400, { error: error.message }); }
+    }
+
     // ---- 会话历史 ----
     if (type === 'sessions') {
       if (req.method === 'PUT' && parts.length === 4 && Object.hasOwn(sessionMarks, parts[3])) {
@@ -3144,7 +3163,7 @@ const server = http.createServer(async (req, res) => {
           titleSource: s.titleSource,
           engine: s.engine,
         }));
-        return sendJSON(res, 200, { items, unavailable: directory.unavailable });
+        return sendJSON(res, 200, { items, sessionTags: sessionTags.read(), unavailable: directory.unavailable });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'model-state') {
         res.setHeader('Cache-Control', 'no-store');
@@ -3469,6 +3488,10 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   clusterNetwork.handle('accounts.refresh', (_, input) => accountPool.refreshWire(input));
   clusterNetwork.handle('accounts.renew', (source, packet) => accountPool.renewWire(source, packet));
   clusterNetwork.handle('sessions.rename', (_, { id, title }) => saveSessionName(id, title));
+  clusterNetwork.handle('sessions.tags', (_, input) => {
+    if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
+    return sessionTags.apply(input);
+  });
   for (const [kind, store] of Object.entries(sessionMarks)) clusterNetwork.handle('sessions.' + kind, (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
     return store.set(input);
