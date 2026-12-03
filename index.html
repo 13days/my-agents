@@ -4345,7 +4345,7 @@ function paintNativeQueue(v, run, messages) {
     if (!valid() || v.clearingQueue) return;
     if (!active) return submit();
     status.textContent = '';
-    panel.querySelector('strong').textContent = rt(`清空 ${waiting.length} 条待接收消息？`, `Clear ${waiting.length} pending message(s)?`, `未受信メッセージ ${waiting.length} 件をクリアしますか？`);
+    panel.querySelector('strong').textContent = rt(`断开同步并清空 ${waiting.length} 条待确认记录？（已投递到原终端的消息无法撤回）`, `Disconnect sync and clear ${waiting.length} unconfirmed item(s)? (Messages already delivered to the terminal cannot be recalled)`, `同期を切断し未確認 ${waiting.length} 件をクリアしますか？（送信済みメッセージは取り消せません）`);
     clear.hidden = true; panel.hidden = false; cancel.focus({ preventScroll: true });
   };
 }
@@ -4472,7 +4472,7 @@ function paintChatAttachments(v) {
   });
 }
 function supportsLiveInput(v) {
-  return can(v.engine, 'liveInput') && !v.run?.nativeAttached && !v.run?.taskState?.nativeAttached;
+  return can(v.engine, 'liveInput');
 }
 function updateChatSendState(v) {
   if (chatView !== v || !$('#chat-send')) return;
@@ -4487,7 +4487,7 @@ function updateChatSendState(v) {
   $('#chat-send').disabled = !!v.readingImages;
   const sendLabel = running ? (supportsLiveInput(v) ? rt('插入消息', 'Insert message') : rt('排队发送', 'Queue message', '順番に送信')) : rt('发送', 'Send', '送信');
   $('#chat-send').textContent = sendLabel; $('#chat-send').setAttribute('aria-label', sendLabel);
-  $('#chat-send').title = running ? (supportsLiveInput(v) ? rt('回车插入当前任务，Ctrl+Enter 中断并立即发送', 'Enter to insert into this task, Ctrl+Enter to interrupt and send now') : rt('等当前回复完成后发送', 'Send after the current reply', '現在の応答が終わったら送信')) : '';
+  $('#chat-send').title = running ? (supportsLiveInput(v) ? (native ? rt('立即投递给原终端，原终端会在下一个可处理节点接收', 'Deliver to the original terminal now; it will consume the message at the next available point') : rt('回车插入当前任务，Ctrl+Enter 中断并立即发送', 'Enter to insert into this task, Ctrl+Enter to interrupt and send now')) : rt('等当前回复完成后发送', 'Send after the current reply', '現在の応答が終わったら送信')) : '';
   $('#chat-steer').hidden = !running || native || can(v.engine, 'steer', 'queue'); $('#chat-steer').disabled = !!v.readingImages;
   updateChatStopControl(v);
 }

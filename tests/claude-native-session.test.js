@@ -276,3 +276,59 @@ test('a follow-up user message is delivered immediately when the terminal is idl
   assert.equal(f.events.filter(e => e.event === 'done' && e.data.messageId === 'background-request').length, 1);
   assert.match(f.frames.filter(frame => frame.type === 'user')[1].message.content, /修复/);
 });
+
+test('follow-up messages are delivered immediately while the terminal is working, merge into the active turn, and explicit queue still waits', async t => {
+  const f = await observedRequest(t);
+  f.status('working');
+  f.launch('slow-tool', 'tool-1', false);
+
+  // Default follow-up (mode: 'insert') must be delivered immediately even while terminal is working and active turn is open.
+  f.session.submit('mid-turn-insert', { prompt: '顺便看下边界条件', mode: 'insert' });
+  await until(() => f.frames.filter(frame => frame.type === 'user').length === 2);
+  assert.match(f.frames.filter(frame => frame.type === 'user')[1].message.content, /顺便看下边界条件/);
+
+  // Explicit mode: 'queue' must NOT be delivered until the active turn completes and terminal is idle.
+  f.session.submit('explicit-queued', { prompt: '等这轮彻底做完再跑', mode: 'queue' });
+  await sleep(30);
+  assert.equal(f.frames.filter(frame => frame.type === 'user').length, 2, 'explicit queue must wait');
+
+  // Terminal consumes the inserted follow-up mid-turn: M1 must NOT be prematurely closed; both settle together on turn end.
+  f.append({ type: 'user', promptId: 'p2', message: { content: f.frames.filter(frame => frame.type === 'user')[1].message.content } });
+  await until(() => f.events.some(e => e.event === 'turn' && e.data.id === 'mid-turn-insert'));
+  assert.equal(f.events.filter(e => e.event === 'done').length, 0, 'M1 stays open until merged turn finishes');
+
+  f.notification('slow-tool');
+  f.ended('已包含边界条件处理。');
+  f.status('idle');
+  await until(() => f.events.filter(e => e.event === 'done').length === 2);
+  assert.equal(f.events.some(e => e.event === 'done' && e.data.messageId === 'background-request'), true);
+  assert.equal(f.events.some(e => e.event === 'done' && e.data.messageId === 'mid-turn-insert' && e.data.mergedInto === 'background-request'), true);
+
+  // Now that the merged turn finished and terminal is idle, explicit queued message is delivered.
+  await until(() => f.frames.filter(frame => frame.type === 'user').length === 3);
+  assert.match(f.frames.filter(frame => frame.type === 'user')[2].message.content, /等这轮彻底做完再跑/);
+});
+
+test('multiple in-flight messages match independent approval notices and cross-topic merges suppress ambiguous forwarding', async t => {
+  const f = await fixture(t, { ignore: true }), events = [];
+  const session = f.native.open({ record: f.row, sessionId: f.row.sessionId, emit: (event, data) => events.push({ event, data }), onIdle() {}, onClosed() {} });
+  t.after(() => session.close());
+
+  session.submit('web-msg', { prompt: 'from web' });
+  session.submit('feishu-msg', { prompt: 'from feishu', context: '[my-agents 飞书发送上下文，本轮有效]\n{"appId":"cli_1","chatId":"oc_1","threadId":"omt_1"}\n[/my-agents 飞书发送上下文]' });
+  await until(() => f.frames.filter(x => x.type === 'user').length === 2);
+
+  const [u1, u2] = f.frames.filter(x => x.type === 'user');
+  f.append({ type: 'system', subtype: 'informational', content: 'Held peer message — ' + u2.message.content });
+  await until(() => events.some(e => e.data.kind === 'native_approval' && e.data.messageId === 'feishu-msg'));
+  assert.equal(events.some(e => e.data.kind === 'native_approval' && e.data.messageId === 'web-msg'), false);
+
+  // Both web and feishu inputs get confirmed in the same active turn -> ambiguousAttribution prevents cross-topic forwarding.
+  f.append({ type: 'user', message: { content: u1.message.content } });
+  f.append({ type: 'user', message: { content: u2.message.content } });
+  f.append({ type: 'assistant', uuid: 'ambig-1', message: { content: [{ type: 'text', text: 'merged sensitive reply' }], stop_reason: 'end_turn' } });
+  await until(() => events.filter(e => e.event === 'done').length === 2);
+  assert.ok(events.some(e => e.data.kind === 'native_ambiguous' && e.data.messageId === 'web-msg'));
+  assert.ok(events.some(e => e.data.kind === 'native_ambiguous' && e.data.messageId === 'feishu-msg'));
+  assert.equal(events.some(e => e.event === 'text' && e.data.text.includes('merged sensitive reply')), false);
+});

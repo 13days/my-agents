@@ -217,8 +217,9 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       return { messageId: turn.messageId };
     }
     const insert = input.mode === 'insert';
-    if (insert && (!registry.get(run.engine)?.capabilities.liveInput || run.session.nativeAttached)) throw httpError(409, '此连接暂不支持运行中插入消息');
-    const delivery = run.session.submit(turn.messageId, insert ? { ...turn, mode: 'insert' } : turn, !insert && input.mode !== 'queue', () => { const data = { id: turn.messageId, prompt: turn.prompt, images: turn.images, mode: input.mode, timestamp: new Date().toISOString() }; run.job.publish('input', data); history.record?.(run.id, 'input', data); }, waitForDelivery);
+    if (insert && !registry.get(run.engine)?.capabilities.liveInput) throw httpError(409, '此连接暂不支持运行中插入消息');
+    const submitted = input.mode ? { ...turn, mode: input.mode } : turn;
+    const delivery = run.session.submit(turn.messageId, submitted, !insert && input.mode !== 'queue', () => { const data = { id: turn.messageId, prompt: turn.prompt, images: turn.images, mode: input.mode, timestamp: new Date().toISOString() }; run.job.publish('input', data); history.record?.(run.id, 'input', data); }, waitForDelivery);
     const receipt = () => {
       history.touch(run.id, { prompt: turn.prompt });
       return { messageId: turn.messageId };
@@ -236,8 +237,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       run.job.events.some(row => row.event === 'input' && row.data.id === input.messageId);
     async function deliverToReplacement(run) {
       if (acceptedBy(run)) return receipt(run);
-      const mode = run.session?.nativeAttached && input.mode === 'insert' ? 'queue' : input.mode;
-      await send(id, { ...input, mode, jobId: run.job.meta.jobId }, true);
+      await send(id, { ...input, jobId: run.job.meta.jobId }, true);
       return receipt(run);
     }
     if (!previous || previous.id !== id) throw httpError(409, '无法确认原连接，请重新打开会话');

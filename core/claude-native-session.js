@@ -87,44 +87,129 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
       return file;
     });
   }
+  function topicKeyOf(context) {
+    const prefix = '[my-agents 飞书发送上下文，本轮有效]\n';
+    if (!context || !context.startsWith(prefix)) return 'web';
+    for (const line of context.slice(prefix.length).split('\n')) {
+      if (!line.startsWith('{')) continue;
+      try {
+        const meta = JSON.parse(line);
+        if (meta && typeof meta.chatId === 'string') return `feishu:${meta.appId || ''}:${meta.chatId}:${meta.threadId || ''}`;
+      } catch {}
+    }
+    return 'feishu:unknown';
+  }
   function open({ record, sessionId, emit, onIdle, onClosed }) {
     const file = transcriptPath(sessionId);
     if (!file) throw new Error('原终端的会话记录暂不可读，未另建会话');
-    const pending = [], seen = new Set(), decoder = new StringDecoder('utf8');
-    let offset = fs.statSync(file).size, fragments = '', active = null, timer, closed = false, polling = false;
-    const close = () => { if (closed) return; closed = true; clearTimeout(timer); pending.length = 0; active = null; onClosed(); };
+    const outbox = [], deferred = [], inFlight = [], seen = new Set(), decoder = new StringDecoder('utf8');
+    let offset = fs.statSync(file).size, fragments = '', active = null, timer, closed = false, polling = false, needsPoll = false;
+    const allQueued = () => [...inFlight, ...outbox, ...deferred];
+    const close = () => {
+      if (closed) return;
+      closed = true; clearTimeout(timer);
+      outbox.length = 0; deferred.length = 0; inFlight.length = 0; active = null;
+      onClosed();
+    };
     const fail = error => {
-      for (const item of [active, ...pending].filter(Boolean)) emit('error', { messageId: item.id, error: error.message });
+      const items = [...(active?.members || []), ...inFlight, ...outbox, ...deferred];
+      for (const item of items) emit('error', { messageId: item.id, error: error.message });
       close();
     };
     const textOf = message => typeof message?.content === 'string' ? message.content : (message?.content || []).filter(block => block.type === 'text').map(block => block.text || '').join('\n');
-    const backgroundState = () => emit('warning', { messageId: active.id, kind: active.background.size ? 'native_background' : 'native_summary', warning: active.background.size ? `原会话仍有 ${active.background.size} 个后台任务执行中；当前内容是阶段回复，完成通知和最终汇总会继续同步。` : '后台任务已结束，正在等待原会话汇总结果。' });
-    const finishTurn = (result = {}) => { emit('done', { ...(active.endCandidate && !result.interrupted && active.delivery), messageId: active.id, ...result }); active = null; if (!pending.length) onIdle(); };
+    const backgroundState = () => emit('warning', { messageId: active.ownerId, kind: active.background.size ? 'native_background' : 'native_summary', warning: active.background.size ? `原会话仍有 ${active.background.size} 个后台任务执行中；当前内容是阶段回复，完成通知和最终汇总会继续同步。` : '后台任务已结束，正在等待原会话汇总结果。' });
+    const createBatch = (item, row) => ({
+      ownerId: item.id,
+      members: [{ id: item.id, marker: item.marker, topicKey: item.topicKey, sentAt: item.sentAt }],
+      promptIds: new Set(row.promptId ? [row.promptId] : []),
+      maxTurnIndex: Number.isFinite(row.turnPosition?.turnIndex) ? row.turnPosition.turnIndex : -1,
+      latestSentAt: item.sentAt,
+      ambiguousAttribution: false,
+      text: new Map(),
+      tools: new Set(),
+      background: new Map(),
+      results: new Set(),
+      endCandidate: false,
+      turnEnded: false,
+      delivery: null,
+      answerEndedAt: null,
+      needsSeparator: false,
+    });
+    const finishTurn = (result = {}) => {
+      const batch = active;
+      if (!batch) return;
+      active = null;
+      for (const member of batch.members) {
+        const isOwner = member.id === batch.ownerId;
+        emit('done', {
+          ...(isOwner && !batch.ambiguousAttribution && batch.endCandidate && !result.interrupted && batch.delivery),
+          ...(!isOwner ? { continued: true, mergedInto: batch.ownerId } : {}),
+          messageId: member.id,
+          ...result,
+        });
+      }
+      if (!inFlight.length && !outbox.length && !deferred.length) onIdle();
+    };
     const consume = row => {
-      if (!active || row.isSidechain) return;
+      if ((!active && !inFlight.length) || row.isSidechain) return;
       const message = row.message || {};
       // The native CLI records a held message before adding it as a user turn.
       // Approval can take minutes: an observation deadline is not a delivery failure.
-      if (!active.confirmed && row.type === 'system' && row.subtype === 'informational'
-          && typeof row.content === 'string' && row.content.startsWith('Held peer message')
-          && row.content.includes(active.marker) && !active.held) {
-        active.held = true;
-        emit('warning', { messageId: active.id, kind: 'native_approval', warning: '消息已到达原终端，正在等待原窗口的接收授权。请在原窗口确认；IM 会继续跟踪，批准后的回答仍会同步到这里。无需重新提交。' });
+      if (row.type === 'system' && row.subtype === 'informational'
+          && typeof row.content === 'string' && row.content.startsWith('Held peer message')) {
+        for (const item of inFlight) {
+          if (!item.held && row.content.includes(item.marker)) {
+            item.held = true;
+            emit('warning', { messageId: item.id, kind: 'native_approval', warning: '消息已到达原终端，正在等待原窗口的接收授权。请在原窗口确认；IM 会继续跟踪，批准后的回答仍会同步到这里。无需重新提交。' });
+          }
+        }
       }
-      if (!active.confirmed && row.type === 'user' && textOf(message).includes(active.marker)) {
-        active.confirmed = true; active.promptId = row.promptId; active.turnIndex = row.turnPosition?.turnIndex; emit('turn', { id: active.id, messageId: active.id });
+      if (row.type === 'user' && inFlight.length) {
+        const content = textOf(message);
+        const matched = [];
+        for (let i = 0; i < inFlight.length; ) {
+          if (content.includes(inFlight[i].marker)) matched.push(inFlight.splice(i, 1)[0]);
+          else i++;
+        }
+        if (matched.length) {
+          // Only split into a new turn if the previous foreground turn already ended;
+          // otherwise keep all confirmed inputs in the same batch so IM/web listeners stay open.
+          if (active && active.turnEnded) finishTurn();
+          for (const item of matched) {
+            emit('turn', { id: item.id, messageId: item.id });
+            if (!active) {
+              active = createBatch(item, row);
+            } else {
+              active.members.push({ id: item.id, marker: item.marker, topicKey: item.topicKey, sentAt: item.sentAt });
+              if (row.promptId) active.promptIds.add(row.promptId);
+              if (Number.isFinite(row.turnPosition?.turnIndex)) active.maxTurnIndex = Math.max(active.maxTurnIndex, row.turnPosition.turnIndex);
+              active.latestSentAt = Math.max(active.latestSentAt, item.sentAt);
+              active.endCandidate = false;
+              active.turnEnded = false;
+              active.answerEndedAt = null;
+              if (active.members[0].topicKey !== item.topicKey && !active.ambiguousAttribution) {
+                active.ambiguousAttribution = true;
+                for (const member of active.members) {
+                  emit('warning', { messageId: member.id, kind: 'native_ambiguous', warning: '原终端合并了来自不同会话入口的补充消息，为避免串话已停止跨话题转发全文，请在原窗口查看完整回复。' });
+                }
+              }
+            }
+          }
+          return;
+        }
       }
-      if (!active.confirmed) return;
+      if (!active) return;
       // Esc writes a synthetic user record tagged with the interrupted prompt's ID.
       // The marker ends the foreground reply even if tools launched background work.
-      if (row.type === 'user' && active.promptId && row.promptId === active.promptId && !row.origin && !row.turnOrigin
+      if (row.type === 'user' && row.promptId && active.promptIds.has(row.promptId) && !row.origin && !row.turnOrigin
           && Array.isArray(message.content) && message.content.length === 1
           && message.content[0]?.type === 'text' && /^\[Request interrupted by user(?: for tool use)?\]$/.test(message.content[0].text)) {
         finishTurn({ interrupted: true, terminalInterrupted: true });
         return;
       }
       if (row.type === 'user' && row.origin?.kind === 'human' && row.turnOrigin === 'human'
-          && active.promptId && row.promptId && row.promptId !== active.promptId && row.turnPosition?.turnIndex > active.turnIndex) {
+          && active.promptIds.size && row.promptId && !active.promptIds.has(row.promptId)
+          && (active.maxTurnIndex < 0 || row.turnPosition?.turnIndex > active.maxTurnIndex)) {
         // The human started a separate turn. Its output belongs to the terminal transcript.
         finishTurn(active.turnEnded && active.endCandidate ? {} : { terminalTakeover: true });
         return;
@@ -138,7 +223,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         if (active.background.has(taskId) && ['completed', 'failed', 'stopped', 'cancelled'].includes(status)) {
           const toolId = active.background.get(taskId); active.background.delete(taskId);
           active.endCandidate = false; active.turnEnded = false; active.needsSeparator = active.text.size > 0;
-          emit('tool_result', { messageId: active.id, id: toolId, output: status === 'completed' ? '后台任务已完成，等待原会话汇总' : '后台任务已结束：' + status, isError: status === 'failed' });
+          emit('tool_result', { messageId: active.ownerId, id: toolId, output: status === 'completed' ? '后台任务已完成，等待原会话汇总' : '后台任务已结束：' + status, isError: status === 'failed' });
           backgroundState();
         }
       }
@@ -149,10 +234,13 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
           if (block.type === 'text') {
             const key = `${row.uuid || message.id}:${index}`, previous = active.text.get(key) || '';
             const text = block.text || ''; active.text.set(key, text);
-            if (text.startsWith(previous) && text.length > previous.length) { emit('text', { messageId: active.id, text: (active.needsSeparator ? '\n\n' : '') + text.slice(previous.length) }); active.needsSeparator = false; }
+            if (!active.ambiguousAttribution && text.startsWith(previous) && text.length > previous.length) {
+              emit('text', { messageId: active.ownerId, text: (active.needsSeparator ? '\n\n' : '') + text.slice(previous.length) });
+              active.needsSeparator = false;
+            }
           }
           if (block.type === 'tool_use' && !active.tools.has(block.id)) {
-            active.tools.add(block.id); emit('tool', { messageId: active.id, id: block.id, name: block.name, input: block.input });
+            active.tools.add(block.id); emit('tool', { messageId: active.ownerId, id: block.id, name: block.name, input: block.input });
           }
         }
         if (['end_turn', 'stop_sequence'].includes(message.stop_reason)) {
@@ -172,13 +260,13 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
             const contentText = typeof block.content === 'string' ? block.content : Array.isArray(block.content) ? block.content.map(b => b?.text || '').join('') : '';
             const stoppedId = result?.task_id || contentText.match(/Successfully stopped task:\s*([\w-]{1,128})/)?.[1];
             if (!block.is_error && stoppedId && active.background.has(stoppedId)) active.background.delete(stoppedId);
-            emit('tool_result', { messageId: active.id, id: block.tool_use_id, output: block.content, isError: block.is_error });
+            emit('tool_result', { messageId: active.ownerId, id: block.tool_use_id, output: block.content, isError: block.is_error });
           }
         }
       }
     };
     async function poll() {
-      if (closed || polling) return; polling = true;
+      if (closed || polling) return; polling = true; needsPoll = false;
       try {
         const current = find(sessionId, record);
         if (!current || current.pid !== record.pid || current.procStart !== record.procStart) throw new Error('原终端会话已退出或切换；IM 已断开同步，历史仍保留');
@@ -196,42 +284,72 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         // or async agents, so wait for its terminal record and drain the transcript.
         // "shell" = prompt waiting while the window's own background shells run: still ready for input.
         const waiting = current.status === 'idle' || current.status === 'shell' && !nativeTurnBusy(file);
-        if (active?.confirmed && active.endCandidate && waiting && offset >= size && !fragments) {
-          // If the user explicitly queued a follow-up while the terminal is already waiting
-          // and the previous foreground turn ended, do not let an unsettled background shell/task
-          // deadlock delivery forever.
-          const supersededByFollowUp = active.background.size > 0 && pending.length > 0 && active.turnEnded;
+        if (active && active.endCandidate && waiting && offset >= size && !fragments) {
+          // If the user explicitly sent or queued a follow-up while the terminal is already waiting
+          // and the previous foreground turn ended, settle active so background shells never deadlock.
+          const supersededByFollowUp = active.background.size > 0 && (outbox.length > 0 || inFlight.length > 0 || deferred.length > 0) && active.turnEnded;
           if (!active.background.size || supersededByFollowUp) {
             // Some CLI versions omit turn_duration. The same terminal publishes a timestamped
             // transition to idle after its final reply. An idle entry from before delivery is stale.
             const idleAt = current.statusUpdatedAt;
             const terminalIdle = current.status === 'idle' && Number.isFinite(idleAt)
-              && Number.isFinite(active.answerEndedAt) && active.answerEndedAt >= active.sentAt
+              && Number.isFinite(active.answerEndedAt) && active.answerEndedAt >= active.latestSentAt
               && idleAt >= active.answerEndedAt && now() - idleAt >= 2 * pollMs
               && active.results.size === active.tools.size;
             if (active.turnEnded || terminalIdle) finishTurn();
           }
         }
-        if (active && !active.confirmed && !active.held && !active.deliveryPending
-            && offset >= size && now() - active.sentAt > deliveryTimeoutMs) {
-          active.deliveryPending = true;
-          emit('warning', { messageId: active.id, kind: 'native_delivery_pending', warning: '原终端尚未确认接收，投递状态待确认。IM 会继续跟踪，请检查原窗口是否需要授权；不要重复提交。/stop 只断开同步，不会撤回已发送的消息。' });
+        // Check delivery confirmation deadlines independently for each in-flight message.
+        // While active is mid-turn running tools, pause the confirmation timer to avoid false alarms.
+        const nowMs = now();
+        for (const item of inFlight) {
+          if (active && !waiting) { item.deadlineBase = nowMs; continue; }
+          if (!item.held && !item.deliveryPending && offset >= size && nowMs - (item.deadlineBase || item.sentAt) > deliveryTimeoutMs) {
+            item.deliveryPending = true;
+            emit('warning', { messageId: item.id, kind: 'native_delivery_pending', warning: '原终端尚未确认接收，投递状态待确认。IM 会继续跟踪，请检查原窗口是否需要授权；不要重复提交。/stop 只断开同步，不会撤回已发送的消息。' });
+          }
         }
-        if (!active && pending.length && waiting && offset >= size) {
-          active = pending.shift(); active.sentAt = now();
-          await deliver(record, active.body);
+        // Deliver immediate (non-queue) inputs without waiting for the previous turn to finish.
+        while (!closed && outbox.length) {
+          const item = outbox.shift();
+          item.sentAt = now();
+          item.deadlineBase = item.sentAt;
+          try {
+            await deliver(record, item.body);
+            inFlight.push(item);
+          } catch (error) {
+            if (/原终端已经退出或切换|权限不安全|不是套接字|协议不受支持/.test(error.message)) throw error;
+            emit('error', { messageId: item.id, error: error.message });
+          }
+        }
+        // Explicit `mode: 'queue'` inputs still wait until the terminal is idle and no turn is active.
+        if (!closed && !active && !inFlight.length && !outbox.length && deferred.length && waiting && offset >= size) {
+          const item = deferred.shift();
+          item.sentAt = now();
+          item.deadlineBase = item.sentAt;
+          try {
+            await deliver(record, item.body);
+            inFlight.push(item);
+          } catch (error) {
+            if (/原终端已经退出或切换|权限不安全|不是套接字|协议不受支持/.test(error.message)) throw error;
+            emit('error', { messageId: item.id, error: error.message });
+          }
         }
       } catch (error) { fail(error); }
-      finally { polling = false; if (!closed) { timer = setTimeout(poll, pollMs); timer.unref?.(); } }
+      finally {
+        polling = false;
+        if (!closed) { timer = setTimeout(poll, needsPoll ? 0 : pollMs); timer.unref?.(); }
+      }
     }
     return {
       ready: Promise.resolve(sessionId), routed: false, nativeAttached: true,
       submit(id, input, _steer, accept) {
         if (closed) throw new Error('原终端同步已断开，请重新选择会话');
         if (seen.has(id)) return;
-        if (pending.length >= 20) throw new Error('等待中的消息太多，请稍后发送');
+        if (outbox.length + deferred.length + inFlight.length >= 20) throw new Error('等待中的消息太多，请稍后发送');
         const prefix = '[my-agents 飞书发送上下文，本轮有效]\n';
         let context = input.context || '';
+        const topicKey = topicKeyOf(context);
         if (context.startsWith(prefix)) {
           const lines = context.slice(prefix.length).split('\n');
           if (lines[0]?.startsWith('当前会话由 my-agents 直接启动')) lines.shift();
@@ -242,15 +360,20 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         const source = context.startsWith(prefix) ? '飞书' : 'my-agents';
         const marker = `my-agents-im:${id}`, body = `[来自${source} · ${marker}]\n${context}\n\n${input.prompt || ''}${attached}`;
         if (Buffer.byteLength(body) > 512 * 1024) throw new Error('发送给原终端的消息过长');
-        seen.add(id); pending.push({ id, marker, body, text: new Map(), tools: new Set(), background: new Map(), results: new Set(), endCandidate: false, turnEnded: false }); accept?.();
+        seen.add(id);
+        const entry = { id, marker, body, topicKey, sentAt: 0, deadlineBase: 0, held: false, deliveryPending: false };
+        if (input.mode === 'queue') deferred.push(entry);
+        else outbox.push(entry);
+        accept?.();
         emit('warning', { messageId: id, kind: 'native_attachment', nativeSession: { id: sessionId, name: record.name || '', pid: record.pid }, warning: '已连接原 Claude Code 窗口，消息将在同一会话中处理。' });
-        if (!timer && !polling) { timer = setTimeout(poll, 0); timer.unref?.(); }
+        if (polling) needsPoll = true;
+        else { clearTimeout(timer); timer = setTimeout(poll, 0); timer.unref?.(); }
       },
       stop: close, close,
       respondPermission() { throw new Error('工具授权由原终端处理，请在原窗口确认'); },
-      get currentId() { return active?.id || pending[0]?.id || ''; },
-      get pendingCount() { return Math.max(0, pending.length - (active ? 0 : 1)); },
-      get busy() { return !!active || !!pending.length; },
+      get currentId() { return active?.ownerId || inFlight[0]?.id || outbox[0]?.id || deferred[0]?.id || ''; },
+      get pendingCount() { const n = allQueued().length; return active ? n : Math.max(0, n - 1); },
+      get busy() { return !!active || !!inFlight.length || !!outbox.length || !!deferred.length; },
     };
   }
   return { find, open };

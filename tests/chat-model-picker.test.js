@@ -52,7 +52,7 @@ test('sending the first prompt enters its conversation once and clears the cache
   assert.equal(ctx.chatPageCache.has('__draft__'), false);
 });
 
-test('Enter inserts a Claude follow-up, Ctrl+Enter steers and an attached native conversation keeps its queue', async () => {
+test('Enter inserts a Claude follow-up (including attached native terminals) and Ctrl+Enter steers', async () => {
   const { ctx, prompt } = fixture(true);
   const modes = [], controls = { '#chat-prompt': prompt, '#chat-form': {}, '#chat-steer': {} };
   const run = ctx.chatView.run;
@@ -76,7 +76,7 @@ test('Enter inserts a Claude follow-up, Ctrl+Enter steers and an attached native
   prompt.value = 'original terminal';
   prompt.onkeydown({ key: 'Enter', preventDefault() {} });
   await run.inputChain;
-  assert.deepEqual(modes, [['Keep my message', 'insert'], ['change direction', 'steer'], ['right now', 'steer'], ['original terminal', 'queue']]);
+  assert.deepEqual(modes, [['Keep my message', 'insert'], ['change direction', 'steer'], ['right now', 'steer'], ['original terminal', 'insert']]);
 });
 
 test('existing conversations only inherit their own model, including an explicit default', () => {

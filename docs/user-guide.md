@@ -181,7 +181,7 @@ DeepSeek Harness 对话可共用 Claude Code 账号池。独立 Harness 网页�
 | `/node` | 查看 / 手动切换执行位置 |
 | `/route` | 查看账号接入与路由状态 |
 | `/switch 序号`、`/rename 新名称` | 切换到列表中的会话，或为当前会话命名 |
-| `/queue 内容`、`/steer 内容`、`/stop` | 排队、补充当前要求、停止任务或断开与原终端的同步 |
+| `/queue 内容`、`/steer 内容`、`/stop` | 显式排队等待上一轮结束、立即投递补充要求（原终端在下个可处理节点消费）、停止任务或断开与原终端的同步（断开不会撤回已投递消息） |
 | `/ask 内容` | 将以斜杠开头的内容作为问题交给引擎 |
 | `/model global`、`/use 引擎` | 调整共享默认模型，或切换当前引擎 |
 | `/reply wide`、`/reply card`、`/reply markdown` | 按聊天保存回复格式 |
