@@ -2062,10 +2062,10 @@ label.tag-choice { cursor:pointer; }
   .panel-access-buttons .btn, .machine-section-actions .btn { min-height:40px; }
   .panel-access-action > [data-panel-link-settings] { min-width:36px; }
 }
-.machine-agents li button, .agent-revoke {
+.machine-agents li button, .machine-association-note button, .agent-revoke {
   padding:2px 0; border:0; background:transparent; color:var(--accent); font:inherit; cursor:pointer; text-align:start; overflow-wrap:anywhere;
 }
-.machine-agents li button:hover, .agent-revoke:hover { text-decoration:underline; }
+.machine-agents li button:hover, .machine-association-note button:hover, .agent-revoke:hover { text-decoration:underline; }
 .agent-access-dialog {
   width:min(510px,calc(100vw - 24px)); max-height:calc(100dvh - 40px); padding:20px;
   overflow:auto; overscroll-behavior:contain; color:var(--text); background:var(--panel);

@@ -5484,7 +5484,7 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
     const agentsByMachine = new Map(), unassigned = [];
     for (const grant of access?.grants || []) {
       if (!grant.pairedAt) continue;
-      if (!grant.machineIds?.length) unassigned.push(grant.name);
+      if (!grant.machineIds?.length) unassigned.push(grant);
       for (const id of grant.machineIds || []) {
         if (!agentsByMachine.has(id)) agentsByMachine.set(id, []);
         agentsByMachine.get(id).push(grant);
@@ -5530,7 +5530,7 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
     </div>
     <div class="machine-section-heading"><h2 id="computers-title">${esc(rt('运行任务的电脑', 'Computers that run tasks', 'タスクを実行するコンピューター'))}</h2>
       <div class="machine-section-actions"><button type="button" class="btn" id="cluster-refresh">${esc(rt('刷新', 'Refresh'))}</button><button type="button" class="btn primary" id="machine-add-node">＋ ${esc(rt('添加电脑', 'Add computer', 'コンピューターを追加'))}</button></div></div>
-    ${unassigned.length ? `<p class="machine-association-note">${esc(rt('下次访问后可确认接入电脑的 Agent', 'Agents awaiting a request to identify their computer'))} · ${esc(unassigned.join('、'))}</p>` : ''}
+    ${unassigned.length ? `<p class="machine-association-note">${esc(rt('接入电脑待确认', 'Receiving computer unconfirmed'))} · ${unassigned.map(g => `<button type="button" data-unassigned-grant="${esc(g.id)}">${esc(g.name)}</button>`).join('、')}<br>${esc(rt('这些 Agent 已配对，从原客户端再次访问即可显示在对应电脑下。', 'These agents are paired. Their next request will identify the receiving computer.'))}</p>` : ''}
     ${!access ? `<p class="machine-association-note">${esc(rt('暂时无法读取外部 Agent 接入记录。', 'External agent connections are temporarily unavailable.'))}</p>` : ''}
     <div class="machine-grid">${cards}</div>`;
     const linkMachine = $('[data-panel-link-machine]');
@@ -5559,8 +5559,10 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
     };
     const execution = $('#execution-default');
     if (execution) execution.onchange = async () => { execution.disabled = true; await saveSetting({ defaultMachine: execution.value }); };
-    section.querySelectorAll('[data-machine-grant]').forEach(button => button.onclick = () => window.openAgentAccess({
-      api, rt, onClose: () => renderClusterPanel(null, true), focusGrantId: button.dataset.machineGrant, machineId: button.closest('[data-machine-card]').dataset.machineCard,
+    section.querySelectorAll('[data-machine-grant], [data-unassigned-grant]').forEach(button => button.onclick = () => window.openAgentAccess({
+      api, rt, onClose: () => renderClusterPanel(null, true),
+      focusGrantId: button.dataset.machineGrant || button.dataset.unassignedGrant,
+      machineId: button.closest('[data-machine-card]')?.dataset.machineCard || localStorage.getItem('panel-link-machine') || 'auto',
     }));
     section.querySelectorAll('[data-machine-directory]').forEach(button => button.onclick = async () => {
       const machine = machines.find(item => item.id === button.dataset.machineDirectory);

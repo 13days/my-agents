@@ -74,7 +74,7 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     listKey = key;
     list.innerHTML = grants.length ? grants.map(row => {
       const locations = (row.machineIds || []).map(id => machines.get(id) || id).join('、');
-      const meta = [roles[row.role]?.[0], projects.get(row.workspaceId) || row.workspaceId, locations].filter(Boolean).join(' · ');
+      const meta = [roles[row.role]?.[0], projects.get(row.workspaceId) || row.workspaceId, locations || (row.pairedAt ? rt('接入电脑待确认', 'Receiving computer unconfirmed') : '')].filter(Boolean).join(' · ');
       return `<div class="agent-grant-row" data-grant="${esc(row.id)}" tabindex="-1">
         <div class="agent-grant-info"><strong>${esc(row.name)}</strong><small>${esc(meta)}</small></div>
         <span class="agent-grant-state ${row.pairedAt ? 'is-paired' : ''}">${esc(row.pairedAt ? rt('已接入','Paired') : rt('待配对','Pending'))}</span>

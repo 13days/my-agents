@@ -54,7 +54,7 @@ test('cluster response renders health, membership, gateways, and transfer candid
     api: async (method, route) => route === 'agent-access?machineId=local' ? { grants: [
       { name: 'Mobile reviewer', role: 'read', pairedAt: 10, machineIds: ['linux'] },
       { name: 'Unredeemed code', role: 'manage', machineIds: ['mac'] },
-      { name: 'Historical helper', role: 'read', pairedAt: 4 },
+      { id: 'prior', name: 'Historical helper', role: 'read', pairedAt: 4 },
     ] } : route === 'workspaces' ? { machines: [], config: { defaults: {}, projects: [] } } : ({
       enabled: true, clusterId: 'office', nodeId: 'mac', role: 'leader', leader: { id: 'mac', label: 'Mac' },
       nodeHealth: [
@@ -87,7 +87,7 @@ test('cluster response renders health, membership, gateways, and transfer candid
   assert.match(mac, /45 MB/);
   assert.match(mac, /0 ms/);
   assert.match(routing, /Cluster diagnostics/);
-  assert.match(routing, /Historical helper/);
+  assert.match(routing, /data-unassigned-grant="prior">Historical helper<\/button>/);
   assert.doesNotMatch(mac, /Cluster diagnostics|Mobile reviewer/);
   assert.match(linux, /Mobile reviewer/);
   assert.doesNotMatch(section.innerHTML, /Unredeemed code/);
