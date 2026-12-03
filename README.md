@@ -1,91 +1,73 @@
-# <img src="https://raw.githubusercontent.com/13days/my-agents/main/assets/my-agents.png" width="40" height="40" alt="三个相连的节点"> my-agents
+# <img src="https://raw.githubusercontent.com/13days/my-agents/main/assets/my-agents.png" width="38" height="38" alt="三个相连的节点"> my-agents
 
-**终端里的 Codex 或 Claude Code，出门后能从飞书、企业微信接着问，回到网页还能看到同一条对话。**
+**在终端让 Codex 检查代码，出门后在飞书追问，回到网页继续看它改了什么。三个入口接的是同一条会话。**
 
-my-agents 是一个自托管的 AI 编程工作台。你可以从同一面板给 Mac 和 Linux 服务器分配任务，也可以让 Claude Code 使用已有的 Codex 订阅或模型网关。引擎还支持 DeepSeek Harness。
+my-agents 是自托管的 AI 编程工作台。你可以用网页、飞书 / Lark 或企业微信操作自己 Mac 和 Linux 服务器上的 Codex、Claude Code 和 DeepSeek Harness。项目文件和命令执行留在所选机器上，模型通过你配置的账号或网关调用。
 
-[English](README.en.md) · [接入聊天软件](#接入聊天软件) · [账号和模型代理](#用已有账号选择引擎和模型) · [看完整演示](#完整演示与文档)
+[快速开始](#快速开始) · [接入聊天软件](#用聊天软件接手终端会话) · [完整演示](#完整演示与文档) · [English](https://github.com/13days/my-agents/blob/main/README.en.md)
+
+[![终端生成三条更新，飞书找到原会话并追问第二条，网页显示同一轮回答](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-handoff.gif)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4)
+
+*点击播放 30 秒有声演示，含中英字幕。演示使用手绘纸张主题和示例项目。*
 
 ## 快速开始
 
-在一台装有 **Git 和 curl 的 Mac 或 Linux 电脑** 上运行。安装脚本会检查 Node.js，按需安装，然后启动面板。
+**体验 GitHub 主分支的新功能**，在装有 Git 和 curl 的 Mac 或 Linux 电脑上运行。首次安装会下载源码、按需安装 Node.js 并启动面板。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/13days/my-agents/main/install.sh | sh
 ```
 
-1. 在要执行任务的电脑上装好 [Codex](https://developers.openai.com/codex/cli/) 或 [Claude Code](https://code.claude.com/docs/en/quickstart)，登录账号或配置已有的模型网关。
-2. 打开 **[localhost:4321](http://localhost:4321)**，点「对话 → 新对话」，选引擎和一个 Git 项目。试着发「把最近几次提交整理成三条更新」，三条更新会出现在这条对话里。
-3. 想从手机接手，就按下方步骤连接聊天软件。下方动图演示了如何在手机上找到 `design-kit` 的原会话，追问其中的第二条。
-
-[![终端列出三条更新，飞书搜索并切换到原会话，网页显示对第二条更新的追问和答复](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-handoff.gif)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4)
-
-*点击动图播放 30 秒有声短片，含中英字幕。示例使用手绘纸张主题和本地生成的飞书卡片预览。在面板右上角的「外观」可切换到同款主题。*
-
-### npm 或远程访问
-
-- **用 npm 安装。** 已有 Node.js 18+ 和 npm，可运行 `npx --yes @wuchupeng/my-agents@latest`。本页截图跟随 GitHub 主分支。[查看 npm 发布版](https://www.npmjs.com/package/@wuchupeng/my-agents)
-- **从笔记本访问服务器。** 在笔记本执行下面的命令，把 `user@server` 换成你的 SSH 地址，再打开本机的 4321 端口。[安装与开机常驻](docs/agent-install.md)
+**使用 npm 正式版**，已有 Node.js 18+ 和 npm 时运行下面的命令。npm 的 `latest` 随发版更新。下文的标签搜索、分屏和产物都已进入主分支，npm `0.18.1` 尚未包含这些功能。[查看 npm 当前版本](https://www.npmjs.com/package/@wuchupeng/my-agents)
 
 ```sh
-ssh -N -L 4321:127.0.0.1:4321 user@server
+npx --yes @wuchupeng/my-agents@latest
 ```
 
-## 接入聊天软件
+在执行机器上登录 Codex 或 Claude Code，或在面板配置已有的模型网关。打开 **[localhost:4321](http://localhost:4321)**，点「对话 → 新对话」，选引擎和一个 Git 项目，发一句「把最近几次提交整理成三条更新」。看到三条更新后，就可以用手机接着问第二条。[引擎安装与开机常驻](https://github.com/13days/my-agents/blob/main/docs/agent-install.md)
 
-### 飞书 / Lark
+## 用聊天软件接手终端会话
 
-1. 打开「聊天软件 → 飞书」，扫码创建机器人，或填入已有应用的凭据，按页面提示配对。
-2. 私聊机器人发 `/sessions design-kit`，把 `design-kit` 换成你的项目名。点结果右侧的「切换」，就可以追问「把第二条展开，举个例子」。要另开对话，发 `/new`。
-3. 要把结果发给同事，在自己的完成卡中展开「详情与操作」，生成只读分享卡后转发。[飞书卡片和命令](docs/feishu-interaction.md) · [分享卡动图](https://raw.githubusercontent.com/13days/my-agents/main/docs/feishu-share.gif)
+**飞书 / Lark。** 在「聊天软件 → 飞书」扫码创建机器人，或填入已有应用凭据并配对。私聊发 `/sessions design-kit`，把示例名换成自己的项目，点结果右侧的「切换」即可追问。要把结果发给同事，可以从自己的完成卡生成只读分享卡。[飞书命令](https://github.com/13days/my-agents/blob/main/docs/feishu-interaction.md) · [只读分享卡动图](https://raw.githubusercontent.com/13days/my-agents/main/docs/feishu-share.gif)
 
-### 企业微信
+**企业微信。** 创建智能机器人，选「API 模式 → 长连接」，在「聊天软件 → 企业微信」填入 Bot ID 和 Secret。由要担任 Owner 的成员先私聊发 `/whoami`。在接入页允许已配对的 Owner 私聊接手面板和终端会话，再发 `/sessions design-kit`，用 `/use 1` 选第一条。要另起任务可发 `/new`，默认机器、文件夹、引擎和模型都在接入页设置。[企业微信权限与命令](https://github.com/13days/my-agents/blob/main/docs/im-channels.md) · [查看配置界面](https://raw.githubusercontent.com/13days/my-agents/main/docs/wecom-defaults.png)
 
-1. 创建智能机器人，选择「API 模式 → 长连接」，在「聊天软件 → 企业微信」填入 Bot ID 和 Secret。等面板显示「已连接」，由希望担任 Owner 的成员先私聊发 `/whoami`。
-2. 想接手终端或网页的会话，先在接入页开启「允许已配对的 Owner 在私聊中查找并接手面板和终端会话」。然后私聊发 `/sessions design-kit`，用 `/use 1` 选择第一条，再发追问。默认设置下，成员看到的是自己在当前聊天里的会话。
-3. 新开对话可在同一页设置执行机器、文件夹、引擎、模型和独立 Git 工作区。发 `/status` 查看进度，也可以发语音、引用消息或在群里 @机器人。[企业微信接入与权限](docs/im-channels.md)
+**回到终端。** 在原机器上，使用原会话的 CLI 和账号，运行 `codex resume <会话ID>` 或 `claude --resume <会话ID>`，就能继续处理同一个项目。[终端接续条件](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 
-![企微新对话的设置，可选择执行机器、文件夹、引擎、模型和独立工作区](https://raw.githubusercontent.com/13days/my-agents/main/docs/wecom-defaults.png)
+## 在网页找回进度
 
-### 回到网页或终端
+同事从飞书设计群提了一个需求。过几天只记得是移动端的问题，你仍然可以找到原话。
 
-回到网页，按 **⌘K**（Windows / Linux 用 **Ctrl+K**）即可切换项目、搜到一条历史回答，或按状态找到失败的任务。回车直接进入对应会话。回到原机器的终端，也可以用 `codex resume <会话ID>` 或 `claude --resume <会话ID>` 接着做。[原终端接续条件](docs/user-guide.md)
+1. **按标签找。** 从飞书新建会话并成功发送首条消息后，会话会带上「飞书 · 群名简称」或「飞书 · 私聊」。在会话的「··· → 编辑标签」里再加一个「产品需求」。
+2. **在对话里搜。** 按 **⌘K / Ctrl+K**，在「标签」页同时选中两个标签，就能看到两者都匹配的会话。切到「问答」输入“移动端”可搜原话，切到「任务」可查关联的执行记录。「管理标签」支持新建、改名和删除。
+3. **并排跟进。** 从列表把另一条会话拖到对话区边缘，或点「分屏」，最多同时看四条会话。右上角的「产物」保存当前主对话最终答复中的链接，下次回来还能找到。
 
-![在对话快速搜索中切换项目，查找会话、问答和任务](https://raw.githubusercontent.com/13days/my-agents/main/docs/conversation-finder.png)
+![手绘主题下，同时选择“产品需求”和“飞书 · 设计组”，找到两条符合条件的对话](https://raw.githubusercontent.com/13days/my-agents/main/docs/tag-search-zh.png)
 
-## 一个面板，多台机器
+需要换台电脑时，在「电脑与 AI 账号」复制登录链接，在能访问面板的局域网或 VPN 中打开。链接在 10 分钟内可兑换一次，登录后可以直接访问面板地址。[跨设备访问与会话接续](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 
-例如，同时让 Mac 上的 Claude Code 检查前端，让 Linux 上的 Codex 跑测试。两个对话分别使用各自的机器和代码目录，进度都能在同一个面板看到。
+## 让不同机器和模型各做一件事
 
-![飞书、企微、网页或终端如何通过面板连到 Mac、Linux、三种引擎和模型代理](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview-zh.gif)
+例如，让 Mac 上的 Claude Code 改界面，同时让 Linux 服务器上的 Codex 跑测试。每条会话都记得自己的执行机器、引擎和项目目录。
 
-- **添加执行机器**　打开「电脑与 AI 账号 → 连接电脑」。免密 SSH 可以直接添加主机别名，远端无需预装 my-agents。需要密码或验证码时，先自行登录，再运行页面生成的接入命令。
-- **选对目录**　在机器卡片里浏览文件夹。一个项目可以在 Mac 上映射到 `~/src/design-kit`，在 Linux 上映射到 `/srv/repos/design-kit`。各台电脑使用自己的代码副本。
-- **让机器人持续在线**　Mac 可设置防闲置睡眠和登录自启。需要笔记本关机后仍能接单，可部署三台完整面板。两台保持在线即可选出新的消息接收节点，已启动的 CLI 进程仍属于原机器。[目录与独立工作区](docs/execution-workspaces.md) · [集群部署与接管](docs/cluster-setup.md)
+![网页、飞书和企微如何连接到面板集群、执行机器、CLI 引擎和模型代理](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview-zh.gif)
 
-## 用已有账号选择引擎和模型
-
-**喜欢 Claude Code 的工具，也可以让它调用 GPT。** 在「电脑与 AI 账号 → AI 账号」配置下表中的任一来源。读写文件、跑命令的是执行机器上的引擎，回答问题的模型由账号或网关提供。
-
-| 你已有的模型来源 | 能怎么用 |
-| --- | --- |
-| 带 Codex 权限的 ChatGPT 订阅 | 在 Codex 下登录订阅，再点「使用 Codex 订阅代理 → 填入 Claude Code 账号」。同一个订阅可以用于 Codex 和 Claude Code。 |
-| 兼容 Anthropic Messages 的网关 | 在 Claude Code 下点「连接自定义代理」，填入网关配置并选可用模型。已接入的代理也能用于安装了 `dsh` 的 DeepSeek Harness。 |
-
-可以分别设置新对话的默认模型。飞书话题用 `/model` 选模型，`/route` 选账号。网关存在固定映射时，可在完成卡的「详情与操作」核对本轮实际记录的模型。[Codex 订阅代理](docs/codex-subscription-proxy.md) · [DeepSeek Harness 接入](docs/deepseek-harness.md)
+- **加一台 Linux 服务器。** 在「电脑与 AI 账号 → 连接电脑」选择 SSH 主机并浏览项目文件夹。免密 SSH 可以直接接入，远端无需预装 my-agents。密码或多因素登录可先自行登录，再运行面板生成的命令。[机器、项目目录与独立工作区](https://github.com/13days/my-agents/blob/main/docs/execution-workspaces.md)
+- **给 Claude Code 用 GPT。** 在「AI 账号」登录带 Codex 权限的 ChatGPT 订阅，选「使用 Codex 订阅代理 → 填入 Claude Code 账号」。工具和命令由 Claude Code 执行，模型请求走订阅代理。已有兼容 Anthropic Messages 的网关也可以接入，安装了 `dsh` 的 DeepSeek Harness 能复用它。[Codex 订阅代理](https://github.com/13days/my-agents/blob/main/docs/codex-subscription-proxy.md) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)
+- **让机器人持续在线。** Mac 支持防闲置睡眠和登录自启。部署三台完整面板时，两台在线即可选出新的消息接收节点。已经启动的 CLI 任务继续依赖原执行机器。[集群部署与接管](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
 
 ## 让助理留意飞书里的后续
 
-在「助理」单独授权个人飞书账号并选择聊天范围。比如，同事在群里提了需求，又在私聊里补充细节，助理会结合发送人、后续回复和已有任务，建议把相关消息一起交给正在做这件事的会话。你可以确认、改选会话或忽略建议，核对记录会参与后续判断。
+在「助理」单独授权个人飞书账号，选择要关注的私聊和群聊。同事在群里提需求、又在私聊补充细节时，可以看到助理读了哪些消息、建议交给哪条会话，以及执行结果。你可以确认、改选会话或忽略建议。后续回复和你的核对记录都会参与判断。
 
-![助理将设计群里的两条消息汇总成一条待确认的建议](https://raw.githubusercontent.com/13days/my-agents/main/docs/assistant-review-preview.png)
+![两条设计讨论合并为一条建议，等待确认后交给相关会话](https://raw.githubusercontent.com/13days/my-agents/main/docs/assistant-review-preview.png)
 
-页面可分别关闭消息同步和模型分析，也可以为模型分析设每日预算。[助理的读取范围、审批与预算](docs/heartflow.md)
+消息同步和模型分析可分别关闭，模型分析可设置每日预算。[助理的读取范围、审批和预算](https://github.com/13days/my-agents/blob/main/docs/heartflow.md)
 
 ## 完整演示与文档
 
-[![播放 2 分 40 秒手绘版产品介绍，包含终端接续、多机执行、模型代理和助理](https://raw.githubusercontent.com/13days/my-agents/main/docs/product-tour-zh.png)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4)
+[![播放 2 分 40 秒手绘版产品演示，查看跨端接手、多机执行、模型代理和助理审批](https://raw.githubusercontent.com/13days/my-agents/main/docs/product-tour-zh.png)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4)
 
-**2 分 40 秒 · 中文旁白 · 中英字幕**　从终端接手、转发结果，到多机执行、模型网关和助理审批。[下载 MP4](https://raw.githubusercontent.com/13days/my-agents/c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4) · [下载字幕](docs/my-agents-intro.srt)
+**2 分 40 秒 · 中文旁白 · 中英字幕**　[下载 MP4](https://raw.githubusercontent.com/13days/my-agents/c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4) · [下载字幕](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-intro.srt)
 
-[使用手册](docs/user-guide.md) · [版本更新](https://github.com/13days/my-agents/releases) · [反馈问题](https://github.com/13days/my-agents/issues) · [MIT 许可证](LICENSE)
+主分支的「检查更新」会分别显示 GitHub 和 npm 的版本。任务运行时可先安排更新，面板空闲后再安装。已连接的聊天软件每 24 小时最多收到一条更新提醒。[使用手册](https://github.com/13days/my-agents/blob/main/docs/user-guide.md) · [发布记录](https://github.com/13days/my-agents/releases) · [反馈问题](https://github.com/13days/my-agents/issues) · [MIT 许可证](https://github.com/13days/my-agents/blob/main/LICENSE)

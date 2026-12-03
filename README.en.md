@@ -1,91 +1,73 @@
-# <img src="https://raw.githubusercontent.com/13days/my-agents/main/assets/my-agents.png" width="40" height="40" alt="Three connected nodes"> my-agents
+# <img src="https://raw.githubusercontent.com/13days/my-agents/main/assets/my-agents.png" width="38" height="38" alt="Three connected nodes"> my-agents
 
-**Start in Codex or Claude Code. Ask a follow-up in Feishu or WeCom. Open the web panel and the conversation is already there.**
+**Ask Codex to review a change in your terminal. Follow up from your phone. Open the web panel to see what it changed. All three open the same conversation.**
 
-my-agents is a self-hosted workspace for your coding agents. Use a Mac and a Linux server from one panel, choose where each task runs, and use a Codex subscription or a compatible model gateway with Claude Code. DeepSeek Harness is also available as an engine.
+my-agents is a self-hosted workspace for Codex, Claude Code and DeepSeek Harness. Use the web, Feishu / Lark or WeCom to work on a Mac or Linux server. Files and commands stay on the execution machine you choose. Model requests go through your configured account or gateway.
 
-[中文](README.md) · [Connect a chat app](#connect-a-chat-app) · [Model accounts and proxies](#choose-the-engine-and-the-model-separately) · [Watch the full tour](#tour-and-guides)
+[Quick start](#quick-start) · [Connect a chat app](#pick-up-a-terminal-session-in-chat) · [Full tour](#tour-and-guides) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
+
+[![A terminal produces three release notes, Feishu opens the same session, and the web panel shows the follow-up about the second note](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-handoff-en.gif)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4)
+
+*Click for the 30-second narrated clip with English and Chinese captions. The demo uses a sample project and the Sketchbook theme.*
 
 ## Quick start
 
-On a **Mac or Linux machine with Git and curl**, run the installer. It checks for Node.js, installs it if needed, and starts the panel.
+**To try the latest features from GitHub**, run the installer on a Mac or Linux computer with Git and curl. On first install it downloads the source, installs Node.js if needed and starts the panel.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/13days/my-agents/main/install.sh | sh
 ```
 
-1. On the computer where you want to work, install [Codex](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/quickstart) and sign in, or configure your model gateway.
-2. Open **[localhost:4321](http://localhost:4321)**, choose **Conversations → New conversation** and select an engine and a Git project. Ask “Summarize the last few commits in three bullets.” The reply appears in that conversation.
-3. To continue on your phone, connect a chat app below. The clip follows one example project, `design-kit`, from a terminal draft to a follow-up about the second bullet.
-
-[![A terminal drafts three project updates, a Feishu card selects that session, and the web panel shows the follow-up](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-handoff-en.gif)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4)
-
-*Play the 30-second clip with Chinese narration and English subtitles. The example uses the Sketchbook theme and a locally rendered Feishu card. Find Sketchbook under Appearance in the panel.*
-
-### npm or remote access
-
-- **Use npm.** With Node.js 18+ and npm, run `npx --yes @wuchupeng/my-agents@latest`. The screenshots on this page follow the GitHub main branch. [View the npm release](https://www.npmjs.com/package/@wuchupeng/my-agents)
-- **Open a server from your laptop.** Run the command below on your laptop with your own SSH address in place of `user@server`. Then open localhost on port 4321. [Installation and startup services](docs/agent-install.md)
+**To run the npm release**, use the command below with Node.js 18+ and npm. The `latest` tag advances with each published release. Tag search, split view and saved artifacts are on GitHub main and first appeared after npm `0.18.1`. [Current npm release](https://www.npmjs.com/package/@wuchupeng/my-agents)
 
 ```sh
-ssh -N -L 4321:127.0.0.1:4321 user@server
+npx --yes @wuchupeng/my-agents@latest
 ```
 
-## Connect a chat app
+Sign in to Codex or Claude Code on the execution machine, or configure your model gateway in the panel. Open **[localhost:4321](http://localhost:4321)**, choose **Conversations → New conversation**, pick an engine and a Git project, and ask “Summarize the last few commits in three bullets.” Once the reply arrives, you can pick up your phone and ask about the second bullet. [Engine installation and startup services](https://github.com/13days/my-agents/blob/main/docs/agent-install.md)
 
-### Feishu / Lark
+## Pick up a terminal session in chat
 
-1. In **Chat apps → Feishu**, scan the setup QR code or enter an existing app’s credentials. Follow the pairing instructions.
-2. Send the bot `/sessions design-kit` in a DM, replacing `design-kit` with your project. Select **切换** (Switch) and ask “Can you give me an example for the second bullet?” Use `/new` to start a separate session.
-3. To send a result to a colleague, open **Details & actions** on your completed card, generate a read-only share card and forward it. [Feishu commands and cards](docs/feishu-interaction.md) · [Share card preview](https://raw.githubusercontent.com/13days/my-agents/main/docs/feishu-share.gif)
+**Feishu / Lark.** Open **Chat apps → Feishu**. Scan the setup code to create a bot, or pair an existing app with its credentials. DM the bot `/sessions design-kit`, replacing the example with your project name. Choose **Switch** next to the result and ask your follow-up. To share the result with a colleague, generate a read-only card from your completion card. [Feishu commands](https://github.com/13days/my-agents/blob/main/docs/feishu-interaction.md) · [Share card demo](https://raw.githubusercontent.com/13days/my-agents/main/docs/feishu-share.gif)
 
-### WeCom
+**WeCom.** Create an intelligent bot in **API mode → Long connection**, then enter its Bot ID and Secret under **Chat apps → WeCom**. Have the intended owner DM `/whoami` first. In the connection settings, allow the paired owner to find and take over panel and terminal sessions in DMs. Send `/sessions design-kit` and use `/use 1` to select the first result. To start fresh, send `/new`. The connection page sets the default machine, folder, engine and model for new chats. [WeCom permissions and commands](https://github.com/13days/my-agents/blob/main/docs/im-channels.md) · [Connection settings preview](https://raw.githubusercontent.com/13days/my-agents/main/docs/wecom-defaults.png)
 
-1. Create an intelligent bot, choose **API mode → Long connection**, and enter its Bot ID and Secret in **Chat apps → WeCom**. When the panel shows **Connected**, the intended owner should send the first DM, `/whoami`.
-2. To continue an existing **terminal or web** conversation, enable owner access to panel and terminal sessions in DMs on the setup page. Send `/sessions design-kit` to the bot, select the first result with `/use 1` and send your follow-up. In the default configuration, the bot lists your own sessions in the current chat.
-3. For a new session, set the default machine, folder and engine on the same page. You can also choose a model and a separate Git worktree. Use `/status` to check progress. The bot accepts text, voice and quoted messages, and responds to mentions in groups. [WeCom setup and permissions](docs/im-channels.md)
+**Back at your terminal.** On the original machine, use the CLI and account that own the session. Run `codex resume <session-id>` or `claude --resume <session-id>` to continue working in the same project. [Terminal handoff](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 
-![WeCom defaults for the execution machine, folder, engine, model and optional Git worktree](https://raw.githubusercontent.com/13days/my-agents/main/docs/wecom-defaults.png)
+## Find the work again
 
-### Back in the browser or terminal
+Suppose the design group asked for a change last week. You remember it was about mobile, but have forgotten the conversation title.
 
-Back at your desk, **⌘K** (or **Ctrl+K** on Windows and Linux) opens search. Switch projects, find an answer inside a conversation, or filter tasks by status. Press Enter to open a result. To resume from a terminal, run `codex resume <session-id>` or `claude --resume <session-id>` on the original machine. [Terminal handoff requirements](docs/user-guide.md)
+1. **Label the conversation.** A session started from Feishu gets a source tag after its first successful send. The tag includes the group’s short name or identifies a DM. Open the conversation’s **··· → Edit tags** menu and add your own *Product* tag.
+2. **Search inside that group of chats.** Press **⌘K / Ctrl+K** and choose both tags under **Tags**. The results include conversations with both labels. Switch to **Messages** and search “mobile” to find the original wording, or open **Tasks** to check related runs. **Manage tags** lets you create, rename and delete labels.
+3. **Keep two conversations in view.** Drag another chat from the list to the edge of a conversation, or choose **Split**. Open up to four panes. **Artifacts** in the top-right corner saves links from the main conversation’s final replies so you can reopen them later.
 
-![Project switcher and conversation, transcript and task search in the Sketchbook theme](https://raw.githubusercontent.com/13days/my-agents/main/docs/conversation-finder.png)
+![Sketchbook search with the Product and Feishu Design tags selected, showing two matching conversations](https://raw.githubusercontent.com/13days/my-agents/main/docs/tag-search-en.png)
 
-## One panel for several machines
+To move to another computer, select **Copy sign-in link** under **Computers & AI accounts**. Open it on a device that can reach the panel over your LAN or VPN. The link can be redeemed once within ten minutes. After signing in, use the regular panel address. [Cross-device access and session handoff](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 
-Have Claude Code review the frontend on your Mac while Codex runs tests on Linux. Each conversation has its own execution machine and project directory. Both report progress to the same panel.
+## Choose where the work runs
 
-![How chat, web and terminal conversations reach Mac and Linux machines, agent engines and model proxies](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview.gif)
+Let Claude Code edit the frontend on your Mac while Codex runs tests on Linux. Each conversation keeps its own execution machine, engine and project directory.
 
-- **Connect a machine.** Open **Computers & AI accounts → Computers**. Add a passwordless SSH host or alias to install the remote runner automatically. For password or MFA logins, sign in yourself and run the connection command shown in the panel.
-- **Map the project.** Browse folders on each computer card. The same project can point to `~/src/design-kit` on the Mac and `/srv/repos/design-kit` on Linux. Each machine works in its own checkout.
-- **Keep receiving messages.** macOS supports idle-sleep prevention and login startup. For reception when a laptop goes offline, deploy three full panels. Two online panels can elect a new message receiver. An existing CLI process stays on the machine that started it. [Project paths and worktrees](docs/execution-workspaces.md) · [Cluster setup and takeover](docs/cluster-setup.md)
+![Web, terminal and chat clients connect to the panel cluster, execution machines, CLI engines and model proxies](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview.gif)
 
-## Choose the engine and the model separately
+- **Connect a Linux server.** Under **Computers & AI accounts → Computers**, choose an SSH host and browse its project folders. Passwordless SSH can install the runner for you. For password or MFA logins, sign in yourself and run the connection command from the panel. [Project folders and worktrees](https://github.com/13days/my-agents/blob/main/docs/execution-workspaces.md)
+- **Use GPT with Claude Code.** Sign in with a ChatGPT subscription that includes Codex, then choose **Use Codex subscription proxy → Set up a Claude Code account**. Claude Code runs the tools and the subscription proxy handles model requests. You can also connect an Anthropic Messages-compatible gateway and reuse it with DeepSeek Harness on machines with `dsh` installed. [Codex subscription proxy](https://github.com/13days/my-agents/blob/main/docs/codex-subscription-proxy.md) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)
+- **Keep receiving messages.** macOS supports idle-sleep prevention and login startup. With three full panels deployed, two online members can elect a new chat receiver. An existing CLI task still depends on the computer that started it. [Cluster setup and takeover](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
 
-**You can use Claude Code’s tools with a GPT model.** Set up a model source under **Computers & AI accounts → AI accounts**. The engine runs commands and edits files on your computer. The account or gateway supplies the model.
+## Let the assistant follow up in Feishu
 
-| Model access you have | How to use it |
-| --- | --- |
-| A ChatGPT subscription that includes Codex | Sign in under **Codex**, then choose **Use Codex subscription proxy → Set up a Claude Code account**. One subscription can serve both Codex and Claude Code. |
-| An Anthropic Messages-compatible gateway | Choose **Connect a custom proxy** under Claude Code, enter the gateway configuration and select an available model. DeepSeek Harness can reuse this proxy on machines with `dsh` installed. |
+Authorize your personal Feishu account under **Assistant** and select the DMs and groups to follow. When a colleague asks for a change in a group and adds details in a DM, see which messages the assistant read, which session it suggests and what happened after approval. Confirm, pick a different session or dismiss the suggestion. Later replies and your review history inform future decisions.
 
-Set the default model for new conversations per engine. In a Feishu thread, use `/model` to select the model and `/route` to choose the account. If a gateway maps model names, check the observed model under **Details & actions** on the completed card. [Codex subscription proxy](docs/codex-subscription-proxy.md) · [DeepSeek Harness setup](docs/deepseek-harness.md)
+![Two messages about a design review grouped into a suggestion for approval](https://raw.githubusercontent.com/13days/my-agents/main/docs/assistant-review-preview.png)
 
-## Let the assistant follow a conversation
-
-Authorize your personal Feishu account under **Assistant** and select the chats to read. For example, a colleague can ask for a change in a group and clarify it later in a DM. The assistant considers the senders, follow-ups and existing tasks, then suggests which messages belong together and which session should receive them. Approve, change the destination or dismiss the suggestion. Reviews can inform later decisions.
-
-![Two messages about a design review grouped into one suggestion for approval](https://raw.githubusercontent.com/13days/my-agents/main/docs/assistant-review-preview.png)
-
-Message sync and model analysis have separate switches. Model analysis also supports a daily budget. [Assistant access, review and budget](docs/heartflow.md)
+Message sync and model analysis have separate switches. You can set a daily budget for analysis. [Assistant access, review and budget](https://github.com/13days/my-agents/blob/main/docs/heartflow.md)
 
 ## Tour and guides
 
-[![Play the 2 minute 40 second Sketchbook tour of session handoff, remote machines, model proxies and the assistant](https://raw.githubusercontent.com/13days/my-agents/main/docs/product-tour-en.png)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4)
+[![Play the 2 minute 40 second Sketchbook tour of session handoff, machines, model proxies and assistant approvals](https://raw.githubusercontent.com/13days/my-agents/main/docs/product-tour-en.png)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4)
 
-**2 min 40 sec · Chinese narration · English and Chinese captions.** The tour follows a project from terminal to chat, then covers parallel tasks, model gateways and assistant approvals. [Download the MP4](https://raw.githubusercontent.com/13days/my-agents/c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4) · [Download captions](docs/my-agents-intro.srt)
+**2 min 40 sec · Chinese narration · English and Chinese captions**　[Download MP4](https://raw.githubusercontent.com/13days/my-agents/c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4) · [Download captions](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-intro.srt)
 
-[User guide](docs/user-guide.md) · [Releases](https://github.com/13days/my-agents/releases) · [Report an issue](https://github.com/13days/my-agents/issues) · [MIT license](LICENSE)
+On main, **Check for updates** shows both the GitHub build and the npm release. Schedule an update while a task runs and the panel will install it when idle. Connected chat apps receive at most one update reminder per 24 hours. [User guide](https://github.com/13days/my-agents/blob/main/docs/user-guide.md) · [Releases](https://github.com/13days/my-agents/releases) · [Report an issue](https://github.com/13days/my-agents/issues) · [MIT license](https://github.com/13days/my-agents/blob/main/LICENSE)
