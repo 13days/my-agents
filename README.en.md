@@ -10,9 +10,11 @@ People can start from a terminal, the web, Feishu / Lark or WeCom. An external a
 
 ## What you can do
 
-- **Continue the same conversation across apps.** Start a code review in a terminal. When you head out, follow up in Feishu or use your signed-in phone browser to check progress and send another message. Find the original wording with tags or full-text search. [Chat handoff](#pick-up-a-terminal-session-in-chat) · [Mobile web](#continue-in-your-phone-browser)
-- **Give another agent a real task.** A Feishu AI Employee or OpenClaw can find an existing session, dispatch tests on its machine, check progress and retrieve the report. [Install and pair the skill](#dispatch-work-from-another-agent)
-- **Run work on Linux from your Mac and use multiple models with one engine.** For example, run Claude Code on a Linux server and choose a model for each conversation. Use models from your own gateway or GPT through the Codex subscription proxy. [Machines and model selection](#choose-where-the-work-runs)
+- **Control several machines from one terminal, or the same machine from several terminals.** From your laptop CLI, have your Mac edit the frontend and your Linux server run tests. A second authorized computer can check progress and continue the original session. [Multi-machine execution](#choose-where-the-work-runs)
+- **Give your agent a way to find and continue work across computers.** Ask a Feishu AI Employee to “find last week’s Codex conversation about mobile regressions and run the tests we discussed.” Within its grant, the agent can find sessions by project or tag, read the last few turns and continue on the original machine. With full-text search access, it can also find an exchange from a phrase you remember. [Install and pair the skill](#dispatch-work-from-another-agent)
+- **Continue the same conversation across apps.** Start a code review in a terminal. When you head out, follow up in Feishu or use your signed-in phone browser to check progress and send another message. [Chat handoff](#pick-up-a-terminal-session-in-chat) · [Mobile web](#continue-in-your-phone-browser)
+- **Use multiple models with one engine.** Run Claude Code on Linux and choose a model from your gateway for each conversation, or use GPT through the Codex subscription proxy. [Model selection and gateways](#choose-where-the-work-runs)
+- **Keep chat connected when a machine goes offline.** In a three-panel cluster, if the chat receiver goes offline, the other two panels can elect a new receiver while they can reach each other. A running CLI task still depends on its original machine. [Cluster setup and takeover](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
 - **Follow up on chat with context.** The assistant groups related Feishu messages, checks later replies and proposes work for your review. [Assistant and approvals](#let-the-assistant-follow-up-in-feishu)
 
 ## Quick start
