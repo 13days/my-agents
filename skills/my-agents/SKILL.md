@@ -1,18 +1,33 @@
 ---
 name: my-agents
-description: Connect an external agent to a user's self-hosted my-agents panel. Use it to find and resume real coding conversations across terminal, web and chat, dispatch work to a project on a Mac or Linux server, inspect live progress, send follow-ups, and retrieve results and artifacts. A management grant also covers model gateways, IM, assistants, workflows and cluster resources.
+description: Connect an external agent to a user's existing self-hosted my-agents panel/cluster OR deploy a new my-agents panel on the current machine. Use it to find and resume real coding conversations across terminal, web and chat, dispatch work to a project on a Mac or Linux server, inspect live progress, send follow-ups, retrieve results and artifacts, or manage model gateways, IM, assistants, workflows and cluster resources.
 ---
 <!-- my-agents remote client -->
 
-Use this skill from the calling agent's environment, including a shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code. The remote panel provides the project files, execution machines, engine accounts and existing conversation history. The caller needs a reachable panel and the `my-agents remote` CLI.
+Use this skill from the calling agent's environment, including a shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code. It supports **two setup modes**. Always run `my-agents remote whoami` first; if no panel is connected yet, **confirm which mode the user wants** before deploying anything locally (especially in an ephemeral/cloud sandbox, never silently spin up an empty local panel without explaining that it lacks the user's repos, logins and IM bots).
 
-If asked to install this skill, install it for the agent making the request and pair with the user's chosen panel. If the CLI is missing, install the public client with `npm install --global --ignore-scripts @13days/my-agents`. For a panel tracking GitHub main, the matching source client is available via `npm install --global --ignore-scripts github:13days/my-agents#main`. From a matching checkout you can also invoke `node /path/to/my-agents/server.js remote`. An existing shell login to Codex or Claude does not identify the user's panel.
+Install the CLI on the caller if missing: `npm install --global --ignore-scripts @13days/my-agents` (or `github:13days/my-agents#main` for panels tracking GitHub `main`, or `node /path/to/my-agents/server.js remote` from a matching checkout).
 
-## Connect and discover
+## Setup: choose one of two modes
 
-1. Run `my-agents remote whoami` and check the panel, role and project (use `--profile <name>` or `MY_AGENTS_PROFILE` for multiple panels). For first pairing, have the owner use **电脑与 AI 账号 → 连接外部 Agent**. Run `my-agents remote connect <panel-url>` in a terminal and paste the one-use code at the hidden prompt. For an injected secret use `--code-stdin` or supply the panel URL and bearer through the caller's secret store. Keep credentials out of prompts, command arguments and output.
-2. Use `my-agents remote catalog` for a compact group overview, then `my-agents remote catalog <group>` (e.g. `sessions`, `jobs`, `search`) and `my-agents remote describe <group.action>` for exact fields. Avoid dumping `--all` unless needed. Invoke any advertised operation as `my-agents remote <group> <action> [id] [flags]`. Use `--data -` for a JSON object on stdin, and `--query key=value` for explicit query fields.
-3. For machine-local service installation, node enrollment and cluster bootstrap on a host you administer, use `my-agents help` on that host. Browser views and browser-local interactions are reachable through the links in `remote panel views`.
+### Mode A — Connect to an existing panel or cluster (recommended for remote/sandbox callers)
+Use when the user already runs `my-agents` on their Mac, Linux host, or cluster (where their repos, Claude/Codex logins, and Feishu/WeCom bots already live).
+1. Ensure the `my-agents` CLI is installed on the caller (see above).
+2. Ask the owner to open **电脑与 AI 账号 → 连接外部 Agent** on their existing panel, choose a grant (`read`, `project`, or `manage`), and generate a 10-minute one-use pairing code + panel root URL.
+3. Pair with `my-agents remote connect <panel-url>` (paste code at the hidden prompt; use `--code-stdin` or `MY_AGENTS_PANEL_URL` + `MY_AGENTS_TOKEN` for non-interactive callers, and `--profile <name>` / `MY_AGENTS_PROFILE` for multiple panels). Keep credentials out of prompts, command arguments and output.
+4. Verify with `my-agents remote whoami`.
+
+### Mode B — Deploy a new panel on the current machine
+Use when the user has no existing panel and wants to host `my-agents` on this Mac or Linux machine (warn first if running inside a temporary/cloud sandbox that resets on restart and has no local repos or logins).
+1. Install the CLI (`npm install --global --ignore-scripts @13days/my-agents`, or clone `https://github.com/13days/my-agents.git`).
+2. Follow `my-agents help` (and `docs/agent-install.md` in the repo) to start or install the background service (e.g. `my-agents service install` on Linux, or launchd auto-start on macOS).
+3. On the same host, `my-agents remote whoami` connects as `owner` to `http://127.0.0.1:4321` automatically. Then guide the user through engine logins (Claude/Codex), project directories (`remote workspaces list`), and optional Feishu/WeCom setup.
+
+## Discover capabilities
+
+- Use `my-agents remote catalog` for a compact group overview, then `my-agents remote catalog <group>` (e.g. `sessions`, `jobs`, `search`) and `my-agents remote describe <group.action>` for exact fields. Avoid dumping `--all` unless needed.
+- Invoke any advertised operation as `my-agents remote <group> <action> [id] [flags]`. Use `--data -` for a JSON object on stdin, and `--query key=value` for explicit query fields.
+- Browser views and browser-local interactions are reachable through `my-agents remote panel views`. The panel owns its engine accounts, project files and session IDs; an existing shell login to Codex or Claude on the caller does not identify a remote panel.
 
 ## Common commands
 
