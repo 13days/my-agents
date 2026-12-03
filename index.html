@@ -413,7 +413,9 @@ function createSplitWorkspace(app) {
       }
     }
     dialog.refresh = paint;
-    input.oninput = () => { limit = 50; paint(); };
+    let splitSearchTimer;
+    input.oninput = e => { if (!e.isComposing) { limit = 50; clearTimeout(splitSearchTimer); splitSearchTimer = setTimeout(paint, 80); } };
+    input.oncompositionend = () => { limit = 50; clearTimeout(splitSearchTimer); paint(); };
     input.onkeydown = event => {
       if (!event.isComposing && ['Enter','ArrowDown'].includes(event.key)) {
         event.preventDefault(); const first = results.querySelector('button:not(:disabled)');
@@ -717,14 +719,60 @@ function createConversationSearch() {
   const clean = value => ConversationState.titleText(String(value || '').replace(/!\[[^\]]*\]\([^)]*(?:\)|$)/g,' '));
   const basename = path => path.split(/[\\/]/).filter(Boolean).pop() || path;
   const machine = id => id && id !== 'local' ? id : workspaces.selfId || 'local';
-  const machineLabel = id => workspaces.machines?.find(m => m.id === machine(id))?.label || machine(id);
-  function where(item) {
-    const path = (item.repository || item.cwd || '').replace(/\/$/,'');
-    if (!path) return null;
-    const node = machine(item.machineId || item.node);
-    const registered = workspaces.config?.projects?.find(p => p.paths?.[node]?.replace(/\/$/,'') === path);
-    return { key: registered ? 'project:' + registered.id : JSON.stringify([node,path]), name: registered?.name || basename(path), path, node };
+  let indexCache = null, workspacesAt = 0, searchAbort = null;
+  const hitCache = new Map(); // key -> { at, results, next, unavailable }
+  const HIT_CACHE_TTL = 20000;
+  function ensureIndex() {
+    const tagRev = sessionTagView.revision?.() ?? sessionTagView.filterKey();
+    if (indexCache && indexCache.sessions === sessions && indexCache.tasks === tasks && indexCache.workspaces === workspaces && indexCache.tagRev === tagRev) return indexCache;
+    const machineLabels = new Map();
+    for (const m of workspaces.machines || []) machineLabels.set(m.id, m.label || m.id);
+    const registeredProjects = new Map();
+    for (const p of workspaces.config?.projects || []) {
+      for (const [nodeId, rawPath] of Object.entries(p.paths || {})) {
+        if (!rawPath) continue;
+        registeredProjects.set(nodeId + '\0' + rawPath.replace(/\/$/, ''), p);
+      }
+    }
+    const resolveMachineLabel = id => { const k = machine(id); return machineLabels.get(k) || k; };
+    const resolveWhere = item => {
+      const p = (item.repository || item.cwd || '').replace(/\/$/, '');
+      if (!p) return null;
+      const node = machine(item.machineId || item.node);
+      const registered = registeredProjects.get(node + '\0' + p);
+      return { key: registered ? 'project:' + registered.id : JSON.stringify([node, p]), name: registered?.name || basename(p), path: p, node };
+    };
+    const byId = new Map(sessions.map(s => [s.key, s]));
+    const groups = ConversationState.sessionGroups(sessions);
+    const groupEntries = groups.map(group => {
+      const stages = group.stages || [group];
+      const tags = sessionTagView.forItem(group);
+      const tagTokens = tags.map(t => '#' + t.name);
+      const tagLower = tagTokens.join(' ').toLowerCase();
+      const places = stages.map(resolveWhere);
+      const primaryPlace = resolveWhere(group);
+      const titleClean = clean(group.name) || '';
+      const titleLower = titleClean.toLowerCase();
+      const stageHaystacks = stages.map((s, idx) => ({
+        stage: s,
+        place: places[idx],
+        titleLower: (s.name || '').toLowerCase(),
+        haystack: [s.name, s.description, s.key, s.cwd, s.repository, s.engine, ...tagTokens].filter(Boolean).join(' ').toLowerCase(),
+      }));
+      return { group, stages, tags, tagTokens, tagLower, primaryPlace, titleClean, titleLower, stageHaystacks };
+    });
+    const taskEntries = tasks.map(t => {
+      const sid = t.sessionId || t.conversationId || t.requestedId;
+      const s = byId.get(sid);
+      const place = (s && resolveWhere(s)) || resolveWhere({ cwd: t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd, node: t.jobMeta?.machineId || t.node });
+      const haystack = [t.prompt, t.error, t.reason, t.sessionTitle, s?.name, place?.name, place?.path, t.engine, t.node, stateLabel(t.state)].filter(Boolean).join(' ').toLowerCase();
+      return { task: t, sid, place, haystack };
+    });
+    indexCache = { sessions, tasks, workspaces, tagRev, machineLabels, registeredProjects, resolveMachineLabel, resolveWhere, byId, groups, groupEntries, taskEntries };
+    return indexCache;
   }
+  const machineLabel = id => ensureIndex().resolveMachineLabel(id);
+  function where(item) { return ensureIndex().resolveWhere(item); }
   function inProject(p) { return !project || (p && (p.key === project.key || (p.node === project.node && p.path === project.path))); }
   function matchesProject(item) { return inProject(where(item)); }
   function syncTrigger() {
@@ -788,30 +836,57 @@ function createConversationSearch() {
   }
   function query() {
     clearTimeout(timer);
+    searchAbort?.abort(); searchAbort = null;
     const q = input.value.trim(), token = ++queryVersion;
-    search = { results:[], q, pending:!!q && (tab==='messages' || (tab==='all' && !q.startsWith('#'))) };
+    const wantMessages = !!q && (tab==='messages' || (tab==='all' && !q.startsWith('#')));
+    const cacheKey = q + '\0all';
+    const cached = wantMessages ? hitCache.get(cacheKey) : null;
+    if (cached && Date.now() - cached.at < HIT_CACHE_TTL) {
+      search = { results: [...cached.results], q, next: cached.next, unavailable: cached.unavailable, pending: false, fetching: false };
+      paint();
+      return;
+    }
+    search = { results:[], q, pending: wantMessages };
     paint();
-    if (search.pending) timer = setTimeout(() => fetchHits(token),230);
+    if (search.pending) timer = setTimeout(() => fetchHits(token), q.length === 1 ? 350 : 200);
   }
   async function fetchHits(token) {
     if (!dialog.open || token !== queryVersion || search.fetching) return;
-    const s = search; s.fetching=true; s.pending=true; s.error=''; paint();
+    const s = search; s.fetching=true; s.error='';
+    const loadingMore = !!s.next;
+    if (loadingMore) { s.pending = true; paint(); }
+    searchAbort?.abort();
+    const controller = searchAbort = new AbortController();
     const params = new URLSearchParams({q:s.q,engine:'all'});
     if (s.next) params.set('before',s.next);
     try {
-      const page = await api('GET','search?' + params);
+      const page = await api('GET','search?' + params, undefined, { signal: controller.signal });
       if (dialog.open && token === queryVersion) {
         s.results.push(...page.results); s.next = page.next; s.unavailable = page.unavailable;
+        const cacheKey = s.q + '\0all';
+        hitCache.delete(cacheKey);
+        hitCache.set(cacheKey, { at: Date.now(), results: [...s.results], next: s.next, unavailable: s.unavailable });
+        while (hitCache.size > 30) hitCache.delete(hitCache.keys().next().value);
       }
-    } catch (e) { s.error = e.message; }
-    finally { s.fetching=false; s.pending=false; if (dialog.open && token === queryVersion) paint(); }
+    } catch (e) {
+      if (e?.name !== 'AbortError' && e?.cause?.name !== 'AbortError') s.error = e.message;
+    }
+    finally {
+      if (searchAbort === controller) searchAbort = null;
+      s.fetching=false; s.pending=false;
+      if (dialog.open && token === queryVersion) paint();
+    }
   }
   function highlight(i, scroll = false) {
+    const prev = active;
     active = Math.max(0, Math.min(i, options.length-1));
-    for (const node of list.querySelectorAll('[role=option]')) node.setAttribute('aria-selected',String(Number(node.dataset.i)===active));
+    const prevNode = get('#finder-option-' + prev);
+    if (prevNode && prev !== active) prevNode.setAttribute('aria-selected', 'false');
+    const nextNode = get('#finder-option-' + active);
+    if (nextNode) nextNode.setAttribute('aria-selected', 'true');
     if (!options.length) { input.removeAttribute('aria-activedescendant'); return; }
     input.setAttribute('aria-activedescendant','finder-option-'+active);
-    if (scroll) get('#finder-option-'+active)?.scrollIntoView({block:'nearest'});
+    if (scroll) nextNode?.scrollIntoView({block:'nearest'});
   }
   async function go(id, hit) {
     close();
@@ -824,13 +899,14 @@ function createConversationSearch() {
     if (hit) await openSearchHit(hit); else await openItem(id);
   }
   function paint() {
+    const idx = ensureIndex();
     const previous = options[active]?.key, q = input.value.trim().toLowerCase();
     const words=q.split(/\s+/).filter(Boolean);
     const matches = (...values) => { const hay=values.filter(Boolean).join(' ').toLowerCase(); return words.every(w=>hay.includes(w)); };
-    const entries=[], markup=[], notes=[...loadNotes], byId = new Map(sessions.map(s=>[s.key,s]));
-    const groups = ConversationState.sessionGroups(sessions);
-    const scoped = sessionTagView.filterKey() ? groups.filter(group => sessionTagView.matches(group)) : groups;
-    const scopedIds = scoped === groups ? null : new Set(scoped.flatMap(group => (group.stages || [group]).map(stage => stage.key)));
+    const entries=[], markup=[], notes=[...loadNotes], byId = idx.byId;
+    const groups = idx.groups;
+    const scopedEntries = sessionTagView.filterKey() ? idx.groupEntries.filter(entry => sessionTagView.matches(entry.group)) : idx.groupEntries;
+    const scopedIds = scopedEntries === idx.groupEntries ? null : new Set(scopedEntries.flatMap(entry => entry.stages.map(stage => stage.key)));
     const inTags = id => !scopedIds || scopedIds.has(id);
     function row(key,type,title,meta,run) {
       const i=entries.length; entries.push({key,run});
@@ -846,29 +922,26 @@ function createConversationSearch() {
       row('back','arrow',tr('返回任务结果','Back to tasks'),'',()=>{detail=null;paint();input.focus();});
       markup.push('<div class="finder-detail"><strong>'+esc(clean(detail.prompt) || tr('执行任务','Task'))+'</strong><p>'+esc(detail.error || detail.reason || stateLabel(detail.state))+'</p></div>');
     } else {
-      const projects=new Map();
-      const taskSession = t => t.sessionId || t.conversationId || t.requestedId;
-      const taskPlace = t => {
-        const session=byId.get(taskSession(t));
-        return where(session || {}) || where({cwd:t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd,node:t.jobMeta?.machineId || t.node});
-      };
-      const addProject = p => { if(p && !projects.has(p.key)) projects.set(p.key,p); };
-      sessions.forEach(s=>{if(inTags(s.key)) addProject(where(s));}); tasks.forEach(t=>{if(inTags(taskSession(t))) addProject(taskPlace(t));});
-      for (const registered of scopedIds ? [] : workspaces.config?.projects || []) {
-        const paths = Object.entries(registered.paths || {}).filter(([,path])=>path);
-        const preferred = paths.find(([id])=>id === (workspaces.config.defaultMachine || workspaces.selfId)) || paths[0];
-        if (preferred) addProject(where({machineId:preferred[0],cwd:preferred[1]}));
-      }
-      if (tab==='projects' || (tab==='all' && !project && !q.startsWith('#'))) {
-        const found=[...projects.values()].filter(p=>matches(p.name,p.path,machineLabel(p.node)));
-        section(tr('切换项目','Switch project'),found,tab==='all'?3:limit,p=>row('p'+p.key,'folder',p.name,[machineLabel(p.node),p.path].join(' · '),()=>{
+      const needProjects = tab==='projects' || (tab==='all' && !project && !q.startsWith('#'));
+      if (needProjects) {
+        const projects = new Map();
+        const addProject = p => { if (p && !projects.has(p.key)) projects.set(p.key, p); };
+        for (const entry of scopedEntries) for (const sh of entry.stageHaystacks) addProject(sh.place);
+        for (const te of idx.taskEntries) if (inTags(te.sid)) addProject(te.place);
+        for (const registered of scopedIds ? [] : workspaces.config?.projects || []) {
+          const paths = Object.entries(registered.paths || {}).filter(([, path]) => path);
+          const preferred = paths.find(([id]) => id === (workspaces.config.defaultMachine || workspaces.selfId)) || paths[0];
+          if (preferred) addProject(idx.resolveWhere({ machineId: preferred[0], cwd: preferred[1] }));
+        }
+        const found = [...projects.values()].filter(p => matches(p.name, p.path, idx.resolveMachineLabel(p.node)));
+        section(tr('切换项目','Switch project'), found, tab==='all'?3:limit, p => row('p'+p.key,'folder',p.name,[idx.resolveMachineLabel(p.node),p.path].join(' · '),()=>{
           scope(p); input.value=''; changeTab('chats'); input.focus();
-        }),'projects');
+        }), 'projects');
       }
       if (tab==='tags' || (tab==='all' && q)) {
         const counts = new Map();
-        for (const group of groups) if ((group.stages || [group]).some(matchesProject)) {
-          for (const tag of sessionTagView.forItem(group)) counts.set(tag.id, (counts.get(tag.id) || 0) + 1);
+        for (const entry of idx.groupEntries) if (entry.stageHaystacks.some(sh => inProject(sh.place))) {
+          for (const tag of entry.tags) counts.set(tag.id, (counts.get(tag.id) || 0) + 1);
         }
         const found = sessionTagView.available().filter(tag => matches('#'+tag.name));
         section(tr('标签','Tags'), found, tab==='all'?3:limit, tag => {
@@ -879,9 +952,26 @@ function createConversationSearch() {
         if (tab==='tags' && !sessionTagView.available().length && !loading) notes.push(tr('还没有标签，可在「管理标签」中新建。','No tags yet. Choose Manage tags to create one.'));
       }
       if (tab==='all' || tab==='chats' || (tab==='tags' && scopedIds && !q)) {
-        const found=scoped.filter(group => (group.stages || [group]).some(s=>matchesProject(s) && matches(s.name,s.description,s.key,s.cwd,s.repository,s.engine,...sessionTagView.forItem(group).map(tag=>'#'+tag.name))));
-        section(scopedIds?tr('符合标签的对话','Matching chats'):q?tr('对话','Chats'):tr('最近对话','Recent chats'),found,tab==='all'?5:limit,s=>row('c'+s.key,'sessions',clean(s.name)||tr('图片对话','Image conversation'),
-          [where(s)?.name,machineLabel(s.machineId),engineLabel(s.engine||'claude',true),...sessionTagView.forItem(s).map(tag=>'#'+tag.name)].filter(Boolean).join(' · '),()=>go(s.key)),'chats');
+        let matchedEntries = scopedEntries.filter(entry => entry.stageHaystacks.some(sh => inProject(sh.place) && words.every(w => sh.haystack.includes(w))));
+        if (words.length) {
+          const scoreOf = entry => {
+            const t = entry.titleLower;
+            if (t === q) return 120;
+            if (t.startsWith(q)) return 100;
+            if (words.every(w => t.includes(w))) return 60;
+            if (t.includes(words[0])) return 30;
+            if (entry.tagLower && words.every(w => entry.tagLower.includes(w))) return 15;
+            return 0;
+          };
+          matchedEntries = matchedEntries.map((entry, pos) => ({ entry, pos, score: scoreOf(entry) }))
+            .sort((a, b) => b.score - a.score || a.pos - b.pos)
+            .map(item => item.entry);
+        }
+        section(scopedIds?tr('符合标签的对话','Matching chats'):q?tr('对话','Chats'):tr('最近对话','Recent chats'), matchedEntries, tab==='all'?5:limit, entry => {
+          const s = entry.group;
+          row('c'+s.key,'sessions',entry.titleClean||tr('图片对话','Image conversation'),
+            [entry.primaryPlace?.name,idx.resolveMachineLabel(s.machineId),engineLabel(s.engine||'claude',true),...entry.tagTokens].filter(Boolean).join(' · '),()=>go(s.key));
+        }, 'chats');
       }
       if (project && tab==='chats' && !q) row('new-project-chat','plus',tr('在此项目新建对话','New chat in this project'),project.name,async ()=>{
         close();
@@ -889,23 +979,22 @@ function createConversationSearch() {
         if (state.type==='sessions') openNewChat();
       });
       if (tab==='messages' || tab==='all') {
-        const hits=(search.results || []).filter(h=>inTags(h.session) && matchesProject(byId.get(h.session) || {cwd:h.project,machineId:h.machineId}));
+        const hits=(search.results || []).filter(h=>inTags(h.session) && inProject(idx.resolveWhere(byId.get(h.session) || {cwd:h.project,machineId:h.machineId})));
         section(tr('问答内容','Messages'),hits,tab==='all'?4:limit,h=>row('h'+h.key,'chat',h.snippet,
-          [h.role==='user'?tr('提问','Question'):tr('回答','Answer'),clean(byId.get(h.session)?.name)||basename(h.project||''),machineLabel(h.machineId)].filter(Boolean).join(' · '),()=>go(h.session,h)),'messages');
+          [h.role==='user'?tr('提问','Question'):tr('回答','Answer'),clean(byId.get(h.session)?.name)||basename(h.project||''),idx.resolveMachineLabel(h.machineId)].filter(Boolean).join(' · '),()=>go(h.session,h)),'messages');
         if (search.next && !search.pending && hits.length <= (tab==='all'?4:limit)) row('more-hits','arrow',tr('继续查找问答','Load more messages'),'',()=>fetchHits(queryVersion));
         if (search.pending) notes.push(tr('正在搜索问答…','Searching messages…'));
         if (search.error) row('retry','arrow',tr('重试问答搜索','Retry message search'),search.error,()=>fetchHits(queryVersion));
         if (search.unavailable?.length) notes.push(tr('未能搜索','Unavailable')+' · '+search.unavailable.join('、'));
       }
       if (tab==='tasks' || (tab==='all' && q && !q.startsWith('#'))) {
-        const found=tasks.filter(t=>{const p=taskPlace(t);return inTags(taskSession(t)) && inProject(p) && (tab!=='tasks'||!status||stateGroup(t.state)===status) &&
-          matches(t.prompt,t.error,t.reason,t.sessionTitle,byId.get(taskSession(t))?.name,p?.name,p?.path,t.engine,t.node,stateLabel(t.state));});
-        section(tr('执行记录','Task history'),found,tab==='all'?4:limit,t=>{
-          const p=taskPlace(t), id=t.sessionId || (byId.has(taskSession(t)) ? taskSession(t) : '');
+        const found = idx.taskEntries.filter(te => inTags(te.sid) && inProject(te.place) && (tab!=='tasks'||!status||stateGroup(te.task.state)===status) && words.every(w => te.haystack.includes(w)));
+        section(tr('执行记录','Task history'), found, tab==='all'?4:limit, te => {
+          const t = te.task, p = te.place, id = t.sessionId || (byId.has(te.sid) ? te.sid : '');
           row('t'+t.id,'terminal',clean(t.prompt) || tr('执行任务','Task'),
             [stateLabel(t.state),p?.name,t.error || t.reason || (t.createdAt && new Date(t.createdAt).toLocaleString())].filter(Boolean).join(' · '),
             ()=>{ if(id) return go(id,t.prompt ? {session:id,role:'user',snippet:t.prompt.replace(/\s+/g,' ').trim().slice(0,140),ts:new Date(t.createdAt || 0).toISOString(),messageId:t.messageId} : null); detail=t;paint(); });
-        },'tasks');
+        }, 'tasks');
       }
     }
     if (loading) notes.push(tr('正在读取记录…','Loading records…'));
@@ -924,16 +1013,19 @@ function createConversationSearch() {
     get('[data-key-help]').textContent=tr('↑ ↓ 选择　 ↵ 打开','↑ ↓ Select　 ↵ Open');
     if (state.type==='sessions' && state.items.length) sessions=state.items;
     dialog.showModal(); chrome(); query(); input.focus();
-    const reads=[['sessions',v=>{sessions=v.items;if(sessionTagView.sync(v.sessionTags)){if(state.type==='sessions')renderList();chrome();}}],['tasks',v=>tasks=v.items],['workspaces',v=>{workspaces=v;if(project) project=where({cwd:project.path,machineId:project.node}) || project;syncTrigger();if(project && state.type==='sessions')renderList();}]];
-    await Promise.all(reads.map(async ([key,apply])=>{
-      try { const result=await api('GET',key); if(rev===version) apply(result); }
+    const reads=[
+      ['sessions?cachedPeers=1','sessions',v=>{sessions=v.items;if(sessionTagView.sync(v.sessionTags)){if(state.type==='sessions')renderList();chrome();}}],
+      ['tasks','tasks',v=>tasks=v.items],
+      ...(Date.now() - workspacesAt < 60000 && workspaces.machines ? [] : [['workspaces','workspaces',v=>{workspaces=v;workspacesAt=Date.now();if(project) project=where({cwd:project.path,machineId:project.node}) || project;syncTrigger();if(project && state.type==='sessions')renderList();}]]),
+    ];
+    await Promise.all(reads.map(async ([ep,key,apply])=>{
+      try { const result=await api('GET',ep); if(rev===version) apply(result); }
       catch { if(rev===version) loadNotes.push(({sessions:tr('对话暂不可读','Chats unavailable'),tasks:tr('任务暂不可读','Tasks unavailable'),workspaces:tr('项目配置暂不可读','Projects unavailable')})[key]); }
-      if (dialog.open && rev===version) paint();
     }));
     if (dialog.open && rev===version) {loading=false;paint();}
   }
   function close() { if(dialog.open) dialog.close(); }
-  dialog.addEventListener('close',()=>{++version;++queryVersion;clearTimeout(timer);});
+  dialog.addEventListener('close',()=>{++version;++queryVersion;clearTimeout(timer);searchAbort?.abort();searchAbort=null;});
   dialog.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   dialog.addEventListener('click',e=>{ if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();} });
   input.oninput=e=>{ if (!e.isComposing) { detail=null;active=0;options=[];limit=40;query(); } };
@@ -1519,19 +1611,19 @@ function matchOrigin(it, type) {
 }
 
 const pendingApiReads = new Map();
-async function api(method, path, body) {
+async function api(method, path, body, { signal } = {}) {
   const resource = isResourceType(path.split(/[/?]/)[0]);
   const q = 'lang=' + lang + (state.scope ? '&scope=' + encodeURIComponent(state.scope) : '') + (resource && state.resourceEngine !== defaultResourceEngine() ? '&engine=' + encodeURIComponent(state.resourceEngine) : '');
   const url = '/api/' + path + (path.includes('?') ? '&' : '?') + q;
-  if (method === 'GET' && pendingApiReads.has(url)) return pendingApiReads.get(url);
+  if (method === 'GET' && !signal && pendingApiReads.has(url)) return pendingApiReads.get(url);
   const request = (async () => {
     let res;
-    try { res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined }); }
-    catch (error) { throw friendlyError(error); }
+    try { res = await fetch(url, { method, signal, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined }); }
+    catch (error) { if (error?.name === 'AbortError') throw error; throw friendlyError(error); }
     if (!res.ok) throw await responseError(res);
     try { return await res.json(); } catch (error) { throw friendlyError(error, res.status); }
   })();
-  if (method !== 'GET') return request;
+  if (method !== 'GET' || signal) return request;
   pendingApiReads.set(url, request);
   try { return await request; } finally { pendingApiReads.delete(url); }
 }
@@ -2171,8 +2263,16 @@ async function openSearchHit(hit) {
   if (current()) toast(ui('已打开会话，当前记录中未能定位这条消息', 'Session opened. This message could not be located.', 'セッションを開きましたが、該当メッセージは見つかりません。'), false);
 }
 
+let sidebarSearchTimer;
 $('#search').addEventListener('input', e => {
+  if (e.isComposing) return;
   state.keyword = e.target.value;
+  clearTimeout(sidebarSearchTimer);
+  sidebarSearchTimer = setTimeout(renderList, 90);
+});
+$('#search').addEventListener('compositionend', e => {
+  state.keyword = e.target.value;
+  clearTimeout(sidebarSearchTimer);
   renderList();
 });
 

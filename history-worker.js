@@ -25,8 +25,9 @@ function createHistoryWorker(serverPath, { env = process.env, timeoutMs = 60000,
     current.unref();
   }
   const read = (type, input, { cache: retain = true } = {}) => {
+    const ttl = type === 'search' ? 10000 : 2000;
     const key = JSON.stringify([type, input]), hit = cache.get(key);
-    if (hit && Date.now() - hit.at < 2000) return Promise.resolve(hit.value);
+    if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.value);
     if (reads.has(key)) return reads.get(key);
     start();
     const current = worker;
@@ -43,7 +44,7 @@ function createHistoryWorker(serverPath, { env = process.env, timeoutMs = 60000,
       if (retain && key.length < 4096) {
         cache.delete(key);
         cache.set(key, { at: Date.now(), value });
-        while (cache.size > 20) cache.delete(cache.keys().next().value);
+        while (cache.size > 40) cache.delete(cache.keys().next().value);
       }
       return value;
     }).finally(() => reads.delete(key));

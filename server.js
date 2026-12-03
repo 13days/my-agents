@@ -1067,7 +1067,10 @@ const shortModel = m => m.replace(/^claude-/, '').replace(/-\d{8}$/, '');
 const fmtK = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
 
 // 递归收集全部 .jsonl（会话目录下还有 subagent 子目录，ccusage 也会统计它们）
+const _transcriptFilesCache = new Map();
 function transcriptFiles(maxDepth = 4) {
+  const cached = _transcriptFilesCache.get(maxDepth);
+  if (cached && Date.now() - cached.at < 2000) return cached.value;
   const projRoot = path.join(CLAUDE_DIR, 'projects');
   const files = [];
   const sessionFiles = new Set(); // 仅顶层会话文件用于会话计数
@@ -1084,7 +1087,9 @@ function transcriptFiles(maxDepth = 4) {
       }
     }
   })(projRoot, 0);
-  return { files, sessionFiles };
+  const value = { files, sessionFiles };
+  _transcriptFilesCache.set(maxDepth, { at: Date.now(), value });
+  return value;
 }
 
 // 带 mtime 缓存的单文件解析
@@ -3002,12 +3007,26 @@ const server = http.createServer(async (req, res) => {
       const q = (url.searchParams.get('q') || '').trim();
       const engine = url.searchParams.get('engine') || 'all', before = url.searchParams.get('before') || '';
       if (!q || q.length > 512 || before.length > 256 || !['all', 'claude', 'codex', 'deepseek'].includes(engine)) return sendJSON(res, 400, { error: 'Invalid search query' });
-      const sources = executionMachines().filter(machine => !clusterConfig?.members?.find(member => member.id === machine.id)?.witness).map(machine => ({
-        ...machine,
-        search: input => machine.id === machineId() ? historyWorker.read('search', input)
-          : (clusterNetwork?.peer(machine.id) || registry.node(machine.id)?.peer).call('history.search', input, { timeout: 60000 }),
-      }));
-      return sendJSON(res, 200, { q, ...await searchMachines(sources, { q, engine, before }) });
+      const remoteTimeoutMs = Math.max(1000, Number(process.env.MY_AGENTS_SEARCH_TIMEOUT_MS) || 5000);
+      const offline = [];
+      const sources = [];
+      for (const machine of executionMachines()) {
+        if (clusterConfig?.members?.find(member => member.id === machine.id)?.witness) continue;
+        if (machine.id === machineId()) {
+          sources.unshift({ ...machine, search: input => historyWorker.read('search', input) });
+          continue;
+        }
+        const peer = clusterNetwork?.peer(machine.id) || registry.node(machine.id)?.peer;
+        if (!machine.online || !peer) { offline.push(machine.label || machine.id); continue; }
+        // Pure execution daemons (non-cluster nodes without history service) do not expose history.search.
+        const isClusterMember = !!clusterConfig?.members?.some(member => member.id === machine.id);
+        if (!isClusterMember && registry.node(machine.id)?.info?.transport !== 'cluster') continue;
+        sources.push({ ...machine, search: input => peer.call('history.search', input, { timeout: remoteTimeoutMs }) });
+      }
+      const result = await searchMachines(sources, { q, engine, before });
+      if (res.destroyed || req.destroyed) return;
+      const unavailable = [...new Set([...offline, ...result.unavailable])];
+      return sendJSON(res, 200, { q, ...result, unavailable });
     }
 
     // ---- Statusline：终端状态栏一行文本 ----

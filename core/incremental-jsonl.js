@@ -47,12 +47,12 @@ function forEachLine(fp, consume, chunkSize = 256 * 1024, { skip, maxLineBytes =
         }
         if (end >= 0) {
           if (!parts.length) {
-            if (end > start && (!skip || !skip(buffer.subarray(start, Math.min(end, start + HEAD_BYTES))))) {
+            if (end > start && end - start <= maxLineBytes && (!skip || !skip(buffer.subarray(start, Math.min(end, start + HEAD_BYTES))))) {
               consume(buffer.toString('utf8', start, end));
             }
           } else {
             if (end > start) { parts.push(buffer.subarray(start, end)); partLen += end - start; }
-            if (partLen > 0 && (checkedSkip || !skip || !skip(prefixBytes(parts, partLen)))) {
+            if (partLen > 0 && partLen <= maxLineBytes && (checkedSkip || !skip || !skip(prefixBytes(parts, partLen)))) {
               consume(Buffer.concat(parts, partLen).toString('utf8'));
             }
             parts = []; partLen = 0; checkedSkip = false;
@@ -120,12 +120,12 @@ function updateJsonLines(fp, cached, initialize, consume, { skip, maxLineBytes =
           }
           if (end >= 0) {
             if (!parts.length) {
-              if (end > start && (!skip || !skip(buffer.subarray(start, Math.min(end, start + HEAD_BYTES))))) {
+              if (end > start && end - start <= maxLineBytes && (!skip || !skip(buffer.subarray(start, Math.min(end, start + HEAD_BYTES))))) {
                 consumeLine(buffer.toString('utf8', start, end));
               }
             } else {
               if (end > start) { parts.push(buffer.subarray(start, end)); partLen += end - start; }
-              if (partLen > 0 && (checkedSkip || !skip || !skip(prefixBytes(parts, partLen)))) {
+              if (partLen > 0 && partLen <= maxLineBytes && (checkedSkip || !skip || !skip(prefixBytes(parts, partLen)))) {
                 consumeLine(Buffer.concat(parts, partLen).toString('utf8'));
               }
               parts = []; partLen = 0; checkedSkip = false;
@@ -134,7 +134,8 @@ function updateJsonLines(fp, cached, initialize, consume, { skip, maxLineBytes =
           } else {
             const tail = Buffer.from(buffer.subarray(start, n));
             parts.push(tail); partLen += tail.length;
-            if (skip && !checkedSkip && partLen >= HEAD_BYTES) {
+            if (partLen > maxLineBytes) { skipping = true; parts = []; partLen = 0; }
+            else if (skip && !checkedSkip && partLen >= HEAD_BYTES) {
               if (skip(prefixBytes(parts, partLen))) { skipping = true; parts = []; partLen = 0; }
               else checkedSkip = true;
             }
