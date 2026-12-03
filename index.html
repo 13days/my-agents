@@ -5089,7 +5089,6 @@ async function renderClusterPanel(savedConfig) {
     for (const node of nodeList.nodes || []) {
       if (node.remote && !rows.some(member => member.id === node.id)) rows.push({ ...node, onlyRuns: true, online: node.connected, runtimeConnected: node.connected });
     }
-    const copyLinkButton = `<button type="button" class="btn" data-copy-panel-link title="${esc(rt('在另一台电脑上登录此面板。链接可使用一次，10 分钟内有效。', 'Sign in to this panel on another computer. The link works once within 10 minutes.'))}">${esc(rt('复制面板访问链接', 'Copy panel access link'))}</button>`;
     const cards = rows.map(member => {
       const machine = machines.find(item => item.id === member.id), directory = machine?.defaultDirectory;
       const local = member.id === selfId, primary = member.id === leaderId;
@@ -5097,7 +5096,7 @@ async function renderClusterPanel(savedConfig) {
       const runs = member.runtimeConnected || local, up = member.online || local;
       const role = primary ? rt('接收聊天消息', 'Receives chat messages') : member.witness ? rt('见证节点', 'Witness') : member.onlyRuns ? rt('只运行任务', 'Runs tasks only') : local ? rt('本机', 'This computer') : rt('接收待命', 'On standby');
       const folder = machine ? `<dt>${esc(rt('默认文件夹', 'Default folder'))}</dt><dd class="machine-directory-actions">${directory ? `<button type="button" data-copy-directory="${esc(directory)}">${esc(rt('复制', 'Copy'))}</button>` : ''}<button type="button" data-machine-directory="${esc(member.id)}" ${machine.online ? '' : 'disabled'}>${esc(rt('选择目录', 'Choose folder'))}</button></dd><dd class="machine-directory">${esc(directory || rt('尚未获取', 'Not available'))}</dd>` : '';
-      return `<article class="machine-card${primary ? ' is-leader' : ''}"><header><div><h3>${esc(member.label || member.id)}</h3><code>${esc(member.id)}</code></div><div class="machine-roles">${clusterStatusBadge(role, primary ? 'good' : 'muted')}${preferred && member.id === preferred ? clusterStatusBadge(rt('默认执行', 'Default for tasks'), 'good') : ''}</div></header><dl><dt>${esc(rt('状态', 'Status'))}</dt><dd>${clusterStatusBadge(!up ? rt('离线', 'Offline') : member.witness ? rt('在线', 'Online') : runs ? rt('在线，可运行任务', 'Online, ready for tasks') : rt('正在恢复执行连接', 'Reconnecting to run tasks'), up ? 'good' : 'danger')}</dd>${folder}</dl>${machine ? machineProjects(machine, spaces.config.projects) : ''}<footer><span class="route-muted">${esc([member.platform, member.version && 'v' + String(member.version).replace(/^v/, ''), member.build?.gitCommit?.slice(0, 8), member.onlyRuns && (member.ssh ? 'SSH' : 'WebSocket')].filter(Boolean).join(' · '))}</span>${local ? copyLinkButton : ''}${data.leader && !primary && member.online && !member.witness && !member.onlyRuns ? `<button class="btn" data-cluster-transfer="${esc(member.id)}">${esc(rt('改由此机接收消息', 'Receive chat messages here'))}</button>` : ''}</footer>${diagnostic?.error ? `<p class="machine-error">${esc(diagnostic.error)}</p>` : ''}</article>`;
+      return `<article class="machine-card${primary ? ' is-leader' : ''}"><header><div><h3>${esc(member.label || member.id)}</h3><code>${esc(member.id)}</code></div><div class="machine-roles">${clusterStatusBadge(role, primary ? 'good' : 'muted')}${preferred && member.id === preferred ? clusterStatusBadge(rt('默认执行', 'Default for tasks'), 'good') : ''}</div></header><dl><dt>${esc(rt('状态', 'Status'))}</dt><dd>${clusterStatusBadge(!up ? rt('离线', 'Offline') : member.witness ? rt('在线', 'Online') : runs ? rt('在线，可运行任务', 'Online, ready for tasks') : rt('正在恢复执行连接', 'Reconnecting to run tasks'), up ? 'good' : 'danger')}</dd>${folder}</dl>${machine ? machineProjects(machine, spaces.config.projects) : ''}<footer><span class="route-muted">${esc([member.platform, member.version && 'v' + String(member.version).replace(/^v/, ''), member.build?.gitCommit?.slice(0, 8), member.onlyRuns && (member.ssh ? 'SSH' : 'WebSocket')].filter(Boolean).join(' · '))}</span>${data.leader && !primary && member.online && !member.witness && !member.onlyRuns ? `<button class="btn" data-cluster-transfer="${esc(member.id)}">${esc(rt('改由此机接收消息', 'Receive chat messages here'))}</button>` : ''}</footer>${diagnostic?.error ? `<p class="machine-error">${esc(diagnostic.error)}</p>` : ''}</article>`;
     }).join('');
     const automatic = rt('自动 · 接到任务的面板', 'Automatic · receiving panel');
     const selector = spaces ? `<label class="machine-default-setting"><span><strong>${esc(rt('新任务默认执行机器', 'Default machine for new tasks'))}</strong><small>${esc(rt('自动模式下，网页任务在当前面板执行，聊天任务在接收消息的电脑执行。会话和机器人单独选过的机器优先。', 'Automatic runs web tasks on this panel and chat tasks on the receiver. Conversation and bot settings take precedence.'))}</small></span><select id="execution-default" aria-label="${esc(rt('新任务默认执行机器', 'Default machine for new tasks'))}"><option value="">${esc(automatic)}</option>${preferred && !machines.some(m => m.id === preferred) ? `<option selected disabled value="${esc(preferred)}">${esc(preferred)} · ${esc(rt('未连接','Disconnected'))}</option>` : ''}${machines.map(m => `<option value="${esc(m.id)}"${m.id === preferred ? ' selected' : ''}${m.online ? '' : ' disabled'}>${esc(m.label || m.id)}${m.online ? '' : ' · ' + esc(rt('离线','Offline'))}</option>`).join('')}</select></label>` : '';
@@ -5110,7 +5109,6 @@ async function renderClusterPanel(savedConfig) {
     globalThis.renderClusterHealth?.(section, data);
     $('#cluster-refresh').onclick = renderClusterPanel;
     const addNode = $('#machine-add-node'); if (addNode) addNode.onclick = openNodeAccess;
-    section.querySelectorAll('[data-copy-panel-link]').forEach(button => button.onclick = () => copyPanelAccessLink(button));
     section.querySelectorAll('[data-copy-directory]').forEach(button => button.onclick = async () => { try { await navigator.clipboard.writeText(button.dataset.copyDirectory); toast(rt('已复制完整目录', 'Full path copied')); } catch { toast(rt('请选中下方完整路径手动复制', 'Select the full path below to copy it'), false); } });
     const saveSetting = async (input, propagate = false) => {
       section.pendingSave = true; ++section.loadRevision;
@@ -5143,7 +5141,10 @@ async function copyPanelAccessLink(button) {
     const link = new URL(path, origin).href;
     try {
       await copyText(link, button);
-      toast(rt('已复制。在另一台电脑上打开，10 分钟内有效。', 'Copied. Open on your other computer within 10 minutes.'));
+      const feedback = button.parentElement.querySelector('[data-copy-feedback]');
+      feedback.textContent = rt('已复制，在另一台设备的浏览器中粘贴即可登录。', 'Copied. Paste into the browser on your other device to sign in.', 'コピーしました。別の端末のブラウザに貼り付けてログインできます。');
+      clearTimeout(feedback.resetTimer);
+      feedback.resetTimer = setTimeout(() => { feedback.textContent = ''; }, 8000);
     } catch {
       const dialog = document.createElement('dialog');
       dialog.className = 'session-dialog';
@@ -5478,7 +5479,11 @@ async function renderProxyTab() {
     $('#list').innerHTML = '';
     $('#route-dialog')?.remove();
     $('#render').innerHTML = `
-      ${viewHeading('proxy')}
+      ${viewHeading('proxy', `<div class="panel-access-action">
+        <button type="button" class="btn" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
+        <small id="panel-access-hint">${esc(rt('在其他设备打开 · 10 分钟内可用一次', 'Open on another device · One use within 10 minutes', '別の端末で開く · 10分以内に1回有効'))}</small>
+        <small role="status" data-copy-feedback></small>
+      </div>`)}
       <section id="cluster-panel" class="cluster-panel" aria-labelledby="computers-title" hidden></section>
       <div class="account-tool-picker" role="group" aria-labelledby="account-tool-label"${ENGINES.length < 2 ? ' hidden' : ''}>
         <span id="account-tool-label">${esc(rt('选择 AI 工具', 'AI tool', 'AI ツール'))}</span>
@@ -5489,6 +5494,8 @@ async function renderProxyTab() {
       <div id="route-notice" role="status"></div>
       <section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量', 'Account usage'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计；历史请求只从代理启用后开始记录。', 'Based on recent requests captured by the local proxy. Tracking starts when the proxy is enabled.'))}</p></div><button class="btn" id="account-usage-refresh">${esc(rt('刷新', 'Refresh'))}</button></div><div id="account-usage-list"><p class="route-muted">${esc(rt('正在读取用量…', 'Loading usage…'))}</p></div></section>
       </section><section class="codex-panel" id="codex-panel" data-connection-panel="codex"><div class="route-heading"><div><h3>Codex</h3><p class="route-muted">${esc(rt('订阅登录自动加入 Codex 账号池，也支持代理账号。CLI 与抓包设置仅影响本机接入。', 'Subscriptions join the Codex pool automatically; proxy accounts are supported too. CLI and capture settings configure local integration.'))}</p></div><button class="btn" id="codex-refresh">${esc(rt('刷新', 'Refresh'))}</button></div><div id="codex-body"><p class="route-muted">${esc(rt('正在读取…', 'Loading…'))}</p></div><section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量','Account usage'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计。','Based on recent requests captured by the local proxy.'))}</p></div><button class="btn" id="codex-usage-refresh">${esc(rt('刷新','Refresh'))}</button></div><div id="codex-account-usage-list"></div></section></section>${ENGINES.filter(engine => !DEDICATED_CONNECTION_PANELS.includes(engine.id)).map(genericConnectionPanel).join('')}`;
+    const copyLink = $('[data-copy-panel-link]');
+    copyLink.onclick = () => copyPanelAccessLink(copyLink);
     setupInfrastructure(); renderClusterPanel();
     const selectConnection = engine => {
       localStorage.setItem('panel-connection-engine', engine);

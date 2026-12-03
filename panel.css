@@ -190,6 +190,15 @@ body[data-view="dashboard"] #content { padding: 38px 48px 64px; }
 .view-icon .svg-icon { width: 20px; height: 20px; }
 #render .view-heading h2, #render .route-heading h2 { font-size: 1.5rem; letter-spacing: -.65px; margin: 0; }
 .view-heading p, .route-heading p { color: var(--muted); font-size: 0.75rem; margin: 5px 0 0 !important; }
+.panel-access-action { display:grid; justify-items:end; gap:4px; width:min(100%,16rem); flex:none; text-align:end; }
+.panel-access-action .btn { display:inline-flex; align-items:center; gap:6px; }
+.panel-access-action .svg-icon { width:15px; height:15px; }
+.panel-access-action small { grid-area:2 / 1; color:var(--muted); font-size:.73rem; line-height:1.45; }
+.panel-access-action [data-copy-feedback] { color:var(--green); }
+.panel-access-action:has([data-copy-feedback]:not(:empty)) #panel-access-hint { visibility:hidden; }
+@media (max-width:760px) {
+  .panel-access-action { width:auto; max-width:100%; justify-items:start; text-align:start; }
+}
 
 /* Overview and chart language. */
 .cards { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; margin-bottom: 18px; }

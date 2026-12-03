@@ -2491,7 +2491,7 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] !== 'api') {
       // 静态页面
       if (auth.login(req, res, url)) { res.writeHead(302, { Location: '/' }); return res.end(); }
-      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已打开的面板进入「连接电脑」，点击「复制面板访问链接」，或使用启动日志中的登录链接。'); }
+      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已打开的面板进入「电脑与 AI 账号」，点击页面顶部的「复制登录链接」，或使用启动日志中的登录链接。'); }
       // A missing script must never receive the SPA document during a rolling update.
       if (/\.(?:js|mjs|css|woff2?|png|svg|ico|map)$/i.test(url.pathname) && (parts.length === 1 || ['assets', 'vendor'].includes(parts[0]))) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
