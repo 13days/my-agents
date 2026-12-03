@@ -2560,9 +2560,27 @@ const server = http.createServer(async (req, res) => {
     } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
     if (url.pathname === '/api/panel-access-link' && req.method === 'POST') {
       res.setHeader('Cache-Control', 'no-store');
-      if (!auth.requireToken) return sendJSON(res, 409, { error: '此面板仅监听本机。请在启动配置中设置 MY_AGENTS_BIND 为局域网地址并重启面板。' });
-      const { lanOrigin } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
-      return sendJSON(res, 201, { path: auth.issueAccessLink(), lanOrigin });
+      let input = {};
+      try { input = JSON.parse(await readBody(req, 8192) || '{}') || {}; } catch {}
+      const requested = typeof input.machineId === 'string' ? input.machineId.trim() : '';
+      const selfId = machineId();
+      const clusterState = cluster?.status();
+      const targetId = !requested || requested === 'auto'
+        ? (clusterState?.enabled && clusterState.leader ? clusterState.leader : selfId)
+        : requested;
+      if (targetId === selfId || targetId === 'local') {
+        if (!auth.requireToken) return sendJSON(res, 409, { error: '此面板仅监听本机。请在启动配置中设置 MY_AGENTS_BIND 为局域网地址并重启面板。' });
+        const { lanOrigin } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
+        return sendJSON(res, 201, { path: auth.issueAccessLink(), lanOrigin, machineId: selfId });
+      }
+      const member = clusterConfig?.members?.find(m => m.id === targetId && !m.witness);
+      if (!member || !clusterNetwork?.peer(targetId)) return sendJSON(res, 409, { error: `目标电脑「${member?.label || targetId}」当前未连接，无法签发登录链接` });
+      try {
+        const remote = await clusterNetwork.call(targetId, 'panel.accessLink', {}, { timeout: 8000 });
+        return sendJSON(res, 201, { path: remote.path, lanOrigin: remote.lanOrigin || member.url || '', machineId: targetId });
+      } catch (error) {
+        return sendJSON(res, 502, { error: `无法从「${member.label || targetId}」生成登录链接：${error.message}` });
+      }
     }
     if (parts[1] === 'codex-bridge' && req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store');
@@ -2771,7 +2789,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (type === 'cluster') {
       res.setHeader('Cache-Control', 'no-store');
-      if (req.method === 'GET') { const data = cluster.status(); const members = (data.members || []).map(item => { const node = registry.node(item.id === data.nodeId ? 'local' : item.id); return { ...item, runtimeConnected: !!node, home: node?.host.homeDir(), platform: node?.info.platform || node?.host.platform, version: item.id === data.nodeId ? require('./package.json').version : node?.info.version, build: item.id === data.nodeId ? require('./core/build-info').buildInfo : node?.info.build }; }); return sendJSON(res, 200, { ...data, members, nodeHealth: clusterAlert?.status().lastView.nodes || [], panel: { id: machineId(), bind: BIND_HOST, port: PORT }, gateway: { phase: feishuGateway.status().phase } }); }
+      if (req.method === 'GET') {
+        const data = cluster.status();
+        const selfLanOrigin = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '';
+        const members = (data.members || []).map(item => {
+          const isSelf = item.id === data.nodeId;
+          const node = registry.node(isSelf ? 'local' : item.id);
+          const liveUrl = isSelf ? (selfLanOrigin || item.url || '') : (node?.info.lanOrigin || (item.online ? item.url || '' : ''));
+          return { ...item, liveUrl, runtimeConnected: !!node, home: node?.host.homeDir(), platform: node?.info.platform || node?.host.platform, version: isSelf ? require('./package.json').version : node?.info.version, build: isSelf ? require('./core/build-info').buildInfo : node?.info.build };
+        });
+        return sendJSON(res, 200, { ...data, members, nodeHealth: clusterAlert?.status().lastView.nodes || [], panel: { id: machineId(), bind: BIND_HOST, port: PORT, lanOrigin: selfLanOrigin }, gateway: { phase: feishuGateway.status().phase } });
+      }
       if (req.method === 'POST' && parts[2] === 'transfer') {
         const { target } = JSON.parse(await readBody(req, 64 * 1024) || '{}');
         return sendJSON(res, 202, await cluster.transfer(String(target || '')));
@@ -3524,7 +3552,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const self = clusterConfig.members.find(item => item.id === clusterConfig.nodeId);
     if (self?.witness) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
-    require('./node/agent').serveNode({ peer, runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
+    require('./node/agent').serveNode({ peer, runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
@@ -3568,6 +3596,11 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   });
   clusterNetwork.handle('health.snapshot', () => healthMonitor?.snapshot() || null);
   clusterNetwork.handle('health.clean', () => diskJanitor ? diskJanitor.runOnce({ emergency: false }) : { reclaimedBytes: 0 });
+  clusterNetwork.handle('panel.accessLink', () => {
+    if (!auth.requireToken) throw new Error('该面板仅监听本机，无法签发跨设备登录链接');
+    const { lanOrigin } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
+    return { path: auth.issueAccessLink(), lanOrigin };
+  });
 } else cluster = require('./core/cluster').createStandalone(imGateways);
 const backgroundPanel = process.env.CCP_BACKGROUND_SERVICE === '1';
 const panelUpdates = HISTORY_WORKER ? null : require('./core/panel-updates').createPanelUpdates({

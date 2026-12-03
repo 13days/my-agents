@@ -2021,6 +2021,11 @@ label.tag-choice { cursor:pointer; }
 .panel-access-buttons > .btn { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
 .panel-access-buttons > .btn svg { width:15px; height:15px; }
 .panel-access-buttons .panel-access-action { width:auto; }
+.panel-access-link-bar { display:inline-flex; align-items:center; gap:6px; }
+.panel-link-machine { height:34px; padding:0 8px; border-radius:9px; border:1.5px solid var(--border); background:var(--panel); color:var(--text); font-size:.78rem; max-width:170px; }
+.agent-skill-note { margin:0 0 14px; padding:10px 12px; border-radius:10px; border:1px dashed var(--border); background:var(--surface, #fffdf7); display:grid; gap:6px; font-size:.77rem; color:var(--muted); line-height:1.45; }
+.agent-skill-note strong { color:var(--text); }
+.agent-skill-note .agent-copy-line code { font-size:.74rem; padding:5px 8px; }
 @media (max-width:900px) {
   .panel-access-buttons { flex-wrap:wrap; justify-content:flex-start; }
 }

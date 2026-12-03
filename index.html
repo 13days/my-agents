@@ -5487,7 +5487,20 @@ async function renderClusterPanel(savedConfig) {
     const availability = !data.enabled ? rt('在「聊天软件」中管理飞书、企业微信等连接。', 'Manage Feishu and WeCom connections in Chat apps.')
       : healthy ? rt(`${connectedCount} 台电脑在线。接收消息的电脑离线时，集群会选出另一台接管。`, `${connectedCount} machines online. Another takes over chat connections if the receiver goes offline.`) : reason;
     const diagnosticsOpen = !!section.querySelector?.('.cluster-diagnostics')?.open;
-    section.innerHTML = `<div class="machine-section-heading"><div><h2 id="computers-title">${esc(rt('运行任务的电脑', 'Computers that run tasks', 'タスクを実行するコンピューター'))}</h2><p class="route-muted">${esc(rt('新建对话时，可以选择本机或一台已连接的远程电脑来运行任务。', 'When starting a chat, choose this computer or a connected remote computer to run the task.'))}</p></div><button class="btn primary" id="machine-add-node">＋ ${esc(rt('添加电脑', 'Add computer', 'コンピューターを追加'))}</button></div>${selector}<div class="machine-grid">${cards}</div><section class="cluster-summary cluster-line ${healthy ? 'is-ready' : 'is-blocked'}"><div><h2 id="cluster-title">${esc(heading)}</h2><p>${esc(availability)}</p></div><button class="btn" id="cluster-refresh">${esc(rt('刷新', 'Refresh'))}</button></section><details class="cluster-diagnostics"${diagnosticsOpen ? ' open' : ''}><summary>${esc(rt('连接诊断（高级）', 'Election & connection diagnostics'))}</summary><p>${esc(rt(`可达成员 ${data.quorum?.online ?? members.length} / ${data.quorum?.total ?? members.length}；多数派需要 ${data.quorum?.required ?? 1} 个成员；主节点确认${data.hasQuorum ? '已完成' : '未完成'}`, `Reachable ${data.quorum?.online ?? members.length}/${data.quorum?.total ?? members.length}; majority ${data.quorum?.required ?? 1}; leader confirmation ${data.hasQuorum ? 'valid' : 'pending'}`))}</p><p>${esc(rt(`任期 ${data.term ?? '—'} · 同步版本 ${data.snapshotIndex ?? '—'} · 本机监听 ${data.panel?.bind || '未知'}:${data.panel?.port || ''}`, `Term ${data.term ?? '—'} · snapshot ${data.snapshotIndex ?? '—'} · bind ${data.panel?.bind || '?'}:${data.panel?.port || ''}`))}</p>${members.map(item => `<p><strong>${esc(item.label || item.id)}</strong> <code>${esc(item.url || '')}</code></p>`).join('')}</details>`;
+    section.innerHTML = `<div class="machine-section-heading"><div><h2 id="computers-title">${esc(rt('运行任务的电脑', 'Computers that run tasks', 'タスクを実行するコンピューター'))}</h2><p class="route-muted">${esc(rt('新建对话时，可以选择本机或一台已连接的远程电脑来运行任务。', 'When starting a chat, choose this computer or a connected remote computer to run the task.'))}</p></div><button class="btn primary" id="machine-add-node">＋ ${esc(rt('添加电脑', 'Add computer', 'コンピューターを追加'))}</button></div>${selector}<div class="machine-grid">${cards}</div><section class="cluster-summary cluster-line ${healthy ? 'is-ready' : 'is-blocked'}"><div><h2 id="cluster-title">${esc(heading)}</h2><p>${esc(availability)}</p></div><button class="btn" id="cluster-refresh">${esc(rt('刷新', 'Refresh'))}</button></section><details class="cluster-diagnostics"${diagnosticsOpen ? ' open' : ''}><summary>${esc(rt('连接诊断（高级）', 'Election & connection diagnostics'))}</summary><p>${esc(rt(`可达成员 ${data.quorum?.online ?? members.length} / ${data.quorum?.total ?? members.length}；多数派需要 ${data.quorum?.required ?? 1} 个成员；主节点确认${data.hasQuorum ? '已完成' : '未完成'}`, `Reachable ${data.quorum?.online ?? members.length}/${data.quorum?.total ?? members.length}; majority ${data.quorum?.required ?? 1}; leader confirmation ${data.hasQuorum ? 'valid' : 'pending'}`))}</p><p>${esc(rt(`任期 ${data.term ?? '—'} · 同步版本 ${data.snapshotIndex ?? '—'} · 本机监听 ${data.panel?.bind || '未知'}:${data.panel?.port || ''}`, `Term ${data.term ?? '—'} · snapshot ${data.snapshotIndex ?? '—'} · bind ${data.panel?.bind || '?'}:${data.panel?.port || ''}`))}</p>${members.map(item => `<p><strong>${esc(item.label || item.id)}</strong> ${item.liveUrl ? `<code>${esc(item.liveUrl)}</code>` : `<span class="route-muted">${esc(rt('离线', 'Offline'))}</span>`}</p>`).join('')}</details>`;
+    const linkMachine = $('[data-panel-link-machine]');
+    if (linkMachine) {
+      const currentChoice = linkMachine.value || localStorage.getItem('panel-link-machine') || 'auto';
+      const panelMembers = members.filter(item => !item.witness);
+      const leaderMember = panelMembers.find(item => item.id === data.leader);
+      const opts = [
+        `<option value="auto">${esc(rt('跟随接收机器', 'Follow receiver') + (leaderMember ? `（${leaderMember.label || leaderMember.id}）` : ''))}</option>`,
+        ...panelMembers.map(item => `<option value="${esc(item.id)}"${item.online || item.id === data.nodeId ? '' : ' disabled'}>${esc((item.label || item.id) + (item.online || item.id === data.nodeId ? '' : ' · ' + rt('离线', 'Offline')))}</option>`),
+      ];
+      linkMachine.innerHTML = opts.join('');
+      linkMachine.value = panelMembers.some(item => item.id === currentChoice) ? currentChoice : 'auto';
+      linkMachine.hidden = panelMembers.length <= 1;
+    }
     globalThis.renderClusterHealth?.(section, data);
     $('#cluster-refresh').onclick = renderClusterPanel;
     const addNode = $('#machine-add-node'); if (addNode) addNode.onclick = openNodeAccess;
@@ -5516,14 +5529,16 @@ async function renderClusterPanel(savedConfig) {
 async function copyPanelAccessLink(button) {
   button.disabled = true;
   try {
-    const { path, lanOrigin } = await api('POST', 'panel-access-link', {});
+    const picker = button.closest('.panel-access-action')?.querySelector('[data-panel-link-machine]');
+    const machineId = picker && !picker.hidden ? picker.value : 'auto';
+    const { path, lanOrigin } = await api('POST', 'panel-access-link', { machineId });
     const localAddress = /^(?:localhost\.?|127\.[\d.]+|0\.0\.0\.0|\[::1?\])$/i.test(location.hostname);
-    const origin = localAddress ? lanOrigin : location.origin;
+    const origin = lanOrigin || (localAddress ? '' : location.origin);
     if (!origin) throw new Error(rt('未找到可供其他设备访问的面板地址，请检查局域网连接。', 'No LAN address is available for this panel. Check the network connection.'));
     const link = new URL(path, origin).href;
     try {
       await copyText(link, button);
-      const feedback = button.parentElement.querySelector('[data-copy-feedback]');
+      const feedback = button.closest('.panel-access-action').querySelector('[data-copy-feedback]');
       feedback.textContent = rt('已复制，在另一台设备的浏览器中粘贴即可登录。', 'Copied. Paste into the browser on your other device to sign in.', 'コピーしました。別の端末のブラウザに貼り付けてログインできます。');
       clearTimeout(feedback.resetTimer);
       feedback.resetTimer = setTimeout(() => { feedback.textContent = ''; }, 8000);
@@ -5862,7 +5877,10 @@ async function renderProxyTab() {
     $('#route-dialog')?.remove();
     $('#render').innerHTML = `
       ${viewHeading('proxy', `<div class="panel-access-buttons"><button type="button" class="btn" data-agent-access>${icon('agents')}${esc(rt('连接外部 Agent','Connect an agent'))}</button><div class="panel-access-action">
-        <button type="button" class="btn" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
+        <div class="panel-access-link-bar">
+          <select class="panel-link-machine" data-panel-link-machine aria-label="${esc(rt('登录链接目标电脑', 'Target computer for sign-in link'))}" hidden></select>
+          <button type="button" class="btn" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
+        </div>
         <small id="panel-access-hint">${esc(rt('在其他设备打开 · 10 分钟内可用一次', 'Open on another device · One use within 10 minutes', '別の端末で開く · 10分以内に1回有効'))}</small>
         <small role="status" data-copy-feedback></small>
       </div></div>`)}
@@ -5879,6 +5897,8 @@ async function renderProxyTab() {
     $('[data-agent-access]').onclick = () => window.openAgentAccess({api,rt});
     const copyLink = $('[data-copy-panel-link]');
     copyLink.onclick = () => copyPanelAccessLink(copyLink);
+    const linkMachineSelect = $('[data-panel-link-machine]');
+    if (linkMachineSelect) linkMachineSelect.onchange = () => localStorage.setItem('panel-link-machine', linkMachineSelect.value);
     setupInfrastructure(); renderClusterPanel();
     const selectConnection = engine => {
       localStorage.setItem('panel-connection-engine', engine);

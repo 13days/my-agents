@@ -39,6 +39,10 @@ window.openAgentAccess = async function ({ api, rt }) {
       </div>
       <button type="button" class="agent-access-close" data-close aria-label="">×</button>
     </header>
+    <div class="agent-skill-note">
+      <span data-skill-note></span>
+      <div class="agent-copy-line"><code data-skill-cmd>npm install -g --ignore-scripts @13days/my-agents && my-agents skill install both</code><button type="button" class="btn" data-copy-skill></button></div>
+    </div>
     <form class="agent-access-form">
       <label class="agent-access-field">
         <span data-label-name></span>
@@ -88,6 +92,9 @@ window.openAgentAccess = async function ({ api, rt }) {
     '生成一次性配对码，让飞书 AI 员工、Codex 或其他 Agent 安全接入此面板。',
     'Issue a one-time pairing code so Feishu AI Employee, Codex or other agents can use this panel safely.'
   );
+  get('[data-skill-note]').innerHTML = `<strong>${rt('前置要求：', 'Prerequisite: ')}</strong>${rt('外部 Agent 需先下载安装我们的 CLI 与 skill（也可直接将仓库地址发给对方安装）。', 'Install our CLI & skill on the calling agent first (or send the repo link to let it install).')}`;
+  get('[data-copy-skill]').textContent = rt('复制安装命令', 'Copy install');
+  get('[data-copy-skill]').onclick = () => copyText(get('[data-copy-skill]'), get('[data-skill-cmd]').textContent);
   get('[data-close]').setAttribute('aria-label', rt('关闭', 'Close'));
   get('[data-close]').onclick = () => dialog.close();
   dialog.addEventListener('close', () => dialog.remove());

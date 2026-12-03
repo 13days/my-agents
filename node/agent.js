@@ -31,6 +31,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
 
   peer.handle('hello', () => ({
     runtimeCapabilities: { sessionRecovery: !!runtime }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
+    ...(typeof host.lanOrigin === 'function' ? { lanOrigin: host.lanOrigin() || '' } : {}),
     engines: engines.map(engine => {
       let cli = null;
       try { const info = engine.detect?.(); if (info) cli = { path: info.path, version: info.version }; } catch {}
