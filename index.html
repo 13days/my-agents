@@ -1053,6 +1053,7 @@ function createConversationSearch() {
   return {open,close,matchesProject,syncTrigger,draftLocation, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
 }
 </script>
+<script src="/remote/access-ui.js"></script>
 <script src="/directory-browser.js"></script>
 <script src="/feishu-ui.js"></script>
 
@@ -5849,11 +5850,11 @@ async function renderProxyTab() {
     $('#list').innerHTML = '';
     $('#route-dialog')?.remove();
     $('#render').innerHTML = `
-      ${viewHeading('proxy', `<div class="panel-access-action">
+      ${viewHeading('proxy', `<div class="panel-access-buttons"><button type="button" class="btn" data-agent-access>${icon('link')}${esc(rt('连接外部 Agent','Connect an agent'))}</button><div class="panel-access-action">
         <button type="button" class="btn" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
         <small id="panel-access-hint">${esc(rt('在其他设备打开 · 10 分钟内可用一次', 'Open on another device · One use within 10 minutes', '別の端末で開く · 10分以内に1回有効'))}</small>
         <small role="status" data-copy-feedback></small>
-      </div>`)}
+      </div></div>`)}
       <section id="cluster-panel" class="cluster-panel" aria-labelledby="computers-title" hidden></section>
       <div class="account-tool-picker" role="group" aria-labelledby="account-tool-label"${ENGINES.length < 2 ? ' hidden' : ''}>
         <span id="account-tool-label">${esc(rt('选择 AI 工具', 'AI tool', 'AI ツール'))}</span>
@@ -5864,6 +5865,7 @@ async function renderProxyTab() {
       <div id="route-notice" role="status"></div>
       <section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量', 'Account usage'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计；历史请求只从代理启用后开始记录。', 'Based on recent requests captured by the local proxy. Tracking starts when the proxy is enabled.'))}</p></div><button class="btn" id="account-usage-refresh">${esc(rt('刷新', 'Refresh'))}</button></div><div id="account-usage-list"><p class="route-muted">${esc(rt('正在读取用量…', 'Loading usage…'))}</p></div></section>
       </section><section class="codex-panel" id="codex-panel" data-connection-panel="codex"><div class="route-heading"><div><h3>Codex</h3><p class="route-muted">${esc(rt('订阅登录自动加入 Codex 账号池，也支持代理账号。CLI 与抓包设置仅影响本机接入。', 'Subscriptions join the Codex pool automatically; proxy accounts are supported too. CLI and capture settings configure local integration.'))}</p></div><button class="btn" id="codex-refresh">${esc(rt('刷新', 'Refresh'))}</button></div><div id="codex-body"><p class="route-muted">${esc(rt('正在读取…', 'Loading…'))}</p></div><section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量','Account usage'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计。','Based on recent requests captured by the local proxy.'))}</p></div><button class="btn" id="codex-usage-refresh">${esc(rt('刷新','Refresh'))}</button></div><div id="codex-account-usage-list"></div></section></section>${ENGINES.filter(engine => !DEDICATED_CONNECTION_PANELS.includes(engine.id)).map(genericConnectionPanel).join('')}`;
+    $('[data-agent-access]').onclick = () => window.openAgentAccess({api,rt});
     const copyLink = $('[data-copy-panel-link]');
     copyLink.onclick = () => copyPanelAccessLink(copyLink);
     setupInfrastructure(); renderClusterPanel();

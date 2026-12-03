@@ -77,24 +77,26 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   // Starts (or resumes) a session and its first turn. Resolves once the engine
   // knows the real session id, which may differ from the requested one.
-  async function start(input, { resumeFrom = '' } = {}) {
+  async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation } = {}) {
     if (input.sessionId && [...preparations.values()].some(item => item.requestedId && resolveId(item.requestedId) === resolveId(input.sessionId))) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
     const turn = validateInput(input);
     const conversationId = runStore?.find(input.sessionId)?.conversationId || (typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? input.sessionId : crypto.randomUUID());
-    const record = runStore?.begin({ conversationId, requestedId: input.sessionId || '', engine: input.engine || registry.defaultId(), node: input.node || 'local' }, turn);
+    const record = runStore?.begin({ ...(agentRequest && { agentRequest }), conversationId, requestedId: input.sessionId || '', engine: input.engine || registry.defaultId(), node: input.node || 'local' }, turn);
     const preparingId = record?.id || crypto.randomUUID();
     const preparation = { id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
     preparations.set(preparingId, preparation);
-    try { return await startActual(input, turn, record, preparation, resumeFrom); }
+    prepared?.(record);
+    try { return await startActual(input, turn, record, preparation, resumeFrom, authorizeLocation); }
     catch (error) { if (record) runStore.update(record.id, { state: preparation.controller.signal.aborted ? 'cancelled' : 'failed', error: error.message }); throw error; }
     finally { preparations.delete(preparingId); }
   }
-  async function startActual(input, turn, record, preparation, resumeFrom) {
+  async function startActual(input, turn, record, preparation, resumeFrom, authorizeLocation) {
     const requested = typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? resolveId(input.sessionId) : '';
     // Keep ownership unless an explicit switch or an offline handoff selects a new execution.
     const owner = requested ? await history.ownerOf(requested) : null;
     const engineId = input.switchMachine === true ? input.engine || owner?.engine || registry.defaultId() : owner?.engine || input.engine || registry.defaultId();
     const location = resolveLocation ? await resolveLocation(input, owner) : null;
+    authorizeLocation?.(location, owner, requested);
     const nodeId = location?.node || owner?.node || input.node || 'local';
     await ensureNode(nodeId);
     const engine = registry.adapter(engineId, nodeId);

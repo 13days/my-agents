@@ -44,6 +44,9 @@
   },
   "files": [
     "server.js",
+    "remote/",
+    "skills/my-agents/",
+    "docs/remote-cli.md",
     "index.html",
     "scripts/gen-demo-data.py",
     "scripts/ensure-node.sh",

@@ -26,6 +26,10 @@ npx --yes @wuchupeng/my-agents@latest
 
 在执行机器上登录 Codex 或 Claude Code，或在面板配置已有的模型网关。打开 **[localhost:4321](http://localhost:4321)**，点「对话 → 新对话」，选引擎和一个 Git 项目，发一句「把最近几次提交整理成三条更新」。看到三条更新后，就可以用手机接着问第二条。[引擎安装与开机常驻](https://github.com/13days/my-agents/blob/main/docs/agent-install.md)
 
+## 从另一个 Agent 调度
+
+在「电脑与 AI 账号 → 连接外部 Agent」给调用方配对。用 `my-agents skill install both` 将 skill 安装到 Codex 和 Claude Code，再用 `my-agents remote catalog` 查看远端面板当前授权的操作。你可以让另一个 Agent 按项目或飞书标签找到原对话，交给原机器继续执行，稍后凭任务 ID 取回答复和产物。[客户端安装、授权与命令](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+
 ## 用聊天软件接手终端会话
 
 **飞书 / Lark。** 在「聊天软件 → 飞书」扫码创建机器人，或填入已有应用凭据并配对。私聊发 `/sessions design-kit`，把示例名换成自己的项目，点结果右侧的「切换」即可追问。要把结果发给同事，可以从自己的完成卡生成只读分享卡。[飞书命令](https://github.com/13days/my-agents/blob/main/docs/feishu-interaction.md) · [只读分享卡动图](https://raw.githubusercontent.com/13days/my-agents/main/docs/feishu-share.gif)

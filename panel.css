@@ -2016,3 +2016,14 @@ label.tag-choice { cursor:pointer; }
 @media (pointer:coarse) {
   .tag-option, .tag-choice, .tag-text-action, .tag-dialog .btn, .tag-view-switch, .tag-dialog .tag-close { min-height:40px; }
 }
+
+.panel-access-buttons { display:flex; align-items:flex-start; justify-content:flex-end; gap:.5rem; flex-wrap:wrap; }
+.panel-access-buttons > .btn { display:inline-flex; align-items:center; gap:.35rem; }
+.panel-access-buttons > .btn svg { width:1rem; height:1rem; }
+.agent-access-dialog { max-height:85dvh; overflow:auto; background:var(--panel); }
+.agent-access-dialog header,.agent-access-dialog [data-grants] > div { display:flex; align-items:center; justify-content:space-between; gap:.6rem; }
+.agent-access-dialog form,.agent-access-dialog label { display:grid; gap:.4rem; }
+.agent-access-dialog form,.agent-access-dialog [data-grants] > div { margin-block:.75rem; }
+.agent-access-dialog label[hidden] { display:none; }
+.agent-access-dialog [data-issued] code { display:block; overflow-wrap:anywhere; margin-bottom:.5rem; }
+.agent-access-dialog [data-status]:empty { display:none; }

@@ -1,0 +1,92 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const { once } = require('node:events');
+const { spawn, execFile } = require('node:child_process');
+const exec = require('node:util').promisify(execFile);
+const { createAgentAccess } = require('../remote/access');
+const { operations, match } = require('../remote/catalog');
+
+test('pairing codes expire, are single use, and revocation survives reopening the store', t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'my-agents-access-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let now=1000;const store=createAgentAccess(dir,()=>now);
+  const issue=()=>store.issue({name:'test agent',role:'read'});
+  const expired=issue();now+=600000;assert.throws(()=>store.redeem(expired.code));
+  const fresh=issue(), {token}=store.redeem(fresh.code);
+  assert.throws(()=>store.redeem(fresh.code));
+  const disk=fs.readFileSync(path.join(dir,'panel-external-agents.json'),'utf8');
+  assert.ok(!disk.includes(token) && !disk.includes(fresh.code));
+  const restarted=createAgentAccess(dir,()=>now);assert.equal(restarted.authenticate(token).id,fresh.id);
+  restarted.revoke(fresh.id);assert.throws(()=>createAgentAccess(dir).authenticate(token));
+});
+
+test('catalog covers panel route families and statically addressed web actions', () => {
+  const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'server.js'),'utf8');
+  const handler=source.slice(source.indexOf('const server = http.createServer'),source.indexOf('if (!TYPES[type])'));
+  const families=new Set(operations.map(op=>op.path.split('/')[0]));
+  for(const [,family] of handler.matchAll(/(?:type|parts\[1\]) === '([\w-]+)'/g))assert.ok(families.has(family),'missing family '+family);
+  assert.equal(new Set(operations.map(op=>op.name)).size,operations.length);
+  for(const op of operations)assert.equal(match(op.method,op.path.replace(/:\w+/g,'example')).name,op.name);
+  for(const file of ['index.html','feishu-ui.js','wecom-ui.js','heartflow-ui.js','health-ui.js']){
+    const ui=fs.readFileSync(path.join(root,file),'utf8');
+    for(const [,method,raw] of ui.matchAll(/\bapi\(\s*['"](GET|POST|PUT|PATCH|DELETE)['"]\s*,\s*['"]([\w/.-]+)(?:\?[^'"]*)?['"]\s*[,)]/g)){
+      assert.ok(match(method,raw) || raw==='capabilities',method+' '+raw+' in '+file);
+    }
+  }
+});
+
+async function freePort() {
+  const listener=net.createServer().listen(0,'127.0.0.1');await once(listener,'listening');
+  const number=listener.address().port;await new Promise(resolve=>listener.close(resolve));return number;
+}
+const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
+test('installed client pairs, submits once, resumes a journal and loses access after revocation', {timeout:60000}, async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'my-agents-remote-')), script=path.resolve(__dirname,'../server.js');
+  const home=path.join(dir,'panel'), repo=path.join(dir,'project'), client=path.join(dir,'client');
+  fs.mkdirSync(home);fs.mkdirSync(repo);
+  const fake=path.join(dir,'fake-claude');
+  fs.writeFileSync(fake,"#!/usr/bin/env node\nif(process.argv.includes('--version')){console.log('test-cli');process.exit()}\nrequire('node:readline').createInterface({input:process.stdin}).on('line',()=>console.log(JSON.stringify({type:'result',subtype:'success',num_turns:1,result:'fixture reply'})));\n",{mode:0o755});
+  const port=await freePort(); let proxyPort=await freePort();while(proxyPort===port)proxyPort=await freePort();
+  const base='http://127.0.0.1:'+port;
+  const env={...process.env,HOME:dir,MY_AGENTS_HOME:home,CLAUDE_CLI:fake,CLAUDE_DIR:path.join(dir,'claude'),CLAUDE_CONFIG_DIR:path.join(dir,'claude'),CODEX_HOME:path.join(dir,'codex'),AGENTS_HOME:path.join(dir,'agents'),MY_AGENTS_NO_PROXY_SETUP:'1',MY_AGENTS_BIND:'127.0.0.1',PORT:String(port),PROXY_PORT:String(proxyPort),MY_AGENTS_CLIENT_DIR:client,MY_AGENTS_PANEL_URL:base,MY_AGENTS_TOKEN:''};
+  const child=spawn(process.execPath,[script],{env,stdio:'ignore'});
+  t.after(async()=>{if(child.exitCode===null && !child.signalCode){const exited=once(child,'exit');child.kill();const timer=setTimeout(()=>child.kill('SIGKILL'),3000);await exited;clearTimeout(timer);}fs.rmSync(dir,{recursive:true,force:true});});
+  const call=async(method,route,data,token)=>{
+    const r=await fetch(base+'/api/'+route,{method,headers:{'content-type':'application/json',...(token&&{authorization:'Bearer '+token})},body:data&&JSON.stringify(data)});
+    return {status:r.status,data:await r.json()};
+  };
+  let ready=false;for(let i=0;i<120&&!ready;i++){try{ready=(await call('GET','health')).data.ready;}catch{}if(!ready)await sleep(100);}
+  assert.ok(ready,'isolated panel started');
+  const cli=async(...args)=>JSON.parse((await exec(process.execPath,[script,'remote',...args],{env,timeout:15000})).stdout);
+  assert.equal((await cli('whoami')).role,'owner');
+  const workspaces=await call('PUT','workspaces',{projects:[{id:'demo',name:'Demo',paths:{local:repo}}]});
+  assert.equal(workspaces.status,200);
+  const issued=await cli('access','pair','--role','project','--workspace-id','demo','--name','fixture');
+  const connect=spawn(process.execPath,[script,'remote','connect',base,'--code-stdin'],{env,stdio:['pipe','pipe','pipe']});
+  const exited=once(connect,'exit');connect.stdin.end(issued.code);assert.equal((await exited)[0],0);
+  const {token}=JSON.parse(fs.readFileSync(path.join(client,'remote.json')));
+  assert.equal((await cli('whoami')).workspaceId,'demo');
+  assert.equal((await call('POST','agent-access/redeem',{code:issued.code})).status,401);
+  assert.equal((await call('GET','nodes',null,token)).status,403);
+  assert.equal((await call('GET','sessions',null,token)).status,403);
+  assert.equal((await call('POST','agent-jobs',{cwd:os.tmpdir(),prompt:'test',messageId:'outside-0001'},token)).status,403);
+  const args=['jobs','submit','--prompt','hello','--engine','claude','--message-id','same-request-0001'];
+  const [first,again]=await Promise.all([cli(...args),cli(...args)]);
+  assert.equal(first.jobId,again.jobId);
+  const final=await cli('wait',first.jobId,'--timeout','12');
+  assert.equal(final.state,'completed');assert.ok(final.sessionPath);
+  const answer=await cli('jobs','result',first.jobId);assert.equal(answer.text,'fixture reply');assert.equal(answer.finished,true);
+  const page=await cli('jobs','events',first.jobId,'--limit','1');
+  const rest=await cli('jobs','events',first.jobId,'--after',String(page.next));
+  assert.ok(rest.items.every(row=>row.seq>page.next));
+  assert.ok(rest.items.some(row=>row.event==='text'&&row.data.text==='fixture reply'));
+  assert.equal((await call('GET','tasks')).data.items.length,1);
+  assert.equal((await call('POST','agent-jobs',{prompt:'different',messageId:'same-request-0001'},token)).status,409);
+  assert.equal((await call('DELETE','agent-access/'+issued.id)).status,200);
+  assert.equal((await call('GET','capabilities',null,token)).status,401);
+  const installed=await exec(process.execPath,[script,'skill','install','--dir',path.join(dir,'skills')],{env});
+  assert.ok(fs.existsSync(path.join(JSON.parse(installed.stdout).installed[0],'SKILL.md')));
+});

@@ -77,7 +77,9 @@ test('cluster response renders health, membership, gateways, and transfer candid
   assert.match(section.innerHTML, /On standby/);
   assert.match(section.innerHTML, /data-cluster-transfer="linux"/);
   assert.doesNotMatch(section.innerHTML, /data-copy-panel-link/);
-  assert.match(html, /viewHeading\('proxy', `<div class="panel-access-action">\s*<button[^>]* data-copy-panel-link/);
+  const header = html.slice(html.indexOf("viewHeading('proxy', `"), html.indexOf('<section id="cluster-panel"'));
+  assert.match(header, /<button[^>]* data-copy-panel-link/);
+  assert.match(header, /<button[^>]* data-agent-access/);
   assert.doesNotMatch(section.innerHTML, /IM ingress|Agent runtime|Panel link/, 'no internal jargon');
 });
 

@@ -1,0 +1,170 @@
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { Readable, Writable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
+const { atomicWriteJson, atomicWriteFile } = require('../core/safe-fs');
+
+const help = `my-agents remote — use a running panel
+  connect <url> [--code-stdin | --token-stdin]     pair or sign in (secret is read on stdin)
+  whoami | logout                                inspect or forget this client
+  catalog [group] | describe <group.action>       discover the connected panel's commands
+  <group> <action> [id] [--field value ...]      invoke an operation (JSON output)
+  api <method> <path>                            owner access to a native panel API
+  wait <jobId> [--timeout 600]                    wait for a durable job; returns its final receipt
+
+Examples
+  my-agents remote sessions find --tag 产品需求 --q 移动端
+  my-agents remote jobs submit --engine codex --workspace-id design --prompt "Run the tests"
+  my-agents remote jobs events JOB_ID --after 0
+  my-agents remote access pair --role project --workspace-id design --name release-helper
+
+Use --data @file.json or --data - for JSON bodies; --query key=value for explicit query parameters.
+GET flags become query parameters. Other flags become JSON fields (camelCase or kebab-case).
+Set MY_AGENTS_PANEL_URL and MY_AGENTS_TOKEN through the caller's secret store for noninteractive use.
+Run my-agents skill install codex|claude|both (or --dir <skills-directory>) to install the skill.`;
+const emit = value => process.stdout.write(JSON.stringify(value,null,2)+'\n');
+const baseDir = () => process.env.MY_AGENTS_CLIENT_DIR || path.join(os.homedir(),'.config','my-agents');
+const file = () => path.join(baseDir(),'remote.json');
+const profile = () => { try { return JSON.parse(fs.readFileSync(file(),'utf8')); } catch(e) { if(e.code==='ENOENT') return {}; throw e; } };
+function origin(value) {
+  const url = new URL(value);
+  if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname!=='/') throw Error('请提供面板根地址，例如 https://panel.example.com');
+  return url.origin;
+}
+async function request(base, token, endpoint, method='GET', data) {
+  const url = new URL('/api/'+endpoint, base);
+  if (url.origin!==base || !url.pathname.startsWith('/api/') || url.hash) throw Error('无效的面板接口');
+  let response;
+  try {
+    response=await fetch(url,{method,redirect:'error',headers:{...(token && {authorization:'Bearer '+token}),...(data!==undefined && {'content-type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data)});
+  } catch(error) { throw Error('面板连接失败：'+(error.cause?.code || error.message)); }
+  if (!response.ok) {
+    const error=await response.json().catch(()=>({}));
+    throw Error('HTTP '+response.status+' '+(error.error || response.statusText));
+  }
+  return response;
+}
+async function manifest(base,token) {
+  const response=await request(base,token,'capabilities');
+  const result=await response.json();
+  if(result.version!==1 || !Array.isArray(result.operations)) throw Error('面板不支持远程 CLI 协议 v1，请先更新面板');
+  return result;
+}
+async function stdin() {
+  let text='';
+  for await (const chunk of process.stdin) text+=chunk;
+  return text;
+}
+async function secret() {
+  if(!process.stdin.isTTY) return (await stdin()).trim();
+  process.stderr.write('配对码或凭证（隐藏输入）：');
+  const output=new Writable({write(_chunk,_encoding,callback){callback();}});
+  const readline=require('node:readline/promises').createInterface({input:process.stdin,output,terminal:true});
+  try { return (await readline.question('')).trim(); }
+  finally { readline.close();process.stderr.write('\n'); }
+}
+function skill(args) {
+  const [op,target,directory,...rest]=args;
+  if(op==='path') { console.log(path.resolve(__dirname,'../skills/my-agents'));return; }
+  if(!op || ['help','--help','-h'].includes(op)) {console.log('my-agents skill path | install codex|claude|both | install --dir <skills-directory>');return;}
+  if(op!=='install' || rest.length || (target==='--dir'?!directory:directory||!['codex','claude','both'].includes(target))) throw Error('运行 my-agents skill --help 查看用法');
+  const locations={codex:path.join(process.env.CODEX_HOME||path.join(os.homedir(),'.codex'),'skills'),claude:path.join(process.env.CLAUDE_CONFIG_DIR||path.join(os.homedir(),'.claude'),'skills')};
+  const roots=target==='both'?Object.values(locations):[target==='--dir'?path.resolve(directory):locations[target]];
+  const assets=['SKILL.md','agents/openai.yaml'];
+  for(const root of roots) {
+    const dest=path.join(root,'my-agents');
+    const existing=path.join(dest,'SKILL.md');
+    if(fs.existsSync(existing) && !fs.readFileSync(existing,'utf8').includes('<!-- my-agents remote client -->')) throw Error('已有同名自定义 skill：'+dest);
+    for(const name of assets) atomicWriteFile(path.join(dest,name),fs.readFileSync(path.resolve(__dirname,'../skills/my-agents',name)));
+  }
+  emit({installed:roots.map(root=>path.join(root,'my-agents'))});
+}
+function safeSegment(value) {
+  if(!value || value==='.' || value==='..' || /[\/\\\u0000]/.test(value)) throw Error('无效的路径参数');
+  return encodeURIComponent(value);
+}
+const scalar = s => /^(true|false|null|-?\d+(\.\d+)?)$/.test(s) ? JSON.parse(s) : s;
+async function inputFor(op,args) {
+  const positional=[], fields=[], query=new URLSearchParams();let data;
+  for(let i=0;i<args.length;i++) {
+    const key=args[i];
+    if(!key.startsWith('--')) { positional.push(key);continue; }
+    const value=args[++i];
+    if(value===undefined) throw Error('缺少参数值：'+key);
+    if(key==='--data') {
+      if(data!==undefined) throw Error('--data 只能使用一次');
+      data=JSON.parse(value==='-'?await stdin():value.startsWith('@')?fs.readFileSync(value.slice(1),'utf8'):value);
+    } else if(key==='--query') {
+      const index=value.indexOf('=');if(index<1)throw Error('--query 使用 key=value');
+      query.append(value.slice(0,index),value.slice(index+1));
+    } else {
+      const field=key.slice(2).replace(/-([a-z])/g,(_,c)=>c.toUpperCase());
+      if(!/^[a-zA-Z][a-zA-Z0-9]*$/.test(field)||['constructor','prototype','__proto__'].includes(field)) throw Error('无效字段：'+key);
+      fields.push([field,value]);
+    }
+  }
+  const route=op.path.split('/').map(part=>part.startsWith(':')?safeSegment(positional.shift()):part).join('/');
+  if(positional.length) throw Error('多余的位置参数：'+positional.join(' '));
+  if(op.method==='GET') {
+    if(data!==undefined)throw Error('GET 使用查询参数');
+    for(const [k,v] of fields)query.append(k,v);
+  } else {
+    if(data===undefined)data={};
+    if(!data||typeof data!=='object'||Array.isArray(data))throw Error('请求正文须为 JSON 对象');
+    for(const [k,v] of fields)data[k]=['prompt','name','title','messageId','sessionId','model','id','workspaceId','machineId','token','code'].includes(k)?v:scalar(v);
+  }
+  if(op.name==='jobs.submit' && !data.messageId){data.messageId=crypto.randomUUID();process.stderr.write('messageId='+data.messageId+'\n');}
+  return {route:route+(query.toString()?'?'+query:''),data};
+}
+async function main(args) {
+  if(args.shift()==='skill')return skill(args);
+  const command=args.shift();
+  if(!command || ['help','--help','-h'].includes(command)){console.log(help);return;}
+  if(command==='logout'){fs.rmSync(file(),{force:true});emit({forgotten:true});return;}
+  if(command==='connect'){
+    const [address,mode,...extra]=args;
+    if(!address || extra.length || (mode&&!['--token-stdin','--code-stdin'].includes(mode)))throw Error('使用 connect <面板根地址> [--code-stdin | --token-stdin]');
+    const base=origin(address), value=await secret();
+    if(!value)throw Error('未提供配对码或凭证');
+    const token=mode==='--token-stdin'?value:(await (await request(base,'','agent-access/redeem','POST',{code:value})).json()).token;
+    const info=await manifest(base,token);atomicWriteJson(file(),{base,token},{fsync:true});emit({connected:base,role:info.role,workspaceId:info.workspaceId});return;
+  }
+  const config=profile();
+  const base=origin(process.env.MY_AGENTS_PANEL_URL||config.base||('http://127.0.0.1:'+(process.env.PORT||4321)));
+  const token=process.env.MY_AGENTS_TOKEN || (base===config.base?config.token:'');
+  const info=await manifest(base,token);
+  if(command==='whoami'){emit({panel:base,role:info.role,workspaceId:info.workspaceId,protocol:info.version});return;}
+  if(command==='catalog'){emit(info.operations.filter(op=>!args[0]||op.name.startsWith(args[0]+'.')));return;}
+  if(command==='describe'){const op=info.operations.find(op=>op.name===args.join('.'));if(!op)throw Error('未知或未授权的操作');emit(op);return;}
+  if(command==='wait'){
+    if(!info.operations.some(op=>op.name==='jobs.show'))throw Error('当前连接无法读取任务');
+    const [id,flag,seconds,...extra]=args, timeout=Number(seconds??600);
+    if(extra.length || (flag && (flag!=='--timeout'||seconds===undefined)) || !Number.isFinite(timeout)||timeout<=0)throw Error('wait <jobId> [--timeout 秒]');
+    const route='agent-jobs/'+safeSegment(id), deadline=Date.now()+timeout*1000;
+    while(true){
+      const row=await (await request(base,token,route)).json();
+      if(['completed','failed','cancelled','unknown'].includes(row.state)){emit(row);if(row.state!=='completed')process.exitCode=1;return;}
+      if(Date.now()>=deadline){emit(row);process.exitCode=2;return;}
+      await new Promise(resolve=>setTimeout(resolve,Math.min(1500,Math.max(1,deadline-Date.now()))));
+    }
+  }
+  if(command==='api'){
+    if(info.role!=='owner')throw Error('原始面板 API 仅供面板所有者使用；请通过 catalog 选择已授权操作');
+    const method=(args.shift()||'').toUpperCase(), raw=args.shift()||'';
+    if(!['GET','POST','PUT','PATCH','DELETE'].includes(method) || !raw || raw.split('/').some(segment=>!segment||segment==='.'||segment==='..'||!/^[-\w.!:@]+$/u.test(segment))) throw Error('使用 remote api METHOD 相对路径 [--query key=value] [--data -]');
+    const {route,data}=await inputFor({path:raw,method},args);
+    return output(await request(base,token,route,method,data));
+  }
+  const name=command.includes('.')?command:command+'.'+(args.shift()||'');
+  const op=info.operations.find(item=>item.name===name);if(!op)throw Error('未知或未授权的操作：'+name+'。运行 remote catalog 查看当前面板能力');
+  const {route,data}=await inputFor(op,args);
+  const response=await request(base,token,route,op.method,data);
+  return output(response);
+}
+async function output(response) {
+  if(response.headers.get('content-type')?.includes('application/json'))emit(await response.json());
+  else if(response.body)await pipeline(Readable.fromWeb(response.body),process.stdout);
+}
+module.exports={main,inputFor};

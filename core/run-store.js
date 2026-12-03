@@ -82,6 +82,19 @@ function createRunStore({ dir, now = Date.now }) {
     }
     return missing.filter(item => !record.dismissedInputs?.includes(item.id));
   }
+  // Stream durable history, including jobs that no longer have a live engine.
+  async function* eventRows(id, after = 0) {
+    if (!records.has(id)) throw new Error('任务不存在');
+    const stream = fs.createReadStream(path.join(root, id, 'events.jsonl'), { encoding: 'utf8' });
+    try {
+      for await (const line of require('node:readline').createInterface({ input: stream, crlfDelay: Infinity })) {
+        let event;
+        try { event = JSON.parse(line); } catch { continue; }
+        if (event.seq > after) yield event;
+      }
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    finally { stream.destroy(); }
+  }
   return {
     begin(meta, input) {
       const existing = [...records.values()].find(row => row.messageId === input.messageId || row.messageIds?.includes(input.messageId));
@@ -89,6 +102,9 @@ function createRunStore({ dir, now = Date.now }) {
       const id = crypto.randomUUID(), row = { ...meta, id, messageId: input.messageId, input: stripMetaImages(input), state: 'preparing', createdAt: now(), updatedAt: now() };
       atomic(path.join(root, id, 'meta.json'), row); records.set(id, row); return row;
     },
+    eventRows,
+    byId: id => records.get(id),
+    byMessage: id => [...records.values()].find(row => row.messageId === id),
     update, journal, previousSession: id => previousSessions.get(id),
     status: () => ({ records: records.size, unreadable: [...unreadable] }),
     detachedInputs(sessionId) {

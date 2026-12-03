@@ -49,7 +49,7 @@ function createAuth({ port, bindHost = '127.0.0.1', dir, publicHosts = [], now =
       return true;
     },
     // Returns an error string, or '' when the request may proceed.
-    check(req) {
+    check(req, { authenticated = false } = {}) {
       if (!hosts.has(String(req.headers.host || '')) && !requireToken) return '仅允许通过本机地址访问面板';
       const origin = req.headers.origin;
       if (origin && origin !== 'null') {
@@ -58,7 +58,8 @@ function createAuth({ port, bindHost = '127.0.0.1', dir, publicHosts = [], now =
         if (!hosts.has(originHost) && originHost !== req.headers.host) return '拒绝跨站请求';
       }
       if (req.headers['sec-fetch-site'] === 'cross-site') return '拒绝跨站请求';
-      if (requireToken && !localRequest(req) && !hasToken(req)) return '需要访问令牌';
+      if (bearer(req) && !authenticated && !hasToken(req)) return '访问令牌无效';
+      if (requireToken && !authenticated && !localRequest(req) && !hasToken(req)) return '需要访问令牌';
       return '';
     },
     // Opening /?token=… once stores the token as an HttpOnly cookie for remote binds.

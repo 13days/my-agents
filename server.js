@@ -8,6 +8,11 @@
  *   - Skill ~/.claude/skills/<name>/SKILL.md
  *   - Agent ~/.claude/agents/<name>.md
  */
+// Remote clients and skill installation run without initializing a local panel or engine.
+if (require.main === module && require('node:worker_threads').isMainThread && ['remote','skill'].includes(process.argv[2])) {
+  require('./remote/cli').main(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
+  return;
+}
 // New names take precedence; legacy environment variables remain supported.
 require('./core/im-clis').addIMToolsPath();
 for (const suffix of ['NO_PROXY_SETUP', 'RC_FILE', 'CODEX_CAPTURE', 'CHAT_TIMEOUT_MS', 'BACKGROUND_SERVICE']) {
@@ -216,6 +221,8 @@ if (CLI_CMD === 'migrate-data') {
 }
 if (['help', '--help', '-h'].includes(CLI_CMD)) {
   console.log('my-agents                  start the panel and local model proxy');
+  console.log('my-agents remote --help    operate a remote panel and discover its commands');
+  console.log('my-agents skill install codex|claude   install the remote client skill');
   console.log('my-agents service install|status|restart|uninstall    manage the background service');
   console.log('my-agents migrate-data     copy panel data from ~/.claude to ~/.my-agents (originals kept)');
   console.log('my-agents node --hub ws://<hub>:4321 --token <token>   serve this machine\'s engines to a hub');
@@ -2468,6 +2475,14 @@ function subscribeChat(run, req, res, url) {
   const cursor = require('./core/chat-job').parseCursor(req.headers['last-event-id'] || url.searchParams.get('after'), meta.jobId);
   return run.job.subscribe(res, cursor, display);
 }
+const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgentPanel({
+  dir: DATA_DIR, workspaces: workspaceStore, directory: sessionDirectory, tags: sessionTags,
+  ownerOf: resolveSessionReference, manager, runs: runStore, machineId, readBody, sendJSON,
+  connectionInfo() {
+    const { lanOrigin, loopback } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
+    return { lanOrigin, loopback };
+  },
+});
 // ---------- server ----------
 const server = http.createServer(async (req, res) => {
   if (req.url.split('?')[0].startsWith('/codex-subscription/')) {
@@ -2498,7 +2513,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth.redeemAccessLink(key, res)) return sendJSON(res, 401, { error: '链接已使用或已失效，请在原面板重新复制。' });
       return sendJSON(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && ['/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/remote/access-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
       const assetPath = path.join(__dirname, url.pathname.slice(1));
       const stream = fs.createReadStream(assetPath);
       stream.once('open', () => { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
@@ -2532,8 +2547,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Every API route shares one Host/Origin/token guard.
-    const denied = auth.check(req);
-    if (denied) return sendJSON(res, 403, { error: denied });
+    try {
+      const redeem = req.method === 'POST' && url.pathname === '/api/agent-access/redeem';
+      const grant = agentPanel.authenticate(req);
+      const denied = auth.check(req, { authenticated: !!grant || redeem });
+      if (denied) return sendJSON(res, 403, { error: denied });
+      if (redeem) {
+        if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
+        return await agentPanel.redeem(req, res);
+      }
+      if (await agentPanel.handle(req, res, url, parts, grant)) return;
+    } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
     if (url.pathname === '/api/panel-access-link' && req.method === 'POST') {
       res.setHeader('Cache-Control', 'no-store');
       if (!auth.requireToken) return sendJSON(res, 409, { error: '此面板仅监听本机。请在启动配置中设置 MY_AGENTS_BIND 为局域网地址并重启面板。' });

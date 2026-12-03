@@ -26,6 +26,10 @@ npx --yes @wuchupeng/my-agents@latest
 
 Sign in to Codex or Claude Code on the execution machine, or configure your model gateway in the panel. Open **[localhost:4321](http://localhost:4321)**, choose **Conversations → New conversation**, pick an engine and a Git project, and ask “Summarize the last few commits in three bullets.” Once the reply arrives, you can pick up your phone and ask about the second bullet. [Engine installation and startup services](https://github.com/13days/my-agents/blob/main/docs/agent-install.md)
 
+## Dispatch work from another agent
+
+Pair a client under **Computers & AI accounts → Connect an agent**. Install the skill for Codex and Claude Code with `my-agents skill install both`. Run `my-agents remote catalog` to see what this panel and grant support. Find the original chat by project or tag, dispatch a turn on its execution machine, then retrieve the reply and artifacts by job ID. [Client installation, pairing and command reference](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+
 ## Pick up a terminal session in chat
 
 **Feishu / Lark.** Open **Chat apps → Feishu**. Scan the setup code to create a bot, or pair an existing app with its credentials. DM the bot `/sessions design-kit`, replacing the example with your project name. Choose **Switch** next to the result and ask your follow-up. To share the result with a colleague, generate a read-only card from your completion card. [Feishu commands](https://github.com/13days/my-agents/blob/main/docs/feishu-interaction.md) · [Share card demo](https://raw.githubusercontent.com/13days/my-agents/main/docs/feishu-share.gif)

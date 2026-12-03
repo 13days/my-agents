@@ -15,6 +15,7 @@ async function freePort() {
     execFileSync('tar', ['-xzf', path.join(temp, packed.filename), '-C', temp]);
     const cwd = path.join(temp, 'package');
     for (const asset of ['assets/my-agents.png', 'vendor/qr.js', 'scripts/ensure-node.sh',
+      'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',
       'wecom-ui.js', 'directory-browser.js', 'engines/deepseek/index.js', 'engines/deepseek/history.js']) {
       if (!fs.statSync(path.join(cwd, asset)).size) throw Error('Missing packaged asset: ' + asset);
     }
@@ -39,6 +40,9 @@ async function freePort() {
           if (!response.ok) throw Error(`Packaged panel returned ${response.status} for ${pathname}`);
           return response.json();
         };
+        const clientEnv = { ...process.env, MY_AGENTS_PANEL_URL: base, MY_AGENTS_TOKEN: '', MY_AGENTS_CLIENT_DIR: path.join(temp, 'remote-client') };
+        const identity = JSON.parse(execFileSync(process.execPath, ['server.js','remote','whoami'], {cwd, env: clientEnv, encoding:'utf8'}));
+        if (identity.protocol !== 1 || identity.panel !== base) throw Error('Packaged remote CLI could not connect to packaged panel');
         const [engines, wecom, folders, initial, sessionTags] = await Promise.all([
           read('/api/engines'), read('/api/wecom'), read('/api/workspaces/directories?machineId=local&path=~'), read('/api/heartflow'), read('/api/session-tags'),
         ]);
