@@ -1,4 +1,4 @@
 interface:
   display_name: "my-agents"
-  short_description: "Operate a connected my-agents panel, its conversations and tasks"
-  default_prompt: "Use $my-agents to find the requested conversation on my connected panel."
+  short_description: "Connect to an existing my-agents panel/cluster or deploy one locally"
+  default_prompt: "Use $my-agents to connect to my panel (or deploy one locally) and run the requested task."
