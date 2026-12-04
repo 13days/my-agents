@@ -131,6 +131,10 @@ group('sessions', [
   ['rename','PATCH','sessions/:id','重命名','title'], ['delete','DELETE','sessions/:id','删除会话'],
   ['pin','PUT','sessions/:id/pin','置顶或取消','pinned:boolean'], ['favorite','PUT','sessions/:id/favorite','加入或移出收藏','favorite:boolean'],
 ]);
+group('folders', [
+  ['list','GET','session-folders','列出收藏文件夹、收藏时间及归属','','read'],
+  ['edit','POST','session-folders','新建、改名、删除文件夹或移动、移出一条收藏对话','action, id?, name?, sessions[]?'],
+]);
 group('tags', [['list','GET','session-tags','列出标签及会话绑定','','read'],['edit','POST','session-tags','新建、改名、删除或绑定标签','action, id, name, sessions[]']]);
 group('search', [['messages','GET','search','跨项目搜索历史问答','?q (必填), engine, before','read']]);
 group('jobs', [

@@ -52,6 +52,7 @@ applyFontScale(savedFontScale);
   <button type="button" id="session-tag-clear" hidden></button>
   <button type="button" id="search-project-clear" hidden></button>
   <div id="session-engines" hidden></div>
+  <div id="session-library-tools" hidden></div>
   <div id="filterbar">
     <button type="button" class="fbtn active" data-origin="user" aria-pressed="true">仅自建</button>
     <button type="button" class="fbtn" data-origin="all" aria-pressed="false">全部</button>
@@ -567,8 +568,8 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
 
   function tone(tag) { return ['accent2','green','orange','muted'][parseInt(tag.id.slice(0,2),16) % 4]; }
   function dot(tag) { return '<i aria-hidden="true" class="tag-dot" style="--tag-color:var(--'+tone(tag)+')"></i>'; }
-  function decorate(heading, item) {
-    const labels = forItem(item);
+  function decorate(heading, item, groupTag) {
+    const labels = forItem(item).filter(tag => tag.id !== groupTag);
     if (!labels.length) return;
     const chip = document.createElement('span'); chip.className = 'session-tag-chip';
     chip.title = labels.map(t => t.name).join('、');
@@ -715,7 +716,7 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     paint(); dialog.showModal(); focusQuery();
     api('GET','session-tags').then(snapshot => { if (dialog.open && sync(snapshot)) { changed(); paint(); } }).catch(error => { if (dialog.open) report(error.message); });
   }
-  return { open, sync, chrome, decorate, matches, forItem, toggle, available: () => tags, selected: id => filters.has(id), filterKey: () => [...filters].join(',') };
+  return { open, sync, chrome, decorate, matches, keys, forItem, toggle, available: () => tags, selected: id => filters.has(id), filterKey: () => [...filters].join(',') };
 }
 
 // The dialog reads the same session directory, transcripts and task records as the chat panel.
@@ -1080,6 +1081,7 @@ function createConversationSearch() {
   return {open,close,matchesProject,syncTrigger,draftLocation, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
 }
 </script>
+<script src="/session-library.js"></script>
 <script src="/reports-ui.js"></script>
 <script src="/remote/access-ui.js"></script>
 <script src="/directory-browser.js"></script>
@@ -1174,6 +1176,8 @@ async function renderIMAccess() {
 const $ = s => document.querySelector(s);
 
 const ICONS = {im: '<path d="M4 4h16v12H9l-5 4V4Z"/>', "terminal": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "stats": "<path d=\"M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6\"/>", "proxy": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"6\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"18\" height=\"6\" rx=\"2\"/><path d=\"M7 7h.01M7 17h.01M12 10v4\"/>", "inspector": "<path d=\"M3 12h4l3-7 4 14 3-7h4\"/>", "sessions": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "voyage": "<path d=\"m3 17 9 4 9-4M5 15l7-3 7 3M12 3v9M12 3l7 6h-7M5 15v3m14-3v3\"/>", "commands": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "skills": "<path d=\"m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z\"/>", "agents": "<rect x=\"4\" y=\"7\" width=\"16\" height=\"14\" rx=\"3\"/><path d=\"M12 3v4M8 12h.01M16 12h.01M9 17h6M1 12v5m22-5v5\"/>", "plugins": "<path d=\"M9 3v4m6-4v4M7 7h10v5a5 5 0 0 1-10 0V7Zm5 10v4\"/>", "workflows": "<rect x=\"8\" y=\"2\" width=\"8\" height=\"5\" rx=\"1\"/><rect x=\"2\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><rect x=\"15\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><path d=\"M12 7v5M5.5 17v-5h13v5\"/>", "config": "<path d=\"M4 7h16M4 17h16M8 4v6m8 4v6\"/>", "chat": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "folder": "<path d=\"M3 8a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9H3V8Z\"/>", "arrow": "<path d=\"M5 12h14m-6-6 6 6-6 6\"/>"};
+ICONS.folderPlus = '<path d="M3 8V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Z"/><path d="M9 13h6m-3-3v6"/>';
+ICONS.disclosure = '<path d="m9 6 6 6-6 6"/>';
 ICONS.tag = '<path d="M3.5 4h8.2l8.4 8.4a1.7 1.7 0 0 1 0 2.4l-5.8 5.8a1.7 1.7 0 0 1-2.4 0l-8.4-8.4Z"/><circle cx="8.1" cy="8.5" r="1"/>';
 ICONS.pin = '<path d="m15 3 6 6-3 1-4 4v3l-2 2-7-7 2-2h3l4-4 1-3ZM9 15l-6 6"/>';
 ICONS.more = '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>';
@@ -1826,6 +1830,7 @@ function selectedSessionEngine() { return sessionEngineKnown(sessionEngine) ? se
 function matchesSessionEngine(item) { const selected = selectedSessionEngine(); return selected === 'all' || (item.engine || 'claude') === selected; }
 function renderSessionEngines() {
   const host = $('#session-engines'); host.hidden = state.type !== 'sessions';
+  sessionLibrary.toolbar($('#session-library-tools'),!host.hidden);
   const create = $('#newbtn'), header = $('.library-header');
   if (host.hidden) {
     if (create.parentElement === header) $('#list').before(create);
@@ -1843,54 +1848,25 @@ function renderSessionEngines() {
 const pendingMarks = new Set();
 let draggingSession = null;
 let sessionListRevision = 0;
-async function setSessionMark(item, kind, enabled) {
-  const field = kind === 'pin' ? 'pinned' : 'favorite';
-  const timestamp = field === 'pinned' ? 'pinnedAt' : 'favoriteAt';
-  const mark = kind + ':' + (item.pinKey || item.key);
-  if (pendingMarks.has(mark) || !!item[timestamp] === enabled) return;
+async function setSessionPin(item, enabled) {
+  const mark = item.pinKey || item.key;
+  if (pendingMarks.has(mark) || !!item.pinnedAt === enabled) return;
   pendingMarks.add(mark);
   try {
     const stages = item.stages || [item];
-    const ids = enabled ? [stages.find(row => row.key === item.pinKey)?.key || item.key] : stages.filter(row => row[timestamp]).map(row => row.key);
+    const ids = enabled ? [stages.find(row => row.key === item.pinKey)?.key || item.key] : stages.filter(row => row.pinnedAt).map(row => row.key);
     for (const id of ids) {
-      const saved = await api('PUT', `sessions/${encodeURIComponent(id)}/${kind}`, { [field]: enabled });
+      const saved = await api('PUT', `sessions/${encodeURIComponent(id)}/pin`, { pinned: enabled });
       sessionListRevision++;
       const current = state.type === 'sessions' && state.items.find(row => row.key === id);
-      if (current) current[timestamp] = saved[timestamp];
+      if (current) current.pinnedAt = saved.pinnedAt;
     }
     if (state.type !== 'sessions') return;
     if (enabled) listPage.index = 0;
-    if (enabled && kind === 'favorite') localStorage.setItem('panel-favorites-open', 'true');
     renderList();
     if (enabled) $('#list').scrollTop = 0;
   } catch (error) { toast(error.message, false); }
   finally { pendingMarks.delete(mark); }
-}
-function favoriteFolder(count, reveal) {
-  const folder = document.createElement('details');
-  folder.className = 'favorite-folder';
-  folder.open = reveal || localStorage.getItem('panel-favorites-open') !== 'false';
-  const summary = document.createElement('summary');
-  summary.innerHTML = icon('folder') + '<span></span><small></small>';
-  summary.querySelector('span').textContent = rt('收藏夹', 'Favorites', 'お気に入り');
-  summary.querySelector('small').textContent = count;
-  summary.title = rt('拖入会话即可收藏', 'Drag a conversation here to save it', '会話をドラッグして追加');
-  folder.append(summary);
-  folder.ontoggle = () => { if (folder.isConnected) localStorage.setItem('panel-favorites-open', String(folder.open)); };
-  folder.ondragover = event => {
-    if (!draggingSession) return;
-    event.preventDefault(); event.dataTransfer.dropEffect = 'move';
-    folder.classList.add('drop-target');
-  };
-  folder.ondragleave = event => { if (!folder.contains(event.relatedTarget)) folder.classList.remove('drop-target'); };
-  folder.ondrop = event => {
-    if (!draggingSession) return;
-    event.preventDefault(); folder.classList.remove('drop-target');
-    const item = draggingSession;
-    draggingSession = null;
-    setSessionMark(item, 'favorite', true);
-  };
-  return folder;
 }
 let listPage = { key: '', index: 0 };
 const LIST_PAGE_SIZE = 80;
@@ -1909,12 +1885,9 @@ function renderList({ revealCurrent = false } = {}) {
     .filter(it => !kw || (state.type === 'sessions' ? (it.stages || [it]).some(row => kw.trim().split(/\s+/).every(word => [row.name, row.description, row.key, row.cwd, row.gitBranch, ...sessionTagView.forItem(it).map(tag => tag.name)].filter(Boolean).join(' ').toLowerCase().includes(word))) : it.name.toLowerCase().includes(kw) || (it.description || '').toLowerCase().includes(kw)));
   if (state.type === 'sessions') visibleItems.sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
   const isSessionList = state.type === 'sessions';
-  const favorites = isSessionList ? visibleItems.filter(item => item.favoriteAt) : [];
-  const ordinary = isSessionList ? visibleItems.filter(item => !item.favoriteAt) : visibleItems;
+  const ordinary = isSessionList ? sessionLibrary.layout(visibleItems,fragment,makeRow) : visibleItems;
   const isCurrent = item => item.key === state.current || item.stages?.some(stage => stage.key === state.current);
-  const folder = isSessionList ? favoriteFolder(favorites.length, revealCurrent && favorites.some(isCurrent)) : null;
-  if (folder) fragment.append(folder);
-  const pageKey = JSON.stringify([state.type, state.resourceEngine, state.scope, state.origin, kw, sessionEngine, sessionTagView.filterKey()]);
+  const pageKey = JSON.stringify([state.type, state.resourceEngine, state.scope, state.origin, kw, sessionEngine, sessionLibrary.mode(), sessionTagView.filterKey()]);
   const samePage = listPage.key === pageKey;
   if (!samePage) listPage = { key: pageKey, index: 0 };
   if (revealCurrent && state.current != null) {
@@ -1924,7 +1897,7 @@ function renderList({ revealCurrent = false } = {}) {
   listPage.index = Math.max(0, Math.min(listPage.index, Math.ceil(ordinary.length / LIST_PAGE_SIZE) - 1));
   const start = listPage.index * LIST_PAGE_SIZE, end = Math.min(ordinary.length, start + LIST_PAGE_SIZE);
   if (!visibleItems.length) { const note = document.createElement('p'); note.className = 'list-empty'; note.textContent = kw || (isSessionList && sessionTagView.filterKey()) ? ui('没有找到匹配的内容', 'No matching results') : ui('这里还没有内容', 'Nothing here yet'); fragment.append(note); }
-  [...favorites, ...ordinary.slice(start, end)].forEach(it => {
+  function makeRow(it, groupTag) {
       const key = it.key || it.name;
       const div = document.createElement('button');
       div.type = 'button';
@@ -1941,7 +1914,7 @@ function renderList({ revealCurrent = false } = {}) {
         const title = document.createElement('span');
         title.className = 'session-title'; title.textContent = it.name;
         heading.replaceChildren(title);
-        sessionTagView.decorate(heading, it);
+        sessionTagView.decorate(heading, it, groupTag);
         if (it.pinnedAt) {
           const pin = document.createElement('span'); pin.className = 'session-pin'; pin.title = rt('已置顶', 'Pinned'); pin.setAttribute('aria-label', pin.title);
           pin.innerHTML = icon('pin'); heading.append(pin);
@@ -1984,18 +1957,19 @@ function renderList({ revealCurrent = false } = {}) {
           event.dataTransfer.setData('text/plain', it.key);
           event.dataTransfer.effectAllowed = 'move';
         };
-        div.ondragend = () => { splitWorkspace?.endDrag(); draggingSession = null; folder.classList.remove('drop-target'); };
+        div.ondragend = () => { splitWorkspace?.endDrag(); draggingSession = null; list.querySelectorAll('.drop-target').forEach(el => el.classList.remove('drop-target')); };
         const menu = document.createElement('details'); menu.className = 'session-menu';
         const summary = document.createElement('summary'); summary.innerHTML = icon('more');
         summary.title = rt('会话操作', 'Session actions'); summary.setAttribute('aria-label', summary.title);
         const actions = document.createElement('div'); actions.className = 'session-menu-actions';
-        for (const [action, label] of [['pin', it.pinnedAt ? rt('取消置顶', 'Unpin') : rt('置顶', 'Pin')], ['favorite', it.favoriteAt ? rt('移出收藏夹', 'Remove from favorites', 'お気に入りから削除') : rt('添加到收藏夹', 'Add to favorites', 'お気に入りに追加')], ['tags', rt('编辑标签', 'Edit tags', 'タグを編集')], ...(it.stages ? [['history', rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`)]] : []), ['rename', rt('重命名', 'Rename')], ['delete', rt('删除会话', 'Delete session')]]) {
+        for (const [action, label] of [['pin', it.pinnedAt ? rt('取消置顶', 'Unpin') : rt('置顶', 'Pin')], ['favorite', rt('收藏到…', 'Save to…', '保存先')], ...(sessionLibrary.location(it) !== null ? [['unfavorite',rt('移出收藏夹','Remove from favorites','お気に入りから削除')]] : []), ['tags', rt('编辑标签', 'Edit tags', 'タグを編集')], ...(it.stages ? [['history', rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`)]] : []), ['rename', rt('重命名', 'Rename')], ['delete', rt('删除会话', 'Delete session')]]) {
           const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
           if (action === 'delete') button.className = 'danger';
           button.onclick = () => {
             menu.open = false;
-            if (action === 'pin') setSessionMark(it, action, !it.pinnedAt);
-            else if (action === 'favorite') setSessionMark(it, action, !it.favoriteAt);
+            if (action === 'pin') setSessionPin(it, !it.pinnedAt);
+            else if (action === 'favorite') sessionLibrary.choose(it);
+            else if (action === 'unfavorite') sessionLibrary.remove(it);
             else if (action === 'tags') {
               const view = chatView, starting = view.optimisticItem === it && !view.run?.metaSeen ? view.run?.ready : null;
               sessionTagView.open(it, starting ? async () => { await starting; return view.sessionId; } : null);
@@ -2005,9 +1979,11 @@ function renderList({ revealCurrent = false } = {}) {
           actions.append(button);
         }
         menu.append(summary, actions); row.append(div, menu);
-        (it.favoriteAt ? folder : fragment).append(row);
-      } else fragment.appendChild(div);
-    });
+        return row;
+      }
+      return div;
+  }
+  for (const it of ordinary.slice(start,end)) fragment.append(makeRow(it));
   list.replaceChildren(fragment);
   $('#libraryCount').textContent = visibleItems.length + ui(' 项', ' items', ' 件');
   let pager = $('#list-pager');
@@ -2277,6 +2253,9 @@ $('#newName').addEventListener('keydown', e => { if (e.key === 'Enter') createIt
 
 const sessionTagView = createSessionTagView({ api, rt, esc, icon, groups: () => ConversationState.sessionGroups(state.items),
   changed: () => { sessionListRevision++; if (state.type === 'sessions') renderList(); } });
+const sessionLibrary = createSessionLibrary({ api, rt, icon, tags:sessionTagView, dragged:()=>draggingSession,
+  endDrag:()=>{ draggingSession=null; splitWorkspace?.endDrag(); }, notify:message=>toast(message,false), paintRow:paintSessionActivity,
+  changed:mutated=>{ if (mutated) sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const conversationSearch = createConversationSearch();
 let hitNavigation = 0;
 async function openSearchHit(hit) {
@@ -3794,21 +3773,29 @@ async function refreshSessionList() {
   sessionListRefreshing = true;
   try {
     const firstLoad = !!$('#list [role="status"]');
-    const { items, sessionTags } = await api('GET', firstLoad ? 'sessions?cachedPeers=1' : 'sessions');
+    const { items, sessionTags, sessionFavorites } = await api('GET', firstLoad ? 'sessions?cachedPeers=1' : 'sessions');
     if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open]')) return;
     if (chatView.optimisticItem && !items.some(item => item.key === chatView.sessionId)) items.unshift(chatView.optimisticItem);
     else if (items.some(item => item.key === chatView.sessionId)) chatView.optimisticItem = null;
     const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.pinnedAt, item.favoriteAt, item.running, item.previousSessionId, item.last]));
     if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession) return;
+    const favoritesChanged = sessionLibrary.sync(sessionFavorites);
     const tagsChanged = sessionTagView.sync(sessionTags);
     if (tagsChanged) conversationSearch.refreshTags();
-    if (!firstLoad && !tagsChanged && signature(items) === signature(state.items)) return;
+    if (!firstLoad && !tagsChanged && !favoritesChanged && signature(items) === signature(state.items)) return;
     const list = $('#list'), scroll = list.scrollTop;
-    const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid : '';
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
+    const focusedId = focused?.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid;
+    const focusedGroup = focused?.closest('[data-group-key]')?.dataset.groupKey;
     state.items = items; renderList(); list.scrollTop = scroll;
     const selected = items.find(item => item.key === state.current);
     if (selected && $('#chat-messages')) { $('#title').firstChild.textContent = selected.name; updateChatStopControl(chatView); }
-    if (focusedId) Array.from(list.querySelectorAll('[data-sid]')).find(item => item.dataset.sid === focusedId)?.focus({ preventScroll: true });
+    if (focused) {
+      const region = focusedGroup && Array.from(list.querySelectorAll('[data-group-key]')).find(el => el.dataset.groupKey === focusedGroup);
+      const target = focusedId ? Array.from((region || list).querySelectorAll('[data-sid]')).find(el => el.dataset.sid === focusedId)
+        : region?.querySelector(focused.matches('.library-group-edit') ? '.library-group-edit' : '.library-group-toggle');
+      target?.focus({preventScroll:true});
+    }
     document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(items).length;
   } catch (error) {
     const loading = $('#list [role="status"]');

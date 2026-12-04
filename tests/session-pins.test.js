@@ -24,3 +24,26 @@ test('pin preferences survive reload, apply to remote sessions and accept repeat
   assert.throws(() => pins.set({ id: '../unsafe', pinned: true }));
   assert.ok(!fs.existsSync(path.join(dir, 'panel-sessions.json')));
 });
+
+test('folders keep legacy favorites and move all stages of a handoff atomically', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'session-folders-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file = path.join(dir,'panel-session-favorites.json');
+  fs.writeFileSync(file,JSON.stringify({'old-stage':10,'next-stage':20,'root-else':30}));
+  const favorites = createSessionPins(dir,'favorite');
+  const created = favorites.edit({action:'create',name:'产品需求',sessions:['old-stage','next-stage']});
+  const id = created.folders[0].id;
+  assert.deepEqual(created.locations,{'old-stage':id});
+  assert.deepEqual(created.marks,{'old-stage':20,'root-else':30});
+  assert.equal(favorites.edit({action:'create',name:'产品需求',sessions:['old-stage','next-stage']}).revision,created.revision);
+  assert.throws(()=>favorites.edit({action:'move',id:'absent',sessions:['old-stage']}));
+  assert.deepEqual(createSessionPins(dir,'favorite').snapshot(),created);
+  favorites.edit({action:'rename',id,name:'需求'});
+  favorites.set({id:'old-stage',favorite:true});
+  assert.equal(favorites.snapshot().locations['old-stage'],id);
+  favorites.edit({action:'delete',id});
+  assert.deepEqual(favorites.read(),created.marks);
+  assert.deepEqual(favorites.snapshot().locations,{});
+  favorites.edit({action:'remove',sessions:['old-stage','next-stage']});
+  assert.deepEqual(favorites.read(),{'root-else':30});
+});

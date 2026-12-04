@@ -2758,7 +2758,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth.redeemAccessLink(key, res)) return sendJSON(res, 401, { error: '链接已使用或已失效，请在原面板重新复制。' });
       return sendJSON(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && ['/remote/access-ui.js', '/toolbox-ui.mjs', '/reports-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/remote/access-ui.js', '/toolbox-ui.mjs', '/reports-ui.js', '/session-library.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
       const assetPath = path.join(__dirname, url.pathname.slice(1));
       const stream = fs.createReadStream(assetPath);
       stream.once('open', () => { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
@@ -3453,20 +3453,23 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, importBundle(bundle));
     }
 
-    if (type === 'session-tags' && parts.length === 2) {
+    if (['session-tags', 'session-folders'].includes(type) && parts.length === 2) {
+      const folders = type === 'session-folders';
+      const read = folders ? sessionMarks.favorite.snapshot : sessionTags.read;
+      const apply = folders ? sessionMarks.favorite.edit : sessionTags.apply;
       res.setHeader('Cache-Control', 'no-store');
-      if (req.method === 'GET') return sendJSON(res, 200, sessionTags.read());
+      if (req.method === 'GET') return sendJSON(res, 200, read());
       if (req.method !== 'POST') return sendJSON(res, 405, { error: 'method not allowed' });
       let input;
       try { input = JSON.parse(await readBody(req, 128 * 1024)); }
-      catch { return sendJSON(res, 400, { error: '无效的标签请求' }); }
+      catch { return sendJSON(res, 400, { error: '请求格式无效' }); }
       if (!cluster.canStart()) {
         const leader = cluster.status().leader;
         if (!leader) return sendJSON(res, 503, { error: '主节点尚未就绪，请稍后重试' });
-        try { return sendJSON(res, 200, await clusterNetwork.call(leader, 'sessions.tags', input, { timeout: 5000 })); }
+        try { return sendJSON(res, 200, await clusterNetwork.call(leader, folders ? 'sessions.folders' : 'sessions.tags', input, { timeout: 5000 })); }
         catch (error) { return sendJSON(res, error.status || 503, { error: error.message }); }
       }
-      try { return sendJSON(res, 200, sessionTags.apply(input)); }
+      try { return sendJSON(res, 200, apply(input)); }
       catch (error) { return sendJSON(res, 400, { error: error.message }); }
     }
 
@@ -3500,7 +3503,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && parts.length === 2) {
         res.setHeader('Cache-Control', 'no-store');
         const directory = await sessionDirectory.list({ query: url.searchParams.get('q') || '', cachedPeers: url.searchParams.get('cachedPeers') === '1' });
-        const pins = sessionMarks.pin.read(), favorites = sessionMarks.favorite.read();
+        const pins = sessionMarks.pin.read(), sessionFavorites = sessionMarks.favorite.snapshot(), favorites = sessionFavorites.marks;
         const checkpoints = conversations.read();
         const items = directory.sessions.map(s => ({
           name: (s.title || s.id).slice(0, 80),
@@ -3514,7 +3517,7 @@ const server = http.createServer(async (req, res) => {
           titleSource: s.titleSource,
           engine: s.engine,
         }));
-        return sendJSON(res, 200, { items, sessionTags: sessionTags.read(), unavailable: directory.unavailable });
+        return sendJSON(res, 200, { items, sessionFavorites, sessionTags: sessionTags.read(), unavailable: directory.unavailable });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'model-state') {
         res.setHeader('Cache-Control', 'no-store');
@@ -3811,6 +3814,10 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
     sessionTags.attachFeishu(input);
     return { ok: true };
+  });
+  clusterNetwork.handle('sessions.folders', (_, input) => {
+    if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
+    return sessionMarks.favorite.edit(input);
   });
   clusterNetwork.handle('sessions.tags', (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');

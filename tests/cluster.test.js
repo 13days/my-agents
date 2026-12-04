@@ -73,8 +73,11 @@ test('the leader replicates versioned Feishu state and conversation tags', async
   fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), '{"bindings":{"topic":{"id":"s"}}}');
   const labels = require('../core/session-tags').createSessionTags;
   const catalog = labels(f.dirs[leader]).apply({ action:'create', name:'产品需求', sessions:['test-session'] });
+  const favorites = dir => require('../core/session-pins').createSessionPins(dir,'favorite');
+  const folders = favorites(f.dirs[leader]).edit({action:'create',name:'开发',sessions:['test-session']});
   await sleep(140);
   for (const id of Object.keys(f.clusters).filter(id => id !== leader)) {
+    assert.deepEqual(favorites(f.dirs[id]).snapshot(),folders);
     assert.match(fs.readFileSync(path.join(f.dirs[id], 'panel-feishu-state.json'), 'utf8'), /topic/);
     assert.deepEqual(labels(f.dirs[id]).read(), catalog);
   }

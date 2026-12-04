@@ -73,6 +73,14 @@ test('three real isolated server processes expose build identity and connect the
    method: data ? 'POST' : 'GET', body: data && JSON.stringify(data),
    headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) },
  });
+ const folderResult = await request(receiver,'session-folders',{action:'create',name:'试运行',sessions:[sid]});
+ assert.equal(folderResult.status,200);
+ const favoriteSnapshot = await folderResult.json();
+ assert.equal(favoriteSnapshot.locations[sid],favoriteSnapshot.folders[0].id);
+ assert.deepEqual(await (await request(leader,'session-folders')).json(),favoriteSnapshot);
+ const directorySnapshot = await (await request(leader,'sessions?q='+sid)).json();
+ assert.deepEqual(directorySnapshot.sessionFavorites,favoriteSnapshot);
+ assert.equal(directorySnapshot.items.find(item=>item.key===sid).favoriteAt,favoriteSnapshot.marks[sid]);
  const reportMachines = await (await request(0, 'reports/machines')).json();
  assert.equal(reportMachines.selfId, ids[0]);
  assert.ok(reportMachines.machines.length === 3 && reportMachines.machines.every(m => m.operations.includes('activity') && m.operations.includes('requests')));
