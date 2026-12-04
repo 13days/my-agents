@@ -33,7 +33,7 @@ function fixture(t, persisted) {
   return { store:createSessionFolders(dir), reload:()=>createSessionFolders(dir).snapshot() };
 }
 
-test('the seeded folder supports the same moves, handoffs, rename, deletion and reload as a custom folder', t => {
+test('the permanent favorites folder supports moves and handoffs and survives an empty reload', t => {
   const {store,reload} = fixture(t);
   const {folders:[initial], defaultFolderId} = store.snapshot();
   assert.equal(initial.name,'收藏');
@@ -52,23 +52,15 @@ test('the seeded folder supports the same moves, handoffs, rename, deletion and 
   assert.deepEqual(moved.marks,{});
   assert.deepEqual(store.edit({action:'remove',sessions}),moved);
   assert.throws(()=>store.edit({action:'move',id:'absent',sessions}));
-  store.edit({action:'rename',id:initial.id,name:'待读'});
-  assert.equal(reload().folders.find(row=>row.id===initial.id).name,'待读');
-  const returned = store.edit({action:'favorite',sessions});
+  assert.throws(()=>store.edit({action:'rename',id:initial.id,name:'待读'}),/默认文件夹/);
+  assert.throws(()=>store.edit({action:'delete',id:initial.id}),/默认文件夹/);
+  store.edit({action:'rename',id:other.id,name:'已交付'});
+  assert.equal(reload().folders[1].name,'已交付');
+  const returned = store.edit({action:'move',id:'',sessions});
   assert.deepEqual(returned.locations,{'old-stage':defaultFolderId});
   assert.deepEqual(store.edit({action:'unfile',sessions}).marks,{});
-  store.edit({action:'move',id:'',sessions});
-  const deleted = store.edit({action:'delete',id:defaultFolderId});
-  assert.equal(deleted.defaultFolderId,null);
-  assert.deepEqual(deleted.locations,{});
-  assert.deepEqual(deleted.marks,{});
-  assert.deepEqual(reload(),deleted);
-  assert.deepEqual(reload().folders,[other]);
   store.edit({action:'delete',id:other.id});
-  assert.deepEqual(reload().folders,[]);
-  const restored = store.edit({action:'favorite',sessions});
-  assert.equal(restored.folders.length,1);
-  assert.equal(restored.locations['old-stage'],restored.defaultFolderId);
+  assert.deepEqual(reload().folders,[initial]);
 });
 
 for (const [version, previous] of [
@@ -96,14 +88,32 @@ test('reuses an existing same-name folder without duplicating it or its sessions
   const folder = {id:'folder-a',name:'收藏'};
   const {store,reload} = fixture(t,{'star-only':42,'@folders':{folders:[folder],locations:{'folder-only':folder.id}}});
   const initial = store.snapshot();
-  assert.deepEqual(initial.folders,[folder]);
+  assert.deepEqual(initial.folders.map(({id,name})=>({id,name})),[folder]);
   assert.equal(initial.defaultFolderId,folder.id);
   assert.equal(initial.marks['star-only'],42);
   assert.ok(initial.marks['folder-only'] > 0);
   assert.deepEqual(reload(),initial);
-  store.edit({action:'delete',id:folder.id});
-  const fresh = store.edit({action:'create',name:'收藏',sessions:['folder-only']});
-  const restored = store.edit({action:'favorite',sessions:['star-only']});
-  assert.deepEqual(restored.folders,fresh.folders);
-  assert.deepEqual(reload(),restored);
+  assert.throws(()=>store.edit({action:'delete',id:folder.id}),/默认文件夹/);
+  assert.deepEqual(store.edit({action:'create',name:'收藏'}).folders,initial.folders);
+});
+
+test('old empty folder lists restore all legacy favorites in storage and in the browser catalog', t => {
+  const marks = Object.fromEntries(Array.from({length:9},(_,i)=>['session-'+i,i+1]));
+  const old = {revision:0, folders:[], locations:{}};
+  const {store} = fixture(t,{...marks,'@folders':old});
+  const next = store.snapshot();
+  assert.deepEqual(next,require('../conversation-state').sessionFolderCatalog({...old,marks}));
+  assert.deepEqual(next.locations,Object.fromEntries(Object.keys(marks).map(id=>[id,next.defaultFolderId])));
+  assert.equal(next.folders[0].name,'收藏');
+});
+
+test('a previously renamed or deleted default keeps custom membership and seeds visible Favorites', t => {
+  for (const folders of [[],[{id:'favorites',name:'稍后看'}]]) {
+    const previous = folders[0];
+    const {store} = fixture(t,{'old-stage':7,'@folders':{folders, defaultFolderId:previous?.id || null, locations:previous ? {'old-stage':previous.id} : {}}});
+    const next = store.snapshot();
+    assert.equal(next.folders[0].name,'收藏');
+    assert.equal(next.locations['old-stage'],previous?.id || next.defaultFolderId);
+    if (previous) assert.deepEqual(next.folders[1],previous);
+  }
 });

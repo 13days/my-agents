@@ -228,6 +228,7 @@ if (CLI_CMD === 'node') {
   }
   const history = {
     list: () => historyWorker.read('sessionList', { running: [], proxyRuns: [] }),
+    document: input => historyWorker.read('sessionDocument', input, { cache:false }),
     messages: (id, page) => historyWorker.read('messages', { id, page }, { cache: false }),
   };
   require('./node/daemon').run(process.argv.slice(3), { reports: transcriptReports, history, toolbox: input => historyWorker.read('toolbox', input) });
@@ -311,6 +312,7 @@ const STRINGS = {
     cfgSettingsName: 'settings.json 设置与 Hooks', cfgSettingsDesc: '权限、hooks、环境变量等全局设置',
     cfgSettingsLocalDesc: '本机私有设置（不入库）',
     cfgKeybindName: 'keybindings.json 快捷键', cfgKeybindDesc: '自定义键位绑定',
+    sesMachine: '执行机器', sesSummary: '当前显示会话目录信息。可返回对话查看已同步的消息。', sesReplayUnavailable: '暂时无法从执行机器读取回放。请确认该机器已连接并已更新。',
     sesProject: '项目', sesTime: '时间范围', sesPromptCount: '提示词数量',
     sesTranscript: '完整记录', sesNoTranscript: '（记录文件不存在）',
     sesResume: '恢复此会话', sesPrompts: '提示词历史',
@@ -345,6 +347,7 @@ const STRINGS = {
     cfgSettingsName: 'settings.json (settings & hooks)', cfgSettingsDesc: 'Global settings: permissions, hooks, env vars',
     cfgSettingsLocalDesc: 'Machine-local settings (not checked in)',
     cfgKeybindName: 'keybindings.json (shortcuts)', cfgKeybindDesc: 'Custom key bindings',
+    sesMachine: 'Machine', sesSummary: 'Showing the session directory entry. Return to chat to see synced messages.', sesReplayUnavailable: 'Replay is unavailable. Check that the execution machine is connected and up to date.',
     sesProject: 'Project', sesTime: 'Time range', sesPromptCount: 'Prompt count',
     sesTranscript: 'Transcript', sesNoTranscript: '(transcript file missing)',
     sesResume: 'Resume this session', sesPrompts: 'Prompt history',
@@ -379,6 +382,7 @@ const STRINGS = {
     cfgSettingsName: 'settings.json 設定と Hooks', cfgSettingsDesc: '権限・hooks・環境変数などのグローバル設定',
     cfgSettingsLocalDesc: 'ローカル専用設定（リポジトリ外）',
     cfgKeybindName: 'keybindings.json ショートカット', cfgKeybindDesc: 'カスタムキーバインド',
+    sesMachine: '実行マシン', sesSummary: 'セッション情報を表示しています。同期されたメッセージは会話で確認できます。', sesReplayUnavailable: '再生を取得できません。実行マシンの接続とバージョンを確認してください。',
     sesProject: 'プロジェクト', sesTime: '期間', sesPromptCount: 'プロンプト数',
     sesTranscript: 'トランスクリプト', sesNoTranscript: '（記録ファイルなし）',
     sesResume: 'このセッションを再開', sesPrompts: 'プロンプト履歴',
@@ -2199,6 +2203,7 @@ if (HISTORY_WORKER) {
           const active = new Set(running);
           return collectSessionRows(id => active.has(id), new Set(proxyRuns));
         },
+        sessionDocument: localSessionDocument,
         messages: ({ id, page }) => sessionHistoryPage(id, page),
         sessionLinks: input => linkArchive.sync(input),
         toolbox: input => readToolbox(registry.adapter(input.engine), input), voyage: voyageData, activity: activityReport, work: workReport, stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
@@ -2295,6 +2300,49 @@ function restoreInterruptedInputs(sessionId, messages) {
     const input = message.interrupted && inputs.get(message.id);
     return input ? { ...message, text: input.prompt, images: input.images || [], timestamp: input.timestamp || message.timestamp } : message;
   });
+}
+async function readSessionFolders() {
+  const leader = cluster?.status().leader;
+  if (leader && leader !== machineId()) {
+    try { return await clusterNetwork.call(leader, 'sessions.folderList', {}, {timeout:2000}); }
+    catch { /* Use the local replica while the leader is unreachable or on an older build. */ }
+  }
+  return sessionFolders.snapshot();
+}
+function localSessionDocument({ id, kind, lang }) {
+  if (!validLinkSession(id) || Object.hasOwn(Object.prototype,id)) return null;
+  if (kind === 'detail') return sessionDetail(id, lang);
+  if (kind === 'replay') return sessionReplay(id);
+  return null;
+}
+async function conversationDocument(id, kind, lang) {
+  if (!validLinkSession(id) || Object.hasOwn(Object.prototype,id)) return null;
+  const metadata = sessionStore.read()[id], saved = conversations.get(id), run = manager.current(id);
+  if (metadata?.deleted) return null;
+  const row = sessionDirectory.findCached(id) || (await sessionDirectory.list()).sessions.find(item => item.id === id);
+  const self = machineId();
+  const owner = run?.job.meta.machineId || row?.machineId || metadata?.machineId || metadata?.node || saved?.machineId || self;
+  const input = { id, kind, lang };
+  let doc;
+  if (owner === self || owner === 'local') {
+    doc = localSessionDocument(input);
+  } else {
+    const peer = clusterNetwork?.peer(owner) || registry.node(owner)?.peer;
+    try {
+      if (!peer) throw Error('执行机器未连接');
+      doc = await peer.call('history.document', input, {timeout:10000});
+    } catch (error) {
+      if (kind === 'replay') throw Object.assign(new Error(T(lang,'sesReplayUnavailable')), {status:503});
+    }
+  }
+  if (doc) return { ...doc, machineId:owner === 'local' ? self : owner };
+  if (kind !== 'detail' || !(row || metadata || saved || run)) return null;
+  const project = row?.project || metadata?.cwd || saved?.project || run?.job.meta.cwd || '';
+  const engine = run?.engine || row?.engine || metadata?.engine || saved?.engine || '';
+  const label = clusterConfig?.members?.find(member => member.id === owner)?.label || registry.node(owner)?.label || owner;
+  return { name:metadata?.title || row?.title || saved?.title || id, session:true, origin:'user', hasTranscript:false,
+    machineId:owner, project, engine, path:project, meta:{ 'ID':id, [T(lang,'sesMachine')]:label, ...(engine ? {Engine:engine} : {}) },
+    content:T(lang,'sesSummary') };
 }
 async function machineHistoryPage(id, page) {
   const native = await readHarnessHistory(id, page);
@@ -3517,10 +3565,10 @@ const server = http.createServer(async (req, res) => {
 
     if (['session-tags', 'session-folders'].includes(type) && parts.length === 2) {
       const folders = type === 'session-folders';
-      const read = folders ? sessionFolders.snapshot : sessionTags.read;
+      const read = folders ? readSessionFolders : sessionTags.read;
       const apply = folders ? sessionFolders.edit : sessionTags.apply;
       res.setHeader('Cache-Control', 'no-store');
-      if (req.method === 'GET') return sendJSON(res, 200, read());
+      if (req.method === 'GET') return sendJSON(res, 200, await read());
       if (req.method !== 'POST') return sendJSON(res, 405, { error: 'method not allowed' });
       let input;
       try { input = JSON.parse(await readBody(req, 128 * 1024)); }
@@ -3564,8 +3612,11 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'GET' && parts.length === 2) {
         res.setHeader('Cache-Control', 'no-store');
-        const directory = await sessionDirectory.list({ query: url.searchParams.get('q') || '', cachedPeers: url.searchParams.get('cachedPeers') === '1' });
-        const pins = sessionMarks.pin.read(), sessionFavorites = sessionFolders.snapshot(), favorites = sessionFavorites.marks;
+        const [directory, sessionFavorites] = await Promise.all([
+          sessionDirectory.list({ query:url.searchParams.get('q') || '', cachedPeers:url.searchParams.get('cachedPeers') === '1' }),
+          readSessionFolders(),
+        ]);
+        const pins = sessionMarks.pin.read(), favorites = sessionFavorites.marks;
         const checkpoints = conversations.read();
         const items = directory.sessions.map(s => ({
           name: (s.title || s.id).slice(0, 80),
@@ -3624,11 +3675,11 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(res, 200, { ...r, modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, worktree: metadata?.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'replay') {
-        const r = sessionReplay(decodeURIComponent(parts[2]));
+        const r = await conversationDocument(decodeURIComponent(parts[2]), 'replay', lang);
         return r ? sendJSON(res, 200, r) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
       }
       if (req.method === 'GET' && parts.length === 3) {
-        const d = sessionDetail(decodeURIComponent(parts[2]), lang);
+        const d = await conversationDocument(decodeURIComponent(parts[2]), 'detail', lang);
         return d ? sendJSON(res, 200, d) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
       }
       return sendJSON(res, 405, { error: 'method not allowed' });
@@ -3859,7 +3910,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const self = clusterConfig.members.find(item => item.id === clusterConfig.nodeId);
     if (self?.witness) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
-    require('./node/agent').serveNode({ peer, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
+    require('./node/agent').serveNode({ peer, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
@@ -3877,6 +3928,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     sessionTags.attachFeishu(input);
     return { ok: true };
   });
+  clusterNetwork.handle('sessions.folderList', () => sessionFolders.snapshot());
   clusterNetwork.handle('sessions.folders', (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
     return sessionFolders.edit(input);

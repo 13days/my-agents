@@ -124,16 +124,16 @@ group('access', [
 group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
   ['list','GET','sessions','列出会话和标签','?q, cachedPeers','read'],
-  ['get','GET','sessions/:id','会话详情','','read'],
+  ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要','','read'],
   ['messages','GET','sessions/:id/messages','读取对话消息','?source=transcript, before, since, limit','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
-  ['replay','GET','sessions/:id/replay','读取含工具调用的回放'],
+  ['replay','GET','sessions/:id/replay','从执行机器读取含工具调用的原始回放'],
   ['rename','PATCH','sessions/:id','重命名','title'], ['delete','DELETE','sessions/:id','删除会话'],
   ['pin','PUT','sessions/:id/pin','置顶或取消','pinned:boolean'], ['favorite','PUT','sessions/:id/favorite','移入或移出默认收藏文件夹','favorite:boolean'],
 ]);
 group('folders', [
   ['list','GET','session-folders','列出全部对话文件夹（含默认收藏）、默认文件夹 ID 和会话归属','','read'],
-  ['edit','POST','session-folders','管理文件夹、移动或移出一条对话，支持旧版收藏指令','action:create|rename|delete|move|unfile|favorite|remove, id?, name?, sessions[]?'],
+  ['edit','POST','session-folders','管理自建文件夹，移动或移出对话；默认收藏常驻','action:create|rename|delete|move|unfile|favorite|remove, id?, name?, sessions[]?'],
 ]);
 group('tags', [['list','GET','session-tags','列出标签及会话绑定','','read'],['edit','POST','session-tags','新建、改名、删除或绑定标签','action, id, name, sessions[]']]);
 group('search', [['messages','GET','search','跨项目搜索历史问答','?q (必填), engine, before','read']]);
@@ -255,7 +255,7 @@ for (const type of ['commands','skills','agents','workflows','plugins','config']
 function allowed(op, role, grant = null) {
   if (grant?.operationGroups?.length && !grant.operationGroups.includes(op.group)) return false;
   if (grant?.canSendIM === false && ['feishu.reply', 'feishu.configure', 'wecom.configure'].includes(op.name)) return false;
-  if (grant?.canReadTranscript === false && ['sessions.messages', 'sessions.replay', 'search.messages'].includes(op.name)) return false;
+  if (grant?.canReadTranscript === false && ['sessions.get', 'sessions.messages', 'sessions.replay', 'search.messages'].includes(op.name)) return false;
   if (role === 'owner') return true;
   if (role === 'manage') return op.access !== 'owner';
   if (role === 'read') return op.access === 'read' || ['sessions.find','sessions.messages','sessions.artifacts','jobs.show','jobs.result','jobs.events'].includes(op.name);

@@ -5,16 +5,7 @@ const { atomicWriteJson } = require('./safe-fs');
 const { validId } = require('./session-links');
 
 const metadata = '@folders';
-const initialFolder = { id:'favorites', name:'收藏', translations:{ en:'Favorites', ja:'お気に入り' } };
-
-function seedDefault(folders) {
-  let folder = folders.find(row => row.id === initialFolder.id || row.name === initialFolder.name);
-  if (!folder) {
-    folder = { ...initialFolder };
-    folders.unshift(folder);
-  }
-  return folder.id;
-}
+const { sessionFolderCatalog } = require('../conversation-state');
 
 function createSessionFolders(dir) {
   const file = path.join(dir, 'panel-session-favorites.json');
@@ -29,19 +20,16 @@ function createSessionFolders(dir) {
       .filter(([key, entry]) => raw[key] && entry.at === raw[key])
       .map(([key, entry]) => [key, entry.folder]));
     // Older stores could both star and file a session. Keep its explicit folder.
-    const migrating = !Object.hasOwn(catalog,'defaultFolderId');
-    const defaultFolderId = migrating ? seedDefault(folders) : catalog.defaultFolderId;
-    if (migrating) {
-      for (const key of Object.keys(raw)) if (!Object.hasOwn(locations,key)) locations[key] = defaultFolderId;
-    }
+    const state = sessionFolderCatalog({ ...catalog, revision, folders, locations, marks:raw });
+    const { defaultFolderId } = state;
     // locations is authoritative. The legacy API also exposes timestamps for
     // sessions in the default folder. A pre-existing same-name folder may lack them.
     const marks = {};
     let migrationTime;
-    for (const [key, folderId] of Object.entries(locations)) {
+    for (const [key, folderId] of Object.entries(state.locations)) {
       if (folderId === defaultFolderId) marks[key] = raw[key] || (migrationTime ??= Math.round(fs.statSync(file).mtimeMs));
     }
-    return { revision, defaultFolderId, folders, locations, marks };
+    return { ...state, marks };
   }
   function save(state) {
     state.revision++;
@@ -69,6 +57,7 @@ function createSessionFolders(dir) {
     const state = snapshot(), { folders } = state;
     if (!Array.isArray(sessions) || sessions.some(key => !validId(key) || Object.hasOwn(Object.prototype,key))) throw Error('无效的会话 ID');
     let folder = folders.find(row => row.id === id), changed = false;
+    if (folder?.id === state.defaultFolderId && (action === 'rename' || action === 'delete')) throw Error('收藏是默认文件夹，始终保留');
     if (action === 'create' || action === 'rename') {
       name = typeof name === 'string' ? name.normalize('NFKC').trim() : '';
       if (!name || name.length > 48 || /[\x00-\x1f\x7f]/.test(name)) throw Error('文件夹名称须为 1 至 48 个字符，且不能含控制字符');
@@ -87,7 +76,6 @@ function createSessionFolders(dir) {
       for (const key of Object.keys(state.locations)) {
         if (state.locations[key] === id) { delete state.locations[key]; delete state.marks[key]; }
       }
-      if (id === state.defaultFolderId) state.defaultFolderId = null;
       changed = true;
     } else if (!['move','unfile','favorite','remove'].includes(action)) throw Error('未知的对话分组操作');
 
@@ -97,14 +85,6 @@ function createSessionFolders(dir) {
       // or the favorite action. Both are ordinary moves to the same folder.
       let target = folder?.id;
       if (action === 'favorite' || (action === 'move' && id === '')) {
-        if (!state.defaultFolderId) {
-          state.defaultFolderId = seedDefault(folders);
-          const now = Date.now();
-          for (const [key, folderId] of Object.entries(state.locations)) {
-            if (folderId === state.defaultFolderId) state.marks[key] = now;
-          }
-          changed = true;
-        }
         target = state.defaultFolderId;
       } else if (action === 'move' && !folder) throw Error('目标文件夹不存在');
       if (action === 'unfile' || action === 'remove') target = undefined;

@@ -55,6 +55,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   peer.handle('engine.owns', async ({ engine, id: sessionId }) => !!await engineOf(engine).owns(sessionId));
   if (history) {
     peer.handle('history.messages', ({ id, before, limit, since }) => history.messages(id, { before, limit, since }));
+    if (history.document) peer.handle('history.document', ({ id, kind, lang }) => history.document({ id, kind, lang }));
     if (history.links) {
       peer.handle('history.links', ({ id }) => history.links(id));
       peer.handle('history.replyLinks', async ({ id }) => ({

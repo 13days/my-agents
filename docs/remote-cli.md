@@ -99,7 +99,7 @@ my-agents remote sessions artifacts SESSION_ID
 
 ### 对话文件夹与收藏
 
-`my-agents remote folders list` 的 `folders` 包含全部文件夹。初始会有一个「收藏」文件夹，`defaultFolderId` 指向它，删除后为 `null`。`locations` 将会话 ID 映射到唯一的文件夹 ID。`marks` 为旧客户端提供默认文件夹成员的收藏时间。`folders edit` 使用管理授权。
+`my-agents remote folders list` 的 `folders` 包含全部文件夹。「收藏」是始终保留的默认文件夹，`defaultFolderId` 指向它。`locations` 将会话 ID 映射到唯一的文件夹 ID。`marks` 为旧客户端提供默认文件夹成员的收藏时间。`folders edit` 使用管理授权。
 
 ```bash
 my-agents remote folders edit --action create --name 产品需求
@@ -107,9 +107,9 @@ my-agents remote folders edit --data '{"action":"move","id":"FOLDER_ID","session
 my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID"]}'
 ```
 
-改名用 `rename` 并传 `id`、`name`。`delete` 删除文件夹，里面的对话回到列表。`unfile` 移出对话。一次操作针对一条对话，交接过的对话按“根会话、其他阶段”的顺序传 `sessions`。一个对话可用 `tags list` 在多个标签下查看。
+自建文件夹改名用 `rename` 并传 `id`、`name`。`delete` 删除文件夹，里面的对话回到列表。`unfile` 移出对话。一次操作针对一条对话，交接过的对话按“根会话、其他阶段”的顺序传 `sessions`。一个对话可用 `tags list` 在多个标签下查看。
 
-旧指令 `favorite` 和 `move` 的空目标 `id:""` 都会把对话移到默认文件夹。`remove` 只移出该文件夹的成员。默认文件夹改名后旧指令仍按 ID 定位；删除后再次显式执行旧收藏指令，会恢复收藏目标。
+旧指令 `favorite` 和 `move` 的空目标 `id:""` 都会把对话移到默认文件夹。`remove` 只移出该文件夹的成员。按 ID 执行 `rename` 和 `delete` 只适用于自建文件夹。
 
 
 ## 权限与扩展
@@ -134,3 +134,5 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 工作报告以对话为单位。用 `--project`、`--engine` 和 `--days`（7、30 或 0 表示全部）限定范围，`--sort` 支持 `cost`、`tokens` 和 `recent`。用 `--offset` 翻页，`totals` 始终对应全部匹配工作。时间按 UTC 日期计算。`costUsd` 为可估部分，`pricing` 区分完整估价、部分估价、无价格和无用量（`priced/partial/unpriced/unmetered`）。订阅金额按需自定参考价。管理授权可用 `my-agents remote reports rate --query machineId=ID --data '{"model":"my-model","inputUsd":1,"cachedUsd":0.1,"outputUsd":3}'` 设置每百万 Token 的估价，或提交 `{"model":"my-model","remove":true}` 恢复默认。旧的只读 `reports activity` 保留，支持 `--since`（Unix 毫秒）。`archived` 表示只剩历史索引。请求可能包含完整的输入和输出，诊断需要管理授权。按处理请求的代理所在电脑排查，同一个请求编号可能出现在不同电脑上。纯执行节点提供会话和用量，由面板代理保留诊断记录。Claude Code 每日费用提醒可通过 `reports live` 读取、用 `reports budget` 在指定面板设置。
 
 Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine claude --accountId <accountId>` 设置首选代理（Harness 使用 `--engine deepseek`）。下一次模型请求优先走所选账号。使用 `remote proxy sessions` 查看实际请求账号与备用路由；切换时已经发出的请求会在原账号上结束。
+
+`remote sessions get <id>` 从执行机器读取详情。执行机器离线或仅有目录记录时，返回目录摘要及 `hasTranscript: false`。有原始记录时可用 `remote sessions replay <id>` 读取回放。详情、回放受读取对话记录授权约束。

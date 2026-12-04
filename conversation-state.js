@@ -210,6 +210,18 @@
     return typeof tree === 'string' ? [tree] : [...splitLeaves(tree.first), ...splitLeaves(tree.second)];
   }
 
+  // Panels may see either generation of the catalog during a rolling update.
+  function sessionFolderCatalog({ revision = -1, folders = [], marks = {}, locations = {}, defaultFolderId } = {}) {
+    const name = '收藏';
+    const existing = folders.find(f => f.id === defaultFolderId && f.name === name) || folders.find(f => f.name === name);
+    let id = existing?.id || 'favorites';
+    if (!existing) while (folders.some(f => f.id === id)) id += '-default';
+    const first = { ...existing, id, name, translations:{en:'Favorites',ja:'お気に入り'} };
+    const assigned = { ...locations };
+    for (const key of Object.keys(marks)) if (!Object.hasOwn(assigned,key)) assigned[key] = id;
+    return { revision, defaultFolderId:id, folders:[first,...folders.filter(f => f.id !== id)], locations:assigned, marks };
+  }
+
   function replaceSplitLeaf(tree, id, replacement) {
     if (typeof tree === 'string') return tree === id ? replacement : tree;
     tree.first = replaceSplitLeaf(tree.first, id, replacement);
@@ -237,5 +249,5 @@
     return '';
   }
 
-  return { createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

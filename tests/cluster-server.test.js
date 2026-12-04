@@ -67,6 +67,14 @@ test('three real isolated server processes expose build identity and connect the
   assert.equal(row.titleSource, 'manual');
   assert.equal(row.machineId, ids[1]);
  }
+ const detail = await (await fetch(viewer + '/' + sid)).json();
+ assert.equal(detail.machineId, ids[1]);
+ assert.equal(detail.hasTranscript, true);
+ assert.equal(detail.name, 'Remote title');
+ const replay = await (await fetch(viewer + '/' + sid + '/replay')).json();
+ assert.equal(replay.machineId, ids[1]);
+ assert.ok(replay.turns.some(turn=>turn.text==='Original question'));
+ assert.equal((await fetch(viewer + '/unknown-session')).status,404);
  assert.equal(new Set(states.map(s => s.leader)).size, 1); assert.ok(states.every(s => s.lease.clock === 'monotonic'));
  const leader = ids.indexOf(states[0].leader), receiver = (leader + 1) % ids.length;
  const request = (i, route, data, token) => fetch(`http://127.0.0.1:${ports[i]}/api/${route}`, {
@@ -77,7 +85,7 @@ test('three real isolated server processes expose build identity and connect the
  assert.equal(folderResult.status,200);
  const favoriteSnapshot = await folderResult.json();
  assert.equal(favoriteSnapshot.locations[sid],favoriteSnapshot.folders.find(folder=>folder.name==='试运行').id);
- assert.deepEqual(await (await request(leader,'session-folders')).json(),favoriteSnapshot);
+ for (const i of [leader,receiver]) assert.deepEqual(await (await request(i,'session-folders')).json(),favoriteSnapshot);
  const directorySnapshot = await (await request(leader,'sessions?q='+sid)).json();
  assert.deepEqual(directorySnapshot.sessionFavorites,favoriteSnapshot);
  assert.equal(directorySnapshot.items.find(item=>item.key===sid).favoriteAt,0);

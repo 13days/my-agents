@@ -1,23 +1,25 @@
 // Folder membership is shared by the panel. Expansion belongs to this page instance.
 function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow }) {
-  let catalog = { revision:-1, folders:[], locations:{} };
+  let catalog = ConversationState.sessionFolderCatalog();
   const expanded = new Set(), limits = new Map(), batchSize = 80;
   let mode = localStorage.getItem('panel-session-grouping') === 'tags' ? 'tags' : 'list';
   const keys = item => tags.keys(item);
   function sync(next) {
     if (!next || next.revision < catalog.revision) return false;
+    next = ConversationState.sessionFolderCatalog(next);
     if (next.revision === catalog.revision && JSON.stringify(next.locations) === JSON.stringify(catalog.locations) && JSON.stringify(next.folders) === JSON.stringify(catalog.folders)) return false;
     catalog = next;
     return true;
   }
   function location(item) {
     const assigned = keys(item).map(id=>catalog.locations[id]).filter(Boolean);
-    return assigned.find(id=>id !== catalog.defaultFolderId) || assigned[0];
+    return assigned.find(id=>id !== catalog.defaultFolderId) || assigned[0] || (catalog.revision < 0 && item.favoriteAt ? catalog.defaultFolderId : null);
   }
   function folderName(folder) {
     return folder.translations ? rt(folder.name,folder.translations.en,folder.translations.ja) : folder.name;
   }
   async function edit(input) {
+    if (input.action === 'move' && input.id === catalog.defaultFolderId) input = {...input,id:''};
     const next = await api('POST','session-folders',input);
     if (sync(next)) changed(true);
   }
@@ -186,7 +188,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     }
     for (const folder of catalog.folders) {
       const rows = buckets.get(folder.id) || [], key = 'folder:'+folder.id;
-      fragment.append(group({key,label:folderName(folder),glyph:'folder',count:rows.length,onEdit:()=>folderDialog({folder}),
+      fragment.append(group({key,label:folderName(folder),glyph:'folder',count:rows.length,onEdit:folder.id === catalog.defaultFolderId ? null : ()=>folderDialog({folder}),
         onOpen:body=>appendRows(body,rows,key,makeRow),onDrop:item=>edit({action:'move',id:folder.id,sessions:keys(item)})}));
     }
     return ordinary;

@@ -8,23 +8,13 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const source = html.slice(html.indexOf('function previewUrl('), html.indexOf('function messageLinks('));
 const previewUrl = vm.runInNewContext('(' + source + ')', { URL });
 
-test('the preview address bar repairs repeated or incomplete HTTP prefixes', () => {
-  for (const address of ['https://https/www.baidu.com/', 'https://https://www.baidu.com/', 'https:/www.baidu.com', 'https//www.baidu.com', 'www.baidu.com']) {
-    assert.equal(previewUrl(address, true)?.href, 'https://www.baidu.com/', address);
+test('chat and artifact windows accept only explicit HTTP links without credentials', () => {
+  for (const url of ['https://example.org/https/www.baidu.com', 'http://[::1]:3000/']) {
+    assert.equal(previewUrl(url)?.href, url);
   }
-  assert.equal(previewUrl('https://http://localhost:8000/docs?q=https://example.com/#top', true)?.href,
-    'http://localhost:8000/docs?q=https://example.com/#top');
-});
-
-test('preview address repairs preserve actual paths and the HTTP-only link rules', () => {
-  for (const url of ['https://https/internal', 'https://example.org/https/www.baidu.com', 'http://[::1]:3000/']) {
-    assert.equal(previewUrl(url, true)?.href, url);
+  for (const value of ['www.baidu.com', 'ftp://example.com', 'javascript:alert(1)', 'https://user:password@example.com/', 'https://']) {
+    assert.equal(previewUrl(value), null);
   }
-  for (const address of ['ftp://example.com', 'javascript:alert(1)', 'https://user:password@example.com/', 'https://']) {
-    assert.equal(previewUrl(address, true), null);
-  }
-  assert.equal(previewUrl('www.baidu.com'), null);
-  assert.equal(previewUrl('https://https/www.example.com/').href, 'https://https/www.example.com/');
 });
 
 test('the actual popup frame is centered over the zoomed conversation on a left-hand display', () => {
@@ -39,7 +29,7 @@ test('the actual popup frame is centered over the zoomed conversation on a left-
     innerWidth: 960, innerHeight: 600, open: () => popup,
   };
   const pane = { left: 300, top: 0, width: 660, height: 600 };
-  const code = html.slice(html.indexOf('function openWebWindow('), html.indexOf('function closeWebAddress('));
+  const code = html.slice(html.indexOf('function openWebWindow('), html.indexOf("document.addEventListener('click'", html.indexOf('function openWebWindow(')));
   const open = vm.runInNewContext('(' + code + ')', {
     window: parent, screen: { availLeft: -1600, availTop: 0, availWidth: 1600, availHeight: 1050 },
     $: () => ({ getBoundingClientRect: () => pane }),
