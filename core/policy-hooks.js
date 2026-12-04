@@ -6,8 +6,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { evaluatePolicy, toolToPolicyRequest } = require('./permission-policy');
+const { evaluatePolicy, toolToPolicyRequest, validatePolicyRules } = require('./permission-policy');
 const { isWithinWorkspace } = require('./resource-validator');
+const { atomicWriteJson } = require('./safe-fs');
 
 const HOOK_EVENTS = new Set(['SessionStart', 'PreToolUse', 'PostToolUse', 'PreInvocation', 'PostInvocation', 'Stop']);
 const TOOL_DECISIONS = new Set(['allow', 'auto_approve', 'deny', 'ask', 'force_ask', 'deny_unless_prior_grant']);
@@ -17,6 +18,32 @@ const DEFAULT_MAX_CONTINUATIONS = 10;
 function readJsonSafe(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch { return null; }
+}
+
+function readPolicyConfig(dataDir) {
+  const raw = dataDir ? readJsonSafe(path.join(dataDir, 'policy-hooks.json')) : null;
+  const rules = {
+    allow: Array.isArray(raw?.rules?.allow) ? raw.rules.allow : [],
+    ask: Array.isArray(raw?.rules?.ask) ? raw.rules.ask : [],
+    deny: Array.isArray(raw?.rules?.deny) ? raw.rules.deny : [],
+  };
+  const hooks = Array.isArray(raw?.hooks) ? raw.hooks : [];
+  return { rules, hooks, updatedAt: raw?.updatedAt || null };
+}
+
+function savePolicyConfig(dataDir, input = {}) {
+  const rules = {
+    allow: Array.isArray(input.rules?.allow) ? input.rules.allow.map(s => String(s).trim()).filter(Boolean) : [],
+    ask: Array.isArray(input.rules?.ask) ? input.rules.ask.map(s => String(s).trim()).filter(Boolean) : [],
+    deny: Array.isArray(input.rules?.deny) ? input.rules.deny.map(s => String(s).trim()).filter(Boolean) : [],
+  };
+  const check = validatePolicyRules(rules);
+  if (!check.valid) throw Object.assign(new Error(check.error), { status: 400 });
+  const existing = readPolicyConfig(dataDir);
+  const hooks = Array.isArray(input.hooks) ? input.hooks : existing.hooks;
+  const next = { rules, hooks, updatedAt: new Date().toISOString() };
+  atomicWriteJson(path.join(dataDir, 'policy-hooks.json'), next, { mode: 0o600, dirMode: 0o700, fsync: true });
+  return next;
 }
 
 function loadHookDefinitions({ dataDir, cwd = '' }) {
@@ -106,8 +133,9 @@ function createPolicyHooks({ dataDir, rules = null, inlineHooks = [], maxContinu
     let persistable = true;
 
     // Static action(target) policy rules evaluated before PreToolUse hooks.
-    if (event === 'PreToolUse' && (rules || context.rules)) {
-      const activeRules = context.rules || rules;
+    const fileRules = dataDir ? readPolicyConfig(dataDir).rules : null;
+    const activeRules = context.rules || rules || (fileRules && (fileRules.allow.length || fileRules.ask.length || fileRules.deny.length) ? fileRules : null);
+    if (event === 'PreToolUse' && activeRules) {
       const req = toolToPolicyRequest(context.tool, context.input);
       const staticRes = evaluatePolicy(activeRules, { ...req, defaultDecision: 'default' });
       if (staticRes.decision !== 'default') {
@@ -161,8 +189,22 @@ function createPolicyHooks({ dataDir, rules = null, inlineHooks = [], maxContinu
     };
   }
 
+  function hasActive(cwd = '') {
+    if (inlineHooks.length > 0) return true;
+    if (rules && ((rules.allow?.length || 0) + (rules.ask?.length || 0) + (rules.deny?.length || 0) > 0)) return true;
+    if (dataDir) {
+      const cfg = readPolicyConfig(dataDir);
+      if (cfg.rules.allow.length || cfg.rules.ask.length || cfg.rules.deny.length || cfg.hooks.length) return true;
+    }
+    if (cwd && loadHookDefinitions({ dataDir: '', cwd }).length > 0) return true;
+    return false;
+  }
+
   return {
     runEvent,
+    hasActive,
+    readConfig: () => readPolicyConfig(dataDir),
+    saveConfig: input => savePolicyConfig(dataDir, input),
     resetSession: sessionId => continuationCounts.delete(sessionId),
   };
 }
@@ -171,6 +213,8 @@ module.exports = {
   HOOK_EVENTS,
   TOOL_DECISIONS,
   DEFAULT_MAX_CONTINUATIONS,
+  readPolicyConfig,
+  savePolicyConfig,
   loadHookDefinitions,
   createPolicyHooks,
 };

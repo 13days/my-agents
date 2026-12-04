@@ -74,6 +74,52 @@ test('claude permission bridge evaluates policyHooks before autoApprove', async 
   assert.ok(written.join('').includes('"behavior":"deny"'));
 });
 
+test('claude permission bridge handles PreToolUse hook_callback deny, ask (manual approval), and silent allow', async () => {
+  const stdin = new PassThrough();
+  const written = [];
+  stdin.on('data', d => written.push(d.toString('utf8')));
+  const events = [];
+  const hooks = createPolicyHooks({
+    rules: { deny: ['command(rm -rf)'], ask: ['command(git push)'], allow: ['command(git status)'] },
+  });
+  const bridge = createPermissionBridge({
+    child: { stdin },
+    publish: (event, data) => events.push({ event, data }),
+    autoApprove: true,
+    policyHooks: hooks,
+  });
+
+  // 1. deny -> immediate deny response
+  bridge.handle({
+    type: 'control_request',
+    request_id: 'hk-deny',
+    request: { subtype: 'hook_callback', callback_id: 'ma_policy', input: { tool_name: 'Bash', tool_input: { command: 'rm -rf /tmp/x' } } },
+  });
+  // 2. ask -> emits permission event for Web/Feishu card and waits for respond()
+  bridge.handle({
+    type: 'control_request',
+    request_id: 'hk-ask',
+    request: { subtype: 'hook_callback', callback_id: 'ma_policy', input: { tool_name: 'Bash', tool_input: { command: 'git push origin main' } } },
+  });
+  // 3. allow -> silent allow without publishing permission UI event
+  bridge.handle({
+    type: 'control_request',
+    request_id: 'hk-allow',
+    request: { subtype: 'hook_callback', callback_id: 'ma_policy', input: { tool_name: 'Bash', tool_input: { command: 'git status' } } },
+  });
+  await new Promise(r => setTimeout(r, 30));
+
+  const askEvent = events.find(e => e.event === 'permission' && e.data.id === 'hk-ask');
+  assert.ok(askEvent, 'ask rule should emit permission card event');
+  assert.equal(events.some(e => e.event === 'permission' && e.data.id === 'hk-allow'), false);
+
+  bridge.respond('hk-ask', 'allow');
+  const out = written.join('');
+  assert.ok(out.includes('"request_id":"hk-deny"') && out.includes('"permissionDecision":"deny"'));
+  assert.ok(out.includes('"request_id":"hk-ask"') && out.includes('"permissionDecision":"allow"'));
+  assert.ok(out.includes('"request_id":"hk-allow"'));
+});
+
 test('resource-validator validates bundled skill and rejects symlink escape outside workspace', t => {
   const repoSkill = path.resolve(__dirname, '../skills/my-agents');
   const ok = validateSkillDir(repoSkill, { strict: true });

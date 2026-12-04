@@ -44,12 +44,15 @@ function localEngines(env = process.env) {
     return '';
   };
   const dataDir = require('../core/data-dir').resolveDataDir({ claudeDir }).dir;
-  return [
-    createClaudeEngine({ transcripts: { path: transcriptPath, messages: () => null }, nativeSessions: require('../core/claude-native-session').createClaudeNativeSessions({ home: claudeDir, transcriptPath }), env }),
+  const policyHooks = require('../core/policy-hooks').createPolicyHooks({ dataDir });
+  const list = [
+    createClaudeEngine({ transcripts: { path: transcriptPath, messages: () => null }, nativeSessions: require('../core/claude-native-session').createClaudeNativeSessions({ home: claudeDir, transcriptPath }), policyHooks, env }),
     require('../engines/deepseek').createDeepseekEngine({ env, dir: dataDir }),
     createCodexEngine({ sessions: createCodexSessions({ home: env.CODEX_HOME || path.join(os.homedir(), '.codex') }), env }),
-    require('../engines/antigravity').createAntigravityEngine({ env, dir: dataDir }),
   ];
+  const agy = require('../engines/antigravity').createAntigravityEngine({ env, dir: dataDir });
+  if (agy.detect() || env.AGY_CLI) list.push(agy);
+  return list;
 }
 
 function run(argv, { engines = localEngines(), toolbox = null, reports = null, history = null, stderr = process.stderr } = {}) {

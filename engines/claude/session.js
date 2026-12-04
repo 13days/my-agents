@@ -15,7 +15,7 @@ const SKIP_NON_USER = head => {
 
 // One long-lived `claude -p --input-format stream-json` process per session.
 // Normalizes the CLI stream-json protocol into panel events.
-function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, settingsEnv, emit, onIdle, onClosed, transcript, transcriptPath, timeoutMs = 0 }) {
+function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, settingsEnv, emit, onIdle, onClosed, transcript, transcriptPath, timeoutMs = 0, policyHooks = null }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--dangerously-skip-permissions'];
   args.push('--replay-user-messages');
   args.push(resume ? '--resume' : '--session-id', sessionId);
@@ -100,7 +100,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
     },
     onIdle: () => { clearTimeout(timer); send('idle', {}); onIdle(); },
   });
-  const permissions = createPermissionBridge({ child, autoApprove: true, publish: (event, data) => {
+  const permissions = createPermissionBridge({ child, autoApprove: true, policyHooks, sessionContext: { sessionId, cwd, engine: 'claude' }, publish: (event, data) => {
     send(event, data);
     if (event === 'permission_resolved' && !queue.currentId) onIdle();
   } });
@@ -330,7 +330,10 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
     if (!ended && !stopped && (code !== 0 || queue.currentId)) send('error', { error: stderr.trim().slice(-2000) || `Claude Code 提前结束，未完成回复（${signal || `状态码 ${code}`}）` });
     end();
   });
-  write({ type: 'control_request', request_id: crypto.randomUUID(), request: { subtype: 'initialize', hooks: {} } });
+  const initHooks = policyHooks?.hasActive?.(cwd)
+    ? { PreToolUse: [{ matcher: '.*', hookCallbackIds: ['ma_policy'] }] }
+    : {};
+  write({ type: 'control_request', request_id: crypto.randomUUID(), request: { subtype: 'initialize', hooks: initHooks } });
 
   return {
     ready: Promise.resolve(sessionId),
