@@ -377,9 +377,36 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           const captured = [];
           let capturedBytes = 0, captureTruncated = false;
           let finished = false;
-          const saveResponse = incomplete => { if (finished) return; finished = true; saveAttempt(code, Buffer.concat(captured), String(response.headers['content-type']).includes('event-stream'), response.headers['content-encoding'], incomplete || captureTruncated); };
+          const isStream = String(response.headers['content-type'] || '').includes('event-stream');
+          const sseFirstTimeoutMs = Math.max(0, Number(process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS ?? 45000));
+          const sseIdleTimeoutMs = Math.max(0, Number(process.env.MY_AGENTS_SSE_IDLE_TIMEOUT_MS ?? 90000));
+          let sseIdleTimer = null, sawRealSse = false;
+          const clearSseIdle = () => { if (sseIdleTimer) { clearTimeout(sseIdleTimer); sseIdleTimer = null; } };
+          const armSseIdle = () => {
+            const limit = sawRealSse ? sseIdleTimeoutMs : sseFirstTimeoutMs;
+            if (!isStream || shouldRetry || inspectModelError || !limit) return;
+            clearSseIdle();
+            sseIdleTimer = setTimeout(() => {
+              if (finished || res.destroyed) return;
+              saveResponse(true);
+              response.destroy(new Error('upstream sse keepalive stall'));
+              res.socket?.destroy();
+              res.destroy();
+            }, limit);
+            sseIdleTimer.unref?.();
+          };
+          const hasRealSseLine = chunk => {
+            const text = chunk.toString('utf8');
+            for (const line of text.split(/\r?\n/)) {
+              const trimmed = line.trim();
+              if (trimmed && !trimmed.startsWith(':')) return true;
+            }
+            return false;
+          };
+          const saveResponse = incomplete => { clearSseIdle(); if (finished) return; finished = true; saveAttempt(code, Buffer.concat(captured), isStream, response.headers['content-encoding'], incomplete || captureTruncated); };
           cancelCapture = () => saveResponse(true);
           response.on('data', c => {
+            if (isStream && hasRealSseLine(c)) { sawRealSse = true; armSseIdle(); }
             if (inspectModelError || capturedBytes < maxCaptureBytes) {
               captured.push(c);
               capturedBytes += c.length;
@@ -408,6 +435,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           if (!retry) accountHealth.set(account.id, { lastStatus: code, cooldownUntil: 0, lastUsedAt: Date.now() });
           if (!countTokens) lastUsed = account.id;
           res.writeHead(code, cleanHeaders(response.headers));
+          armSseIdle();
           response.pipe(res);
         });
         activeRequest = upstream;

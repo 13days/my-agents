@@ -485,3 +485,33 @@ test('local /api/hello connectivity probes return 200 without hitting upstreams 
   assert.equal(primaryHits, 1);
   assert.equal(backupHits, 0);
 });
+
+test('SSE watchdog aborts upstream streams that only emit : keepalive comments without real events', async t => {
+  const prevFirst = process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS;
+  const prevIdle = process.env.MY_AGENTS_SSE_IDLE_TIMEOUT_MS;
+  process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS = '120';
+  process.env.MY_AGENTS_SSE_IDLE_TIMEOUT_MS = '120';
+  t.after(() => {
+    if (prevFirst === undefined) delete process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS; else process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS = prevFirst;
+    if (prevIdle === undefined) delete process.env.MY_AGENTS_SSE_IDLE_TIMEOUT_MS; else process.env.MY_AGENTS_SSE_IDLE_TIMEOUT_MS = prevIdle;
+  });
+  let pingTimer;
+  const f = await fixture(t, [(_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(': keepalive\n\n');
+    pingTimer = setInterval(() => { if (!res.destroyed) res.write(': keepalive\n\n'); }, 30);
+    res.on('close', () => clearInterval(pingTimer));
+  }]);
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
+  t.after(() => clearInterval(pingTimer));
+  const started = Date.now();
+  let aborted = false;
+  try {
+    const res = await f.send({ model: 'claude-sonnet', stream: true, messages: [] });
+    await res.text();
+  } catch { aborted = true; }
+  assert.ok(Date.now() - started < 2000, 'keepalive-only stall should abort promptly');
+  assert.equal(aborted, true, 'stall should abort client stream');
+  assert.ok(f.captures.length >= 1, 'should record capture attempt');
+});
+

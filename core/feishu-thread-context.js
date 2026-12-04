@@ -20,6 +20,30 @@ function collect(node, out) {
   }
 }
 
+function collectImages(node, out) {
+  if (node == null || typeof node !== 'object') return;
+  if (Array.isArray(node)) { for (const child of node) collectImages(child, out); return; }
+  if ((node.tag === 'img' || node.tag === 'image') && typeof node.image_key === 'string' && node.image_key) {
+    out.push(node.image_key);
+    return;
+  }
+  for (const key of ['content', 'elements', 'zh_cn', 'en_us', 'post']) {
+    if (key in node) collectImages(node[key], out);
+  }
+}
+
+function messageImageKeys(item) {
+  let body = {};
+  try { body = JSON.parse(item.body?.content || '{}') || {}; } catch {}
+  if (item.msg_type === 'image' && typeof body.image_key === 'string' && body.image_key) return [body.image_key];
+  if (item.msg_type === 'post') {
+    const keys = [];
+    collectImages(body, keys);
+    return keys;
+  }
+  return [];
+}
+
 function messageText(item) {
   let body = {};
   try { body = JSON.parse(item.body?.content || '{}') || {}; } catch {}
@@ -89,6 +113,7 @@ function createThreadContext({ client, appId: appIdOf = '', botName: botNameOf =
       .filter(item => item.message_id !== msg.messageId && !item.deleted && Number(item.create_time) > since)
       .sort((a, b) => Number(a.create_time) - Number(b.create_time));
     const lines = [];
+    const imageRefs = [];
     let used = 0, omitted = 0, latest = since;
     for (let i = items.length - 1; i >= 0; i--) {
       const text = messageText(items[i]);
@@ -97,14 +122,20 @@ function createThreadContext({ client, appId: appIdOf = '', botName: botNameOf =
       if (used + line.length > maxChars) { omitted = i + 1; break; }
       lines.unshift(line); used += line.length;
       latest = Math.max(latest, Number(items[i].create_time) || 0);
+      if (imageRefs.length < 4 && items[i].message_id) {
+        for (const fileKey of messageImageKeys(items[i])) {
+          if (imageRefs.length >= 4) break;
+          imageRefs.unshift({ messageId: items[i].message_id, fileKey });
+        }
+      }
     }
-    if (!lines.length) return { text: '', latest };
+    if (!lines.length) return { text: '', latest, imageRefs: [] };
     const scope = inThread ? '当前话题' : '当前群聊最近';
     const header = `[my-agents 飞书${scope}消息，由机器人只读获取，按时间先后排列]` +
       (since ? '\n更早的消息已在此前轮次提供。' : '') +
       (omitted ? `\n（更早的 ${omitted} 条因长度省略）` : '');
     const footer = '用户提到“上面的消息”“这个话题”等时，指的就是以上内容。无需再用个人身份调用 bytedcli 或 lark-cli 读取飞书历史。\n[/my-agents 飞书话题消息]';
-    return { text: `${header}\n${lines.join('\n')}\n${footer}`, latest };
+    return { text: `${header}\n${lines.join('\n')}\n${footer}`, latest, imageRefs };
   }
   return { read };
 }

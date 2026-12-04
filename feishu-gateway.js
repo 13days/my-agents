@@ -681,24 +681,43 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     }
     if (binding.engine !== engineOf(binding)) { binding.engine = engineOf(binding); persist(); }
     rememberTopicOrigin(msg);
-    const images = [];
-    for (const resource of (msg.resources || []).filter(item => item.type === 'image').slice(0, 4)) {
+    async function downloadImage(messageId, fileKey, strict = true) {
       let buffer;
       if (channel.rawClient?.im?.v1?.messageResource) {
-        const resourceFile = await channel.rawClient.im.v1.messageResource.get({ path: { message_id: msg.messageId, file_key: resource.fileKey }, params: { type: 'image' } });
+        const resourceFile = await channel.rawClient.im.v1.messageResource.get({ path: { message_id: messageId, file_key: fileKey }, params: { type: 'image' } });
         const chunks = []; let size = 0;
-        for await (const chunk of resourceFile.getReadableStream()) { size += chunk.length; if (size > 5 * 1024 * 1024) throw new Error('图片超过 5 MB，请缩小后重试'); chunks.push(chunk); }
+        for await (const chunk of resourceFile.getReadableStream()) { size += chunk.length; if (size > 5 * 1024 * 1024) { if (strict) throw new Error('图片超过 5 MB，请缩小后重试'); return null; } chunks.push(chunk); }
         buffer = Buffer.concat(chunks);
-      } else buffer = await channel.downloadResource(resource.fileKey, 'image');
-      if (buffer.length > 5 * 1024 * 1024) throw new Error('图片超过 5 MB，请缩小后重试');
+      } else if (channel.downloadResource) {
+        buffer = await channel.downloadResource(fileKey, 'image');
+      } else {
+        return null;
+      }
+      if (!buffer?.length || buffer.length > 5 * 1024 * 1024) {
+        if (strict) throw new Error('图片超过 5 MB，请缩小后重试');
+        return null;
+      }
       const mimeType = buffer[0] === 0x89 ? 'image/png' : buffer[0] === 0xff ? 'image/jpeg' : buffer.toString('ascii', 0, 4) === 'RIFF' ? 'image/webp' : 'image/gif';
-      images.push({ mimeType, data: buffer.toString('base64') });
+      return { mimeType, data: buffer.toString('base64') };
+    }
+    const images = [];
+    for (const resource of (msg.resources || []).filter(item => item.type === 'image').slice(0, 4)) {
+      const img = await downloadImage(msg.messageId, resource.fileKey, true);
+      if (img) images.push(img);
     }
     if (!prompt && !images.length) throw new Error('请发送文字或图片');
     const topicKey = binding.id + ':' + (threadOf(msg) || msg.chatId);
-    let topic = { text: '', latest: 0 };
+    let topic = { text: '', latest: 0, imageRefs: [] };
     try { topic = await threadContext.read(msg, { threadId: threadOf(msg), since: topicMarks.get(topicKey) || 0 }); }
-    catch (error) { topic = { text: `[my-agents 飞书话题消息]\n机器人读取当前话题消息失败：${errorText(error)}。如需上文，请让用户转发相关消息。\n[/my-agents 飞书话题消息]`, latest: 0 }; }
+    catch (error) { topic = { text: `[my-agents 飞书话题消息]\n机器人读取当前话题消息失败：${errorText(error)}。如需上文，请让用户转发相关消息。\n[/my-agents 飞书话题消息]`, latest: 0, imageRefs: [] }; }
+    if (images.length < 4 && Array.isArray(topic.imageRefs) && topic.imageRefs.length) {
+      for (const ref of topic.imageRefs.slice(-(4 - images.length))) {
+        try {
+          const img = await downloadImage(ref.messageId, ref.fileKey, false);
+          if (img) images.push(img);
+        } catch {}
+      }
+    }
     const markTopic = () => { if (topic.latest) { topicMarks.delete(topicKey); topicMarks.set(topicKey, topic.latest); while (topicMarks.size > 500) topicMarks.delete(topicMarks.keys().next().value); } };
     const context = turn => deliveryContext(msg, turn) + (topic.text ? '\n' + topic.text : '');
     const id = msg.turnId || messageUUID(msg.messageId), view ={ text: '', tools: new Map(), reasoning: new Map(), permissions: new Map(), phase: mode === 'queue' ? '已排队' : '正在处理', done: false, accepted: false };

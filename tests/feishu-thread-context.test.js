@@ -42,3 +42,17 @@ test('rich text and cards are flattened, oversized history keeps the newest mess
   assert.doesNotMatch(out.text, /x0\n/);
   assert.match(out.text, /因长度省略/);
 });
+
+test('thread context extracts imageRefs from prior image and post messages in order', async () => {
+  const rows = [
+    { message_id: 'm1', create_time: '100', msg_type: 'image', sender: { id: 'ou_1', sender_type: 'user' }, body: { content: JSON.stringify({ image_key: 'img_v3_aaa' }) } },
+    { message_id: 'm2', create_time: '200', msg_type: 'post', sender: { id: 'ou_1', sender_type: 'user' }, body: { content: JSON.stringify({ content: [[{ tag: 'text', text: '看图' }, { tag: 'img', image_key: 'img_v3_bbb' }]] }) } },
+  ];
+  const client = { im: { v1: { message: { list: async () => ({ data: { items: [...rows].reverse() } }) } } } };
+  const out = await createThreadContext({ client: () => client }).read({ chatType: 'group', chatId: 'oc', messageId: 'm3' });
+  assert.deepEqual(out.imageRefs, [
+    { messageId: 'm1', fileKey: 'img_v3_aaa' },
+    { messageId: 'm2', fileKey: 'img_v3_bbb' },
+  ]);
+});
+
