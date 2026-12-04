@@ -205,9 +205,18 @@ function ensureProxyInstalled() {
   console.log('   不想自动接入？设 CCP_NO_PROXY_SETUP=1 启动，或运行 uninstall-proxy 移除。');
 }
 
+const { historyReports, createMachineReports } = require('./core/machine-reports');
+const transcriptReports = historyReports(historyWorker, codexStats);
 const CLI_CMD = process.argv[2];
 // `my-agents node …` runs only the remote node daemon, never the panel.
-if (CLI_CMD === 'node') { require('./node/daemon').run(process.argv.slice(3), { toolbox: input => historyWorker.read('toolbox', input) }); return; }
+if (CLI_CMD === 'node') {
+  const history = {
+    list: () => historyWorker.read('sessionList', { running: [], proxyRuns: [] }),
+    messages: (id, page) => historyWorker.read('messages', { id, page }, { cache: false }),
+  };
+  require('./node/daemon').run(process.argv.slice(3), { reports: transcriptReports, history, toolbox: input => historyWorker.read('toolbox', input) });
+  return;
+}
 if (CLI_CMD === 'cluster') { require('./node/cluster-cli').run(process.argv.slice(3)); return; }
 if (CLI_CMD === 'service') { require('./node/service-cli').run(process.argv.slice(3)); return; }
 if (CLI_CMD === 'witness') { require('./node/witness').run(process.argv.slice(3)); return; }
@@ -908,6 +917,25 @@ function collectSessionRows(isBusy, proxyRuns) {
   }).sort((a, b) => b.last - a.last);
 }
 
+function activityReport({ since, project, engine, offset, limit }) {
+  const rows = collectSessionRows(() => false, new Set()).filter(s => s.native || s.machineId === machineId());
+  const ids = new Set(rows.map(s => s.id)), metadata = sessionStore.read(), archived = new Map();
+  for (const e of readHistory()) {
+    if (!e.sessionId || !e.timestamp || ids.has(e.sessionId) || metadata[e.sessionId]?.deleted) continue;
+    const prior = archived.get(e.sessionId);
+    if (!prior || e.timestamp > prior.last) archived.set(e.sessionId, { id: e.sessionId, title: e.display || e.sessionId,
+      project: e.project || '', last: e.timestamp, engine: 'claude', archived: true });
+  }
+  const recent = rows.concat([...archived.values()]).filter(s => s.last >= since);
+  const projects = [...new Set(recent.map(s => s.project).filter(Boolean))].sort();
+  const engines = [...new Set(recent.map(s => s.engine))].sort();
+  const filtered = recent.filter(s => (!project || s.project === project) && (!engine || s.engine === engine))
+    .sort((a, b) => b.last - a.last || a.id.localeCompare(b.id));
+  return { projects, engines, total: filtered.length, items: filtered.slice(offset, offset + limit).map(s => ({
+    id: s.id, title: require('./conversation-state').titleText(s.title) || s.id, engine: s.engine, project: s.project, last: s.last, archived: !!s.archived,
+  })) };
+}
+
 // 按 session id 找 transcript 文件路径（history 无记录时兜底）
 const transcriptPaths = new Map();
 let transcriptPathsAt = 0;
@@ -1488,7 +1516,7 @@ function readStats() {
   });
   totals.totalTokens = totals.input + totals.output + totals.cacheCreate + totals.cacheRead;
   return {
-    totalSessions: sessionFiles.size, totalMessages,
+    reportDate: localDay(new Date()), totalSessions: sessionFiles.size, totalMessages,
     firstSessionDate: firstTs, dailyActivity,
     modelUsage, hourCounts, dailyTable, totals,
     usage: usageCounts(), source: 'transcripts',
@@ -1705,10 +1733,36 @@ function captureOwners(ids) {
   return [...owners];
 }
 
-function captureNavigationFor(id) {
+async function captureNavigationFor(id) {
   const navigation = captureStore.navigation(id);
-  const session = navigation.sessionId ? listSessions().find(item => item.id === navigation.sessionId) : null;
+  const session = navigation.sessionId ? (await listPanelSessions()).find(item => item.id === navigation.sessionId) : null;
   return { ...navigation, sessionTitle: session?.title || '' };
+}
+function requestReport({ since }) {
+  linkCaptureSessions().catch(error => console.warn('历史抓包关联：' + error.message));
+  if (since === String(captureStore.revision)) return { unchanged: true, revision: captureStore.revision };
+  const captureIndex = captureStore.status();
+  return {
+    proxyPort: Number(PROXY_PORT),
+    linking: !!captureLinkPromise,
+    indexing: captureIndex.loading, indexError: captureIndex.error, storage: captureIndex.storage,
+    revision: captureStore.revision,
+    items: captureStore.list().map(r => ({
+      key: String(r.id), engine: r.engine || 'claude', sessionId: r.sessionId, startedAt: r.startedAt, status: r.status, ts: r.ts, durationMs: r.durationMs, model: r.model, upstreamName: r.upstreamName, purpose: r.purpose, purposeInferred: r.purposeInferred,
+      name: `${shortModel(r.model || '?')} · ${r.status} · ${({ compaction: '压缩/摘要（推测）', title: '标题生成（推测）', count_tokens: 'Token 计数', models: '模型列表', oauth: '认证', other: '其他接口' })[r.purpose] || '模型请求'}`,
+      description: `${r.upstreamName ? r.upstreamName + ' · ' : ''}${r.ts.slice(11, 19)}${r.clientVersion ? ' · cli ' + r.clientVersion : ''} · ${r.messagesCount} msgs · ${Math.round(r.durationMs / 1000)}s${r.hasThinking ? ' · 💭' : ''}`,
+      origin: 'user',
+    })),
+  };
+}
+async function requestDetail({ id, lang }, navigationOnly) {
+  await linkCaptureSessions();
+  if (!captureStore.metadata(id)) throw Object.assign(new Error(T(lang, 'errNotFound')), { status: 404 });
+  const navigation = await captureNavigationFor(id);
+  if (navigationOnly) return { navigation };
+  const record = captureStore.get(id);
+  if (!record) throw Object.assign(new Error(T(lang, 'errNotFound')), { status: 404 });
+  return { ...record, ...captureStore.metadata(id), navigation };
 }
 function persistCapture(rec) { captureStore.append(rec); proxyObservation.complete(captureStore.metadata(rec.id)); }
 
@@ -2019,6 +2073,16 @@ const executionMachines = () => {
   return [...result.values()];
 };
 const workspaceStore = require('./core/workspaces').createWorkspaces({ dir: DATA_DIR, selfId: machineId, machines: executionMachines, hostFor: id => registry.node(id === machineId() ? 'local' : id)?.host, leaderId: () => cluster?.status().leader || '' });
+const reportHandlers = { ...transcriptReports,
+  budget: ({ dailyBudget }) => {
+    if (!Number.isFinite(dailyBudget) || dailyBudget < 0) throw Object.assign(new Error('预算必须为非负金额'), { status: 400 });
+    writePanelConfig({ ...readPanelConfig(), dailyBudget });
+    return { ok: true };
+  },
+  requests: requestReport, request: input => requestDetail(input, false),
+  navigation: input => requestDetail(input, true), clearArchive: () => { captureStore.clearLegacy(); return { ok: true }; },
+  clearRequests: () => { captureStore.clear(); return { ok: true }; } };
+const machineReports = createMachineReports({ registry, machines: executionMachines, selfId: machineId, handlers: reportHandlers });
 const queryToolbox = createToolbox({ registry, machines: executionMachines, selfId: machineId,
   projects: () => workspaceStore.read().projects, readLocal: input => historyWorker.read('toolbox', input) });
 const conversations = require('./core/conversations').createConversations({ dir: DATA_DIR, publish: record => { const leader = cluster?.status().leader; if (leader && leader !== machineId()) return clusterNetwork?.call(leader, 'conversations.put', record, { timeout: 5000 }); } });
@@ -2051,7 +2115,7 @@ if (HISTORY_WORKER) {
         },
         messages: ({ id, page }) => sessionHistoryPage(id, page),
         sessionLinks: input => linkArchive.sync(input),
-        toolbox: input => readToolbox(registry.adapter(input.engine), input), stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
+        toolbox: input => readToolbox(registry.adapter(input.engine), input), voyage: voyageData, activity: activityReport, stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
       if (!Object.hasOwn(handlers, type)) throw new Error('Unknown history operation');
       parentPort.postMessage({ id, value: await handlers[type](input) });
     } catch (error) { parentPort.postMessage({ id, error: error.message, status: error.status }); }
@@ -2556,7 +2620,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth.redeemAccessLink(key, res)) return sendJSON(res, 401, { error: '链接已使用或已失效，请在原面板重新复制。' });
       return sendJSON(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && ['/remote/access-ui.js', '/toolbox-ui.mjs', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/remote/access-ui.js', '/toolbox-ui.mjs', '/reports-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
       const assetPath = path.join(__dirname, url.pathname.slice(1));
       const stream = fs.createReadStream(assetPath);
       stream.once('open', () => { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
@@ -2677,6 +2741,22 @@ const server = http.createServer(async (req, res) => {
         if(op==='reconcile'){await heartflow.deliver();return sendJSON(res,200,{ok:true});}
         return sendJSON(res,404,{error:'接口不存在'});
       }catch(e){return sendJSON(res,e.status||400,{error:e.message});}
+    }
+    if (type === 'reports' && parts.length === 3 && parts[2] === 'budget' && req.method === 'PUT') {
+      let body;
+      try { body = JSON.parse(await readBody(req, 4096)); } catch { return sendJSON(res, 400, { error: '预算格式无效' }); }
+      return sendJSON(res, 200, await machineReports.run(url.searchParams.get('machineId'), 'budget', { dailyBudget: body?.dailyBudget }));
+    }
+    if (type === 'reports' && req.method === 'GET' && parts.length === 3) {
+      if (parts[2] === 'machines') return sendJSON(res, 200, machineReports.inventory());
+      if (parts[2] === 'live') return sendJSON(res, 200, await machineReports.run(url.searchParams.get('machineId'), 'live', { lang }));
+      if (parts[2] === 'activity') {
+        const query = url.searchParams;
+        const input = { since: Number(query.get('since')) || 0, project: query.get('project') || '', engine: query.get('engine') || '',
+          offset: Math.max(0, Math.floor(Number(query.get('offset')) || 0)), limit: Math.max(1, Math.min(100, Math.floor(Number(query.get('limit')) || 50))) };
+        return sendJSON(res, 200, await machineReports.run(query.get('machineId'), 'activity', input));
+      }
+      return sendJSON(res, 404, { error: '报告不存在' });
     }
     if (type === 'toolbox' && parts.length === 3 && req.method === 'GET') {
       try { return sendJSON(res, 200, await queryToolbox(parts[2], url.searchParams, lang)); }
@@ -3026,7 +3106,7 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       if (req.method === 'GET' && parts.length === 2) return sendJSON(res, 200, codexStatus());
       if (req.method === 'GET' && parts[2] === 'accounts') { await accountPool.refresh(); return sendJSON(res, 200, accountPool.codexStatus()); }
-      if (req.method === 'GET' && parts[2] === 'stats') return sendJSON(res, 200, await codexStats.read());
+      if (req.method === 'GET' && parts[2] === 'stats') return sendJSON(res, 200, await machineReports.run(url.searchParams.get('machineId'), 'codex/stats'));
       if (parts[2] === 'terminal' && req.method === 'GET') { try { return sendJSON(res, 200, codexTerminal.status()); } catch (error) { return sendJSON(res, 500, { error: error.message }); } }
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
       let body; try { body = JSON.parse(await readBody(req) || '{}'); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效' }); }
@@ -3083,12 +3163,12 @@ const server = http.createServer(async (req, res) => {
 
     // ---- 航程 Voyage ----
     if (type === 'voyage' && req.method === 'GET') {
-      return sendJSON(res, 200, voyageData());
+      return sendJSON(res, 200, await machineReports.run(url.searchParams.get('machineId'), 'voyage'));
     }
 
     // ---- 统计 ----
     if (type === 'stats' && req.method === 'GET') {
-      const s = await historyWorker.read('stats');
+      const s = await machineReports.run(url.searchParams.get('machineId'), 'stats');
       return s ? sendJSON(res, 200, s) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
     }
 
@@ -3100,7 +3180,7 @@ const server = http.createServer(async (req, res) => {
     // ---- Wrapped 分享卡片 ----
     if (type === 'wrapped' && req.method === 'GET') {
       const days = Math.max(0, parseInt(url.searchParams.get('days') || '7', 10) || 0);
-      return sendJSON(res, 200, await historyWorker.read('wrapped', days));
+      return sendJSON(res, 200, await machineReports.run(url.searchParams.get('machineId'), 'wrapped', { days }));
     }
 
     // ---- 全局搜索 ----
@@ -3171,44 +3251,13 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 405, { error: 'method not allowed' });
     }
 
-    // ---- Inspector 抓包 ----
     if (type === 'inspector') {
-      if (req.method === 'GET') {
-        if (parts.length === 2) linkCaptureSessions().catch(error => console.warn('历史抓包关联：' + error.message));
-        else await linkCaptureSessions();
-      }
-      if (req.method === 'GET' && parts.length === 2) {
-        if (url.searchParams.get('since') === String(captureStore.revision)) return sendJSON(res, 200, { unchanged: true, revision: captureStore.revision });
-        const captureIndex = captureStore.status();
-        return sendJSON(res, 200, {
-          proxyPort: Number(PROXY_PORT),
-          linking: !!captureLinkPromise,
-          indexing: captureIndex.loading, indexError: captureIndex.error, storage: captureIndex.storage,
-          revision: captureStore.revision,
-          items: captureStore.list().map(r => ({
-            key: String(r.id), engine: r.engine || 'claude', sessionId: r.sessionId, startedAt: r.startedAt, purpose: r.purpose, purposeInferred: r.purposeInferred,
-            name: `${shortModel(r.model || '?')} · ${r.status} · ${({ compaction: '压缩/摘要（推测）', title: '标题生成（推测）', count_tokens: 'Token 计数', models: '模型列表', oauth: '认证', other: '其他接口' })[r.purpose] || '模型请求'}`,
-            description: `${r.upstreamName ? r.upstreamName + ' · ' : ''}${r.ts.slice(11, 19)}${r.clientVersion ? ' · cli ' + r.clientVersion : ''} · ${r.messagesCount} msgs · ${Math.round(r.durationMs / 1000)}s${r.hasThinking ? ' · 💭' : ''}`,
-            origin: 'user',
-          })),
-        });
-      }
-      if (req.method === 'GET' && parts.length === 4 && parts[3] === 'navigation') {
-        if (!captureStore.metadata(decodeURIComponent(parts[2]))) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
-        return sendJSON(res, 200, { navigation: captureNavigationFor(decodeURIComponent(parts[2])) });
-      }
-      if (req.method === 'GET' && parts.length === 3) {
-        const r = captureStore.get(decodeURIComponent(parts[2]));
-        if (!r) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
-        return sendJSON(res, 200, { ...r, ...captureStore.metadata(r.id), navigation: captureNavigationFor(r.id) });
-      }
-      if (req.method === 'DELETE' && parts.length === 3 && parts[2] === 'archive') {
-        captureStore.clearLegacy();
-        return sendJSON(res, 200, {ok:true});
-      }
-      if (req.method === 'DELETE' && parts.length === 2) {
-        captureStore.clear();
-        return sendJSON(res, 200, { ok: true });
+      const id = decodeURIComponent(parts[2] || ''), target = url.searchParams.get('machineId');
+      if (req.method === 'GET' && parts.length === 2) return sendJSON(res, 200, await machineReports.run(target, 'requests', { since: url.searchParams.get('since') }));
+      if (req.method === 'GET' && parts.length === 3) return sendJSON(res, 200, await machineReports.run(target, 'request', { id, lang }));
+      if (req.method === 'GET' && parts.length === 4 && parts[3] === 'navigation') return sendJSON(res, 200, await machineReports.run(target, 'navigation', { id, lang }));
+      if (req.method === 'DELETE' && (parts.length === 2 || parts.length === 3 && id === 'archive')) {
+        return sendJSON(res, 200, await machineReports.run(target, id ? 'clearArchive' : 'clearRequests'));
       }
       return sendJSON(res, 405, { error: 'method not allowed' });
     }
@@ -3463,7 +3512,7 @@ const server = http.createServer(async (req, res) => {
 
     sendJSON(res, 405, { error: 'method not allowed' });
   } catch (e) {
-    sendJSON(res, 500, { error: e.message });
+    sendJSON(res, Number.isInteger(e.status) && e.status >= 400 && e.status <= 599 ? e.status : 500, { error: e.message });
   }
 });
 
@@ -3570,7 +3619,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const self = clusterConfig.members.find(item => item.id === clusterConfig.nodeId);
     if (self?.witness) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
-    require('./node/agent').serveNode({ peer, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
+    require('./node/agent').serveNode({ peer, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });

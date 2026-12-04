@@ -86,7 +86,7 @@ group('proxy', [
 group('codex', [
   ['configure','PUT','codex','更新 Codex 面板设置','capture'], ['profile','POST','codex/profile','配置 Codex profile','JSON 配置'],
   ['terminal','GET','codex/terminal','查看终端集成'],['set-terminal','PUT','codex/terminal','开启或关闭终端集成','enabled'],
-  ['stats','GET','codex/stats','Codex 使用统计','','read'],
+  ['stats','GET','codex/stats','Codex 使用统计','?machineId','read'],
 ]);
 group('im',[['runtime','GET','im-runtime','聊天软件的运行设置'],['configure','PUT','im-runtime','设置接收、保活与自启','nativeAutoAccept?, keepAwake?, autoStart?']]);
 group('feishu', [
@@ -108,8 +108,14 @@ group('assistant', [
   ...[['review','处理建议','action, sessionId?'],['feedback','记录核对反馈','反馈对象'],['learning','调整学习记录','enabled']].map(([n,s,b])=>[n,'POST','heartflow/'+n+'/:id',s,b]),
 ]);
 group('updates',[['status','GET','updates','当前安装与更新状态','','read'],['check','POST','updates/check','检查 GitHub / npm'],['apply','POST','updates/apply','安排空闲时更新','target']]);
-group('usage', ['stats','usage','wrapped','voyage','statusline','live'].map(n=>[n,'GET',n,'读取 '+n+' 用量或回顾',n==='wrapped'?'?days':'','read']));
-group('diagnostics',[['list','GET','inspector','列出请求诊断','?engine, limit'],['get','GET','inspector/:id','查看一次请求'],['navigation','GET','inspector/:id/navigation','定位诊断会话'],['clear','DELETE','inspector','清空请求记录'],['clear-archive','DELETE','inspector/archive','清空旧归档']]);
+group('usage', ['stats','usage','wrapped','voyage','statusline','live'].map(n=>[n,'GET',n,'读取 '+n+' 用量或回顾',n==='wrapped'?'?machineId, days':['stats','voyage'].includes(n)?'?machineId':'','read']));
+group('reports', [
+  ['machines','GET','reports/machines','列出各电脑及支持的报告','','read'],
+  ['live','GET','reports/live','查看指定电脑今日 Claude 用量快照','?machineId','read'],
+  ['budget','PUT','reports/budget','调整指定面板的每日费用提醒','dailyBudget；?machineId'],
+  ['activity','GET','reports/activity','按最近活动查看电脑上的对话','?machineId, since, project, engine, offset, limit','read'],
+]);
+group('diagnostics',[['list','GET','inspector','列出请求诊断','?machineId, since'],['get','GET','inspector/:id','查看一次请求','?machineId'],['navigation','GET','inspector/:id/navigation','定位诊断会话','?machineId'],['clear','DELETE','inspector','清空请求记录','?machineId'],['clear-archive','DELETE','inspector/archive','清空旧归档','?machineId']]);
 group('toolbox', [
   ['machines','GET','toolbox/machines','列出各电脑的默认引擎、工具类型与项目范围'],
   ['list','GET','toolbox/list','查看指定电脑的工具','?machineId, engine, workspaceId, kind'],

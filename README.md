@@ -82,6 +82,7 @@ npx skills add 13days/my-agents --skill my-agents -a codex claude-code
 
 例如，让 Mac 上的 Claude Code 改界面，同时让 Linux 服务器上的 Codex 跑测试。每条会话都记得自己的执行机器、引擎和项目目录。
 
+- **查看每台电脑的工作。** 在「更多」选择电脑，看 Claude Code 或 Codex 用了多少 Token，按项目找回最近对话，或在承接流量的电脑上排查某次代理请求。[使用指南](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 - **查看各台电脑的工具。** 在「工具箱」选电脑和引擎，搜索技能、命令或扩展，点开就能阅读目标机器上的内容。外部 Agent 也可通过 `my-agents remote toolbox` 查询。[远程 CLI 手册](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
 - **加一台 Linux 服务器。** 在「电脑与 AI 账号 → 连接电脑」选择 SSH 主机并浏览项目文件夹。免密 SSH 可以直接接入，远端无需预装 my-agents。密码或多因素登录可先自行登录，再运行面板生成的命令。[机器、项目目录与独立工作区](https://github.com/13days/my-agents/blob/main/docs/execution-workspaces.md)
 - **为不同会话选不同模型。** 在「电脑与 AI 账号 → AI 账号 → Claude Code」连接兼容 Anthropic Messages 的自定义网关。在代理账号的「选择模型」里选「不固定，使用客户端请求模型」，然后在「对话 → 新对话」选 Claude Code 和网关支持的模型。装有 `dsh` 的机器也可以在 DeepSeek Harness 里复用这个网关。[模型与账号设置](https://github.com/13days/my-agents/blob/main/docs/user-guide.md#claude-代理账号的模型列表) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)

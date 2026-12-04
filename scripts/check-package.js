@@ -16,7 +16,7 @@ async function freePort() {
     const cwd = path.join(temp, 'package');
     for (const asset of ['assets/my-agents.png', 'vendor/qr.js', 'scripts/ensure-node.sh',
       'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',
-      'wecom-ui.js', 'toolbox-ui.mjs', 'directory-browser.js', 'engines/deepseek/index.js', 'engines/deepseek/history.js']) {
+      'wecom-ui.js', 'toolbox-ui.mjs', 'reports-ui.js', 'core/machine-reports.js', 'directory-browser.js', 'engines/deepseek/index.js', 'engines/deepseek/history.js']) {
       if (!fs.statSync(path.join(cwd, asset)).size) throw Error('Missing packaged asset: ' + asset);
     }
     execFileSync('npm', ['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd, stdio: 'pipe', timeout: 180000 });
@@ -50,6 +50,8 @@ async function freePort() {
           throw Error('Packaged engine, WeCom or directory browser unavailable');
         }
         if (!Array.isArray(sessionTags.tags)) throw Error('Packaged session tags unavailable');
+        const reports = await read('/api/reports/machines');
+        if (!reports.machines.find(m => m.id === reports.selfId)?.operations.includes('activity')) throw Error('Packaged machine reports unavailable');
         const page = await fetch(base + '/sessions/example');
         const html = await page.text();
         if (!page.ok || !['function createConversationSearch()', 'function createSplitWorkspace(', 'data-manage-tags'].every(marker => html.includes(marker))) throw Error('Packaged conversation controls are unavailable');

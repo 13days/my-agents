@@ -10,7 +10,7 @@ function fixture() {
   const location = { pathname: '/stats', search: '' };
   const changes = [];
   const context = vm.createContext({ URLSearchParams, location, splitFrame: null, splitWorkspace: null, state: { type: 'stats', current: null, scope: '' },
-    CAPS: { stats: {}, inspector: {}, commands: {}, sessions: {}, im: {} }, SCOPED: ['commands'], ui: (_zh, en) => en,
+    CAPS: { stats: {report:true}, inspector: {report:true}, commands: {}, sessions: {}, im: {} }, SCOPED: ['commands'], ui: (_zh, en) => en,
     IM_CHANNELS: [{ id: 'feishu' }, { id: 'wecom' }], imSelectedChannel: 'feishu',
     history: Object.fromEntries(['pushState', 'replaceState'].map(method => [method, (_state, _title, url) => {
       changes.push({ method, url });
@@ -70,4 +70,12 @@ test('unknown sections and malformed resource paths are rejected', () => {
   }
   location.pathname = '/';
   assert.equal(vm.runInContext('readRoute()', context), null);
+});
+
+test('report bookmarks scope identical request IDs to the selected computer', () => {
+  const { context, location } = fixture();
+  context.state = { type: 'inspector', current: '1', reportMachine: 'lab-b' };
+  assert.equal(vm.runInContext('routePath()',context), '/inspector/1?machineId=lab-b');
+  location.pathname = '/inspector/1'; location.search = '?machineId=lab-b';
+  assert.equal(vm.runInContext('readRoute().machine',context),'lab-b');
 });

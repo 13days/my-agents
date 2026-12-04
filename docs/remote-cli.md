@@ -69,7 +69,7 @@ my-agents remote sessions artifacts SESSION_ID
 | 连接机器，选择项目和模型 | `machines`、`workspaces`、`cluster`、`engines`、`accounts`、`proxy`、`codex` |
 | 设置聊天软件、处理助理建议 | `im`、`feishu`、`wecom`、`assistant` |
 | 编辑命令、技能、专属助手、工作流和配置 | `commands`、`skills`、`agents`、`plugins`、`workflows`、`config` |
-| 查询统计、诊断、更新和授权 | `usage`、`diagnostics`、`updates`、`panel`、`access` |
+| 查询统计、诊断、更新和授权 | `reports`、`usage`、`diagnostics`、`updates`、`panel`、`access` |
 
 例如 `my-agents remote catalog tags`，再运行 `my-agents remote describe tags.edit`。GET 命令把命名参数作为查询条件，其他命令作为 JSON 字段。复杂对象或数组可通过 `--data @request.json` 或 `--data -` 传入。写操作中的查询参数用 `--query engine=codex`。JSON 默认输出到 stdout，流式订阅使用原生 SSE。
 
@@ -81,3 +81,17 @@ my-agents remote sessions artifacts SESSION_ID
 - **指定项目**限定面板可查的会话和可调度的项目目录。运行仍使用配置好的引擎和该机器上的系统账号权限。需要文件系统隔离时，在隔离的执行环境中配置项目。项目凭证可查看并操作同一项目由远程接口发起的任务。
 - **面板管理**可以操作聊天渠道、机器、账号、资源、诊断和更新，应只授予可信的调用方。签发其他授权、直接读取连接密钥和原始 API 命令需所有者身份。授权列表和撤销入口在签发面板。
 - **能力发现**由服务端 `GET /api/capabilities` 提供协议版本、可用操作和参数说明。新增面板操作时，在 `remote/catalog.js` 登记方法、路径、权限和参数，CLI 和 skill 即可发现。CI 检查目录唯一性、路由族、网页静态调用和远程流程。所有者可通过 `my-agents remote api GET health` 直接访问面板原生接口。
+
+## 按电脑查看用量、对话和代理请求
+
+从 `my-agents remote reports machines` 取得电脑的 `id`、在线状态和 `operations`。下列命令中的 ID 使用该列表返回的值。省略电脑时读取当前面板。
+
+```sh
+my-agents remote reports activity --machine-id ID --limit 20
+my-agents remote usage stats --machine-id ID
+my-agents remote codex stats --machine-id ID
+my-agents remote diagnostics list --machine-id ID
+my-agents remote diagnostics get REQUEST_ID --machine-id ID
+```
+
+工作回顾按最后活动时间排序，可用 `--project`、`--engine`、`--since`（Unix 毫秒）筛选，用 `--offset` 翻页。`archived` 表示只剩历史索引。用量和回顾支持只读授权。请求可能包含完整的输入和输出，诊断需要管理授权。按处理请求的代理所在电脑排查，同一个请求编号可能出现在不同电脑上。纯执行节点提供会话和用量，由面板代理保留诊断记录。Claude Code 每日费用提醒可通过 `reports live` 读取、用 `reports budget` 在指定面板设置。

@@ -13,7 +13,7 @@ const VERSION = require('../package.json').version;
 // Notifications (node → hub): session.event, session.idle, session.ready,
 // session.failed, session.accepted, session.closed. Each carries the session
 // state so the hub can answer currentId / busy synchronously.
-function serveNode({ peer, host, engines, id = os.hostname(), label = id, beforeOpen = () => {}, history = null, toolbox = null, nativeLogins = null, runtime = null, ownerId = 'hub' }) {
+function serveNode({ peer, host, engines, id = os.hostname(), label = id, beforeOpen = () => {}, history = null, toolbox = null, reports = null, nativeLogins = null, runtime = null, ownerId = 'hub' }) {
   const byId = new Map(engines.map(engine => [engine.id, engine]));
   const retained = runtime?.bind(ownerId, peer);
   const worktrees = retained ? (retained.worktrees ||= new Map()) : new Map();
@@ -30,7 +30,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   });
 
   peer.handle('hello', () => ({
-    runtimeCapabilities: { sessionRecovery: !!runtime, toolbox: !!toolbox }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
+    runtimeCapabilities: { sessionRecovery: !!runtime, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
     ...(typeof host.lanOrigin === 'function' ? { lanOrigin: host.lanOrigin() || '' } : {}),
     engines: engines.map(engine => {
       let cli = null;
@@ -39,6 +39,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     }),
     projects: typeof host.projects === 'function' ? host.projects() : [],
   }));
+  if (reports) peer.handle('reports.run', request => require('../core/machine-reports').callReport(reports, request));
   if (toolbox) peer.handle('toolbox.read', toolbox);
   if (nativeLogins) {
     const transport=require('../core/account-transport').createAccountTransport('my-agents/runtime-native-accounts/v1');

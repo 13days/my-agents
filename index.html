@@ -43,7 +43,7 @@ applyFontScale(savedFontScale);
 <div class="nav-group-label" data-nav-group="更多">更多</div>
 <button type="button" class="tab" data-type="stats" title="使用统计"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6"/></svg><span class="nav-label">使用统计</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="voyage" title="工作回顾"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 9 4 9-4M5 15l7-3 7 3M12 3v9M12 3l7 6h-7M5 15v3m14-3v3"/></svg><span class="nav-label">工作回顾</span><span class="cnt"></span></button>
-<button type="button" class="tab" data-type="inspector" title="诊断工具"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="nav-label">诊断工具</span><span class="cnt"></span></button>
+<button type="button" class="tab" data-type="inspector" title="请求诊断"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="nav-label">请求诊断</span><span class="cnt"></span></button>
 <button type="button" class="tab product-hidden" data-type="config" title="配置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">配置</span><span class="cnt"></span></button>
 </nav><div id="navUtilities"><button type="button" class="tab" data-type="settings" title="设置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">设置</span><span class="cnt"></span></button><button type="button" class="tab" data-type="guide" title="使用指南"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/></svg><span class="nav-label">帮助</span><span class="cnt"></span></button><button type="button" id="updates-open" aria-haspopup="dialog" aria-controls="updates-dialog" title="检查更新"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span class="nav-label">检查更新</span></button></div><div id="navFooter"><strong><span class="status-dot"></span><span id="localLabel">本地工作区</span></strong><p>PRIVATE BY DESIGN</p></div></div></aside>
 <dialog id="mobile-nav-drawer" aria-label="主导航"></dialog>
@@ -53,7 +53,6 @@ applyFontScale(savedFontScale);
   <button type="button" id="session-tag-clear" hidden></button>
   <button type="button" id="search-project-clear" hidden></button>
   <div id="session-engines" hidden></div>
-  <div id="capture-filters" hidden></div>
   <div id="filterbar">
     <button type="button" class="fbtn active" data-origin="user" aria-pressed="true">仅自建</button>
     <button type="button" class="fbtn" data-origin="all" aria-pressed="false">全部</button>
@@ -82,8 +81,6 @@ applyFontScale(savedFontScale);
     <button class="btn" id="libraryToggle" type="button" aria-label="展开列表" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m3-11 3 3-3 3"/></svg></button>
     <div id="toolbarIdentity"><div id="sectionCrumb">工作空间</div><div id="chat-trail"><button type="button" data-field="chat-project-map"></button><i aria-hidden="true">/</i><button type="button" data-field="chat-engine-picker"></button><i aria-hidden="true">/</i></div><div id="title">未选择<span id="fpath"></span></div></div>
     <span id="workspaceScope" class="scope-label"></span>
-    <div id="capture-nav" class="capture-nav" hidden></div>
-    <div id="capture-search" class="capture-search" hidden></div>
     <button class="btn" id="editBtn" disabled>编辑</button>
     <button class="btn primary" id="saveBtn" style="display:none">保存</button>
     <button class="btn" id="cancelBtn" style="display:none">取消</button>
@@ -1084,6 +1081,7 @@ function createConversationSearch() {
   return {open,close,matchesProject,syncTrigger,draftLocation, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
 }
 </script>
+<script src="/reports-ui.js"></script>
 <script src="/remote/access-ui.js"></script>
 <script src="/directory-browser.js"></script>
 <script src="/feishu-ui.js"></script>
@@ -1307,13 +1305,13 @@ function viewDescription(type) {
     connections:['统一管理消息来源和执行环境。','Manage messaging and execution connections.'],
     capabilities:['查看每台电脑上 Agent 的技能、命令与扩展。','Browse agent tools by computer.'],
     settings:['管理偏好与高级工具。','Manage preferences and advanced tools.'],
-    stats: ['两个引擎，一个工作空间。随时掌握你的使用情况。', 'Two engines, one workspace. Keep your work and usage in view.'],
+    stats: ['按电脑和引擎查看 Token 用量与费用。', 'Two engines, one workspace. Keep your work and usage in view.'],
     im: ['连接飞书等聊天软件，接收通知、确认建议，并通过聊天发起和跟进任务。个人消息读取需单独授权。', 'Connect chat apps for notifications, approvals and task control. Reading personal messages requires separate authorization.'],
     guide: ['从第一次对话到多机器协作，按任务找到使用方法。', 'Find your way from a first chat to work across machines.'],
     proxy: ['管理执行任务的电脑，以及引擎使用的账号和模型。', 'Manage the computers that run your tasks and the accounts and models your engines use.', 'タスクを実行するコンピューターを接続し、プロジェクトフォルダーと AI ツールのアカウント、既定のモデルを設定します。'],
     inspector: ['还原每次模型调用，看清请求、上下文与响应。', 'Inspect every model request, context, and response.'],
     sessions: ['找回工作上下文，继续之前的对话。', 'Find your context and pick up where you left off.'],
-    voyage: ['沿着时间，回看你与 Claude 一起完成的工作。', 'Follow the timeline of your work with Claude.'],
+    voyage: ['按电脑、项目和时间找回最近的对话。', 'Browse conversations by computer and project.'],
     commands: ['把重复工作，整理成触手可及的命令。', 'Keep your everyday commands organized and close at hand.'],
     skills: ['浏览、维护和发现你的 Claude 技能。', 'Explore and maintain the skills in your workspace.'],
     agents: ['为不同的任务，准备合适的专属助手。', 'Purpose-built assistants for the way you work.'],
@@ -1341,8 +1339,7 @@ function updateWorkspaceChrome() {
   document.body.dataset.view = dashboard ? 'dashboard' : 'library';
   document.body.dataset.section = state.type;
   splitWorkspace?.sectionChanged();
-  // Voyage reads the legacy (Claude Code) transcripts only.
-  const scopeLabel = isResourceType(state.type) ? engineLabel(state.resourceEngine) : state.type === 'voyage' ? engineLabel(LEGACY_ENGINE) : '';
+  const scopeLabel = isResourceType(state.type) ? engineLabel(state.resourceEngine) : CAPS[state.type].report ? state.reportLabel || '' : '';
   $('#sectionCrumb').textContent = (scopeLabel || ui('工作空间', 'Workspace', 'ワークスペース')) + ' / ' + t('tabs')[state.type];
   $('#libraryTitle').textContent = t('tabs')[state.type];
   $('#workspaceScope').textContent = scopeLabel || ui('个人工作空间','Personal workspace');
@@ -1384,7 +1381,7 @@ const LANGS = [
 const DEFAULT_LANG = 'zh';
 const I18N = {
   zh: {
-    tabs: { heartflow: '助理', settings: '设置', capabilities: '工具箱', connections: '连接', tasks: '任务', today: '今日', guide: '帮助', im: '聊天软件', proxy: '电脑与 AI 账号', commands: '快捷操作', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '诊断工具', sessions: '对话', voyage: '工作回顾', stats: '使用统计' },
+    tabs: { heartflow: '助理', settings: '设置', capabilities: '工具箱', connections: '连接', tasks: '任务', today: '今日', guide: '帮助', im: '聊天软件', proxy: '电脑与 AI 账号', commands: '快捷操作', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求诊断', sessions: '对话', voyage: '工作回顾', stats: '使用统计' },
     typeLabel: { commands: '命令', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求', sessions: '对话', voyage: '工作回顾', stats: '使用统计' },
     search: '搜索名称 / 描述…', mineOnly: '仅自建', all: '全部',
     newBtn: '＋ 新建', edit: '编辑', save: '保存', cancel: '取消', del: '删除', uninstall: '卸载', create: '创建',
@@ -1438,7 +1435,7 @@ const I18N = {
     },
   },
   en: {
-    tabs: { heartflow: 'Assistant', settings: 'Settings', capabilities: 'Toolbox', connections: 'Connections', tasks: 'Tasks', today: 'Today', guide: 'Help', im: 'Chat apps', proxy: 'Computers & AI accounts', commands: 'Quick actions', skills: 'Skills', agents: 'Agents', plugins: 'Plugins', config: 'Config', workflows: 'Workflows', inspector: 'Inspector', sessions: 'Sessions', voyage: 'Voyage', stats: 'Overview' },
+    tabs: { heartflow: 'Assistant', settings: 'Settings', capabilities: 'Toolbox', connections: 'Connections', tasks: 'Tasks', today: 'Today', guide: 'Help', im: 'Chat apps', proxy: 'Computers & AI accounts', commands: 'Quick actions', skills: 'Skills', agents: 'Agents', plugins: 'Plugins', config: 'Config', workflows: 'Workflows', inspector: 'Inspector', sessions: 'Sessions', voyage: 'Work history', stats: 'Usage' },
     typeLabel: { commands: 'command', skills: 'skill', agents: 'agent', plugins: 'plugin', config: 'config', workflows: 'workflow', inspector: 'request', sessions: 'session', voyage: 'voyage', stats: 'stats' },
     search: 'Search name / description…', mineOnly: 'Mine', all: 'All',
     newBtn: '＋ New', edit: 'Edit', save: 'Save', cancel: 'Cancel', del: 'Delete', uninstall: 'Uninstall', create: 'Create',
@@ -1564,10 +1561,10 @@ const CAPS = {
   guide: { new: false, edit: false, del: false, filter: false, dashboard: true },
   heartflow: { new: false, edit: false, del: false, filter: false, dashboard: true },
   im: { new: false, edit: false, del: false, filter: false, dashboard: true },
-  inspector: { new: false, edit: false, del: false, filter: false },
+  inspector: { new: false, edit: false, del: false, filter: false, dashboard: true, report: true },
   sessions: { new: true, edit: false, del: false, filter: false },
-  voyage:   { new: false, edit: false, del: false, filter: false, dashboard: true },
-  stats:    { new: false, edit: false, del: false, filter: false, dashboard: true },
+  voyage:   { new: false, edit: false, del: false, filter: false, dashboard: true, report: true },
+  stats:    { new: false, edit: false, del: false, filter: false, dashboard: true, report: true },
 };
 // 支持项目作用域的专区
 for(const type of ['connections','capabilities','settings'])CAPS[type]={new:false,edit:false,del:false,filter:false,dashboard:true};
@@ -1619,6 +1616,7 @@ function routePath(type = state.type, key = state.current, view = routeView) {
   const query = new URLSearchParams();
   if (SCOPED.includes(type) && state.scope) query.set('scope', state.scope);
   if ((SCOPED.includes(type) || type === 'plugins') && state.resourceEngine && state.resourceEngine !== defaultResourceEngine()) query.set('engine', state.resourceEngine);
+  if (CAPS[type]?.report && state.reportMachine) query.set('machineId', state.reportMachine);
   if (type === 'sessions' && key && view) query.set('view', view);
   if (type === 'im' && imSelectedChannel !== 'feishu') query.set('channel', imSelectedChannel);
   return '/' + (type === 'heartflow' ? 'assistant' : type) + (key ? '/' + encodeURIComponent(key) : '') + (query.size ? '?' + query : '');
@@ -1645,7 +1643,7 @@ function readRoute() {
   const engine = query.get('engine');
   if (engine !== null && !hasEngine(engine)) throw new Error(ui('页面不存在', 'Page not found'));
   if (engine && !can(engine, 'resources', parts[0])) throw new Error(ui(`${engineLabel(engine)} 不支持此页面`, `${engineLabel(engine)} does not support this page`));
-  return { ...(engine ? { engine } : {}), ...(channel ? { channel } : {}), type: parts[0], key: parts[1] ? decodeURIComponent(parts[1]) : null, scope: query.get('scope') || '', view };
+  return { ...(CAPS[parts[0]].report && query.has('machineId') ? { machine: query.get('machineId') } : {}), ...(engine ? { engine } : {}), ...(channel ? { channel } : {}), type: parts[0], key: parts[1] ? decodeURIComponent(parts[1]) : null, scope: query.get('scope') || '', view };
 }
 async function restoreRoute() {
   conversationSearch.close();
@@ -1656,6 +1654,7 @@ async function restoreRoute() {
   try {
     const target = readRoute() || { type: Object.hasOwn(CAPS, localStorage.getItem('panel-section')) ? localStorage.getItem('panel-section') : 'sessions', key: null, scope: '', view: '', engine: state.resourceEngine };
     if (isResourceType(target.type)) { state.resourceEngine = knownEngine(target.engine, defaultResourceEngine()); localStorage.setItem('panel-resource-engine', state.resourceEngine); }
+    if (CAPS[target.type].report) state.reportMachine = target.machine || (target.key ? 'local' : '');
     if (target.type === 'capabilities') { toolboxParams = target.toolbox; toolbox?.restore(toolboxParams); }
     if (target.type === 'im' && target.channel) imSelectedChannel = target.channel;
     state.scope = SCOPED.includes(target.type) ? target.scope : '';
@@ -1742,7 +1741,7 @@ async function renderProductPage(type) {
     if(type==='connections'){
       body=`<p class="product-muted">连接你的消息来源与执行环境。助理使用已授权的消息范围，任务使用可用的执行设备。</p><div class="product-grid">${tile('im','聊天软件','接入飞书 / Lark 或企业微信智能机器人。')}${tile('proxy',t('tabs').proxy,'连接电脑，设置项目文件夹和 AI 账号。')}${tile('heartflow','助理关注范围','选择助理关注的聊天，以及通知与确认方式。')}</div><p class="product-note">机器人连接与个人聊天读取授权是不同能力。飞书机器人已连接，不代表助理可以读取你的所有聊天。</p>`;
     }else{
-      body=`<div class="product-grid">${tile('config','偏好与指令','管理个人偏好及项目约定。')}${tile('connections','连接管理','聊天软件、电脑和 AI 账号。')}${tile('guide','帮助与使用指南','了解如何开始对话和协作。')}</div><section class="product-advanced"><h3>工具与记录</h3><p class="product-muted">需要排查问题或查看详细运行数据时使用。</p><div class="product-grid">${tile('inspector','请求诊断','查看模型请求、上下文和响应。')}${tile('stats','使用统计','查看用量、成本与运行情况。')}${tile('voyage','工作回顾','按时间回看历史活动；当前基于 Claude 记录。')}</div></section>`;
+      body=`<div class="product-grid">${tile('config','偏好与指令','管理个人偏好及项目约定。')}${tile('connections','连接管理','聊天软件、电脑和 AI 账号。')}${tile('guide','帮助与使用指南','了解如何开始对话和协作。')}</div><section class="product-advanced"><h3>工具与记录</h3><p class="product-muted">需要排查问题或查看详细运行数据时使用。</p><div class="product-grid">${tile('inspector','请求诊断','查看模型请求、上下文和响应。')}${tile('stats','使用统计','查看用量、成本与运行情况。')}${tile('voyage','工作回顾','按电脑、项目和引擎找回最近的对话。')}</div></section>`;
     }
     if(state.type!==type)return;
     root.innerHTML=`<section class="product-page"><header><h1>${titles[type]}</h1>${type === 'settings' ? `<button type="button" class="btn" popovertarget="displayPanel">${esc(ui('字号与外观', 'Text size & appearance', '文字サイズと外観'))}</button>` : ''}</header>${body}</section>`;
@@ -1769,17 +1768,13 @@ async function switchType(type, updateRoute = true, initialKey = '') {
   chatAbort?.abort();
   stopRoutePoll();
   stopFeishuPolling();
-  disconnectLive();
-  stopInspectorPoll();
+  reports?.stop();
   state.items = [];
   const loading = document.createElement('p'); loading.className = 'list-empty'; loading.setAttribute('role', 'status'); loading.textContent = ui('正在加载…', 'Loading…'); $('#list').replaceChildren(loading);
   $('#libraryCount').textContent = '…'; $('#list-pager')?.setAttribute('hidden', '');
   state.type = type; state.current = null; state.editing = false; state.keyword = '';
   if (updateRoute) { ++routeRevision; writeRoute(); }
   updateWorkspaceChrome();
-  $('#capture-nav').hidden = true;
-  state.inspectorSession = ''; state.inspectorPurpose = '';
-  renderCaptureFilters();
   $('#search').value = '';
   $('#search').placeholder = type === 'sessions' ? t('searchSessionsPh') : t('search');
   $('#search').setAttribute('aria-label', $('#search').placeholder);
@@ -1802,9 +1797,7 @@ async function switchType(type, updateRoute = true, initialKey = '') {
   if (type === 'proxy') { await renderProxyTab(); return; }
   if (type === 'heartflow') { await openHeartflow(); return; }
   if (type === 'im') { await renderIMAccess(); return; }
-  if (type === 'voyage') { await renderVoyage(); return; }
-  if (CAPS[type].dashboard) { await renderStatsTab(); return; }
-  if (type === 'inspector') startInspectorPoll(); else stopInspectorPoll();
+  if (CAPS[type].report) { await openReport(initialKey); return; }
   if (type === 'sessions') {
     if(sessionNavigation){state.items=sessionNavigation.items;state.keyword=sessionNavigation.keyword;$('#search').value=state.keyword;listPage={...sessionNavigation.page};renderList();$('#list').scrollTop=sessionNavigation.scroll;
       if(updateRoute&&sessionNavigation.current){if(sessionNavigation.current==='__draft__'){state.current=null;if (!restoreChatPage('__draft__')) startChatDraft();}else openSessionChat(sessionNavigation.current);}
@@ -1909,13 +1902,11 @@ function renderList({ revealCurrent = false } = {}) {
   const previousScroll = list.scrollTop;
   if (CAPS[state.type].dashboard) { list.replaceChildren(); return; }
   const fragment = document.createDocumentFragment();
-  if (state.type === 'inspector') updateCaptureFilterCounts();
   const rows = state.type === 'sessions' ? ConversationState.sessionGroups(state.items) : state.items;
   const visibleItems = rows
     .filter(it => matchOrigin(it))
     .filter(it => state.type !== 'sessions' || (it.stages || [it]).some(row => matchesSessionEngine(row) && conversationSearch.matchesProject(row)))
     .filter(it => state.type !== 'sessions' || sessionTagView.matches(it))
-    .filter(it => state.type !== 'inspector' || matchesCaptureFilters(it))
     .filter(it => !kw || (state.type === 'sessions' ? (it.stages || [it]).some(row => kw.trim().split(/\s+/).every(word => [row.name, row.description, row.key, row.cwd, row.gitBranch, ...sessionTagView.forItem(it).map(tag => tag.name)].filter(Boolean).join(' ').toLowerCase().includes(word))) : it.name.toLowerCase().includes(kw) || (it.description || '').toLowerCase().includes(kw)));
   if (state.type === 'sessions') visibleItems.sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
   const isSessionList = state.type === 'sessions';
@@ -1924,7 +1915,7 @@ function renderList({ revealCurrent = false } = {}) {
   const isCurrent = item => item.key === state.current || item.stages?.some(stage => stage.key === state.current);
   const folder = isSessionList ? favoriteFolder(favorites.length, revealCurrent && favorites.some(isCurrent)) : null;
   if (folder) fragment.append(folder);
-  const pageKey = JSON.stringify([state.type, state.resourceEngine, state.scope, state.origin, kw, sessionEngine, sessionTagView.filterKey(), state.inspectorEngine, state.inspectorSession, state.inspectorPurpose]);
+  const pageKey = JSON.stringify([state.type, state.resourceEngine, state.scope, state.origin, kw, sessionEngine, sessionTagView.filterKey()]);
   const samePage = listPage.key === pageKey;
   if (!samePage) listPage = { key: pageKey, index: 0 };
   if (revealCurrent && state.current != null) {
@@ -1946,13 +1937,6 @@ function renderList({ revealCurrent = false } = {}) {
       div.innerHTML = `<div class="nm"></div><div class="ds"></div>`;
       div.querySelector('.nm').textContent = prefix + it.name;
       div.querySelector('.ds').textContent = it.description || '';
-      if (state.type === 'inspector') {
-        div.classList.add('capture-item'); div.dataset.captureId = String(key);
-        const sequence = document.createElement('span'); sequence.className = 'capture-sequence'; sequence.textContent = '#' + key;
-        sequence.title = ui('全局请求序号', 'Global request number');
-        const name = document.createElement('span'); name.className = 'capture-name'; name.textContent = it.name;
-        div.querySelector('.nm').replaceChildren(sequence, name);
-      }
       if (state.type === 'sessions') {
         const heading = div.querySelector('.nm');
         const title = document.createElement('span');
@@ -1987,9 +1971,6 @@ function renderList({ revealCurrent = false } = {}) {
         utag.textContent = '×' + it.uses;
         utag.title = t('usesTip');
         div.querySelector('.nm').appendChild(utag);
-      }
-      if (state.type === 'inspector') {
-        const engine = captureEngine(it); div.querySelector('.ds').prepend(engineTag(engine, engineLabel(engine)), document.createTextNode(' '));
       }
       div.onclick = () => {
         if (state.type === 'sessions' && splitWorkspace?.focusSession(key)) return;
@@ -2045,13 +2026,7 @@ function renderList({ revealCurrent = false } = {}) {
   }
   if (state.type === 'sessions') paintRoutes();
   list.scrollTop = samePage ? previousScroll : 0;
-  if (revealCurrent && state.type === 'inspector') {
-    const current = list.querySelector('.item.active');
-    if (current) {
-      const row = current.getBoundingClientRect(), viewport = list.getBoundingClientRect();
-      list.scrollTop += (row.top + row.bottom - viewport.top - viewport.bottom) / 2;
-    }
-  }
+
 }
 
 function showSessionStages(group) {
@@ -2153,7 +2128,7 @@ async function openItem(key, displayName) {
   if (state.editing && !confirm(t('unsaved'))) return;
   state.editing = false;
   closeExpandedWindow();
-  if (state.type === 'inspector') return openInspect(key);
+  if (state.type === 'inspector') return reports.inspect(key);
   if (state.type === 'sessions' && !state.sessionDetail && chatView.sessionId === key && chatView.run && $('#chat-messages')) return;
   // 会话默认打开为可接续的对话；“详情”按钮才走原来的说明页
   if (state.type === 'sessions' && !state.sessionDetail) return openSessionChat(key);
@@ -2544,122 +2519,41 @@ $('#importFile').onchange = async e => {
   e.target.value = '';
 };
 
-// ---------- 航程 Voyage ----------
-async function renderVoyage() {
-  try {
-    const d = await api('GET', 'voyage');
-    if (state.type !== 'voyage') return;
-    $('#empty').style.display = 'none';
-    $('#title').firstChild.textContent = t('tabs')['voyage'];
-    $('#fpath').textContent = '~/.claude/history.jsonl';
-    $('#editBtn').disabled = $('#delBtn').disabled = true;
-    setEditMode(false);
-    $('#metabar').style.display = 'none';
-    $('#render').style.display = 'block';
-    $('#render').classList.add('wide');
-    if (state.type !== 'voyage') return;
-    $('#render').innerHTML = viewHeading('voyage') + voyageHTML(d);
-    // 河流默认滚到最右（最近）
-    const river = $('#river'); if (river) river.scrollLeft = river.scrollWidth;
-    // 绑定点击：河流节点 + 故事线里的会话 → 打开会话
-    $('#render').querySelectorAll('[data-sid]').forEach(el => {
-      el.onclick = async () => { await switchType('sessions'); await openItem(el.dataset.sid); };
-    });
-  } catch (e) { toast(t('loadFail') + e.message, false); }
-}
-
-const projColor = (proj, projects) => CHART_COLORS[Math.max(0, projects.indexOf(proj)) % CHART_COLORS.length];
-
-function voyageHTML(d) {
-  if (!d.span) return `<p style="color:var(--muted)">${esc(t('voyageEmpty'))}</p>`;
-  const spanDays = Math.round((new Date(d.span.to) - new Date(d.span.from)) / 86400e3) + 1;
-  let h = `<div class="voyage-hero">${fmt(t('voyageHero'), {
-    days: `<b>${spanDays}</b>`, sessions: `<b>${d.totalSessions}</b>`,
-    projects: `<b>${d.projects.length}</b>`, active: `<b>${d.activeDays}</b>`,
-  })}<br><span style="color:var(--muted);font-size:0.78125rem">${esc(d.span.from)} → ${esc(d.span.to)}</span></div>`;
-
-  // 项目图例
-  h += '<div class="proj-legend">' + d.projects.slice(0, 12).map(p =>
-    `<span><span class="legdot" style="background:${projColor(p, d.projects)}"></span>${esc(p)}</span>`).join('') + '</div>';
-
-  // 时间之河：每天一列，堆叠该天各会话（按 prompt 数定高、按项目着色）
-  h += `<h3 style="font-size:0.84375rem;margin:6px 0 8px;color:var(--accent2)">🌊 ${esc(t('voyageRiver'))}</h3>`;
-  h += '<div class="river" id="river">';
-  for (const day of d.days) {
-    let col = `<div class="daycol" title="${esc(day.date)} · ${day.sessions.length} ${t('voyageSessUnit')}">`;
-    for (const s of day.sessions) {
-      const ht = Math.min(60, 6 + s.prompts * 3);
-      col += `<div class="seg" data-sid="${esc(s.id)}" style="height:${ht}px;background:${projColor(s.proj, d.projects)};cursor:pointer" title="${esc(s.title)}"></div>`;
-    }
-    h += col + '</div>';
-  }
-  h += '</div>';
-  h += `<div class="river-axis"><span>${esc(d.span.from)}</span><span>${esc(d.span.to)} →</span></div>`;
-
-  // 故事线（航段）
-  h += `<h3 style="font-size:0.84375rem;margin:22px 0 8px;color:var(--accent2)">🚩 ${esc(t('voyageLegs'))}</h3>`;
-  for (const l of d.storylines) {
-    h += `<details class="leg"><summary>
-      <span class="legdot" style="background:${projColor(l.proj, d.projects)}"></span>
-      <span class="leg-title">${esc(l.title)}</span>
-      <span class="leg-meta">${esc(l.proj)} · ${l.from}→${l.to} · ${fmt(t('voyageLegMeta'), { s: l.sessionCount, d: l.days })}</span>
-    </summary><div class="leg-sessions">`;
-    for (const s of l.sessions) {
-      h += `<div class="leg-sess" data-sid="${esc(s.id)}">
-        <span class="ls-date">${new Date(s.start).toISOString().slice(5, 10)}</span>
-        <span class="ls-title${s.hasTranscript ? '' : ' ls-ghost'}">${esc(s.title)}${s.hasTranscript ? '' : ' ·(无记录)'}</span>
-      </div>`;
-    }
-    h += '</div></details>';
-  }
-  return h;
-}
-
-// ---------- Inspector 抓包 ----------
-let _insStorage;
-let _insTimer = null, _insProxyPort = 0, _insRevision = '', _insRefreshing = false, _insIndexing = false, _insIndexError = '';
-function startInspectorPoll() { stopInspectorPoll(); _insRevision = ''; refreshInspector(); _insTimer = setInterval(refreshInspector, 2500); }
-function stopInspectorPoll() { if (_insTimer) { clearInterval(_insTimer); _insTimer = null; } }
-async function refreshInspector() {
-  if (state.type !== 'inspector') return stopInspectorPoll();
-  if (document.hidden || _insRefreshing) return;
-  _insRefreshing = true;
-  try {
-    const d = await api('GET', 'inspector' + (_insRevision === '' ? '' : '?since=' + _insRevision));
-    if (state.type !== 'inspector') return;
-    if (d.unchanged) return;
-    _insRevision = d.revision;
-    _insStorage = d.storage; updateCaptureStorage();
-    _insProxyPort = d.proxyPort; _insIndexing = !!d.indexing; _insIndexError = d.indexError || '';
-    const changed = JSON.stringify(d.items.map(i => i.key)) !== JSON.stringify(state.items.map(i => i.key));
-    state.items = d.items; updateCaptureFilterCounts();
-    document.querySelector('.tab[data-type="inspector"] .cnt').textContent = d.items.length;
-    if (changed) { const top = $('#list').scrollTop; renderList(); $('#list').scrollTop = top; }
-    if (!d.items.length && !state.current) renderInspectorEmpty();
-    if (state.current) {
-      const key = state.current;
-      api('GET', 'inspector/' + encodeURIComponent(key) + '/navigation').then(data => { if (state.type === 'inspector' && state.current === key && data.navigation) renderCaptureNavigation(data); }).catch(() => {});
-    }
-  } catch {} finally { _insRefreshing = false; }
-}
-function renderInspectorEmpty() {
-  if (_insIndexing || _insIndexError) {
-    $('#empty').style.display = 'none'; $('#render').style.display = 'block';
-    $('#render').innerHTML = viewHeading('inspector') + `<div class="chart"><h3>${esc(_insIndexing ? rt('正在加载历史记录', 'Loading historical records') : rt('历史记录暂不可读', 'History is temporarily unavailable'))}</h3><p>${esc(_insIndexing ? rt('历史记录正在后台加载，新请求可以照常使用。', 'Historical records are loading in the background. New requests remain available.') : rt('已有文件未删除，请检查磁盘和服务日志。', 'Existing files are preserved. Check disk space and service logs.'))}</p></div>`; return;
-  }
-  const cmd = `ANTHROPIC_BASE_URL=http://localhost:${_insProxyPort || 4322} claude`;
+let reports;
+async function openReport(key) {
+  const root = $('#render');
   $('#empty').style.display = 'none';
-  $('#render').style.display = 'block';
-  $('#render').classList.remove('wide');
-  $('#render').innerHTML = viewHeading('inspector') + `<div class="chart"><h3>${esc(ui('开始捕获请求', 'Start capturing requests'))}</h3>
-    <p style="color:var(--muted);font-size:0.84375rem;margin-bottom:12px">${esc(t('insEmpty'))}</p>
-    <pre style="background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:14px;font-family:ui-monospace,monospace;font-size:0.8125rem">${esc(cmd)}</pre>
-    <div style="margin-top:12px"><button class="btn primary" id="insCopyBtn">${esc(t('insCopy'))}</button></div>
-    <p style="color:var(--muted);font-size:0.71875rem;margin-top:12px">${esc(t('insHint'))}</p></div>${enginesWith('capture').filter(engine => engine.id !== LEGACY_ENGINE).map(engine => `<div class="chart"><h3>${esc(engine.label)}</h3><p class="route-muted">${esc(engineCopy(engine.id, 'captureSetup') || ui(`在接入页为 ${engine.label} 开启抓包。`, `Enable capture for ${engine.label} in Connections.`))}</p><button type="button" class="btn" data-capture-setup="${esc(engine.id)}">${esc(ui(`配置 ${engine.label} 接入`, `Configure ${engine.label}`))} →</button></div>`).join('')}`;
-  document.querySelectorAll('[data-capture-setup]').forEach(button => button.onclick = () => { localStorage.setItem('panel-connection-engine', button.dataset.captureSetup); switchType('proxy'); });
-  const cb = $('#insCopyBtn');
-  if (cb) cb.onclick = () => { navigator.clipboard.writeText(cmd); toast('✓'); };
+  root.style.display = 'block'; root.classList.add('wide');
+  if (!reports) reports = createReportsUI({
+    root, api, ui, esc, engineLabel, capturePurposeLabel,
+    selectRoute(machine, key, mode = 'push', label) {
+      if (label || machine !== state.reportMachine) {
+        state.reportLabel = label || machine;
+        $('#workspaceScope').textContent = state.reportLabel;
+        $('#sectionCrumb').textContent = state.reportLabel + ' / ' + t('tabs')[state.type];
+      }
+      state.reportMachine = machine; state.current = key; writeRoute(mode);
+    },
+    openSession: async id => { await switchType('sessions', false, id); await openItem(id); },
+    clearSearch: clearCaptureSearch,
+    detail(host, record, inspect, filter) {
+      host.innerHTML = '<div class="report-detail-tools"><div class="capture-nav"></div><div id="capture-search" class="capture-search"></div></div><div data-record></div>';
+      renderCaptureNavigation(host.querySelector('.capture-nav'), record, inspect, filter);
+      mountCaptureSearch(renderCaptureDetail(host.querySelector('[data-record]'), record));
+    },
+    usageDetails(host, data, engine) {
+      if (engine !== LEGACY_ENGINE) { host.innerHTML = tokenStatsHTML(data, engine); return; }
+      function draw() {
+        host.innerHTML = statsHTML(data);
+        host.querySelectorAll('[data-range]').forEach(b => b.onclick = () => { statsRange = Number(b.dataset.range); draw(); });
+      }
+      draw();
+    },
+    share: (machine, signal) => openWrapped(wrappedDays, machine, signal),
+  });
+  await reports.open(state.type, state.reportMachine, key);
 }
+
 // Search source text before opening lazy blocks; render only the selected match.
 let captureFind = null;
 function findCaptureMatches(blocks, query) {
@@ -2679,7 +2573,7 @@ function findCaptureMatches(blocks, query) {
 }
 function clearCaptureSearch() {
   captureFind?.destroy(); captureFind = null;
-  const host = $('#capture-search'); host.hidden = true; host.replaceChildren();
+  const host = $('#capture-search'); if (host) { host.hidden = true; host.replaceChildren(); }
 }
 function mountCaptureSearch(blocks) {
   clearCaptureSearch();
@@ -2889,67 +2783,11 @@ function captureEngine(item) {
   // Records from before captures carried an engine id: only proxy provenance identifies Codex.
   return ['codex-chatgpt', 'codex-api'].includes(item.upstreamId) || /^(?:Codex 订阅|Codex API Key)\s*·/.test(item.description || '') ? 'codex' : 'claude';
 }
-function matchesCaptureContext(item) { return (!state.inspectorEngine || captureEngine(item) === state.inspectorEngine) && (!state.inspectorSession || item.sessionId === state.inspectorSession); }
-function matchesCaptureFilters(item) { return matchesCaptureContext(item) && (!state.inspectorPurpose || item.purpose === state.inspectorPurpose); }
-function captureFilterCounts(items) {
-  const keyword = (state.keyword || '').toLowerCase();
-  const counts = { '': 0 };
-  for (const item of items) {
-    if (!matchesCaptureContext(item) || (keyword && !(item.name || '').toLowerCase().includes(keyword) && !(item.description || '').toLowerCase().includes(keyword))) continue;
-    counts['']++; counts[item.purpose || 'other'] = (counts[item.purpose || 'other'] || 0) + 1;
-  }
-  return counts;
-}
-function updateCaptureFilterCounts() {
-  const select = $('#capture-filters select'); if (!select || state.type !== 'inspector') return;
-  const counts = captureFilterCounts(state.items);
-  Array.from(select.options).forEach(option => { const value = String(counts[option.value] || 0); if (option.dataset.count !== value) option.dataset.count = value; });
-}
 function capturePurposeLabel(purpose, inferred = false) {
   const labels = { model_request: ui('模型调用', 'Model call'), compaction: ui('压缩 / 摘要', 'Compaction / summary'), title: ui('标题生成', 'Title generation'), count_tokens: ui('Token 计数', 'Token count'), models: ui('模型列表', 'Model discovery'), oauth: ui('认证', 'Authentication'), other: ui('其他接口', 'Other API') };
   return (labels[purpose] || labels.other) + (inferred ? ui('（推测）', ' (inferred)') : '');
 }
-function updateCaptureStorage() {
-  const note = document.getElementById('capture-storage');
-  if (!note || !_insStorage) return;
-  const clear = document.getElementById('capture-archive-clear');
-  if (clear) clear.hidden = !_insStorage.legacyBytes;
-  const size = n => n >= 1024**3 ? (n / 1024**3).toFixed(1)+' GiB' : Math.ceil(n / 1024**2)+' MiB';
-  note.textContent = ui('近期抓包 ', 'Recent captures ') + size(_insStorage.retainedBytes) + ' / ' + size(_insStorage.maxBytes)
-    + (_insStorage.legacyBytes ? ui(' · 历史归档 ', ' · Archived ') + size(_insStorage.legacyBytes) : '');
-  note.title = ui('新记录按容量滚动保留。升级前的大文件单独归档，可继续查看。', 'New captures rotate by size. The legacy archive remains available.');
-}
-function renderCaptureFilters() {
-  const host = $('#capture-filters'); host.hidden = state.type !== 'inspector'; host.replaceChildren();
-  if (host.hidden) return;
-  const engines = document.createElement('div'); engines.className = 'engine-filter capture-engine-filter'; engines.setAttribute('role', 'group'); engines.setAttribute('aria-label', ui('抓包引擎', 'Capture engine'));
-  for (const [value, label] of [['', ui('全部', 'All', 'すべて')], ...enginesWith('capture').map(engine => [engine.id, engine.label])]) {
-    const button = document.createElement('button'); button.type = 'button'; button.textContent = label; button.dataset.captureEngine = value; button.setAttribute('aria-pressed', String((state.inspectorEngine || '') === value));
-    button.onclick = () => { state.inspectorEngine = value; renderCaptureFilters(); renderList(); }; engines.append(button);
-  }
-  host.append(engines);
-  const select = document.createElement('select'); select.setAttribute('aria-label', ui('调用类型', 'Call type'));
-  select.add(new Option(ui('所有调用类型', 'All call types'), ''));
-  for (const purpose of ['model_request', 'compaction', 'title', 'count_tokens', 'models', 'oauth', 'other']) select.add(new Option(capturePurposeLabel(purpose), purpose));
-  select.value = state.inspectorPurpose || ''; select.onchange = () => { state.inspectorPurpose = select.value; renderList(); };
-  host.append(select); updateCaptureFilterCounts();
-  const storage = document.createElement('small'); storage.id = 'capture-storage'; storage.className = 'route-muted';
-  const clearArchive = document.createElement('button');
-  clearArchive.type = 'button'; clearArchive.id = 'capture-archive-clear'; clearArchive.className = 'btn'; clearArchive.hidden = true;
-  clearArchive.textContent = ui('删除历史归档', 'Delete archive');
-  clearArchive.onclick = async () => {
-    if (!confirm(ui('永久删除升级前的抓包归档？近期抓包会保留。', 'Permanently delete the legacy archive? Recent captures will be kept.'))) return;
-    try { await api('DELETE','inspector/archive'); await refreshInspector(); }
-    catch (error) { toast(error.message); }
-  };
-  host.append(storage, clearArchive); updateCaptureStorage();
-  if (state.inspectorSession) {
-    const clear = document.createElement('button'); clear.type = 'button'; clear.className = 'btn'; clear.textContent = ui('当前会话 ×', 'Current session ×');
-    clear.title = state.inspectorSession; clear.onclick = () => { state.inspectorSession = ''; renderCaptureFilters(); renderList(); }; host.append(clear);
-  }
-}
-function renderCaptureNavigation(record) {
-  const host = $('#capture-nav'); host.hidden = false; host.replaceChildren();
+function renderCaptureNavigation(host, record, inspect, filterSession) {
   const nav = record.navigation;
   if (!nav?.sessionId) {
     const note = document.createElement('span'); note.className = 'capture-session-unknown'; note.textContent = ui('未提供会话 ID', 'No session ID'); host.append(note); return;
@@ -2957,75 +2795,17 @@ function renderCaptureNavigation(record) {
   const session = document.createElement('a'); session.className = 'capture-session-link';
   session.href = '/sessions/' + encodeURIComponent(nav.sessionId);
   session.textContent = ui('会话：', 'Session: ') + (nav.sessionTitle || nav.sessionId.slice(0, 8)); session.title = (nav.sessionTitle ? nav.sessionTitle + '\n' : '') + nav.sessionId;
-  session.onclick = async e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); await switchType('sessions'); await openItem(nav.sessionId); };
+  session.onclick = async e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); await switchType('sessions', false, nav.sessionId); await openItem(nav.sessionId); };
   const position = document.createElement('span'); position.className = 'capture-position'; position.textContent = nav.position + ' / ' + nav.total;
   position.title = ui('按请求进入代理的顺序，包含所有调用类型', 'Request arrival order, including all call types');
   const previous = document.createElement('button'), next = document.createElement('button'), filter = document.createElement('button');
   for (const [button, label, key] of [[previous, ui('← 上一个', '← Previous'), nav.previousId], [next, ui('下一个 →', 'Next →'), nav.nextId]]) {
-    button.type = 'button'; button.className = 'btn'; button.textContent = label; button.disabled = !key; button.onclick = () => openInspect(key);
+    button.type = 'button'; button.className = 'btn'; button.textContent = label; button.disabled = !key; button.onclick = () => inspect(key);
   }
   filter.type = 'button'; filter.className = 'btn'; filter.textContent = ui('仅看此会话', 'Filter session');
-  filter.onclick = () => { state.inspectorSession = nav.sessionId; renderCaptureFilters(); renderList(); };
+  filter.onclick = () => filterSession(nav.sessionId);
   host.append(session, previous, position, next, filter);
 }
-async function openInspect(key) {
-  closeExpandedWindow();
-  const revision = ++detailRevision;
-  try {
-    const r = await api('GET', 'inspector/' + encodeURIComponent(key));
-    if (state.type !== 'inspector' || revision !== detailRevision) return;
-    state.current = key;
-    routeView = ''; writeRoute();
-    renderCaptureNavigation(r);
-    document.body.dataset.libraryOpen = 'false';
-    syncPanelToggles();
-    $('#empty').style.display = 'none';
-    $('#title').firstChild.textContent = (r.model || '?') + ' · ' + r.status;
-    $('#fpath').textContent = r.path + ' · ' + Math.round(r.durationMs / 1000) + 's';
-    $('#editBtn').disabled = $('#delBtn').disabled = true;
-    setEditMode(false);
-    $('#metabar').style.display = 'none';
-    const wrap = document.createElement('div');
-    wrap.style.maxWidth = '980px';
-    const searchBlocks = renderCaptureDetail(wrap, r);
-    $('#render').style.display = 'block';
-    $('#render').classList.add('wide');
-    $('#render').innerHTML = '';
-    $('#render').appendChild(wrap);
-    $('#content').scrollTop = 0;
-    mountCaptureSearch(searchBlocks);
-    renderList({ revealCurrent: true });
-  } catch (e) { toast(t('loadFail') + e.message, false); }
-}
-// ---------- Live 实时监控 ----------
-
-// One stream per page visit: stats re-renders (range buttons, background loads) reuse it and repaint the last sample.
-let liveES = null, liveLast = null, liveUrl = '';
-function paintLive(d = liveLast) {
-  const bar = $('#liveBar');
-  if (!bar || !d) return;
-  bar.classList.toggle('over', !!d.overBudget);
-  $('#lvCost').textContent = '$' + Number(d.cost || 0).toFixed(2);
-  $('#lvBurn').textContent = '$' + Number(d.burnPerHour || 0).toFixed(2) + '/h';
-  $('#lvAct').textContent = String(d.activeSessions ?? 0);
-  const bi = $('#lvBudget');
-  if (bi && document.activeElement !== bi && !bi.dataset.set) {
-    bi.value = d.budget || '';
-    bi.dataset.set = '1';
-  }
-}
-function connectLive() {
-  const url = '/api/live?lang=' + lang;
-  if (liveES && liveUrl === url && liveES.readyState !== EventSource.CLOSED) { paintLive(); return; }
-  disconnectLive();
-  liveUrl = url; liveES = new EventSource(url);
-  liveES.onmessage = e => {
-    let d;
-    try { d = JSON.parse(e.data); } catch { return; }
-    liveLast = d; paintLive(d);
-  };
-}
-function disconnectLive() { if (liveES) { liveES.close(); liveES = null; } }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => switchType(t.dataset.type));
 function toggleLibrary(force) {
   if (!window.matchMedia('(max-width: 560px)').matches) {
@@ -3163,7 +2943,7 @@ document.querySelectorAll('.fbtn').forEach(b => b.onclick = () => {
   loadCounts();
 });
 document.addEventListener('keydown', e => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && !expandedWindow && !$('#capture-search').hidden) { e.preventDefault(); $('#capture-search input').focus(); $('#capture-search input').select(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && !expandedWindow && $('#capture-search input')) { e.preventDefault(); $('#capture-search input').focus(); $('#capture-search input').select(); return; }
   if (e.key === 'Escape' && expandedWindow) { e.preventDefault(); closeExpandedWindow(); return; }
   if ((e.metaKey || e.ctrlKey) && e.key === 's' && state.editing) { e.preventDefault(); $('#saveBtn').click(); }
   if (e.key === 'Escape') {
@@ -3347,21 +3127,6 @@ const CHART_COLORS = ['#7c9fbe', '#87b29e', '#b9a17e', '#a499be', '#c48e8b', '#b
 
 let statsRange = 42; // 每日图展示的天数，0 = 全部
 
-// Overview tabs come from the registry; each engine's usage loads from its own stats route.
-let statsEngine = localStorage.getItem('panel-stats-engine') || '';
-async function renderStatsTab() {
-  const revision = (state.statsRevision || 0) + 1; state.statsRevision = revision;
-  statsEngine = knownEngine(statsEngine);
-  state.engineStats ||= {}; state.statsLoading = Object.fromEntries(engineIds().map(id => [id, true])); state.statsErrors = {};
-  $('#empty').style.display = 'none'; $('#render').style.display = 'block'; $('#render').classList.add('wide');
-  $('#title').firstChild.textContent = t('tabs').stats; $('#fpath').textContent = '';
-  renderStatsNow();
-  await Promise.allSettled(engineIds().map(async id => {
-    try { const result = await api('GET', statsRoute(id)); if (state.statsRevision === revision) state.engineStats[id] = result; }
-    catch (error) { if (state.statsRevision === revision) state.statsErrors[id] = error.status === 404 ? '' : error.message; }
-    finally { if (state.statsRevision === revision) { state.statsLoading[id] = false; if (state.type === 'stats') renderStatsNow(); } }
-  }));
-}
 // Token-only usage (engines without cost data).
 function tokenStatsHTML(d, id) {
   const label = engineLabel(id);
@@ -3380,59 +3145,16 @@ function tokenStatsHTML(d, id) {
   const table = (title, rows = []) => `<div class="chart"><h3>${esc(title)}</h3><div class="table-scroll"><table class="usage"><thead><tr><th>${esc(ui('名称', 'Name'))}</th><th class="num">Input</th><th class="num">Output</th><th class="num">Cached</th></tr></thead><tbody>${rows.length ? rows.map(r => `<tr><td>${esc(r.key)}</td>${[r.input, r.output, r.cached].map(v => `<td class="num">${Number(v || 0).toLocaleString()}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="4">${esc(ui('暂无记录', 'No records yet'))}</td></tr>`}</tbody></table></div></div>`;
   return h + table(ui('模型用量', 'Usage by model'), d.models) + table(ui('每日用量 · 最近 30 天记录', 'Daily usage · Latest 30 recorded days'), (d.daily || []).slice(-30).reverse());
 }
-// First-run checklist: every step states whether it is done and offers its one action.
-async function renderOnboarding() {
-  const host = document.createElement('section'); host.className = 'onboarding chart'; host.hidden = true;
-  $('#render .view-heading')?.after(host);
-  let d; try { d = await api('GET', 'feishu'); } catch { return; }
-  if (!host.isConnected) return;
-  const rtm = d.runtime || {}, users = (d.config?.allowedUserIds || []).length || d.config?.allowAllUsers;
-  const steps = [
-    { done: d.phase === 'connected', title: ui('连接飞书机器人', 'Connect a Feishu bot'), hint: ui('扫一次码，自动创建机器人、开通卡片按钮', 'One scan creates the bot and enables card buttons'), action: ui('去扫码', 'Scan'), run: () => switchType('im') },
-    { done: !!users, title: ui('配对你的飞书账号', 'Pair your Feishu account'), hint: ui('扫码创建时会自动配对扫码人', 'The person who scans is paired automatically'), action: ui('去配对', 'Pair'), run: () => switchType('im') },
-    ...(rtm.supported ? [{ done: rtm.keepAwake && rtm.autoStart, title: ui('保持在线', 'Stay online'), hint: rtm.keepAwake && rtm.autoStart && !rtm.lidSleepDisabled ? ui('合盖仍会睡眠，可在终端运行 sudo pmset -a disablesleep 1', 'Closing the lid still sleeps') : ui('防止 Mac 睡眠，登录后自动启动', 'Keep awake and start at login'), action: ui('一键开启', 'Turn on'), run: async () => { await api('PUT', 'feishu', { keepAwake: true, autoStart: true }); toast(ui('已开启保持在线', 'Staying online')); } }] : []),
-    { done: (d.inbox?.messageCount || 0) > 0, title: ui('在飞书里发第一条消息', 'Send your first message in Feishu'), hint: ui('私聊机器人，或拉进群后 @它', 'Message the bot, or @mention it in a group'), action: '', run: null },
-  ];
-  if (steps.every(step => step.done)) return;
-  host.hidden = false;
-  host.innerHTML = `<div class="onboarding-head"><h3>${esc(ui('开始使用', 'Get started'))}</h3><span class="route-muted">${steps.filter(s => s.done).length}/${steps.length}</span></div><ol>${steps.map((step, i) => `<li class="${step.done ? 'done' : ''}"><span class="onboarding-mark">${step.done ? '✓' : i + 1}</span><div><strong>${esc(step.title)}</strong><small class="route-muted">${esc(step.hint)}</small></div>${!step.done && step.run ? `<button type="button" class="btn${i === steps.findIndex(s => !s.done) ? ' primary' : ''}" data-onboard="${i}">${esc(step.action)}</button>` : ''}</li>`).join('')}</ol>`;
-  host.querySelectorAll('[data-onboard]').forEach(button => button.onclick = async () => { try { await steps[+button.dataset.onboard].run(); if (state.type === 'stats') { host.remove(); renderOnboarding(); } } catch (error) { toast(error.message, false); } });
-}
-function renderStatsNow() {
-  statsEngine = knownEngine(statsEngine);
-  const stats = state.engineStats || {}, current = stats[statsEngine], label = engineLabel(statsEngine);
-  const sessionsOf = d => d ? fmtNum(d.totalSessions ?? d.sessions) + ui(' 个会话', ' sessions', ' セッション') : ui('暂无记录', 'No records', '記録なし');
-  const intro = viewHeading('stats', `<div class="workspace-actions"><button type="button" class="btn" id="overview-connect">${esc(ui('管理接入', 'Connections'))}</button><button type="button" class="btn primary" id="overview-chat">＋ ${esc(ui('新建会话', 'New conversation'))}</button></div>`);
-  const tabs = `<div class="engine-tabs overview-engines" role="group" aria-label="${esc(ui('查看引擎用量', 'View engine usage'))}">${ENGINES.map(engine => `<button type="button" data-stats-engine="${esc(engine.id)}" style="${engineStyle(engine.id)}" aria-pressed="${statsEngine === engine.id}">${engineEmblem(engine.id)}<span><strong>${esc(engine.label)}</strong><small>${esc(sessionsOf(stats[engine.id]))}</small></span><span class="engine-tab-action">${esc(ui('查看用量', 'View usage'))} ${icon('arrow')}</span></button>`).join('')}</div>`;
-  const costs = can(statsEngine, 'usage.cost');
-  const loading = state.statsLoading?.[statsEngine] && !current;
-  const detail = loading ? `<div class="route-empty" role="status"><h3>${esc(ui('正在读取用量…', 'Loading usage…'))}</h3><p>${esc(ui('历史记录在后台统计，你可以继续切换页面。', 'History is being processed in the background. You can keep browsing.'))}</p></div>`
-    : !costs ? tokenStatsHTML(current, statsEngine)
-    : current ? statsHTML(current) : `<div class="route-empty"><h3>${esc(ui(`暂无 ${label} 用量记录`, `No ${label} usage yet`))}</h3><p class="route-muted">${esc(ui('接入账号并开始对话后，这里会显示用量和费用趋势。', 'Connect an account and start a conversation to see usage and spending.'))}</p></div>`;
-  const error = state.statsErrors?.[statsEngine];
-  $('#render').innerHTML = intro + tabs + `<div class="engine-detail"><div class="engine-detail-heading"><h3>${esc(label)} · ${esc(ui('用量详情', 'Usage details'))}</h3>${can(statsEngine, 'wrapped') && current ? `<button class="btn" id="wrappedBtn">${esc(t('wrappedBtn').replace(/^🎁\s*/, ''))}</button>` : ''}</div>${error ? `<p class="data-source" role="status">${esc(t('loadFail') + error)}</p>` : ''}${detail}</div>`;
-  $('#overview-connect').onclick = () => switchType('proxy');
-  renderOnboarding();
-  $('#overview-chat').onclick = async () => { localStorage.setItem('panel-chat-engine', statsEngine); await switchType('sessions'); openNewChat(); };
-  document.querySelectorAll('[data-stats-engine]').forEach(button => button.onclick = () => { statsEngine = button.dataset.statsEngine; localStorage.setItem('panel-stats-engine', statsEngine); renderStatsNow(); });
-  $('#render').querySelectorAll('.rangebtn').forEach(b => { b.onclick = () => { statsRange = +b.dataset.range; renderStatsNow(); }; });
-  const wb = $('#wrappedBtn'); if (wb) wb.onclick = () => openWrapped(wrappedDays);
-  // The live bar is part of the cost view; keep its stream across re-renders instead of reconnecting each time.
-  if (costs && current && $('#liveBar')) connectLive(); else disconnectLive();
-  const bi = $('#lvBudget');
-  if (bi) bi.onchange = async () => {
-    try { await api('PUT', 'panel-config', { dailyBudget: Number(bi.value) || 0 }); toast(t('budgetSaved')); }
-    catch (e) { toast(t('saveFail') + e.message, false); }
-  };
-}
-
 // ---------- Wrapped 分享卡片 ----------
 let wrappedDays = 7;
 
-async function openWrapped(days) {
+let wrappedRevision = 0;
+async function openWrapped(days, machine, signal) {
+  const revision = ++wrappedRevision;
   wrappedDays = days;
   try {
-    const d = await api('GET', `wrapped?days=${days}`);
+    const d = await api('GET', 'wrapped?' + new URLSearchParams({ days, machineId: machine }), undefined, { signal });
+    if (signal.aborted || revision !== wrappedRevision) return;
     drawWrapped(d);
     // 范围按钮
     const wr = $('#wrange');
@@ -3441,13 +3163,13 @@ async function openWrapped(days) {
       const b = document.createElement('button');
       b.className = 'rangebtn' + (v === days ? ' active' : '');
       b.textContent = lbl;
-      b.onclick = () => openWrapped(v);
+      b.onclick = () => openWrapped(v, machine, signal);
       wr.appendChild(b);
     }
     $('#wdl').textContent = t('wDownload');
     $('#wclose').textContent = t('cancel');
     $('#wmodal').style.display = 'flex';
-  } catch (e) { toast(t('loadFail') + e.message, false); }
+  } catch (e) { if (!signal.aborted) toast(t('loadFail') + e.message, false); }
 }
 $('#wclose').onclick = () => { $('#wmodal').style.display = 'none'; };
 $('#wmodal').addEventListener('click', e => { if (e.target === $('#wmodal')) $('#wmodal').style.display = 'none'; });
@@ -3560,26 +3282,14 @@ function drawWrapped(d) {
 
 function statsHTML(d) {
   let h = '';
-  // Live 实时条
-  h += `<div id="liveBar"><span class="dot"></span>
-    <span><span class="lv">${esc(t('liveToday'))}</span> <b class="cost" id="lvCost">—</b></span>
-    <span><span class="lv">${esc(t('liveBurn'))}</span> <b id="lvBurn">—</b></span>
-    <span><span class="lv">${esc(t('liveActive'))}</span> <b id="lvAct">—</b></span>
-    <span style="margin-left:auto"><span class="lv">${esc(t('liveBudget'))}</span> <input id="lvBudget" type="number" min="0" step="1"></span></div>`;
-  // 概览卡片
   const days = d.dailyActivity || [];
-  const cards = [
-    [fmtNum(d.totalSessions), t('stTotalSessions')],
-    [fmtNum(d.totalMessages), t('stTotalMessages')],
-    [String(days.length), t('stActiveDays')],
-    [(d.firstSessionDate || '').slice(0, 10) || '—', t('stSince')],
-  ];
-  h += '<div class="cards">' + cards.map(([v, k]) => `<div class="card"><div class="v">${esc(v)}</div><div class="k">${esc(k)}</div></div>`).join('') + '</div>';
   if (d.source === 'transcripts') h += `<div class="stats-source">${esc(t('stSource'))}</div>`;
   h += '<div class="stats-grid">';
 
   // 每日消息量，单一系列：单色 + 峰值直接标注 + 悬浮提示 + 时间范围切换
-  const recent = statsRange ? days.slice(-statsRange) : days;
+  const cutoff = new Date((d.reportDate || new Date().toISOString().slice(0,10)) + 'T12:00:00Z');
+  cutoff.setUTCDate(cutoff.getUTCDate() - statsRange + 1);
+  const recent = statsRange ? days.filter(x => x.date >= cutoff.toISOString().slice(0,10)) : days;
   if (recent.length) {
     const max = Math.max(...recent.map(x => x.messageCount), 1);
     const maxIdx = recent.findIndex(x => x.messageCount === max);
@@ -3767,9 +3477,9 @@ async function setLang(code) {
   if (state.type === 'im') { await renderIMAccess(); return; }
   if (state.type === 'proxy') { await renderProxyTab(); return; }
   if (state.type === 'sessions' && $('#chat-messages') && !chatAbort) { chatView.sessionId ? openSessionChat(chatView.sessionId) : renderChat(); return; }
-  if (state.type === 'voyage') { await renderVoyage(); return; }
+  if (CAPS[state.type].report) { await openReport(state.current); return; }
   if (['connections','capabilities','settings'].includes(state.type)) { await renderProductPage(state.type); return; }
-  if (CAPS[state.type].dashboard) { await renderStatsTab(); loadCounts(); return; }
+  if (state.type === 'guide') { renderUserGuide(); return; }
   const cur = state.current;
   const type = state.type;
   const { items } = await api('GET', type);
@@ -5997,7 +5707,6 @@ function openPoolProxyForm(engine, account) {
   dialog.showModal();
 }
 async function renderProxyTab() {
-  stopInspectorPoll();
   try {
     routeData = await api('GET', 'proxy');
     if (state.type !== 'proxy') return;
@@ -6479,7 +6188,6 @@ if (splitFrame) {
 if (!splitFrame) initialEngineLoad = loadEngines().then(() => {
   const savedResource = localStorage.getItem('panel-resource-engine');
   state.resourceEngine = hasEngine(savedResource) && can(savedResource, 'resources') ? savedResource : defaultResourceEngine();
-  statsEngine = knownEngine(statsEngine);
   updateWorkspaceChrome();
 });
 if (!splitFrame) (async () => {

@@ -12,6 +12,9 @@ test('three real isolated server processes expose build identity and connect the
   const home = path.join(dir, ids[i]); fs.mkdirSync(home, { recursive: true });
   const dsh = path.join(home,'dsh');
   fs.writeFileSync(dsh, "#!/bin/sh\ncase \"$1\" in\n--version) echo 1.0.0;;\nheadless) test \"$2\" = --dump-config || exit 1; printf '%s\\n' '- id: local-tools' '  name: test/tools' '  config:' '    secret: private-setting';;\n*) exit 1;;\nesac\n", {mode:0o755});
+  fs.writeFileSync(path.join(home, 'panel-captures.jsonl'), JSON.stringify({
+    id: 1, model: 'test-' + ids[i], ts: new Date().toISOString(), path: '/v1/messages', status: i ? 503 : 200,
+  }) + '\n');
   const legacy = { id: 'legacy-agent', name: 'old grant', role: 'read', pairedAt: 1 };
   fs.writeFileSync(path.join(home, 'panel-external-agents.json'), JSON.stringify([legacy]));
   if (i === 2) {
@@ -54,6 +57,27 @@ test('three real isolated server processes expose build identity and connect the
    method: data ? 'POST' : 'GET', body: data && JSON.stringify(data),
    headers: { 'content-type': 'application/json', ...(token && { authorization: 'Bearer ' + token }) },
  });
+ const reportMachines = await (await request(0, 'reports/machines')).json();
+ assert.equal(reportMachines.selfId, ids[0]);
+ assert.ok(reportMachines.machines.length === 3 && reportMachines.machines.every(m => m.operations.includes('activity') && m.operations.includes('requests')));
+ for (const [i, id] of ids.entries()) {
+   const query = '?machineId=' + id;
+   const activity = await (await request(0, 'reports/activity' + query)).json();
+   assert.equal(activity.items.some(row => row.id === sid), i === 1);
+   const record = await (await request(0, 'inspector/1' + query)).json();
+   assert.equal(record.model, 'test-' + id);
+   const list = await (await request(0, 'inspector' + query)).json();
+   assert.equal(list.items[0].status, i ? 503 : 200);
+   const delta = await (await request(0, 'inspector' + query + '&since=' + list.revision)).json();
+   assert.equal(delta.unchanged, true);
+ }
+ assert.equal((await request(0,'reports/activity?machineId=missing')).status,404);
+ assert.equal((await request(0,'inspector/absent?machineId='+ids[1])).status,404);
+ assert.equal((await (await request(0,'stats?machineId='+ids[1])).json()).totalSessions,1);
+ const budget = await fetch('http://127.0.0.1:'+ports[0]+'/api/reports/budget?machineId='+ids[1],{method:'PUT',headers:{'content-type':'application/json'},body:'{"dailyBudget":17}'});
+ assert.equal(budget.status,200);
+ assert.equal((await (await request(0,'reports/live?machineId='+ids[1])).json()).budget,17);
+ assert.equal((await (await request(0,'reports/live?machineId='+ids[0])).json()).budget,0);
  // Same key on multiple machines must always read the selected machine's file.
  for (const id of ids.slice(0,2)) {
    const folder = path.join(dir,id,'claude','skills','ship');
