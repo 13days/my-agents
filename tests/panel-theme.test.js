@@ -70,3 +70,30 @@ test('drop-in manifests drive the rendered catalog and the asset allowlist', t =
   assert.deepEqual(JSON.parse(data), catalog.themes);
   assert.equal(JSON.parse(data)[1].label.en, label.en);
 });
+
+test('wallpaper imports preserve frame containers and keep compressing ordinary pictures', async () => {
+  const inspect = vm.runInNewContext(fs.readFileSync(path.join(root, 'panel-wallpaper.js'), 'utf8') + '\ninspectWallpaper');
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  function chunk(name, content = '') {
+    const bytes = Buffer.from(content);
+    const header = Buffer.alloc(8);
+    header.writeUInt32BE(bytes.length);
+    header.write(name, 4);
+    return Buffer.concat([header, bytes, Buffer.alloc(4)]);
+  }
+  for (const [bytes, type, preserve] of [
+    [Buffer.from('GIF89a'), 'image/gif', true],
+    [Buffer.from('000000186674797061766973', 'hex'), 'image/avif', true],
+    [Buffer.concat([png, chunk('tEXt', 'acTL'), chunk('IDAT')]), 'image/png', false],
+    [Buffer.concat([png, chunk('IHDR'), chunk('acTL'), chunk('IDAT')]), 'image/png', true],
+    [Buffer.concat([Buffer.from('RIFF0000WEBPVP8X0000'), Buffer.of(0x02)]), 'image/webp', true],
+    [Buffer.concat([Buffer.from('RIFF0000WEBPVP8X0000'), Buffer.of(0x10)]), 'image/webp', false],
+    [Buffer.from('ffd8ff', 'hex'), 'image/jpeg', false],
+  ]) {
+    const format = await inspect(new Blob([bytes]));
+    assert.equal(format.type, type);
+    assert.equal(!!format.preserve, preserve);
+  }
+  assert.equal(await inspect(new Blob(['not an image'], { type: 'image/gif' })), null);
+  assert.match(html.match(/<input[^>]+id="wallpaperFile"[^>]*>/)[0], /image\/gif/);
+});
