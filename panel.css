@@ -1794,6 +1794,10 @@ body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.cha
 .chat-shell:not(.chat-launch) .chat-settings:has(> .chat-top[hidden]) { border-bottom:0; }
 #session-library-tools:not([hidden]) { display:flex; align-items:center; justify-content:space-between; gap:6px; margin:2px 14px 5px; border-bottom:1px solid var(--border); }
 .library-modes { display:flex; align-items:stretch; gap:.65rem; }
+.library-nav { display:inline-flex; align-items:center; gap:2px; margin-inline:auto 4px; }
+.library-nav button { appearance:none; border:1px solid transparent; background:transparent; color:var(--muted); font:inherit; font-size:.82rem; font-weight:600; width:24px; height:24px; border-radius:5px; display:inline-grid; place-items:center; cursor:pointer; line-height:1; padding:0; }
+.library-nav button:not(:disabled):hover { background:var(--hover); color:var(--text); border-color:var(--border); }
+.library-nav button:disabled { opacity:.35; cursor:default; }
 .library-modes button,.library-tool,.library-group-edit,.library-group-toggle,.library-show-more { appearance:none; border:0; color:var(--muted); background:transparent; font:inherit; cursor:pointer; }
 .library-modes button { position:relative; min-height:30px; padding:2px 3px; font-weight:550; font-size:.76rem; }
 .library-modes button[aria-pressed=true] { color:var(--text); }

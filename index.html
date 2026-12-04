@@ -2251,9 +2251,38 @@ async function createItem() {
 }
 $('#newName').addEventListener('keydown', e => { if (e.key === 'Enter') createItem(); });
 
+const sessionVisitHistory = (() => {
+  const stack = [];
+  let index = -1, jumping = false;
+  return {
+    record(id) {
+      if (!id || jumping) return;
+      if (stack[index] === id) return;
+      stack.splice(index + 1);
+      stack.push(id);
+      if (stack.length > 50) stack.shift();
+      index = stack.length - 1;
+    },
+    canBack: () => index > 0,
+    canForward: () => index >= 0 && index < stack.length - 1,
+    async back() {
+      if (index <= 0) return;
+      index--;
+      jumping = true;
+      try { await openSessionChat(stack[index]); } finally { jumping = false; renderSessionEngines(); }
+    },
+    async forward() {
+      if (index < 0 || index >= stack.length - 1) return;
+      index++;
+      jumping = true;
+      try { await openSessionChat(stack[index]); } finally { jumping = false; renderSessionEngines(); }
+    },
+  };
+})();
 const sessionTagView = createSessionTagView({ api, rt, esc, icon, groups: () => ConversationState.sessionGroups(state.items),
   changed: () => { sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const sessionLibrary = createSessionLibrary({ api, rt, icon, tags:sessionTagView, dragged:()=>draggingSession,
+  history: sessionVisitHistory, activeId: () => state.type === 'sessions' ? state.current : '',
   endDrag:()=>{ draggingSession=null; splitWorkspace?.endDrag(); }, notify:message=>toast(message,false), paintRow:paintSessionActivity,
   changed:mutated=>{ if (mutated) sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const conversationSearch = createConversationSearch();
@@ -4164,7 +4193,11 @@ async function openSessionChat(id, { fresh=false } = {}) {
   chatAbort?.abort();
   closeExpandedWindow();
   const revision = ++detailRevision;
-  state.current = id; routeView = ''; writeRoute(); renderList();
+  state.current = id; routeView = ''; writeRoute();
+  sessionVisitHistory.record(id);
+  sessionLibrary.reveal(id);
+  renderSessionEngines();
+  renderList();
   if(!fresh&&restoreChatPage(id))return;
   chatChrome(state.items.find(item => item.key === id)?.name || t('tabs').sessions, '');
   $('#render').innerHTML = `<p class="route-muted">${esc(rt('正在读取会话…', 'Loading session…'))}</p>`;

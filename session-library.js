@@ -1,19 +1,39 @@
 // Folder membership is shared by the panel. Expansion belongs to this page instance.
-function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow }) {
+function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow, history = null, activeId = null }) {
   let catalog = ConversationState.sessionFolderCatalog();
-  const expanded = new Set(), limits = new Map(), batchSize = 80;
+  const expanded = new Set(), userCollapsed = new Set(), limits = new Map(), batchSize = 80;
   let mode = localStorage.getItem('panel-session-grouping') === 'tags' ? 'tags' : 'list';
   const keys = item => tags.keys(item);
+  function ensureDefaultOpen() {
+    if (catalog.defaultFolderId) {
+      const defKey = 'folder:' + catalog.defaultFolderId;
+      if (!userCollapsed.has(defKey)) expanded.add(defKey);
+    }
+  }
+  ensureDefaultOpen();
   function sync(next) {
     if (!next || next.revision < catalog.revision) return false;
     next = ConversationState.sessionFolderCatalog(next);
-    if (next.revision === catalog.revision && JSON.stringify(next.locations) === JSON.stringify(catalog.locations) && JSON.stringify(next.folders) === JSON.stringify(catalog.folders)) return false;
+    if (next.revision === catalog.revision && JSON.stringify(next.locations) === JSON.stringify(catalog.locations) && JSON.stringify(next.folders) === JSON.stringify(catalog.folders)) {
+      ensureDefaultOpen();
+      return false;
+    }
     catalog = next;
+    ensureDefaultOpen();
     return true;
   }
   function location(item) {
     const assigned = keys(item).map(id=>catalog.locations[id]).filter(Boolean);
     return assigned.find(id=>id !== catalog.defaultFolderId) || assigned[0] || (catalog.revision < 0 && item.favoriteAt ? catalog.defaultFolderId : null);
+  }
+  function reveal(sessionId) {
+    if (!sessionId) return;
+    const folderId = catalog.locations[sessionId];
+    if (folderId) {
+      const key = 'folder:' + folderId;
+      userCollapsed.delete(key);
+      expanded.add(key);
+    }
   }
   function folderName(folder) {
     return folder.translations ? rt(folder.name,folder.translations.en,folder.translations.ja) : folder.name;
@@ -45,12 +65,25 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       };
       modes.append(b);
     }
+    const nav = document.createElement('div');
+    nav.className = 'library-nav'; nav.setAttribute('role', 'group');
+    nav.setAttribute('aria-label', rt('最近访问跳转', 'Recent conversation navigation', '最近の会話ナビゲーション'));
+    const prevBtn = button(rt('上一个访问的任务', 'Previous visited conversation', '前に開いた会話'));
+    prevBtn.textContent = '<'; prevBtn.dataset.libraryNav = 'back';
+    prevBtn.disabled = !history?.canBack?.();
+    prevBtn.onclick = () => history?.back?.();
+    const nextBtn = button(rt('下一个访问的任务', 'Next visited conversation', '次に開いた会話'));
+    nextBtn.textContent = '>'; nextBtn.dataset.libraryNav = 'forward';
+    nextBtn.disabled = !history?.canForward?.();
+    nextBtn.onclick = () => history?.forward?.();
+    nav.append(prevBtn, nextBtn);
+
     const label = mode === 'list' ? rt('新建文件夹','New folder','フォルダーを作成') : rt('管理标签','Manage tags','タグを管理');
     const action = button(label, mode === 'list' ? 'folderPlus' : 'tag');
     const text = document.createElement('span'); text.textContent = label; action.append(text);
     action.className = 'library-tool'; action.dataset.libraryAction = mode;
     action.onclick = () => mode === 'list' ? folderDialog({}) : tags.open(null);
-    host.replaceChildren(modes,action);
+    host.replaceChildren(modes, nav, action);
   }
   function folderDialog({folder,item} = {}) {
     const d = document.createElement('dialog');
@@ -136,7 +169,11 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
         }
       }
     };
-    toggle.onclick = () => { if (expanded.has(key)) expanded.delete(key); else expanded.add(key); draw(); };
+    toggle.onclick = () => {
+      if (expanded.has(key)) { expanded.delete(key); userCollapsed.add(key); }
+      else { expanded.add(key); userCollapsed.delete(key); }
+      draw();
+    };
     if (onDrop) {
       header.ondragover = e => {
         if (!dragged()) return;
@@ -186,12 +223,17 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       const id = location(item);
       if (id) add(id,item); else ordinary.push(item);
     }
+    ensureDefaultOpen();
+    const currentId = activeId?.() || '';
     for (const folder of catalog.folders) {
       const rows = buckets.get(folder.id) || [], key = 'folder:'+folder.id;
+      if (currentId && !userCollapsed.has(key) && rows.some(item => item.key === currentId || keys(item).includes(currentId))) {
+        expanded.add(key);
+      }
       fragment.append(group({key,label:folderName(folder),glyph:'folder',count:rows.length,onEdit:folder.id === catalog.defaultFolderId ? null : ()=>folderDialog({folder}),
         onOpen:body=>appendRows(body,rows,key,makeRow),onDrop:item=>edit({action:'move',id:folder.id,sessions:keys(item)})}));
     }
     return ordinary;
   }
-  return { sync, toolbar, layout, mode:()=>mode, choose:item=>folderDialog({item}) };
+  return { sync, toolbar, layout, reveal, mode:()=>mode, choose:item=>folderDialog({item}) };
 }
