@@ -1134,8 +1134,8 @@ body .tab .cnt:empty, body[data-nav-collapsed] .tab .cnt:empty { display: none; 
 .chart, .machine-card, .cluster-summary, .panel-layers, .cluster-diagnostics, .runtime-advanced {
   background: linear-gradient(180deg, #16171a, #121316); border-color: var(--border); box-shadow: var(--lift); contain: layout paint;
 }
-.machine-card { transition: border-color .2s var(--ease), transform .2s var(--ease); }
-.machine-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+.machine-card { transition: border-color .2s var(--ease); }
+.machine-card:hover { border-color: var(--border-strong); }
 .machine-card.is-leader { border-color: #7fcba655; box-shadow: var(--lift), 0 0 0 1px #7fcba61f, 0 0 32px -12px #7fcba666; }
 .infrastructure-tabs { background: #ffffff04; border-color: var(--border); }
 .infrastructure-tabs button[aria-selected="true"] { background: #ffffff0d; color: var(--text); box-shadow: var(--highlight); }
@@ -2052,6 +2052,29 @@ label.tag-choice { cursor:pointer; }
 #render .machine-agents ul { list-style:none; padding:0; margin:5px 0 0; }
 .machine-agents li { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:2px 8px; overflow-wrap:anywhere; }
 .machine-agents li small,.machine-association-note { color:var(--muted); font-size:.71rem; }
+/* Share section heights only between cards in the same visual row. Missing sections collapse. */
+@supports (grid-template-rows: subgrid) {
+  .cluster-panel .machine-grid { row-gap:0; }
+  .machine-grid > .machine-card {
+    display:grid;
+    contain:none;
+    margin-block-end:12px;
+    grid-row:span 10;
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:subgrid [heading] [identity] [address] [metrics] [notice] [error] [folder] [projects] [agents] [build];
+    row-gap:0;
+  }
+  .machine-card > header { grid-row:heading; }
+  .machine-identity { grid-row:identity; }
+  .machine-address { grid-row:address; }
+  .machine-metrics { grid-row:metrics; }
+  .machine-health-note { grid-row:notice; }
+  .machine-error { grid-row:error; }
+  .machine-folder { grid-row:folder; align-content:start; }
+  .machine-projects { grid-row:projects; }
+  .machine-agents { grid-row:agents; }
+  .machine-card > footer { grid-row:build; margin-top:0; }
+}
 .machine-routing .cluster-diagnostics { min-width:0; padding:0; margin:2px 0 0; background:none; border:0; box-shadow:none; }
 .machine-routing .cluster-diagnostics summary { width:fit-content; }
 #render .machine-routing .cluster-diagnostics p { margin:4px 0; font-size:.71rem; color:var(--muted); }
