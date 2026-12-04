@@ -7,7 +7,7 @@ const KEY_MILESTONE = /(?:MR\s*#?\d+|merge_request|pull\/\d+|\b\d+\.\d+\.\d+(?:\
 // message. Long multi-step tasks stream throttled milestone updates into the same thread
 // so users see key results without waiting 20 minutes for `done`.
 function createSimpleReply({
-  channel, msg, messageId, footer = '',
+  channel, msg, messageId, footer = '', delivered = () => false,
   onError = () => {}, onFinish = () => {}, onClose = () => {},
   now = Date.now, milestoneDelayMs = 20000, milestoneIntervalMs = 30000, keyMilestoneIntervalMs = 8000,
 }) {
@@ -55,7 +55,8 @@ function createSimpleReply({
     try {
       await sendChain;
       const note = typeof footer === 'function' ? footer() : footer;
-      const body = text || (sentMilestones ? '' : fallback);
+      // Messages the model already sent through the reply endpoint are the answer; skip a redundant "已完成。".
+      const body = text || (sentMilestones || (!failed && fallback === '已完成。' && delivered()) ? '' : fallback);
       if (body && body.trim() !== lastMilestoneText) {
         await sendMarkdown(channel, msg, body + (note ? '\n\n' + note : ''), { attribution: true });
       }

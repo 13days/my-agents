@@ -378,6 +378,15 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           let capturedBytes = 0, captureTruncated = false;
           let finished = false;
           const isStream = String(response.headers['content-type'] || '').includes('event-stream');
+          // A streaming Messages request whose latest turn is only tool results: the model may legitimately finish with no text.
+          let emptyTurnModel = null;
+          if (isStream && !countTokens && /\/messages$/.test(endpoint)) {
+            try {
+              const sent = JSON.parse(data.toString());
+              const last = sent.messages?.at(-1);
+              if (sent.stream && last?.role === 'user' && Array.isArray(last.content) && last.content.length && last.content.every(block => block?.type === 'tool_result')) emptyTurnModel = String(sent.model || '');
+            } catch {}
+          }
           const sseFirstTimeoutMs = Math.max(0, Number(process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS ?? 45000));
           const sseIdleTimeoutMs = Math.max(0, Number(process.env.MY_AGENTS_SSE_IDLE_TIMEOUT_MS ?? 90000));
           let sseIdleTimer = null, sawRealSse = false;
@@ -389,6 +398,20 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
             sseIdleTimer = setTimeout(() => {
               if (finished || res.destroyed) return;
               saveResponse(true);
+              // Some gateways never close the stream when the model's reply after a tool call
+              // is empty: they only send keepalives, and every retry stalls the same way.
+              // The model has nothing left to say, so end the turn instead of retrying forever.
+              if (!sawRealSse && emptyTurnModel !== null) {
+                response.unpipe(res); response.destroy();
+                const id = 'msg_myagents_' + Date.now().toString(36);
+                const events = [
+                  ['message_start', { type: 'message_start', message: { id, type: 'message', role: 'assistant', model: emptyTurnModel, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } } }],
+                  ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 0 } }],
+                  ['message_stop', { type: 'message_stop' }],
+                ];
+                res.end(events.map(([name, payload]) => `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`).join(''));
+                return;
+              }
               response.destroy(new Error('upstream sse keepalive stall'));
               res.socket?.destroy();
               res.destroy();

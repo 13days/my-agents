@@ -515,3 +515,26 @@ test('SSE watchdog aborts upstream streams that only emit : keepalive comments w
   assert.ok(f.captures.length >= 1, 'should record capture attempt');
 });
 
+
+test('a keepalive-only stall after tool results ends the turn with an empty end_turn instead of retrying', async t => {
+  const prev = process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS;
+  process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS = '120';
+  t.after(() => { if (prev === undefined) delete process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS; else process.env.MY_AGENTS_SSE_FIRST_EVENT_TIMEOUT_MS = prev; });
+  let pingTimer;
+  const f = await fixture(t, [(_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(': keepalive\n\n');
+    pingTimer = setInterval(() => { if (!res.destroyed) res.write(': keepalive\n\n'); }, 30);
+    res.on('close', () => clearInterval(pingTimer));
+  }]);
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
+  t.after(() => clearInterval(pingTimer));
+  const res = await f.send({ model: 'claude-sonnet', stream: true, messages: [
+    { role: 'user', content: 'send three' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
+  ] });
+  const text = await res.text();
+  assert.match(text, /"stop_reason":"end_turn"/);
+  assert.match(text, /event: message_stop/);
+});

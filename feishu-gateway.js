@@ -259,6 +259,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     const card = input.card && cards.withReplySignature(input.card, signatureFor(target.msg, target.turn, await observedRoute(target.turn) || target.turn.route));
     if (card && (target.appId !== config.appId || !allowed(target.msg) || !channel || !config.enabled || target.expires <= now())) throw new Error('原对话当前未获准发送');
     const result = await send(target.msg, card ? { card } : { text: input.text });
+    target.turn.delivered = (target.turn.delivered || 0) + 1;
     return { ok: true, messageId: result?.messageId, chatId: target.msg.chatId, threadId: threadOf(target.msg) };
   }
   async function sendLong(msg, text) {
@@ -742,7 +743,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       const simpleFooter = () => `执行机器：${nodeLabel(nodeOf(binding))} · ${catalog().label(engineOf(binding))} · ${catalog().switchHint(engineOf(binding))} 切换引擎 · 模型：${modelLabel(binding)} · /model 切换模型${detailed(msg) ? ' · /reply wide 改用宽屏卡片（可看思考过程）' : ''}`;
       const transport = channel;
       const reply = createSimpleReply({
-        channel, msg: { ...msg, threadId: threadOf(msg) }, messageId: id, footer: simpleFooter, onError: rememberError,
+        channel, msg: { ...msg, threadId: threadOf(msg) }, messageId: id, footer: simpleFooter, onError: rememberError, delivered: () => !!turn.delivered,
         onFinish: ({ failed, text }) => { if (!failed) attachFollowUp(binding.id, { transport, msg, footer: simpleFooter, onDoneText: String(text || '').trim() }); },
         onClose: () => { turn.until ??= now(); monitors.delete(reply.close); },
       });

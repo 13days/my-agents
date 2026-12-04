@@ -113,3 +113,16 @@ test('long multi-step tasks stream throttled milestone messages into the same th
   assert.deepEqual(sent[2][2].post.zh_cn.content.at(-1), attribution);
   assert.equal(events.at(-1)[0], 'remove');
 });
+
+test('a turn that already replied through the send endpoint does not add a redundant completion message', async () => {
+  const sent = [];
+  const channel = { addReaction: async () => 'r1', removeReaction: async () => {}, send: async (...args) => { sent.push(args); return { messageId: 'om' + sent.length }; } };
+  let listener;
+  const { createSimpleReply } = require('../feishu-simple-reply');
+  const reply = createSimpleReply({ channel, msg: { chatId: 'oc', chatType: 'group', messageId: 'incoming' }, messageId: 'm1', delivered: () => true });
+  await reply.start(); reply.attach(fn => { listener = fn; return () => {}; });
+  listener('done', { messageId: 'm1' });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(sent.length, 0);
+  assert.equal(reply.closed, true);
+});
