@@ -1,14 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { loadPanelThemes } = require('../http/panel-themes');
 
-const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const bootstrap = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const root = path.join(__dirname, '..');
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const embedded = page => page.match(/id="panelThemes">([^<]+)<\/script>/)[1];
 
 test('appearance preferences restore the color scheme and load only the chosen skin', () => {
-  const saved = 'glass';
+  const page = loadPanelThemes(path.join(root, 'themes')).render(html);
   const dataset = {}, media = { matches: true }, attributes = new Map();
   const stylesheet = {
     getAttribute: name => attributes.get(name),
@@ -18,25 +21,47 @@ test('appearance preferences restore the color scheme and load only the chosen s
   };
   const context = vm.createContext({
     window: { matchMedia: () => media },
-    document: { documentElement: { dataset, style: {} }, getElementById: () => stylesheet },
-    localStorage: { getItem: name => name === 'panel-theme' ? saved : null },
+    document: { documentElement: { dataset, style: {} }, getElementById: id => id === 'panelThemes' ? { textContent: embedded(page) } : stylesheet },
+    localStorage: { getItem: name => name === 'panel-theme' ? 'glass' : null },
   });
-  vm.runInContext(bootstrap, context);
+  vm.runInContext(page.match(/<script>([\s\S]*?)<\/script>/)[1], context);
   assert.deepEqual(dataset, { skin: 'glass', theme: 'dark' });
   assert.equal(attributes.get('href'), '/themes/glass.css');
-
   media.matches = false;
-  context.applyTheme(saved);
+  context.applyTheme('glass');
   assert.deepEqual(dataset, { skin: 'glass', theme: 'light' });
   assert.equal(attributes.get('href'), '/themes/glass.css');
-
   media.matches = true;
+  context.applyTheme('paper');
+  assert.deepEqual(dataset, { skin: 'paper', theme: 'light' });
+  assert.equal(attributes.get('href'), '/themes/paper.css');
   for (const [preference, skin, theme] of [
-    ['paper', 'paper', 'light'], ['light', 'light', 'light'], ['dark', 'dark', 'dark'],
-    ['retired', 'system', 'dark'], [null, 'system', 'dark'],
+    ['light', 'light', 'light'], ['dark', 'dark', 'dark'], ['retired', 'system', 'dark'], [null, 'system', 'dark'],
   ]) {
     context.applyTheme(preference);
     assert.deepEqual(dataset, { skin, theme });
     assert.equal(attributes.has('href'), false);
   }
+});
+
+test('drop-in manifests drive the rendered catalog and the stylesheet allowlist', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-themes-'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const write = (name, value) => fs.writeFileSync(path.join(dir, name), value);
+  const label = { zh:'远山', en:'<Mountains> $& </script>', ja:'山' };
+  const manifest = { label, scheme:'system' };
+  write('mountains.json', JSON.stringify(manifest));
+  write('mountains.css', ':root { --mountain: 1; }');
+  write('auto.json', JSON.stringify({ ...manifest, label:{ en:'Auto' }, default:true, baseOnly:true, order:20 }));
+  write('broken.json', '{');
+  write('missing.json', JSON.stringify(manifest));
+  write('unused.css', '');
+  const warnings = [];
+  const catalog = loadPanelThemes(dir, message => warnings.push(message));
+  assert.equal(warnings.length, 2);
+  assert.deepEqual(catalog.themes.map(theme => theme.id), ['auto','mountains']);
+  assert.deepEqual([...catalog.styles], [['/themes/mountains.css', path.join(dir, 'mountains.css')]]);
+  const data = embedded(catalog.render(html));
+  assert.deepEqual(JSON.parse(data), catalog.themes);
+  assert.equal(JSON.parse(data)[1].label.en, label.en);
 });

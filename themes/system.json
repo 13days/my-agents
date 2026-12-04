@@ -1,0 +1,11 @@
+{
+  "label": {
+    "zh": "跟随系统",
+    "en": "System",
+    "ja": "システム"
+  },
+  "scheme": "system",
+  "order": 0,
+  "default": true,
+  "baseOnly": true
+}

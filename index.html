@@ -7,31 +7,27 @@
 <link rel="icon" type="image/png" sizes="256x256" href="/assets/my-agents.png?v=b892636c45">
 <link rel="stylesheet" href="/panel.css">
 <link rel="stylesheet" id="skinStyles" blocking="render">
+<script type="application/json" id="panelThemes">[]</script>
 <script>
 const splitFrame = window.frameElement?.matches('iframe.split-frame') ? window.frameElement : null;
 if (splitFrame) document.documentElement.dataset.splitPane = 'true';
 let splitWorkspace;
 const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
-const themes = [
-  { id:'',      label:['跟随系统','System','システム'] },
-  { id:'light', label:['浅色','Light','ライト'], scheme:'light' },
-  { id:'dark',  label:['深色','Dark','ダーク'], scheme:'dark' },
-  { id:'paper', label:['手绘纸张','Sketchbook','スケッチブック'], scheme:'light' },
-  { id:'glass', label:['液态玻璃','Liquid Glass','リキッドグラス'], stylesheet:'/themes/glass.css' },
-];
+const themes = JSON.parse(document.getElementById('panelThemes').textContent);
+const defaultTheme = themes.find(theme => theme.default);
 let themePreference;
 function applyTheme(preference) {
-  const theme = themes.find(item => item.id === preference) || themes[0];
+  const theme = themes.find(item => item.id === preference) || defaultTheme;
   const root = document.documentElement;
   const styles = document.getElementById('skinStyles');
-  const scheme = theme.scheme || (systemTheme.matches ? 'dark' : 'light');
-  themePreference = theme.id || null;
-  if (theme.stylesheet) {
+  const scheme = theme?.scheme && theme.scheme !== 'system' ? theme.scheme : (systemTheme.matches ? 'dark' : 'light');
+  themePreference = theme && theme !== defaultTheme ? theme.id : null;
+  if (theme?.stylesheet) {
     if (styles.getAttribute('href') !== theme.stylesheet) styles.setAttribute('href', theme.stylesheet);
   } else if (styles.hasAttribute('href')) {
     styles.removeAttribute('href');
   }
-  root.dataset.skin = theme.id || 'system';
+  root.dataset.skin = theme?.id || 'system';
   if (root.dataset.theme !== scheme) root.dataset.theme = scheme;
 }
 try { themePreference = localStorage.getItem('panel-theme'); } catch {}
@@ -3466,7 +3462,10 @@ if (['today','tasks'].includes(localStorage.getItem('panel-section'))) localStor
 function syncThemeControl() {
   const select = $('#themeSelect');
   select.setAttribute('aria-label', ui('外观主题','Appearance','テーマ'));
-  select.replaceChildren(...themes.map(({ id,label }) => new Option(ui(...label), id)));
+  select.replaceChildren(...themes.map(theme => {
+    const label = theme.label[lang] ?? theme.label.en ?? theme.label.zh ?? Object.values(theme.label)[0];
+    return new Option(label, theme === defaultTheme ? '' : theme.id);
+  }));
   select.value = themePreference || '';
   syncChatPicker(select);
 }

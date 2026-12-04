@@ -1,4 +1,6 @@
 // Verify the actual published artifact, not the working tree.
+const assert = require('node:assert/strict');
+const { loadPanelThemes } = require('../http/panel-themes');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
 const net = require('node:net');
@@ -66,9 +68,16 @@ async function freePort() {
         const page = await fetch(base + '/sessions/example');
         const html = await page.text();
         if (!page.ok || !['function createConversationSearch()', 'function createSplitWorkspace(', 'data-manage-tags'].every(marker => html.includes(marker))) throw Error('Packaged conversation controls are unavailable');
-        const glass = await fetch(base + '/themes/glass.css');
-        if (!glass.ok || !glass.headers.get('content-type')?.startsWith('text/css') ||
-            await glass.text() !== fs.readFileSync(path.join(cwd, 'themes/glass.css'), 'utf8')) throw Error('Packaged glass theme unavailable');
+        const sourceThemes = loadPanelThemes(path.join(__dirname, '..', 'themes'), message => { throw Error(message); });
+        assert.equal(sourceThemes.themes.filter(theme => theme.default).length, 1);
+        const { themes } = JSON.parse(execFileSync(process.execPath, ['server.js','remote','panel','themes'], {cwd, env:clientEnv, encoding:'utf8'}));
+        assert.deepEqual(themes, sourceThemes.themes);
+        assert.deepEqual(JSON.parse(html.match(/id="panelThemes">([^<]+)<\/script>/)[1]), themes);
+        for (const [url, file] of sourceThemes.styles) {
+          const css = await fetch(base + url);
+          assert.ok(css.ok && css.headers.get('content-type')?.startsWith('text/css'), url);
+          assert.equal(await css.text(), fs.readFileSync(file, 'utf8'), url);
+        }
         const missingTheme = await fetch(base + '/themes/missing.css');
         if (missingTheme.status !== 404) throw Error('Missing themes must return 404');
         const missing = await fetch(base + '/missing-panel-script.js');

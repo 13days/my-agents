@@ -9,6 +9,8 @@
   --glass-rail: #f2faff55; --glass-sidebar: #f6faff88; --glass-surface: #f8fcffb8;
   --glass-user: #d3e7f9c9; --glass-overlay: #eff7fce3; --glass-stroke: #ffffffb8;
   --glass-lift: inset 0 1px var(--glass-stroke), 0 5px 18px -9px #31578260;
+  --surface-nav: var(--glass-rail); --surface-library: var(--glass-sidebar); --surface-toolbar: var(--glass-sidebar);
+  --surface-reply: var(--glass-surface); --surface-question: var(--glass-user); --surface-composer: var(--glass-surface);
   --glass-action: linear-gradient(160deg, #3180d4, #1756a9);
 }
 :root[data-skin="glass"][data-theme="dark"] {
@@ -29,18 +31,8 @@
     radial-gradient(ellipse 75% 79% at 3% 124%, transparent 53%, var(--glass-rim) 62%, var(--glass-glint) 62.5%, var(--glass-tint) 63%, transparent 74%),
     var(--glass-canvas);
 }
-[data-skin="glass"] #navrail {
-  background: var(--glass-rail);
-  box-shadow: inset -1px 0 var(--glass-stroke);
-}
-[data-skin="glass"] #sidebar {
-  background: var(--glass-sidebar);
-  box-shadow: inset -1px 0 var(--glass-stroke);
-}
-:root[data-skin="glass"] #toolbar {
-  background: var(--glass-sidebar);
-  box-shadow: inset 0 1px var(--glass-stroke);
-}
+[data-skin="glass"] :is(#navrail, #sidebar) { box-shadow: inset -1px 0 var(--glass-stroke); }
+[data-skin="glass"] #toolbar { box-shadow: inset 0 1px var(--glass-stroke); }
 [data-skin="glass"] .tab.active {
   color: var(--accent2); border-radius: 12px;
   background: var(--glass-surface); box-shadow: var(--glass-lift);
@@ -48,14 +40,14 @@
 [data-skin="glass"] .tab.active::before { content: none; }
 [data-skin="glass"] .session-row:has(.item.active) { background: var(--selected); }
 [data-skin="glass"] .chat-message.assistant, [data-skin="glass"] .bubble.assistant {
-  background: var(--glass-surface); border-color: var(--border); border-radius: 15px 15px 15px 5px;
+  border-color: var(--border); border-radius: 15px 15px 15px 5px;
 }
 [data-skin="glass"] .chat-message.user, [data-skin="glass"] .bubble.user {
-  background: var(--glass-user); border-color: var(--border); border-radius: 15px 15px 5px 15px;
+  border-color: var(--border); border-radius: 15px 15px 5px 15px;
 }
 [data-skin="glass"] .chat-compose.chat-dock { background: transparent; border-top-color: transparent; }
 [data-skin="glass"] :is(.chat-launch > .chat-compose, .composer-line) {
-  background: var(--glass-surface); border-color: var(--glass-stroke); box-shadow: var(--glass-lift);
+  border-color: var(--glass-stroke); box-shadow: var(--glass-lift);
 }
 [data-skin="glass"] .composer-line { border-radius: 17px; }
 [data-skin="glass"] :is(.chat-launch > .chat-compose, .composer-line):focus-within { border-color: var(--accent); }

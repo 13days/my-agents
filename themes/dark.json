@@ -1,0 +1,10 @@
+{
+  "label": {
+    "zh": "深色",
+    "en": "Dark",
+    "ja": "ダーク"
+  },
+  "scheme": "dark",
+  "order": 20,
+  "baseOnly": true
+}

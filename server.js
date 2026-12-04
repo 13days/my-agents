@@ -2784,6 +2784,7 @@ const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgent
   },
 });
 // ---------- server ----------
+const panelThemes = HISTORY_WORKER ? null : require('./http/panel-themes').loadPanelThemes(path.join(__dirname, 'themes'));
 const server = http.createServer(async (req, res) => {
   if (req.url.split('?')[0].startsWith('/codex-subscription/')) {
     trackProxyResponse(res);
@@ -2828,9 +2829,12 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' });
       return res.end(fs.readFileSync(path.join(__dirname, 'assets/my-agents.png')));
     }
-    if (req.method === 'GET' && ['/panel.css', '/themes/glass.css'].includes(url.pathname)) {
+    if (req.method === 'GET' && (url.pathname === '/panel.css' || parts[0] === 'themes')) {
+      const file = url.pathname === '/panel.css' ? path.join(__dirname, 'panel.css') : panelThemes.styles.get(url.pathname);
+      if (!file) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('Theme not found'); }
+      const css = fs.readFileSync(file);
       res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(fs.readFileSync(path.join(__dirname, url.pathname.slice(1))));
+      return res.end(css);
     }
     if (parts[0] !== 'api') {
       // 静态页面
@@ -2841,7 +2845,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end('Asset not found');
       }
-      const html = fs.readFileSync(path.join(__dirname, 'index.html'));
+      const html = panelThemes.render(fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
       return res.end(html);
     }
@@ -2860,6 +2864,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (await agentPanel.handle(req, res, url, parts, grant)) return;
     } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
+    if (url.pathname === '/api/themes' && req.method === 'GET') return sendJSON(res, 200, { themes: panelThemes.themes });
     if (url.pathname === '/api/panel-access-link' && req.method === 'POST') {
       res.setHeader('Cache-Control', 'no-store');
       let input = {};

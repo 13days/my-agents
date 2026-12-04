@@ -1,0 +1,10 @@
+{
+  "label": {
+    "zh": "浅色",
+    "en": "Light",
+    "ja": "ライト"
+  },
+  "scheme": "light",
+  "order": 10,
+  "baseOnly": true
+}
