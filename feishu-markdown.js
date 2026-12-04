@@ -34,7 +34,7 @@ async function sendMarkdown(channel, msg, value, { attribution = false } = {}) {
   for (const [index, text] of chunks.entries()) {
     const content = [[{ tag: 'md', text }]];
     if (attribution && index === chunks.length - 1) content.push([{ tag: 'text', text: '来自 ' }, { tag: 'a', text: 'my-agents', href: homepage }]);
-    result = await channel.send(msg.chatId, { post: { zh_cn: { title: '', content } } }, { replyTo: msg.messageId, replyInThread: msg.chatType === 'p2p' || !!msg.threadId });
+    result = await channel.send(msg.chatId, { post: { zh_cn: { title: '', content } } }, { replyTo: msg.messageId, replyInThread: true });
   }
   return result;
 }

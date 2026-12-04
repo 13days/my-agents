@@ -177,6 +177,9 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     // binding into a topic or treat an ordinary reply as a new conversation.
     const legacy = JSON.stringify([msg.senderId, msg.chatId, threadOf(msg) || 'main']);
     if (!state.bindings[key] && state.bindings[legacy]) { state.bindings[key] = { ...state.bindings[legacy] }; persist(); }
+    // A topic the bot opened under a main-chat message continues that message's session.
+    const origin = threadOf(msg) && msg.rootId && state.topicOrigins?.[msg.rootId];
+    if (!state.bindings[key] && origin && state.bindings[origin]) { state.bindings[key] = { ...state.bindings[origin] }; persist(); }
     return key;
   };
   const defaultMachine = () => config.defaultMachine || panel.defaultExecutionMachine?.() || panel.machineId?.();
@@ -198,7 +201,20 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   }
   async function send(msg, content) {
     if (typeof content.text === 'string' || typeof content.markdown === 'string') return sendMarkdown(channel, { ...msg, threadId: threadOf(msg) }, content.markdown ?? content.text);
-    return channel.send(msg.chatId, widen(msg, content), { replyTo: msg.messageId, replyInThread: msg.chatType === 'p2p' || !!threadOf(msg) });
+    return channel.send(msg.chatId, widen(msg, content), { replyTo: msg.messageId, replyInThread: true });
+  }
+  // Group replies always open a topic under the user's message. Remember which main-chat
+  // conversation the topic came from so follow-ups inside it continue the same session.
+  function rememberTopicOrigin(msg) {
+    if (msg.chatType === 'p2p' || threadOf(msg) || !msg.messageId) return;
+    const key = contextKey(msg);
+    if (!state.bindings[key]) return;
+    state.topicOrigins ||= {};
+    if (state.topicOrigins[msg.messageId] === key) return;
+    state.topicOrigins[msg.messageId] = key;
+    const ids = Object.keys(state.topicOrigins);
+    for (const id of ids.slice(0, Math.max(0, ids.length - 500))) delete state.topicOrigins[id];
+    persist();
   }
   // Wide-card chats stretch every card to the window (Card JSON 2.0 width_mode "fill").
   function widen(msg, content) {
@@ -664,6 +680,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (!binding) { await projectsCard(msg); return; }
     }
     if (binding.engine !== engineOf(binding)) { binding.engine = engineOf(binding); persist(); }
+    rememberTopicOrigin(msg);
     const images = [];
     for (const resource of (msg.resources || []).filter(item => item.type === 'image').slice(0, 4)) {
       let buffer;

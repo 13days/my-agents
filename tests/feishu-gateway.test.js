@@ -350,7 +350,7 @@ test('private chats, groups and topics create separate default-project sessions 
   await f.gateway.receive(f.msg('普通回复', { ...group, rootId: 'om_ordinary', replyToMessageId: 'om_ordinary', senderId: 'ou_second' }));
   assert.equal(f.calls.at(-1).sessionId, groupId);
   await new Promise(resolve => setTimeout(resolve, 20));
-  assert.equal(f.sent.at(-1).options.replyInThread, false);
+  assert.equal(f.sent.at(-1).options.replyInThread, true);
   await f.gateway.receive(f.msg('话题一首条', { ...group, threadId: 'omt_one' }));
   const oneId = f.calls.at(-1).sessionId;
   await f.gateway.receive(f.msg('话题二首条', { ...group, threadId: 'omt_two' }));
@@ -1629,4 +1629,20 @@ test('only successful first Feishu turns tag the real session, including group f
   resolve({name:'产品需求讨论'});
   await new Promise(setImmediate);
   assert.equal(tags.read().tags[1].name,'飞书 · 产品需求讨论');
+});
+
+test('a group message gets its reply in a new topic and follow-ups in that topic continue the same session', async t => {
+  const f = await fixture(t); await f.pair();
+  await f.gateway.configure({ allowAllGroups: true });
+  const group = { chatType: 'group', chatId: 'oc_group', mentionedBot: true };
+  const first = f.msg('群里提问', group);
+  await f.gateway.receive(first);
+  const mainId = f.calls.at(-1).sessionId;
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(f.sent.at(-1).options.replyInThread, true);
+  assert.equal(f.sent.at(-1).options.replyTo, first.messageId);
+  await f.gateway.receive(f.msg('话题里追问', { ...group, threadId: 'omt_created', rootId: first.messageId }));
+  assert.equal(f.calls.at(-1).sessionId, mainId);
+  await f.gateway.receive(f.msg('别的新话题', { ...group, threadId: 'omt_unrelated', rootId: 'om_someone_else' }));
+  assert.notEqual(f.calls.at(-1).sessionId, mainId);
 });
