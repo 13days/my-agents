@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 function setup(){
  const nodes={toolbar:{replaceChildren(...children){this.children=children;}},render:{childNodes:[],replaceChildren(...children){this.childNodes=children;}},box:{scrollTop:120,scrollHeight:600,clientHeight:100,querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0}),updateScrollControls(){}},title:{firstChild:{textContent:'Conversation'}},path:{textContent:'/project'}};
- const context={state:{type:'sessions',items:[]},chatView:{sessionId:'a',messages:[]},chatScrollObserver:null,ResizeObserver:class{observe(){} disconnect(){}},chatChrome(){},updateChatStopControl(){},refreshOpenChat(){context.refreshes++;},startChatHistoryFollow(){context.follows++;},follows:0,refreshes:0,$:id=>({'#chat-toolbar':nodes.toolbar,'#render':nodes.render,'#chat-messages':nodes.box,'#title':nodes.title,'#fpath':nodes.path}[id])};
+ const context={installWindowControls(){},state:{type:'sessions',items:[]},chatView:{sessionId:'a',messages:[]},chatScrollObserver:null,ResizeObserver:class{observe(){} disconnect(){}},chatChrome(){},updateChatStopControl(){},refreshOpenChat(){context.refreshes++;},startChatHistoryFollow(){context.follows++;},follows:0,refreshes:0,$:id=>({'#chat-toolbar':nodes.toolbar,'#render':nodes.render,'#chat-messages':nodes.box,'#title':nodes.title,'#fpath':nodes.path}[id])};
  vm.createContext(context);vm.runInContext(html.slice(html.indexOf('function captureChatPosition('),html.indexOf('let chatView =')),context);return {context,nodes,run:code=>vm.runInContext(code,context)};
 }
 test('restoring a cached conversation reuses live input nodes and refreshes without waiting',()=>{
@@ -16,7 +16,7 @@ function setupRefresh(api){
  const box={scrollTop:20,scrollHeight:200,clientHeight:100,querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0})};
  const send={disabled:true}, steer={disabled:true};
  const prompt={value:'draft',selectionStart:2,selectionEnd:2,setSelectionRange(){}};
- const context={state:{type:'sessions'},chatView:{sessionId:'a',messages:[],lastReplayJobId:'same-job'},document:{querySelector:()=>null},api,renderChat(){context.renders++;},renders:0,streamChat(v,options){context.streams.push({v,options});v.run={};},streams:[],rt:zh=>zh,$:id=>({'#chat-messages':box,'#chat-prompt':prompt,'#chat-send':send,'#chat-steer':steer,'#chat-model':{value:'codex'},'#chat-status':{textContent:''}}[id])};
+ const context={expandedWindow:null,state:{type:'sessions'},chatView:{sessionId:'a',messages:[],lastReplayJobId:'same-job'},document:{querySelector:()=>null},api,renderChat(){context.renders++;},renders:0,streamChat(v,options){context.streams.push({v,options});v.run={};},streams:[],rt:zh=>zh,$:id=>({'#chat-messages':box,'#chat-prompt':prompt,'#chat-send':send,'#chat-steer':steer,'#chat-model':{value:'codex'},'#chat-status':{textContent:''}}[id])};
  vm.createContext(context);vm.runInContext(html.slice(html.indexOf('function syncChatDraftButtons('),html.indexOf('function updateChatSendState('))+html.slice(html.indexOf('function captureChatPosition('), html.indexOf('const chatPageCache ='))+'const openChatRefreshes = new WeakSet();\n'+html.slice(html.indexOf('async function refreshOpenChat()'),html.indexOf('async function refreshRoutes()')),context);
  return context;
 }
@@ -46,4 +46,29 @@ test('restoring during stream cancellation restarts following and reconnects aft
  context.chatView.run={finished};run('rememberChatPage()');run("restoreChatPage('a')");
  assert.equal(context.follows,1);assert.equal(context.refreshes,0);
  context.chatView.run=null;finish();await Promise.resolve();assert.equal(context.refreshes,1);
+});
+
+test('late layout changes preserve tail intent until the reader scrolls up, even by less than a line', () => {
+  const {nodes, run} = setup();
+  const box = nodes.box;
+  let top = 500;
+  Object.defineProperty(box, 'scrollTop', {
+    get: () => top,
+    set(value) { top = Math.max(0, Math.min(value, box.scrollHeight - box.clientHeight)); },
+  });
+  const settle = () => run("settleChatScroll($('#chat-messages'))");
+  settle();
+  box.scrollHeight += 800;
+  settle();
+  assert.equal(top, 1300);
+  top -= 12;
+  box.scrollHeight += 400;
+  settle();
+  assert.equal(top, 1288);
+  assert.equal(run("captureChatPosition($('#chat-messages')).follow"), false);
+  top = 1700;
+  settle();
+  box.clientHeight -= 50;
+  settle();
+  assert.equal(top, 1750);
 });

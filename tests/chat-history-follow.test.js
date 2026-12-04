@@ -10,7 +10,7 @@ function setup(messages = [user('first'), answer('first reply')]) {
     set textContent(value) { this.childNodes = [value]; },
     get textContent() { return this.childNodes.map(child => child.textContent ?? child).join(''); },
   });
-  const timers = [], calls = [], box = { scrollHeight: 300, scrollTop: 12, clientHeight: 30, paints: 0, querySelectorAll: () => [], getBoundingClientRect: () => ({top:0}), replaceChildren() { this.paints++; } };
+  const timers = [], calls = [], box = { scrollHeight: 300, scrollTop: 12, clientHeight: 30, paints: 0, querySelectorAll: () => [], getBoundingClientRect: () => ({top:0}), firstElementChild: { replaceChildren() { box.paints++; } } };
   const summary = {}, list = { replaceChildren(...items) { this.items = items; } };
   const control = () => ({ hidden:false, disabled:false, focus(){}, click(){ this.onclick?.(); } });
   const buttons = Object.fromEntries(['[data-clear-pending]', '[data-queue-accept]', '[data-queue-cancel]', '[data-queue-status]'].map(k => [k, control()]));
@@ -19,7 +19,7 @@ function setup(messages = [user('first'), answer('first reply')]) {
   const queue = { dataset: {}, isConnected:true, querySelector: selector => selector === 'ul' ? list : selector === 'summary' ? summary : buttons[selector] };
   const view = { sessionId: 'original-thread', messages };
   let incoming = { messages: [...messages, user('CLI second'), answer('CLI reply')], messageCount: 4, revision: 'next' };
-  const context = vm.createContext({ splitFrame: null, chatView: view, state: { type: 'sessions' }, expandedWindow: null,
+  const context = vm.createContext({ installWindowControls() {}, splitFrame: null, chatView: view, state: { type: 'sessions' }, expandedWindow: null,
     getSelection: () => null, $: selector => selector === '#chat-native-queue' ? queue : box, document: { hidden: false, createElement: element },
     api: async (...args) => { calls.push(args); return typeof incoming === 'function' ? incoming() : incoming; },
     setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},

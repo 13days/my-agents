@@ -112,7 +112,7 @@ group('panel', [
   ['health','GET','health','运行版本、集群与任务状态','','read'],
   ['clean','POST','health/clean','执行磁盘清理'],
   ['settings','GET','panel-config','读取面板偏好'], ['configure','PUT','panel-config','更新面板偏好','JSON 配置对象'],
-  ['views','GET','agent-views','网页工作区和交互视图链接（含对话列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
+  ['views','GET','agent-views','网页工作区和交互视图链接（含保留阅读位置的对话视图、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
   ['login-link','POST','panel-access-link','生成一次性浏览器登录链接','','owner'],
   ['export','GET','export','导出配置包','?scope','owner'], ['import','POST','import','导入配置包','完整的配置包','owner'],
 ]);

@@ -3738,8 +3738,8 @@ async function loadChatModels(force = false) {
 }
 function replayLabel(engine) { const name = engineLabel(engine, true); return rt(`查看 ${name} 提示词`, `View ${name} prompts`, `${name} のプロンプトを表示`); }
 let chatScrollObserver = null;
-function captureChatPosition(box) {
-  const top = box.scrollTop, follow = box.scrollHeight - top - box.clientHeight < 60;
+function captureChatPosition(box, follow = chatFollowsTail(box)) {
+  const top = box.scrollTop;
   const expanded = Array.from(box.querySelectorAll('.chat-tool-trace[open]'), trace => ({
     first: trace.querySelector('.chat-tool')?.dataset.toolId,
     tools: Array.from(trace.querySelectorAll('.chat-tool[open]'), detail => detail.dataset.toolId),
@@ -3748,7 +3748,9 @@ function captureChatPosition(box) {
   const anchor = !follow && Array.from(box.querySelectorAll('.chat-message')).find(row => row.getBoundingClientRect().bottom > edge);
   return { top, follow, key: anchor?.dataset?.messageKey, offset: anchor ? anchor.getBoundingClientRect().top - edge : 0, expanded };
 }
-function restoreChatPosition(box, position) {
+function restoreChatPosition(box, position, prependedHeight) {
+  // Expand and copy controls change wrapping. Install them before measuring the anchor.
+  installWindowControls(box);
   if (position?.expanded.length) {
     for (const trace of box.querySelectorAll('.chat-tool-trace')) {
       const saved = position.expanded.find(item => item.first && item.first === trace.querySelector('.chat-tool')?.dataset.toolId);
@@ -3761,12 +3763,36 @@ function restoreChatPosition(box, position) {
       }
     }
   }
-  if (!position || position.follow) box.scrollTop = box.scrollHeight;
-  else {
+  if (position && !position.follow) {
     const anchor = position.key && Array.from(box.querySelectorAll('.chat-message')).find(row => row.dataset.messageKey === position.key);
-    box.scrollTop = anchor ? box.scrollTop + anchor.getBoundingClientRect().top - box.getBoundingClientRect().top - position.offset : position.top;
+    box.scrollTop = anchor ? box.scrollTop + anchor.getBoundingClientRect().top - box.getBoundingClientRect().top - position.offset
+      : position.top + (prependedHeight === undefined ? 0 : box.scrollHeight - prependedHeight);
   }
+  settleChatScroll(box, !position || position.follow);
+}
+// A taller transcript can leave a reader thousands of pixels from the new end
+// without them scrolling. Only a change in scroll position changes their intent.
+function chatFollowsTail(box) {
+  const top = box.scrollTop, last = box.lastChatScrollTop;
+  const atBottom = box.scrollHeight - box.clientHeight - top <= 2;
+  if (last === undefined || (top !== last && (top < last || atBottom))) box.followingTail = atBottom;
+  box.lastChatScrollTop = top;
+  return box.followingTail;
+}
+function settleChatScroll(box, follow = chatFollowsTail(box)) {
+  if (follow) box.scrollTop = box.scrollHeight;
+  box.followingTail = follow;
+  box.lastChatScrollTop = box.scrollTop;
   box.updateScrollControls?.();
+}
+function observeChatLayout(box) {
+  chatScrollObserver = new ResizeObserver(entries => {
+    if (!box.isConnected) return;
+    settleChatScroll(box);
+    if (entries.some(entry => entry.target === box)) box.syncLayout?.();
+  });
+  chatScrollObserver.observe(box);
+  chatScrollObserver.observe(box.firstElementChild);
 }
 const chatPageCache = new Map();
 let sessionNavigation = null;
@@ -3818,7 +3844,7 @@ function restoreChatPage(key) {
   if (chatView.settingsOpen) { paintChatModel(chatView); refreshChatModelState(chatView, { fresh: true }); }
   if (!chatView.sessionId && !$('#chat-machine')?.onchange) loadChatExecution(chatView);
   const box=$('#chat-messages');restoreChatPosition(box,cached.position); box.refreshLinks?.(true);
-  chatScrollObserver=new ResizeObserver(()=>box.syncLayout?.());chatScrollObserver.observe(box);
+  observeChatLayout(box);
   // A stream can finish after its DOM was detached. Idle cached pages can keep their revision.
   chatView.needsReconcile = cached.reconcile;
   if (cached.reconcile) chatView.revision = '';
@@ -3902,7 +3928,7 @@ async function refreshOpenChat() {
     if (!Array.isArray(d.messages) || (d.liveReplay && (v.stopRequest || (v.stoppedJobId && d.jobId === v.stoppedJobId)))) return;
     // The same job still needs a new subscription after navigation aborted its stream.
     // v.run above is the live-connection guard; lastReplayJobId is only identity.
-    if (v.readingImages || v.loadingOlder || document.querySelector('.panel-select-menu:popover-open')) return;
+    if (v.readingImages || v.loadingOlder || expandedWindow || document.querySelector('.panel-select-menu:popover-open')) return;
     v.revision = d.revision;
     if (!v.needsReconcile && !d.liveReplay && v.lastLoginFailure?.hint === d.lastLoginFailure?.hint && JSON.stringify(v.detachedInputs || []) === JSON.stringify(d.detachedInputs || []) && JSON.stringify(v.messages) === JSON.stringify(d.messages)) return;
     const paintHistory = () => {
@@ -4431,7 +4457,7 @@ function renderChat(position = null) {
       <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
       <small id="chat-execution-hint"></small>
     </div></header>
-    <div class="chat-conversation"><div class="chat-messages" id="chat-messages"></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" title="${esc(rt('会话顶部', 'Top of conversation'))}" aria-label="${esc(rt('会话顶部', 'Top of conversation'))}">↑</button><button type="button" id="chat-scroll-bottom" title="${esc(rt('会话底部', 'Bottom of conversation'))}" aria-label="${esc(rt('会话底部', 'Bottom of conversation'))}">↓</button></div></div>
+    <div class="chat-conversation"><div class="chat-messages" id="chat-messages"><div class="chat-transcript"></div></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" title="${esc(rt('会话顶部', 'Top of conversation'))}" aria-label="${esc(rt('会话顶部', 'Top of conversation'))}">↑</button><button type="button" id="chat-scroll-bottom" title="${esc(rt('会话底部', 'Bottom of conversation'))}" aria-label="${esc(rt('会话底部', 'Bottom of conversation'))}">↓</button></div></div>
     <form class="chat-compose${launch ? '' : ' chat-dock'}" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="${esc(resizeLabel)}" aria-controls="chat-prompt" title="${esc(resizeHint)}"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending>${esc(rt('清空待接收消息', 'Clear pending messages', '未受信メッセージをクリア'))}</button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p>${esc(rt('网页会断开本次投递。原终端继续运行，已送达的消息会继续处理。', 'This disconnects the current web delivery. The terminal keeps processing messages it has received.', 'ウェブからの転送を切断します。元の端末では受信済みの処理が続きます。'))}</p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel>${esc(rt('取消','Cancel','キャンセル'))}</button><button type="button" class="btn" data-queue-accept>${esc(rt('确认清空','Confirm clear','クリアする'))}</button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div>${launch ? '' : '<div class="composer-line">'}<textarea aria-label="${esc(rt('消息','Message','メッセージ'))}" title="${esc(keyboardHint)}" autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" placeholder="${esc(existing ? rt('继续对话…', 'Continue this conversation…', 'メッセージを入力…') : rt('描述你想完成的任务…', 'Describe what you’d like to get done…', '取り組みたいタスクを入力…'))}"></textarea>${launch ? '' : chatStatus}
       <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" title="${esc(attachLabel)}" aria-label="${esc(attachLabel)}"${can(v.engine, 'images') ? '' : ' hidden'}>${launch ? '＋' : icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}${launch ? chatStatus : ''}${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden>${esc(rt('停止任务', 'Stop task', 'タスクを停止'))}</button><button class="btn" type="button" id="chat-steer" title="${esc(rt('中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'))}" hidden>${esc(rt('中断并发送', 'Interrupt & send', '中断して送信'))}</button><button class="btn primary" type="submit" id="chat-send" aria-label="${esc(rt('发送', 'Send'))}">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send'))}</button></div>
     ${launch ? '' : '</div>'}</form>
@@ -4471,11 +4497,11 @@ function renderChat(position = null) {
     v.worktreeEnabled = button.dataset.workspace === 'isolated';
     document.querySelectorAll('[data-workspace]').forEach(option => option.setAttribute('aria-pressed', String((option.dataset.workspace === 'isolated') === v.worktreeEnabled)));
   });
-  const box = $('#chat-messages');
-  if (!v.messages.length && existing) box.innerHTML = `<div class="chat-welcome"><span class="empty-icon">${icon('sessions')}</span><h3>${esc(existing ? rt('这个会话里还没有可显示的对话', 'No messages to show in this session') : rt(`和 ${engineName} 开始一段新会话`, `Start a new ${engineName} session`))}</h3><p>${esc(engineCopy(v.engine, 'welcome') || rt(`由本机 ${engineName} CLI 执行；发出后会出现在左侧会话列表，之后可随时回来接续。`, `Runs on the local ${engineName} CLI. It appears in the session list so you can come back and continue.`, `ローカルの ${engineName} CLI で実行されます。送信後はセッション一覧に表示され、いつでも続きから再開できます。`))}</p></div>`;
+  const box = $('#chat-messages'), transcript = box.firstElementChild;
+  if (!v.messages.length && existing) transcript.innerHTML = `<div class="chat-welcome"><span class="empty-icon">${icon('sessions')}</span><h3>${esc(existing ? rt('这个会话里还没有可显示的对话', 'No messages to show in this session') : rt(`和 ${engineName} 开始一段新会话`, `Start a new ${engineName} session`))}</h3><p>${esc(engineCopy(v.engine, 'welcome') || rt(`由本机 ${engineName} CLI 执行；发出后会出现在左侧会话列表，之后可随时回来接续。`, `Runs on the local ${engineName} CLI. It appears in the session list so you can come back and continue.`, `ローカルの ${engineName} CLI で実行されます。送信後はセッション一覧に表示され、いつでも続きから再開できます。`))}</p></div>`;
   else {
-    if (v.truncated) box.innerHTML = `<button type="button" class="btn chat-older" id="chat-older">${esc(rt('加载更早的消息', 'Load earlier messages'))}</button>`;
-    v.messages.forEach(m => { const body = appendChatMessage(box, m.role, m.text, m); paintChatImages(body, m.images || []); paintChatReasoning(body, m.reasoning || []); (m.tools || []).forEach(tool => paintChatTool(body, tool)); });
+    if (v.truncated) transcript.innerHTML = `<button type="button" class="btn chat-older" id="chat-older">${esc(rt('加载更早的消息', 'Load earlier messages'))}</button>`;
+    v.messages.forEach(m => { const body = appendChatMessage(transcript, m.role, m.text, m); paintChatImages(body, m.images || []); paintChatReasoning(body, m.reasoning || []); (m.tools || []).forEach(tool => paintChatTool(body, tool)); });
   }
   $('#chat-older')?.addEventListener('click', () => loadOlderChat(v));
   const linkMenu = $('#chat-links');
@@ -4490,7 +4516,6 @@ function renderChat(position = null) {
   const scrollControls = $('.chat-scroll-controls'), scrollTop = $('#chat-scroll-top'), scrollBottom = $('#chat-scroll-bottom');
   const updateScrollControls = () => {
     const overflow = box.scrollHeight - box.clientHeight;
-    box.followingTail = overflow - box.scrollTop < 60;
     scrollControls.hidden = overflow <= 2;
     scrollTop.disabled = box.scrollTop <= 2;
     scrollBottom.disabled = overflow - box.scrollTop <= 2;
@@ -4505,16 +4530,15 @@ function renderChat(position = null) {
       layoutFrame = 0;
       if (!box.isConnected) return;
       prompt.fitDraft?.();
-      if (box.followingTail) box.scrollTop = box.scrollHeight;
-      updateScrollControls();
+      settleChatScroll(box);
     });
   };
-  box.addEventListener('scroll', updateScrollControls, { passive: true });
+  box.addEventListener('scroll', () => { chatFollowsTail(box); updateScrollControls(); }, { passive: true });
   box.addEventListener('toggle', updateScrollControls, true);
   box.addEventListener('load', box.syncLayout, true);
   const jump = top => box.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   scrollTop.onclick = () => jump(0); scrollBottom.onclick = () => jump(box.scrollHeight);
-  chatScrollObserver = new ResizeObserver(box.syncLayout); chatScrollObserver.observe(box); updateScrollControls();
+  observeChatLayout(box); updateScrollControls();
   if (existing) {
     $('#chat-detail').onclick = () => { state.sessionDetail = true; openItem(v.sessionId); };
     $('#chat-replay').onclick = () => loadReplay(v.sessionId);
@@ -4596,7 +4620,7 @@ function renderChat(position = null) {
   if (v.detachedInputs?.length) paintNativeQueue(v, null, v.messages);
   $('#chat-prompt').oninput = () => syncChatDraftButtons(v);
   updateChatSendState(v);
-  if (!splitFrame && !splitWorkspace?.multiple() && !window.matchMedia('(pointer: coarse)').matches) $('#chat-prompt').focus({ preventScroll: true });
+  if (!position && !splitFrame && !splitWorkspace?.multiple() && !window.matchMedia('(pointer: coarse)').matches) $('#chat-prompt').focus({ preventScroll: true });
   restoreChatPosition(box, position);
   startChatHistoryFollow(v);
 }
@@ -4758,7 +4782,7 @@ function startChatHistoryFollow(v) {
         const hasReply = at >= 0 && messages.slice(at + 1).some(message => message.role === 'assistant');
         if (active && !active.finished && at >= 0 && !hasReply && !run.terminalContinued && active.article) rendered.append(active.article);
       }
-      box.replaceChildren(...rendered.childNodes);
+      box.firstElementChild.replaceChildren(...rendered.childNodes);
       v.messages = messages; v.truncated = historyBefore > 0; v.historyBefore = historyBefore;
       restoreChatPosition(box, position); box.refreshLinks?.();
     } catch { /* Read-only observation retries; it never replays input. */ }
@@ -4773,14 +4797,13 @@ async function loadOlderChat(v) {
   try {
     const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?before=${v.historyBefore}`);
     if (chatView !== v || !button.isConnected) return;
-    const box = $('#chat-messages'), top = box.scrollTop, height = box.scrollHeight;
+    const box = $('#chat-messages'), position = captureChatPosition(box, false), height = box.scrollHeight;
     const older = document.createElement('div');
     d.messages.forEach(m => { const body = appendChatMessage(older, m.role, m.text, m); paintChatImages(body, m.images || []); paintChatReasoning(body, m.reasoning || []); (m.tools || []).forEach(tool => paintChatTool(body, tool)); });
     button.after(...older.childNodes);
     v.messages.unshift(...d.messages); v.historyBefore = d.historyBefore; v.truncated = d.truncated;
     if (!d.truncated) button.remove();
-    box.scrollTop = top + box.scrollHeight - height;
-    box.updateScrollControls?.();
+    restoreChatPosition(box, position, height);
   } catch (e) { toast(e.message, false); }
   finally { v.loadingOlder = false; button.disabled = false; }
 }
@@ -4858,17 +4881,17 @@ function registerChatInSidebar(v, prompt) {
 }
 function createChatTurn(v, prompt, images, id = ConversationState.createChatId(), fromStream = false) {
   const box = $('#chat-messages');
-  const follow = !fromStream || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const follow = !fromStream || chatFollowsTail(box);
   const user = { role: 'user', messageId: id, text: prompt, images, timestamp: new Date().toISOString() }, answer = { role: 'assistant', messageId: id, text: '', tools: [] };
   v.messages.push(user, answer);
-  const userBody = appendChatMessage(box, 'user', prompt, user); paintChatImages(userBody, images);
-  const node = appendChatMessage(box, 'assistant', '', answer), article = node.parentElement;
+  const userBody = appendChatMessage(box.firstElementChild, 'user', prompt, user); paintChatImages(userBody, images);
+  const node = appendChatMessage(box.firstElementChild, 'assistant', '', answer), article = node.parentElement;
   article.classList.add('is-waiting'); article.setAttribute('aria-busy', 'true');
   const activity = document.createElement('div'); activity.className = 'chat-activity'; activity.setAttribute('role', 'status');
   const label = document.createElement('span'); label.textContent = rt('等待处理', 'Waiting');
   const dots = document.createElement('span'); dots.className = 'chat-activity-dots'; dots.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < 3; i++) dots.append(document.createElement('i'));
-  activity.append(label, dots); article.append(activity); if (follow) box.scrollTop = box.scrollHeight; box.updateScrollControls?.();
+  activity.append(label, dots); article.append(activity); settleChatScroll(box, follow);
   const turn = { id, user, userNode: userBody, answer, node, article, activity, label, box, finished: false, phase: rt('正在思考', 'Thinking'), startedAt: Date.now() };
   v.historyPendingTurn = turn;
   let paintFrame = 0;
@@ -5283,10 +5306,9 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   }
 }
 function updateChatContent(box, paint) {
-  const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const follow = chatFollowsTail(box);
   paint();
-  if (follow) box.scrollTop = box.scrollHeight;
-  box.updateScrollControls?.();
+  settleChatScroll(box, follow);
 }
 function paintChatReasoning(body, reasoning) {
   const text = reasoning.map(item => item.text).filter(Boolean).join('\n\n');

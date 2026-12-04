@@ -368,7 +368,8 @@ table.usage tr.total td { color: var(--text); font-weight: 600; background: #fff
 .chat-top-actions .btn { padding: 5px 10px; font-size: 0.6875rem; }
 .chat-mode { color: var(--green); font-size: 0.6875rem; white-space: nowrap; }
 .chat-older { align-self: center; color: var(--muted); font-size: 0.6875rem; }
-.chat-messages { display: flex; flex-direction: column; flex: 1; gap: 18px; min-height: 0; overflow: auto; padding: 24px 32px; }
+.chat-transcript { display:flex; flex-direction:column; flex:1 0 auto; gap:18px; min-width:0; }
+.chat-messages { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; padding: 24px 32px; }
 .chat-conversation { position: relative; flex: 1; min-height: 0; display: flex; }
 .chat-links { margin-inline-start:4px; font-size:.75rem; line-height:1.4; }
 .chat-links > summary { display:flex; align-items:center; gap:5px; min-height:28px; padding:2px 8px; border:1px solid var(--border); border-radius:15px; background:var(--panel); color:var(--muted); cursor:pointer; list-style:none; box-shadow:0 2px 5px #0001; }
