@@ -1,22 +1,21 @@
 // Folder membership is shared by the panel. Expansion belongs to this page instance.
 function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow }) {
-  let catalog = { revision:-1, folders:[], marks:{}, locations:{} };
+  let catalog = { revision:-1, folders:[], locations:{} };
   const expanded = new Set(), limits = new Map(), batchSize = 80;
   let mode = localStorage.getItem('panel-session-grouping') === 'tags' ? 'tags' : 'list';
   const keys = item => tags.keys(item);
   function sync(next) {
     if (!next || next.revision < catalog.revision) return false;
-    // Old nodes may still update a timestamp without incrementing the catalog revision.
-    if (next.revision === catalog.revision && JSON.stringify(next.marks) === JSON.stringify(catalog.marks)) return false;
+    if (next.revision === catalog.revision && JSON.stringify(next.locations) === JSON.stringify(catalog.locations) && JSON.stringify(next.folders) === JSON.stringify(catalog.folders)) return false;
     catalog = next;
     return true;
   }
   function location(item) {
-    const key = keys(item).find(id => Object.hasOwn(catalog.locations,id));
-    return key ? catalog.locations[key] : null;
+    const assigned = keys(item).map(id=>catalog.locations[id]).filter(Boolean);
+    return assigned.find(id=>id !== catalog.defaultFolderId) || assigned[0];
   }
-  function isFavorite(item) {
-    return catalog.revision < 0 ? !!item.favoriteAt : keys(item).some(id => Object.hasOwn(catalog.marks,id));
+  function folderName(folder) {
+    return folder.translations ? rt(folder.name,folder.translations.en,folder.translations.ja) : folder.name;
   }
   async function edit(input) {
     const next = await api('POST','session-folders',input);
@@ -60,7 +59,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     d.setAttribute('aria-labelledby',heading.id);
     form.append(heading);
     const name = document.createElement('input');
-    name.name = 'name'; name.maxLength = 48; name.autocomplete = 'off'; name.value = folder?.name || '';
+    name.name = 'name'; name.maxLength = 48; name.autocomplete = 'off'; name.value = folder ? folderName(folder) : '';
     const nameLabel = document.createElement('label');
     nameLabel.textContent = rt('文件夹名称','Folder name','フォルダー名'); nameLabel.append(name);
     let select;
@@ -69,7 +68,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       label.textContent = rt('目标文件夹','Destination folder','移動先');
       select = document.createElement('select'); select.name = 'folder';
       const current = location(item);
-      for (const folder of catalog.folders) select.add(new Option(folder.name,folder.id));
+      for (const folder of catalog.folders) select.add(new Option(folderName(folder),folder.id));
       select.add(new Option(rt('＋ 新建文件夹','＋ New folder','＋ 新しいフォルダー'),'@new'));
       if (current) {
         select.add(new Option(rt('移出文件夹','Remove from folder','フォルダーから外す'),''));
@@ -90,7 +89,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       remove.onclick = () => {
         deleting = true; name.required = false; nameLabel.hidden = true; remove.hidden = true;
         heading.textContent = remove.title;
-        const note = document.createElement('p'); note.textContent = rt('对话和收藏标记都会保留。','Your conversations and favorites will be kept.','会話とお気に入りは保持されます。');
+        const note = document.createElement('p'); note.textContent = rt('里面的对话会回到列表。','Its conversations will return to the list.','会話は一覧に戻ります。');
         heading.after(note); save.textContent = remove.title; save.setAttribute('aria-label',remove.title); save.focus();
       };
       footer.append(remove);
@@ -102,7 +101,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       if (save.disabled) return;
       const sessions = item ? keys(item) : [];
       const input = deleting ? {action:'delete',id:folder.id} : item && select.value !== '@new' ? {action:select.value ? 'move' : 'unfile',id:select.value,sessions}
-        : {action:folder ? 'rename' : 'create',id:folder?.id,name:name.value,sessions};
+        : {action:folder ? 'rename' : 'create',id:folder?.id,name:folder && name.value === folderName(folder) ? folder.name : name.value,sessions};
       save.disabled = true;
       try { await edit(input); d.close(); } catch (e) { if (d.open) error.textContent = e.message; }
       finally { save.disabled = false; }
@@ -180,22 +179,17 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       }
       return [];
     }
-    const favorites = [], ordinary = [];
+    const ordinary = [];
     for (const item of items) {
-      const folderId = location(item), favorite = isFavorite(item);
-      if (favorite) favorites.push(item);
-      if (folderId) add(folderId,item);
-      if (!favorite && !folderId) ordinary.push(item);
+      const id = location(item);
+      if (id) add(id,item); else ordinary.push(item);
     }
-    fragment.append(group({key:'favorites',label:rt('收藏','Favorites','お気に入り'),glyph:'bookmark',count:favorites.length,
-      onOpen:body=>appendRows(body,favorites,'favorites',makeRow),onDrop:item=>edit({action:'favorite',sessions:keys(item)})}));
     for (const folder of catalog.folders) {
       const rows = buckets.get(folder.id) || [], key = 'folder:'+folder.id;
-      fragment.append(group({key,label:folder.name,glyph:'folder',count:rows.length,onEdit:()=>folderDialog({folder}),
+      fragment.append(group({key,label:folderName(folder),glyph:'folder',count:rows.length,onEdit:()=>folderDialog({folder}),
         onOpen:body=>appendRows(body,rows,key,makeRow),onDrop:item=>edit({action:'move',id:folder.id,sessions:keys(item)})}));
     }
     return ordinary;
   }
-  return { sync, toolbar, layout, isFavorite, mode:()=>mode, choose:item=>folderDialog({item}),
-    setFavorite:(item,enabled)=>edit({action:enabled ? 'favorite' : 'remove',sessions:keys(item)}).catch(e=>notify(e.message)) };
+  return { sync, toolbar, layout, mode:()=>mode, choose:item=>folderDialog({item}) };
 }

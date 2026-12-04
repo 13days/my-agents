@@ -93,7 +93,7 @@ my-agents remote sessions artifacts SESSION_ID
 
 ### 对话文件夹与收藏
 
-`my-agents remote folders list` 返回三个字段。`folders` 是与「收藏」平级的文件夹，`locations` 把会话 ID 映射到文件夹 ID，`marks` 记录用户收藏的会话和时间。同一条对话可以同时有文件夹和收藏标记。`folders edit` 使用管理授权。
+`my-agents remote folders list` 的 `folders` 包含全部文件夹。初始会有一个「收藏」文件夹，`defaultFolderId` 指向它，删除后为 `null`。`locations` 将会话 ID 映射到唯一的文件夹 ID。`marks` 为旧客户端提供默认文件夹成员的收藏时间。`folders edit` 使用管理授权。
 
 ```bash
 my-agents remote folders edit --action create --name 产品需求
@@ -101,7 +101,9 @@ my-agents remote folders edit --data '{"action":"move","id":"FOLDER_ID","session
 my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID"]}'
 ```
 
-改名用 `rename` 并传 `id`、`name`。删除文件夹用 `delete` 并传 `id`，对话和收藏标记都会保留。用 `unfile` 移出文件夹，`favorite` 收藏，`remove` 取消收藏。它们都接受 `sessions`。`move` 的旧用法 `id:""` 会移出文件夹并加入收藏。一次移动或取消收藏针对一条对话，交接过的对话可按“根会话、其他阶段”的顺序传多个 ID。按标签分组使用 `tags list` 的会话绑定。
+改名用 `rename` 并传 `id`、`name`。`delete` 删除文件夹，里面的对话回到列表。`unfile` 移出对话。一次操作针对一条对话，交接过的对话按“根会话、其他阶段”的顺序传 `sessions`。一个对话可用 `tags list` 在多个标签下查看。
+
+旧指令 `favorite` 和 `move` 的空目标 `id:""` 都会把对话移到默认文件夹。`remove` 只移出该文件夹的成员。默认文件夹改名后旧指令仍按 ID 定位；删除后再次显式执行旧收藏指令，会恢复收藏目标。
 
 
 ## 权限与扩展

@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { createSessionPins } = require('../core/session-pins');
+const { createSessionFolders } = require('../core/session-folders');
 
 test('pin preferences survive reload, apply to remote sessions and accept repeated updates', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'session-pins-'));
@@ -25,51 +26,84 @@ test('pin preferences survive reload, apply to remote sessions and accept repeat
   assert.ok(!fs.existsSync(path.join(dir, 'panel-sessions.json')));
 });
 
-test('folder assignments and favorites are independent across handoffs, deletes and reloads', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'session-folders-'));
-  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
-  const store = createSessionPins(dir, 'favorite');
+function fixture(t, persisted) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'session-folders-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  if (persisted) fs.writeFileSync(path.join(dir,'panel-session-favorites.json'),JSON.stringify(persisted));
+  return { store:createSessionFolders(dir), reload:()=>createSessionFolders(dir).snapshot() };
+}
+
+test('the seeded folder supports the same moves, handoffs, rename, deletion and reload as a custom folder', t => {
+  const {store,reload} = fixture(t);
+  const {folders:[initial], defaultFolderId} = store.snapshot();
+  assert.equal(initial.name,'收藏');
+  assert.equal(initial.id,defaultFolderId);
+  const {folders} = store.edit({action:'create',name:'交付'});
+  const other = folders.find(row=>row.name==='交付');
   const sessions = ['old-stage','next-stage'];
-  const created = store.edit({action:'create', name:'产品需求', sessions:['next-stage']});
-  const id = created.folders[0].id;
-  assert.deepEqual(created.marks, {});
-  assert.deepEqual(created.locations, {'next-stage':id});
-  const moved = store.edit({action:'move', id, sessions});
-  assert.deepEqual(moved.locations, {'old-stage':id});
-  assert.equal(store.edit({action:'move', id, sessions}).revision, moved.revision);
-  const saved = store.set({id:'next-stage',favorite:true});
+  const saved = store.favorites.set({id:sessions[1],favorite:true});
   assert.ok(saved.favoriteAt > 0);
-  store.edit({action:'favorite', sessions});
-  assert.deepEqual(store.read(), {'old-stage':saved.favoriteAt});
-  store.set({id:'old-stage',favorite:false});
-  assert.deepEqual(store.snapshot().locations, moved.locations);
-  store.edit({action:'rename', id, name:'需求'});
-  assert.throws(() => store.edit({action:'move', id:'absent', sessions}));
-  store.edit({action:'unfile', sessions});
-  assert.deepEqual(store.snapshot().locations, {});
-  store.edit({action:'move', id, sessions});
-  store.edit({action:'favorite', sessions});
-  store.edit({action:'move', id, sessions:['folder-only']});
-  assert.deepEqual(createSessionPins(dir,'favorite').snapshot(), store.snapshot());
-  store.edit({action:'delete', id});
-  assert.deepEqual(store.snapshot().locations, {});
-  assert.deepEqual(Object.keys(store.read()), ['old-stage']);
-  const legacyMove = store.edit({action:'move', id:'', sessions:['folder-only']});
-  assert.ok(legacyMove.marks['folder-only']);
+  const grouped = store.edit({action:'move',id:defaultFolderId,sessions});
+  assert.deepEqual(grouped.locations,{'old-stage':defaultFolderId});
+  assert.deepEqual(grouped.marks,{'old-stage':saved.favoriteAt});
+  assert.equal(store.edit({action:'move',id:defaultFolderId,sessions}).revision,grouped.revision);
+  const moved = store.edit({action:'move',id:other.id,sessions});
+  assert.deepEqual(moved.locations,{'old-stage':other.id});
+  assert.deepEqual(moved.marks,{});
+  assert.deepEqual(store.edit({action:'remove',sessions}),moved);
+  assert.throws(()=>store.edit({action:'move',id:'absent',sessions}));
+  store.edit({action:'rename',id:initial.id,name:'待读'});
+  assert.equal(reload().folders.find(row=>row.id===initial.id).name,'待读');
+  const returned = store.edit({action:'favorite',sessions});
+  assert.deepEqual(returned.locations,{'old-stage':defaultFolderId});
+  assert.deepEqual(store.edit({action:'unfile',sessions}).marks,{});
+  store.edit({action:'move',id:'',sessions});
+  const deleted = store.edit({action:'delete',id:defaultFolderId});
+  assert.equal(deleted.defaultFolderId,null);
+  assert.deepEqual(deleted.locations,{});
+  assert.deepEqual(deleted.marks,{});
+  assert.deepEqual(reload(),deleted);
+  assert.deepEqual(reload().folders,[other]);
+  store.edit({action:'delete',id:other.id});
+  assert.deepEqual(reload().folders,[]);
+  const restored = store.edit({action:'favorite',sessions});
+  assert.equal(restored.folders.length,1);
+  assert.equal(restored.locations['old-stage'],restored.defaultFolderId);
 });
 
-test('upgrading nested folders preserves saved conversations, favorites and only current placements', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'older-folders-'));
-  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
-  const folders = [{id:'folder-a', name:'项目'}];
-  const marks = {'old-stage':10, 'next-stage':20, 'root-else':30};
-  fs.writeFileSync(path.join(dir, 'panel-session-favorites.json'), JSON.stringify({...marks, '@folders':{
-    revision:3, folders, placements:{'old-stage':{folder:'folder-a',at:10}, 'root-else':{folder:'folder-a',at:1}}
-  }}));
-  const store = createSessionPins(dir,'favorite');
-  assert.deepEqual(store.snapshot(), {revision:3, folders, marks, locations:{'old-stage':'folder-a'}});
-  store.edit({action:'remove', sessions:['old-stage','next-stage']});
-  assert.deepEqual(createSessionPins(dir,'favorite').snapshot(), {
-    revision:4, folders, marks:{'root-else':30}, locations:{'old-stage':'folder-a'}
+for (const [version, previous] of [
+  ['nested',{placements:{'old-stage':{folder:'folder-a',at:10},'root-else':{folder:'folder-a',at:1}}}],
+  ['independent',{locations:{'old-stage':'folder-a','only-folder':'folder-a'}}],
+]) {
+  test('migrates '+version+' favorites, keeping explicit folders ahead of favorite marks', t => {
+    const marks = {'old-stage':10,'next-stage':20,'root-else':30};
+    const {store,reload} = fixture(t,{...marks,'@folders':{revision:3,folders:[{id:'folder-a',name:'项目'}],...previous}});
+    const state = store.snapshot();
+    assert.equal(state.folders.length,2);
+    assert.equal(state.locations['old-stage'],'folder-a');
+    assert.deepEqual(state.marks,{'next-stage':20,'root-else':30});
+    assert.equal(state.locations['next-stage'],state.defaultFolderId);
+    assert.equal(state.locations['root-else'],state.defaultFolderId);
+    if (version==='independent') assert.equal(state.locations['only-folder'],'folder-a');
+    const changed = store.edit({action:'remove',sessions:['old-stage','next-stage']});
+    assert.equal(changed.locations['old-stage'],'folder-a');
+    assert.deepEqual(changed.marks,{'root-else':30});
+    assert.deepEqual(reload(),changed);
   });
+}
+
+test('reuses an existing same-name folder without duplicating it or its sessions', t => {
+  const folder = {id:'folder-a',name:'收藏'};
+  const {store,reload} = fixture(t,{'star-only':42,'@folders':{folders:[folder],locations:{'folder-only':folder.id}}});
+  const initial = store.snapshot();
+  assert.deepEqual(initial.folders,[folder]);
+  assert.equal(initial.defaultFolderId,folder.id);
+  assert.equal(initial.marks['star-only'],42);
+  assert.ok(initial.marks['folder-only'] > 0);
+  assert.deepEqual(reload(),initial);
+  store.edit({action:'delete',id:folder.id});
+  const fresh = store.edit({action:'create',name:'收藏',sessions:['folder-only']});
+  const restored = store.edit({action:'favorite',sessions:['star-only']});
+  assert.deepEqual(restored.folders,fresh.folders);
+  assert.deepEqual(reload(),restored);
 });

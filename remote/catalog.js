@@ -129,11 +129,11 @@ group('sessions', [
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
   ['replay','GET','sessions/:id/replay','读取含工具调用的回放'],
   ['rename','PATCH','sessions/:id','重命名','title'], ['delete','DELETE','sessions/:id','删除会话'],
-  ['pin','PUT','sessions/:id/pin','置顶或取消','pinned:boolean'], ['favorite','PUT','sessions/:id/favorite','加入或移出收藏','favorite:boolean'],
+  ['pin','PUT','sessions/:id/pin','置顶或取消','pinned:boolean'], ['favorite','PUT','sessions/:id/favorite','移入或移出默认收藏文件夹','favorite:boolean'],
 ]);
 group('folders', [
-  ['list','GET','session-folders','列出侧栏文件夹、对话归属与独立的收藏标记','','read'],
-  ['edit','POST','session-folders','管理文件夹、移动对话或单独更改收藏标记','action:create|rename|delete|move|unfile|favorite|remove, id?, name?, sessions[]?'],
+  ['list','GET','session-folders','列出全部对话文件夹（含默认收藏）、默认文件夹 ID 和会话归属','','read'],
+  ['edit','POST','session-folders','管理文件夹、移动或移出一条对话，支持旧版收藏指令','action:create|rename|delete|move|unfile|favorite|remove, id?, name?, sessions[]?'],
 ]);
 group('tags', [['list','GET','session-tags','列出标签及会话绑定','','read'],['edit','POST','session-tags','新建、改名、删除或绑定标签','action, id, name, sessions[]']]);
 group('search', [['messages','GET','search','跨项目搜索历史问答','?q (必填), engine, before','read']]);

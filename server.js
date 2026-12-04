@@ -272,7 +272,8 @@ const BIND_HOST = process.env.MY_AGENTS_BIND || '127.0.0.1';
 const auth = HISTORY_WORKER ? null : require('./http/auth').createAuth({ port: PORT, bindHost: BIND_HOST, dir: DATA_DIR, publicHosts: (process.env.MY_AGENTS_PUBLIC_HOSTS || '').split(',').filter(Boolean) });
 const sessionStore = createSessionStore(DATA_DIR);
 const { createSessionPins } = require('./core/session-pins');
-const sessionMarks = { pin: createSessionPins(DATA_DIR), favorite: createSessionPins(DATA_DIR, 'favorite') };
+const sessionFolders = require('./core/session-folders').createSessionFolders(DATA_DIR);
+const sessionMarks = { pin:createSessionPins(DATA_DIR), favorite:sessionFolders.favorites };
 
 const sessionTags = require('./core/session-tags').createSessionTags(DATA_DIR);
 
@@ -3474,8 +3475,8 @@ const server = http.createServer(async (req, res) => {
 
     if (['session-tags', 'session-folders'].includes(type) && parts.length === 2) {
       const folders = type === 'session-folders';
-      const read = folders ? sessionMarks.favorite.snapshot : sessionTags.read;
-      const apply = folders ? sessionMarks.favorite.edit : sessionTags.apply;
+      const read = folders ? sessionFolders.snapshot : sessionTags.read;
+      const apply = folders ? sessionFolders.edit : sessionTags.apply;
       res.setHeader('Cache-Control', 'no-store');
       if (req.method === 'GET') return sendJSON(res, 200, read());
       if (req.method !== 'POST') return sendJSON(res, 405, { error: 'method not allowed' });
@@ -3522,7 +3523,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && parts.length === 2) {
         res.setHeader('Cache-Control', 'no-store');
         const directory = await sessionDirectory.list({ query: url.searchParams.get('q') || '', cachedPeers: url.searchParams.get('cachedPeers') === '1' });
-        const pins = sessionMarks.pin.read(), sessionFavorites = sessionMarks.favorite.snapshot(), favorites = sessionFavorites.marks;
+        const pins = sessionMarks.pin.read(), sessionFavorites = sessionFolders.snapshot(), favorites = sessionFavorites.marks;
         const checkpoints = conversations.read();
         const items = directory.sessions.map(s => ({
           name: (s.title || s.id).slice(0, 80),
@@ -3836,7 +3837,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   });
   clusterNetwork.handle('sessions.folders', (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
-    return sessionMarks.favorite.edit(input);
+    return sessionFolders.edit(input);
   });
   clusterNetwork.handle('sessions.tags', (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');

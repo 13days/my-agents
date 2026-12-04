@@ -76,7 +76,7 @@ test('three real isolated server processes expose build identity and connect the
  const folderResult = await request(receiver,'session-folders',{action:'create',name:'试运行',sessions:[sid]});
  assert.equal(folderResult.status,200);
  const favoriteSnapshot = await folderResult.json();
- assert.equal(favoriteSnapshot.locations[sid],favoriteSnapshot.folders[0].id);
+ assert.equal(favoriteSnapshot.locations[sid],favoriteSnapshot.folders.find(folder=>folder.name==='试运行').id);
  assert.deepEqual(await (await request(leader,'session-folders')).json(),favoriteSnapshot);
  const directorySnapshot = await (await request(leader,'sessions?q='+sid)).json();
  assert.deepEqual(directorySnapshot.sessionFavorites,favoriteSnapshot);
