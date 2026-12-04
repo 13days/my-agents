@@ -80,7 +80,8 @@ test('three real isolated server processes expose build identity and connect the
  assert.deepEqual(await (await request(leader,'session-folders')).json(),favoriteSnapshot);
  const directorySnapshot = await (await request(leader,'sessions?q='+sid)).json();
  assert.deepEqual(directorySnapshot.sessionFavorites,favoriteSnapshot);
- assert.equal(directorySnapshot.items.find(item=>item.key===sid).favoriteAt,favoriteSnapshot.marks[sid]);
+ assert.equal(directorySnapshot.items.find(item=>item.key===sid).favoriteAt,0);
+ assert.deepEqual(favoriteSnapshot.marks,{});
  const reportMachines = await (await request(0, 'reports/machines')).json();
  assert.equal(reportMachines.selfId, ids[0]);
  assert.ok(reportMachines.machines.length === 3 && reportMachines.machines.every(m => m.operations.includes('activity') && m.operations.includes('requests')));

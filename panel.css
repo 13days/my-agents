@@ -1815,7 +1815,7 @@ body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.cha
 .library-group[data-group-key^="tag:"] .library-group-toggle svg:nth-child(2) { color:var(--accent); }
 .library-group-body { margin-inline-start:10px; padding-inline-start:4px; border-inline-start:1px solid var(--border); }
 .library-group-body[hidden] { display:none; }
-.library-group[data-group-key="favorites"] { margin-bottom:5px; padding-bottom:4px; border-bottom:1px solid var(--border); }
+.library-group + .session-row { margin-top:5px; padding-top:4px; border-top:1px solid var(--border); }
 .library-group-head.drop-target { outline:2px dashed var(--accent2); outline-offset:-2px; background:var(--hover); }
 .library-show-more,.library-empty { display:block; padding:6px 8px; font-size:.74rem; color:var(--muted); }
 .library-dialog label:not([hidden]) { display:grid; gap:6px; margin-top:12px; font-size:.8rem; color:var(--muted); }

@@ -91,17 +91,17 @@ my-agents remote sessions artifacts SESSION_ID
 
 `remote panel views` 返回可打开的网页路径，可与 `whoami` 的面板地址组合。分屏布局、字号、主题和草稿属于各浏览器。执行机器上的服务安装、节点接入和首次集群初始化使用已有的 `my-agents service`、`node`、`cluster` 等本机命令。
 
-### 收藏文件夹
+### 对话文件夹与收藏
 
-`my-agents remote folders list` 返回 `folders`、各会话的收藏时间 `marks` 与文件夹归属 `locations`。有收藏时间但没有归属的对话在顶层。`folders edit` 使用管理授权。
+`my-agents remote folders list` 返回三个字段。`folders` 是与「收藏」平级的文件夹，`locations` 把会话 ID 映射到文件夹 ID，`marks` 记录用户收藏的会话和时间。同一条对话可以同时有文件夹和收藏标记。`folders edit` 使用管理授权。
 
 ```bash
 my-agents remote folders edit --action create --name 产品需求
 my-agents remote folders edit --data '{"action":"move","id":"FOLDER_ID","sessions":["SESSION_ID"]}'
-my-agents remote folders edit --data '{"action":"move","id":"","sessions":["SESSION_ID"]}'
+my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID"]}'
 ```
 
-改名用 `rename` 并传 `id`、`name`。删除文件夹用 `delete` 并传 `id`，其中的对话回到收藏夹顶层。取消收藏用 `remove` 并传 `sessions`。一次移动或取消收藏针对一条对话，交接过的对话可按“根会话、其他阶段”的顺序传多个 ID。按标签分组使用 `tags list` 的会话绑定。
+改名用 `rename` 并传 `id`、`name`。删除文件夹用 `delete` 并传 `id`，对话和收藏标记都会保留。用 `unfile` 移出文件夹，`favorite` 收藏，`remove` 取消收藏。它们都接受 `sessions`。`move` 的旧用法 `id:""` 会移出文件夹并加入收藏。一次移动或取消收藏针对一条对话，交接过的对话可按“根会话、其他阶段”的顺序传多个 ID。按标签分组使用 `tags list` 的会话绑定。
 
 
 ## 权限与扩展

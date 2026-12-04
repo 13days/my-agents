@@ -3,7 +3,6 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
   let catalog = { revision:-1, folders:[], marks:{}, locations:{} };
   const expanded = new Set(), limits = new Map(), batchSize = 80;
   let mode = localStorage.getItem('panel-session-grouping') === 'tags' ? 'tags' : 'list';
-  const rootName = () => rt('收藏夹','Favorites','お気に入り');
   const keys = item => tags.keys(item);
   function sync(next) {
     if (!next || next.revision < catalog.revision) return false;
@@ -13,13 +12,14 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     return true;
   }
   function location(item) {
-    const key = keys(item).find(id => Object.hasOwn(catalog.marks,id));
-    if (key) return catalog.locations[key] || '';
-    return catalog.revision < 0 && item.favoriteAt ? '' : null;
+    const key = keys(item).find(id => Object.hasOwn(catalog.locations,id));
+    return key ? catalog.locations[key] : null;
+  }
+  function isFavorite(item) {
+    return catalog.revision < 0 ? !!item.favoriteAt : keys(item).some(id => Object.hasOwn(catalog.marks,id));
   }
   async function edit(input) {
     const next = await api('POST','session-folders',input);
-    if (input.action === 'create' && mode === 'list') expanded.add('favorites');
     if (sync(next)) changed(true);
   }
   function button(label, glyph) {
@@ -55,8 +55,8 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     const d = document.createElement('dialog');
     d.className = 'session-dialog library-dialog';
     const form = document.createElement('form'), heading = document.createElement('h3');
-    heading.id = 'favorite-folder-title';
-    heading.textContent = item ? rt('收藏到…','Save to…','保存先') : folder ? rt('编辑文件夹','Edit folder','フォルダーを編集') : rt('新建文件夹','New folder','フォルダーを作成');
+    heading.id = 'session-folder-title';
+    heading.textContent = item ? rt('移到文件夹','Move to folder','フォルダーに移動') : folder ? rt('编辑文件夹','Edit folder','フォルダーを編集') : rt('新建文件夹','New folder','フォルダーを作成');
     d.setAttribute('aria-labelledby',heading.id);
     form.append(heading);
     const name = document.createElement('input');
@@ -66,10 +66,15 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     let select;
     if (item) {
       const label = document.createElement('label');
-      label.textContent = rt('保存位置','Save in','場所');
+      label.textContent = rt('目标文件夹','Destination folder','移動先');
       select = document.createElement('select'); select.name = 'folder';
-      for (const [id,text] of [['',rootName()],...catalog.folders.map(f=>[f.id,f.name]),['@new',rt('＋ 新建文件夹','＋ New folder','＋ 新しいフォルダー')]]) select.add(new Option(text,id));
-      select.value = location(item) || '';
+      const current = location(item);
+      for (const folder of catalog.folders) select.add(new Option(folder.name,folder.id));
+      select.add(new Option(rt('＋ 新建文件夹','＋ New folder','＋ 新しいフォルダー'),'@new'));
+      if (current) {
+        select.add(new Option(rt('移出文件夹','Remove from folder','フォルダーから外す'),''));
+        select.value = current;
+      }
       label.append(select); form.append(label);
       const update = () => { nameLabel.hidden = select.value !== '@new'; name.required = !nameLabel.hidden; if (name.required) name.focus(); };
       select.onchange = update; update();
@@ -85,7 +90,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       remove.onclick = () => {
         deleting = true; name.required = false; nameLabel.hidden = true; remove.hidden = true;
         heading.textContent = remove.title;
-        const note = document.createElement('p'); note.textContent = rt('里面的对话会保留在收藏夹顶层。','Its conversations will stay in Favorites.','会話はお気に入りに残ります。');
+        const note = document.createElement('p'); note.textContent = rt('对话和收藏标记都会保留。','Your conversations and favorites will be kept.','会話とお気に入りは保持されます。');
         heading.after(note); save.textContent = remove.title; save.setAttribute('aria-label',remove.title); save.focus();
       };
       footer.append(remove);
@@ -96,7 +101,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       event.preventDefault();
       if (save.disabled) return;
       const sessions = item ? keys(item) : [];
-      const input = deleting ? {action:'delete',id:folder.id} : item && select.value !== '@new' ? {action:'move',id:select.value,sessions}
+      const input = deleting ? {action:'delete',id:folder.id} : item && select.value !== '@new' ? {action:select.value ? 'move' : 'unfile',id:select.value,sessions}
         : {action:folder ? 'rename' : 'create',id:folder?.id,name:name.value,sessions};
       save.disabled = true;
       try { await edit(input); d.close(); } catch (e) { if (d.open) error.textContent = e.message; }
@@ -125,7 +130,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
         onOpen(body);
         if (!body.childElementCount) {
           const note = document.createElement('span'); note.className = 'library-empty';
-          note.textContent = onDrop ? rt('拖入对话即可收藏','Drop a conversation here','会話をドラッグして追加') : rt('暂无对话','No conversations','会話はありません');
+          note.textContent = onDrop ? rt('将对话拖到这里','Drop a conversation here','会話をここにドラッグ') : rt('暂无对话','No conversations','会話はありません');
           body.append(note);
         }
       }
@@ -175,19 +180,22 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       }
       return [];
     }
-    for (const item of items) add(location(item),item);
-    function drop(id,item) { return edit({action:'move',id,sessions:keys(item)}); }
-    const ordinary = buckets.get(null) || [];
-    fragment.append(group({key:'favorites',label:rootName(),glyph:'folder',count:items.length-ordinary.length,onDrop:item=>drop('',item),onOpen:body=>{
-      for (const folder of catalog.folders) {
-        const rows = buckets.get(folder.id) || [], key = 'folder:'+folder.id;
-        body.append(group({key,label:folder.name,glyph:'folder',count:rows.length,onEdit:()=>folderDialog({folder}),
-          onOpen:content=>appendRows(content,rows,key,makeRow),onDrop:item=>drop(folder.id,item)}));
-      }
-      appendRows(body,buckets.get('') || [],'favorites',makeRow);
-    }}));
+    const favorites = [], ordinary = [];
+    for (const item of items) {
+      const folderId = location(item), favorite = isFavorite(item);
+      if (favorite) favorites.push(item);
+      if (folderId) add(folderId,item);
+      if (!favorite && !folderId) ordinary.push(item);
+    }
+    fragment.append(group({key:'favorites',label:rt('收藏','Favorites','お気に入り'),glyph:'bookmark',count:favorites.length,
+      onOpen:body=>appendRows(body,favorites,'favorites',makeRow),onDrop:item=>edit({action:'favorite',sessions:keys(item)})}));
+    for (const folder of catalog.folders) {
+      const rows = buckets.get(folder.id) || [], key = 'folder:'+folder.id;
+      fragment.append(group({key,label:folder.name,glyph:'folder',count:rows.length,onEdit:()=>folderDialog({folder}),
+        onOpen:body=>appendRows(body,rows,key,makeRow),onDrop:item=>edit({action:'move',id:folder.id,sessions:keys(item)})}));
+    }
     return ordinary;
   }
-  return { sync, toolbar, layout, location, mode:()=>mode, choose:item=>folderDialog({item}),
-    remove:item=>edit({action:'remove',sessions:keys(item)}).catch(e=>notify(e.message)) };
+  return { sync, toolbar, layout, isFavorite, mode:()=>mode, choose:item=>folderDialog({item}),
+    setFavorite:(item,enabled)=>edit({action:enabled ? 'favorite' : 'remove',sessions:keys(item)}).catch(e=>notify(e.message)) };
 }

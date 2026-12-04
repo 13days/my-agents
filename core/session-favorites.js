@@ -4,8 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { atomicWriteJson } = require('./safe-fs');
 const { validId } = require('./session-links');
 
-// Keep top-level session timestamps readable by earlier panels. Folder metadata
-// shares their replicated file so a move and its favorite mark commit together.
+// Favorite timestamps and independent folder assignments share one replicated file.
 const metadata = '@folders';
 function createSessionFavorites(dir) {
   const file = path.join(dir, 'panel-session-favorites.json');
@@ -13,18 +12,27 @@ function createSessionFavorites(dir) {
     let raw;
     try { raw = JSON.parse(fs.readFileSync(file,'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; raw = {}; }
-    const { revision = 0, folders = [], placements = {} } = raw[metadata] || {};
+    const { revision = 0, folders = [], locations, placements = {} } = raw[metadata] || {};
     delete raw[metadata];
-    const locations = {};
-    for (const [id, entry] of Object.entries(placements)) {
-      if (raw[id] && entry.at === raw[id]) locations[id] = entry.folder;
-    }
-    return { revision, folders, marks: raw, locations };
+    // Earlier panels recorded a folder against its favorite timestamp. A stale
+    // placement belonged to a favorite that had since been removed or re-added.
+    const assignments = locations ?? Object.fromEntries(Object.entries(placements)
+      .filter(([key, entry]) => raw[key] && entry.at === raw[key])
+      .map(([key, entry]) => [key, entry.folder]));
+    return { revision, folders, marks:raw, locations:assignments };
   }
   function save(state) {
-    const placements = Object.fromEntries(Object.entries(state.locations).map(([id,folder])=>[id,{folder,at:state.marks[id]}]));
     state.revision++;
-    atomicWriteJson(file, { ...state.marks, [metadata]: { revision:state.revision, folders:state.folders, placements } });
+    const { revision, folders, locations } = state;
+    atomicWriteJson(file, { ...state.marks, [metadata]: { revision, folders, locations } });
+  }
+  function assign(index, [root, ...stages], value) {
+    let changed = false;
+    if (value !== undefined && index[root] !== value) { index[root] = value; changed = true; }
+    for (const key of value === undefined ? [root, ...stages] : stages) {
+      if (Object.hasOwn(index, key)) { delete index[key]; changed = true; }
+    }
+    return changed;
   }
   function edit({ action, id, name, sessions = [] } = {}) {
     const state = snapshot(), { marks, locations, folders } = state;
@@ -48,21 +56,19 @@ function createSessionFavorites(dir) {
       state.folders = folders.filter(row => row !== folder);
       for (const key of Object.keys(locations)) if (locations[key] === id) delete locations[key];
       changed = true;
-    } else if (!['move','remove'].includes(action)) throw Error('未知收藏操作');
+    } else if (!['move','unfile','favorite','remove'].includes(action)) throw Error('未知的对话分组操作');
 
-    if (action === 'move' || action === 'remove' || (action === 'create' && sessions.length)) {
+    if (['move','unfile','favorite','remove'].includes(action) || (action === 'create' && sessions.length)) {
       if (!sessions.length) throw Error('请选择对话');
       if (action === 'move' && id !== '' && !folder) throw Error('目标文件夹不存在');
-      const [root,...stages] = [...new Set(sessions)];
-      const at = Math.max(0,...sessions.map(key => marks[key] || 0)) || Date.now();
-      const target = folder?.id || '';
-      if (action !== 'remove' && (!marks[root] || (locations[root] || '') !== target)) {
-        marks[root] = at;
-        if (target) locations[root] = target; else delete locations[root];
-        changed = true;
+      const keys = [...new Set(sessions)];
+      if (action === 'move' || action === 'create' || action === 'unfile') {
+        changed = assign(locations, keys, action === 'unfile' ? undefined : folder?.id) || changed;
       }
-      for (const key of action === 'remove' ? sessions : stages) {
-        if (Object.hasOwn(marks,key)) { delete marks[key]; delete locations[key]; changed = true; }
+      // Moving to the old empty destination explicitly meant moving to Favorites.
+      if (action === 'favorite' || action === 'remove' || (action === 'move' && id === '')) {
+        const at = action === 'remove' ? undefined : Math.max(0, ...keys.map(key => marks[key] || 0)) || Date.now();
+        changed = assign(marks, keys, at) || changed;
       }
     }
     if (changed) save(state);
@@ -70,9 +76,7 @@ function createSessionFavorites(dir) {
   }
   function set({id,favorite}) {
     if (!validId(id) || Object.hasOwn(Object.prototype,id) || typeof favorite !== 'boolean') throw Error('无效的收藏请求');
-    const { marks } = snapshot();
-    if (Object.hasOwn(marks,id) === favorite) return { favoriteAt: marks[id] || 0 };
-    const saved = edit({action: favorite ? 'move' : 'remove', id:'', sessions:[id]});
+    const saved = edit({action: favorite ? 'favorite' : 'remove', sessions:[id]});
     return { favoriteAt:saved.marks[id] || 0 };
   }
   return { read: () => snapshot().marks, set, snapshot, edit };
