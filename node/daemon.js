@@ -43,10 +43,12 @@ function localEngines(env = process.env) {
     for (const dir of dirs) { const file = path.join(root, dir, id + '.jsonl'); if (fs.existsSync(file)) return file; }
     return '';
   };
+  const dataDir = require('../core/data-dir').resolveDataDir({ claudeDir }).dir;
   return [
     createClaudeEngine({ transcripts: { path: transcriptPath, messages: () => null }, nativeSessions: require('../core/claude-native-session').createClaudeNativeSessions({ home: claudeDir, transcriptPath }), env }),
-    require('../engines/deepseek').createDeepseekEngine({ env, dir: require('../core/data-dir').resolveDataDir({ claudeDir }).dir }),
+    require('../engines/deepseek').createDeepseekEngine({ env, dir: dataDir }),
     createCodexEngine({ sessions: createCodexSessions({ home: env.CODEX_HOME || path.join(os.homedir(), '.codex') }), env }),
+    require('../engines/antigravity').createAntigravityEngine({ env, dir: dataDir }),
   ];
 }
 

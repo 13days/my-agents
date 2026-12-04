@@ -18,12 +18,34 @@ function trimJournalData(event, data) {
 }
 const ID = /^[\w-]{8,100}$/;
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'unknown']);
+const RUN_KINDS = new Set(['foreground', 'background', 'daemon']);
+function normalizeKind(kind) { return RUN_KINDS.has(kind) ? kind : 'foreground'; }
 function createRunStore({ dir, now = Date.now }) {
   const root = path.join(dir, 'runs'), records = new Map(), journals = new Map(), unreadable = [];
   const previousSessions = new Map(), detachedCache = new Map();
-  function indexHandoff(row) {
+  // Secondary in-memory indexes to avoid O(N) scans on messageId/sessionId/parentRunId.
+  const messageIndex = new Map(), sessionIndex = new Map(), childrenIndex = new Map();
+  function indexRecord(row) {
+    if (!row) return;
+    if (row.messageId) messageIndex.set(row.messageId, row.id);
+    if (Array.isArray(row.messageIds)) for (const mid of row.messageIds) if (mid) messageIndex.set(mid, row.id);
+    if (row.sessionId) {
+      if (!sessionIndex.has(row.sessionId)) sessionIndex.set(row.sessionId, new Set());
+      sessionIndex.get(row.sessionId).add(row.id);
+    }
+    if (row.parentRunId) {
+      if (!childrenIndex.has(row.parentRunId)) childrenIndex.set(row.parentRunId, new Set());
+      childrenIndex.get(row.parentRunId).add(row.id);
+    }
     const previous = row.jobMeta?.handoff?.previousSessionId;
     if (previous && row.sessionId && previous !== row.sessionId) previousSessions.set(row.sessionId, previous);
+  }
+  function deindexRecord(row) {
+    if (!row) return;
+    if (row.messageId && messageIndex.get(row.messageId) === row.id) messageIndex.delete(row.messageId);
+    if (Array.isArray(row.messageIds)) for (const mid of row.messageIds) if (messageIndex.get(mid) === row.id) messageIndex.delete(mid);
+    if (row.sessionId) { const set = sessionIndex.get(row.sessionId); if (set) { set.delete(row.id); if (!set.size) sessionIndex.delete(row.sessionId); } }
+    if (row.parentRunId) { const set = childrenIndex.get(row.parentRunId); if (set) { set.delete(row.id); if (!set.size) childrenIndex.delete(row.parentRunId); } }
   }
   const atomic = (file, value) => atomicWriteJson(file, value, { mode: 0o600, dirMode: 0o700, fsync: true });
   let names = []; try { names = fs.readdirSync(root); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -31,11 +53,11 @@ function createRunStore({ dir, now = Date.now }) {
     try { const row = JSON.parse(fs.readFileSync(path.join(root, name, 'meta.json'), 'utf8')); if (row.id === name) records.set(name, row); }
     catch (error) { if (error.code !== 'ENOENT') unreadable.push({ id: name, error: error.code || 'INVALID_JSON' }); }
   }
-  for (const row of records.values()) indexHandoff(row);
+  for (const row of records.values()) indexRecord(row);
   function update(id, patch) {
     const old = records.get(id); if (!old) throw new Error('任务不存在');
     const row = { ...old, ...patch, id, updatedAt: now() };
-    atomic(path.join(root, id, 'meta.json'), row); records.set(id, row); indexHandoff(row); return row;
+    atomic(path.join(root, id, 'meta.json'), row); records.set(id, row); indexRecord(row); return row;
   }
   function journal(id) {
     if (journals.has(id)) return journals.get(id);
@@ -97,15 +119,46 @@ function createRunStore({ dir, now = Date.now }) {
   }
   return {
     begin(meta, input) {
-      const existing = [...records.values()].find(row => row.messageId === input.messageId || row.messageIds?.includes(input.messageId));
+      const existingId = messageIndex.get(input.messageId);
+      const existing = existingId ? records.get(existingId) : null;
       if (existing) throw Object.assign(new Error('这条消息已经接收，请查看原任务；未重复执行'), { status: 409, runId: existing.id });
-      const id = crypto.randomUUID(), row = { ...meta, id, messageId: input.messageId, input: stripMetaImages(input), state: 'preparing', createdAt: now(), updatedAt: now() };
-      atomic(path.join(root, id, 'meta.json'), row); records.set(id, row); return row;
+      const id = crypto.randomUUID();
+      const parentRunId = meta?.parentRunId && records.has(meta.parentRunId) ? meta.parentRunId : null;
+      const parentRow = parentRunId ? records.get(parentRunId) : null;
+      const rootRunId = meta?.rootRunId || parentRow?.rootRunId || parentRunId || id;
+      const kind = normalizeKind(meta?.kind);
+      const blocksParentCompletion = meta?.blocksParentCompletion !== undefined ? !!meta.blocksParentCompletion : kind !== 'daemon';
+      const row = {
+        ...meta,
+        id,
+        ...(parentRunId ? { parentRunId } : {}),
+        rootRunId,
+        kind,
+        blocksParentCompletion,
+        messageId: input.messageId,
+        input: stripMetaImages(input),
+        state: 'preparing',
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      atomic(path.join(root, id, 'meta.json'), row); records.set(id, row); indexRecord(row); return row;
     },
     eventRows,
     byId: id => records.get(id),
-    byMessage: id => [...records.values()].find(row => row.messageId === id),
+    byMessage: id => {
+      const runId = messageIndex.get(id);
+      if (runId) {
+        const row = records.get(runId);
+        if (row && row.messageId === id) return row;
+      }
+      return [...records.values()].find(row => row.messageId === id);
+    },
     update, journal, previousSession: id => previousSessions.get(id),
+    childRuns: id => [...(childrenIndex.get(id) || [])].map(childId => records.get(childId)).filter(Boolean),
+    blockingChildren(id) {
+      return this.childRuns(id).filter(row => row.blocksParentCompletion !== false && row.kind !== 'daemon' && !TERMINAL.has(row.state));
+    },
+    hasBlockingChildren(id) { return this.blockingChildren(id).length > 0; },
     status: () => ({ records: records.size, unreadable: [...unreadable] }),
     detachedInputs(sessionId) {
       return [...records.values()].flatMap(record => outstanding(record, sessionId));
@@ -130,9 +183,9 @@ function createRunStore({ dir, now = Date.now }) {
       }
       return inputs;
     },
-    sessionJobs: id => [...records.values()].filter(row => row.sessionId === id).map(row => row.id),
+    sessionJobs: id => [...(sessionIndex.get(id) || [])],
     acceptedByJob: (jobId, messageId) => !!records.get(jobId)?.messageIds?.includes(messageId),
-    hasMessage: id => [...records.values()].some(row => row.messageId === id || row.messageIds?.includes(id)),
+    hasMessage: id => messageIndex.has(id),
     find: id => [...records.values()].reverse().filter(row => [row.id, row.sessionId, row.conversationId].includes(id)).sort((a,b) => b.createdAt - a.createdAt)[0],
     list: () => [...records.values()].sort((a,b) => b.createdAt - a.createdAt).map(({ input, ...row }) => ({ ...row, prompt: input?.prompt || '' })),
     recover() { for (const row of records.values()) if (!TERMINAL.has(row.state)) { const reason = '服务重启，执行结果待核对；未自动重新执行'; update(row.id, { state: 'unknown', reason }); journal(row.id).append('warning', { kind: 'recovery', warning: reason }); journal(row.id).append('end', { state: 'unknown' }); } },
@@ -159,6 +212,7 @@ function createRunStore({ dir, now = Date.now }) {
         const overBytes = totalBytes > maxBytes;
         if (!expired && !overCount && !overBytes) continue;
         try { fs.rmSync(path.join(root, row.id), { recursive: true, force: true }); } catch { continue; }
+        deindexRecord(row);
         records.delete(row.id);
         journals.delete(row.id);
         detachedCache.delete(row.id);

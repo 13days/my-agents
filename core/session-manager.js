@@ -81,7 +81,13 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     if (input.sessionId && [...preparations.values()].some(item => item.requestedId && resolveId(item.requestedId) === resolveId(input.sessionId))) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
     const turn = validateInput(input);
     const conversationId = runStore?.find(input.sessionId)?.conversationId || (typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? input.sessionId : crypto.randomUUID());
-    const record = runStore?.begin({ ...(agentRequest && { agentRequest }), conversationId, requestedId: input.sessionId || '', engine: input.engine || registry.defaultId(), node: input.node || 'local' }, turn);
+    const record = runStore?.begin({
+      ...(agentRequest && { agentRequest }),
+      ...(input.parentRunId && { parentRunId: input.parentRunId }),
+      ...(input.kind && { kind: input.kind }),
+      ...(input.blocksParentCompletion !== undefined && { blocksParentCompletion: input.blocksParentCompletion }),
+      conversationId, requestedId: input.sessionId || '', engine: input.engine || registry.defaultId(), node: input.node || 'local',
+    }, turn);
     const preparingId = record?.id || crypto.randomUUID();
     const preparation = { id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
     preparations.set(preparingId, preparation);

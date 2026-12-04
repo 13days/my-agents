@@ -38,9 +38,13 @@ Use when the user has no existing panel and wants to host `my-agents` on this Ma
 - `remote search messages --q <words>` — when advertised by the grant, search past questions and answers on the panel and reachable cluster panels with history. Inspect `unavailable` for partial coverage. Project grants can use `sessions find` and read matching transcripts.
 - `remote jobs submit --workspace-id <project> --engine codex|claude --prompt <text> --message-id <stable-id>` — start or continue (`--session-id <id>`) a durable job
 - `remote jobs show <jobId>` — inspect compact live `progress` (`phase`, `activeTools`, `toolCount`, `warning`, `pendingPermissions`, `lastEventSeq`, `textPreview`) without pulling full event logs
+- `remote jobs follow <jobId> [--format compact|jsonl|human] [--only phase,tool,permission,final]` — stream live standard progress (`init`/`step_update`/`result`) with automatic cursor reconnect
 - `remote wait <jobId> --timeout 600` → `remote jobs result <jobId>` — wait and read final answer (including background-agent summaries) and artifacts
 - `remote jobs input <jobId> --prompt <text> --message-id <id> [--mode insert|queue|steer]` — send follow-up to a running job
+- `remote schedules list|create|enable|disable|run|history` — manage single-leader cron schedules (disabled by default)
 - `remote panel health` / `remote workspaces list` / `remote engines list` — inspect cluster health, projects and available engines
+- `my-agents skill validate [path] [--strict] [--json]` — validate skill frontmatter and workspace trust boundaries
+- `my-agents acp [--url <panel>]` — run stdio JSON-RPC 2.0 Agent Client Protocol (ACP) server
 
 ## Find, dispatch and resume
 

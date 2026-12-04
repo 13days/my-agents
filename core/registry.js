@@ -4,7 +4,7 @@
 // A node is a machine that runs engine CLIs: the local node lives in this
 // process, remote nodes connect over RPC and expose proxy adapters with the
 // same interface.
-const REQUIRED = ['id', 'meta', 'capabilities', 'open', 'owns', 'validModel'];
+const { validateAdapter, ENGINE_SDK_VERSION } = require('./engine-sdk');
 
 function createRegistry({ defaultEngine = 'claude' } = {}) {
   const nodes = new Map();
@@ -22,7 +22,8 @@ function createRegistry({ defaultEngine = 'claude' } = {}) {
     nodes: () => [...nodes.values()],
 
     register(engine, nodeId = 'local') {
-      for (const key of REQUIRED) if (!engine[key]) throw new Error(`引擎适配器缺少 ${key}`);
+      const check = validateAdapter(engine);
+      if (!check.valid) throw new Error(check.errors[0]);
       const node = nodes.get(nodeId);
       if (!node) throw new Error(`节点不存在：${nodeId}`);
       node.engines.set(engine.id, engine);

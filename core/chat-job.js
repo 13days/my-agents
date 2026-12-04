@@ -1,18 +1,32 @@
 // Browser connections subscribe to a job; closing a tab does not stop the CLI.
+const { projectStandardEvent, makeInitEvent, createSubtaskTracker } = require('./standard-events');
+
 function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5000, maxEventBytes = 4 * 1024 * 1024 } = {}) {
-  const events = [], subscribers = new Set(), listeners = new Set(), started = new Map();
+  const events = [], subscribers = new Map(), listeners = new Set(), started = new Map();
   let closed = recovered, eventBytes = 0, truncated = false;
   let sequence = 0, journalHealthy = !!journal, persistenceError = '', lastEventAt = Date.now();
   // Every accepted turn must end with done, error or stopped. Track the ones still open so a
   // closing job or a silent engine can end them explicitly instead of leaving cards spinning.
-  const open = new Map();
+  const open = new Map(), pendingPermissions = new Set(), subtasks = createSubtaskTracker();
   const track = (event, data) => {
     const id = data.messageId || data.id;
+    subtasks.apply(event, data);
+    if (event === 'permission' && data.id) pendingPermissions.add(data.id);
+    else if (event === 'permission_resolved' && data.id) pendingPermissions.delete(data.id);
+    else if (event === 'stopped' || event === 'end') pendingPermissions.clear();
     if (event === 'input' && id) open.set(id, Date.parse(data.timestamp) || Date.now());
     else if (event === 'stopped') open.clear();
     else if (event === 'done' || event === 'error') { if (id && open.has(id)) open.delete(id); else { const oldest = open.keys().next().value; if (oldest !== undefined) open.delete(oldest); } }
   };
   const write = (res, event, data, seq) => { if (!res.destroyed && !res.writableEnded) res.write(`${seq ? 'id: ' + (meta.jobId ? meta.jobId + ':' : '') + seq + '\n' : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  const writeFor = (res, format, event, data, seq) => {
+    if (format === 'standard') {
+      const projected = projectStandardEvent({ event, data, seq }, meta);
+      if (projected) write(res, projected.event, projected, seq);
+      return;
+    }
+    write(res, event, data, seq);
+  };
   const sizeOf = item => { try { return Buffer.byteLength(JSON.stringify(item.data)); } catch { return 256; } };
   const remember = (event, data, seq) => {
     sequence = Math.max(sequence, seq);
@@ -43,6 +57,8 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
     get persistenceError() { return persistenceError; },
     get lastEventAt() { return lastEventAt; },
     openTurns: () => [...open.keys()],
+    activeBlockingTasks: () => subtasks.list(),
+    canComplete: () => !subtasks.hasBlocking && pendingPermissions.size === 0,
     // Ends every open turn with an error; used when the run can no longer finish them.
     abandon(reason) { for (const messageId of [...open.keys()]) this.publish('error', { messageId, error: reason, abandoned: true }); },
     publish(event, data) {
@@ -57,29 +73,30 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
         journalHealthy = false; persistenceError = error.code || 'WRITE_FAILED';
         const warning = { kind: 'storage_error', messageId: data.messageId || data.id, warning: '磁盘写入失败，任务进度暂保留在内存；请保留原会话并检查磁盘空间', timestamp: new Date().toISOString() }, warningSeq = ++sequence;
         remember('warning', warning, warningSeq);
-        for (const res of subscribers) write(res, 'warning', warning, warningSeq);
+        for (const [res, fmt] of subscribers) writeFor(res, fmt, 'warning', warning, warningSeq);
         for (const listener of listeners) { try { listener('warning', warning); } catch {} }
         seq = ++sequence;
       }
       remember(event, data, seq); track(event, data); lastEventAt = Date.now();
-      for (const res of subscribers) write(res, event, data, seq);
+      for (const [res, fmt] of subscribers) writeFor(res, fmt, event, data, seq);
       for (const listener of listeners) { try { listener(event, data); } catch {} }
     },
-    subscribe(res, after = null, displayMeta = meta) {
+    subscribe(res, after = null, displayMeta = meta, { format = 'raw' } = {}) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.socket?.setNoDelay(true); res.flushHeaders?.();
-      write(res, 'meta', displayMeta);
+      if (format === 'standard') write(res, 'init', makeInitEvent(displayMeta));
+      else write(res, 'meta', displayMeta);
       const replay = (after !== null || truncated) && journalHealthy ? journal.read(after || 0) : after !== null ? events.filter(item => item.seq > after) : events;
-      for (const item of replay) write(res, item.event, item.data, item.seq);
-      write(res, 'replay_end', {});
+      for (const item of replay) writeFor(res, format, item.event, item.data, item.seq);
+      if (format !== 'standard') write(res, 'replay_end', {});
       if (closed) {
         // A restarted panel can recover a completed journal without an explicit end,
         // or the reconnect cursor may already be past it. The subscriber must stop following.
-        if (replay.at(-1)?.event !== 'end') write(res, 'end', {});
+        if (replay.at(-1)?.event !== 'end') writeFor(res, format, 'end', {});
         res.end();
       }
       else {
-        subscribers.add(res);
+        subscribers.set(res, format);
         const heartbeat = setInterval(() => { if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n'); }, 15000);
         heartbeat.unref();
         res.on('close', () => { clearInterval(heartbeat); subscribers.delete(res); });
@@ -94,7 +111,7 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
       if (closed) return;
       this.abandon('会话连接已结束，本轮没有收到完成结果；请查看最近对话核对后再继续');
       this.publish('end', {}); closed = true;
-      for (const res of subscribers) if (!res.destroyed) res.end();
+      for (const res of subscribers.keys()) if (!res.destroyed) res.end();
       subscribers.clear();
       listeners.clear();
     },

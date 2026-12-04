@@ -1,15 +1,19 @@
 const crypto = require('node:crypto');
-const { operations, allowed, match } = require('./catalog');
+const { PROTOCOL, operations, allowed, match } = require('./catalog');
 const { createAgentAccess, prepareRedemption, fail } = require('./access');
 const { sessionGroups, create: createView, apply: applyView } = require('../conversation-state');
+const { mapRunStateToStatus, projectStandardEvent, makeInitEvent } = require('../core/standard-events');
 
 const views = ['sessions','heartflow','im','proxy','commands','skills','agents','plugins','workflows','stats','connections','toolbox','capabilities','voyage','inspector','config','settings','guide'];
 const receipt = row => ({
-  jobId: row.id, messageId: row.messageId, state: row.state, engine: row.engine, machineId: row.jobMeta?.machineId || row.node,
+  jobId: row.id, messageId: row.messageId, state: row.state, status: mapRunStateToStatus(row.state), engine: row.engine, machineId: row.jobMeta?.machineId || row.node,
   sessionId: row.sessionId || null, sessionPath: row.sessionId ? '/sessions/' + encodeURIComponent(row.sessionId) : null,
+  ...(row.parentRunId ? { parentRunId: row.parentRunId } : {}),
+  ...(row.rootRunId ? { rootRunId: row.rootRunId } : {}),
+  ...(row.kind && row.kind !== 'foreground' ? { kind: row.kind } : {}),
   updatedAt: row.updatedAt, error: row.error || row.reason || undefined,
 });
-function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, runs, machineId, readBody, sendJSON, connectionInfo, routes = () => null, forwardAccess = null }) {
+function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, runs, machineId, readBody, sendJSON, connectionInfo, routes = () => null, forwardAccess = null, capabilitiesContext = null }) {
   const access = createAgentAccess(dir);
   // Older snapshots only contain the grant. A local job receipt or authenticated request
   // identifies the panel that actually received it, independently of the job's execution node.
@@ -77,9 +81,12 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     const route = parts.slice(1).join('/'), role = grant?.role || 'owner';
     const display = (code, data) => { res.setHeader('Cache-Control','no-store'); sendJSON(res,code,data); return true; };
     if (grant?.pairedAt && !grant.machineIds.includes(machineId())) recordConnections([grant.id]);
-    if (route === 'capabilities' && req.method === 'GET') return display(200,{ version:1, role, workspaceId:grant?.workspaceId || null, ...discovery(grant), operations:operations.filter(op=>allowed(op,role)) });
+    if (route === 'capabilities' && req.method === 'GET') {
+      const extra = typeof capabilitiesContext === 'function' ? capabilitiesContext(grant) : {};
+      return display(200, { version: 1, protocol: PROTOCOL, role, workspaceId: grant?.workspaceId || null, ...discovery(grant), operations: operations.filter(op => allowed(op, role, grant)), ...extra });
+    }
     const op = match(req.method,route);
-    if (grant && (!op || !allowed(op,role))) throw fail(403,'当前授权不包含此操作');
+    if (grant && (!op || !allowed(op,role,grant))) throw fail(403,'当前授权不包含此操作');
     if (!op) return false;
     const p = role === 'project' ? project(grant.workspaceId) : null;
     if (op.name === 'access.list') {
@@ -146,8 +153,18 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
           throw fail(409, `会话所在机器不匹配：原会话在 ${existingOwner.machineId}，请求在 ${input.machineId}`);
         }
       }
+      if (grant?.allowedEngines?.length && input.engine && !grant.allowedEngines.includes(input.engine)) {
+        throw fail(403, `当前授权不允许使用引擎：${input.engine}`);
+      }
+      if (grant?.allowedMachines?.length && input.machineId && !grant.allowedMachines.includes(input.machineId)) {
+        throw fail(403, `当前授权不允许在机器 ${input.machineId} 上执行`);
+      }
+      if (grant?.maxConcurrentJobs) {
+        const active = runs.list().filter(r => r.agentRequest?.principal === principal && !['completed', 'failed', 'cancelled', 'unknown'].includes(r.state)).length;
+        if (active >= grant.maxConcurrentJobs) throw fail(429, `当前授权已达到最大并发任务数 (${grant.maxConcurrentJobs})`);
+      }
       if (p) {
-        const fields=['messageId','prompt','images','engine','model','sessionId','machineId','workspaceId','worktree'];
+        const fields=['messageId','prompt','images','engine','model','sessionId','machineId','workspaceId','worktree','parentRunId','kind','blocksParentCompletion'];
         if (Object.keys(input).some(k=>!fields.includes(k)) || (input.workspaceId && input.workspaceId!==p.id)) throw fail(403,'请求超出授权项目');
         if (input.sessionId) await ensureSession(p,input.sessionId);
         input.workspaceId=p.id;
@@ -185,14 +202,20 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
         for await (const item of runs.eventRows(jobRow.id)) consume(item);
       }
       const activeTools = [...view.tools.values()].filter(t => t.state === '执行中').map(t => t.name).slice(0, 10);
-      const phase = !view.done && activeTools.length && ['正在处理', '正在思考', '正在输出'].includes(view.phase) ? '正在执行工具' : view.phase;
+      const blockingChildren = typeof runs.blockingChildren === 'function' ? runs.blockingChildren(jobRow.id).length : 0;
+      const liveBlocking = typeof liveJob?.activeBlockingTasks === 'function' ? liveJob.activeBlockingTasks().length : 0;
+      const totalBlocking = blockingChildren + liveBlocking;
+      const phase = !view.done && totalBlocking > 0 ? '等待后台任务'
+        : !view.done && activeTools.length && ['正在处理', '正在思考', '正在输出'].includes(view.phase) ? '正在执行工具' : view.phase;
       const trimmed = view.text.trim();
       const textPreview = trimmed.length > 600 ? '…' + trimmed.slice(-600) : trimmed;
       return {
         phase,
+        status: mapRunStateToStatus(jobRow.state),
         activeTools,
         toolCount: view.tools.size,
         pendingPermissions: view.permissions.size,
+        blockingChildren: totalBlocking,
         ...(view.warning ? { warning: view.warning } : {}),
         ...(lastEventAt ? { lastEventAt } : {}),
         lastEventSeq,
@@ -231,13 +254,27 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     if (op.name==='jobs.stop') return display(200,{stopped:manager.stop(row.sessionId||row.id,{jobId:row.id}),jobId:row.id});
     if (op.name==='jobs.events') {
       const after=Number(url.searchParams.get('after')||0), limit=Number(url.searchParams.get('limit')||100);
+      const format = url.searchParams.get('format') || 'raw';
       if (!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>500) throw fail(400,'after 应为非负整数，limit 为 1–500');
+      if (!['raw', 'standard'].includes(format)) throw fail(400,'format 应为 raw 或 standard');
       const events=[];
       for await (const event of runs.eventRows(row.id,after)) {
         events.push(event); if(events.length>limit)break;
       }
-      const items=events.slice(0,limit);
-      return display(200,{...receipt(row),items,next:items.at(-1)?.seq||after,more:events.length>limit});
+      const rawItems = events.slice(0,limit).map(ev => {
+        if (grant?.canReadToolOutput === false && ev.event === 'tool_result') {
+          return { ...ev, data: { ...ev.data, output: '[redacted by grant scope]' } };
+        }
+        return ev;
+      });
+      const next = rawItems.at(-1)?.seq || after;
+      const items = format === 'standard'
+        ? [
+          ...(after === 0 ? [makeInitEvent({ id: row.id, sessionId: row.sessionId, engine: row.engine, machineId: row.jobMeta?.machineId || row.node, parentRunId: row.parentRunId, rootRunId: row.rootRunId, kind: row.kind })] : []),
+          ...rawItems.map(ev => projectStandardEvent(ev, { runId: row.id, state: row.state })).filter(Boolean),
+        ]
+        : rawItems;
+      return display(200,{...receipt(row),format,items,next,more:events.length>limit});
     }
     return false;
   }
