@@ -2099,10 +2099,11 @@ const registry = createRegistry();
 registry.addNode({ id: 'local', label: '本机', host: createLocalHost() });
 // Registration order matters: Claude transcripts win id collisions with Codex threads.
 const claudeNativeSessions = require('./core/claude-native-session').createClaudeNativeSessions({ home: CLAUDE_DIR, transcriptPath: transcriptPathFor });
+const policyHooks = require('./core/policy-hooks').createPolicyHooks({ dataDir: DATA_DIR });
 registry.register(createClaudeEngine({
   toolbox: { list: listClaudeTools, get: (kind, key, scope, lang) =>
     scope && kind === 'commands' && /^[bp]!/.test(key) ? null : readClaudeTool(kind, key, scope, lang) },
-  accounts: accountRouter, nativeSessions: claudeNativeSessions,
+  accounts: accountRouter, nativeSessions: claudeNativeSessions, policyHooks,
   transcripts: { path: transcriptPathFor, messages: id => sessionMessages(id, { limit: 0 })?.messages || [] },
   nativeBusy: id => accountRouter.sessions().items.some(item => item.id === id && item.running) || require('./core/native-turn-state').nativeTurnLive(transcriptPathFor(id)),
 }));
@@ -2143,7 +2144,10 @@ async function waitForMachine(id, timeoutMs) {
   if (!registry.node(id)) throw Object.assign(new Error(`执行机器 ${id} 连接中断，等待 ${Math.round(timeoutMs / 1000)} 秒仍未恢复`), { status: 503 });
 }
 registry.register(require('./engines/deepseek').createDeepseekEngine({ dir: DATA_DIR, route: deepseekRoute }));
-registry.register(require('./engines/antigravity').createAntigravityEngine({ dir: DATA_DIR }));
+{
+  const agy = require('./engines/antigravity').createAntigravityEngine({ dir: DATA_DIR });
+  if (agy.detect() || process.env.AGY_CLI) registry.register(agy);
+}
 let nodeHub;
 const executionMachines = () => {
   const members = clusterConfig?.members || [], result = new Map();
@@ -2471,8 +2475,10 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
   panel: {
     schedules: {
       list: () => scheduler?.list() || [],
+      create: input => scheduler?.create(input),
       enable: id => scheduler?.enable(id),
       disable: id => scheduler?.disable(id),
+      remove: id => scheduler?.remove(id),
       trigger: id => scheduler?.trigger(id, { manual: true }),
     },
     heartflowReview: async (value,sender) => {
@@ -2758,7 +2764,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth.redeemAccessLink(key, res)) return sendJSON(res, 401, { error: '链接已使用或已失效，请在原面板重新复制。' });
       return sendJSON(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && ['/remote/access-ui.js', '/toolbox-ui.mjs', '/reports-ui.js', '/session-library.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/remote/access-ui.js', '/toolbox-ui.mjs', '/reports-ui.js', '/session-library.js', '/schedules-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
       const assetPath = path.join(__dirname, url.pathname.slice(1));
       const stream = fs.createReadStream(assetPath);
       stream.once('open', () => { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
@@ -2853,6 +2859,19 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return sendJSON(res, 404, { error: '接口不存在' });
+    }
+    if (type === 'policy') {
+      try {
+        if (req.method === 'GET' && !parts[2]) return sendJSON(res, 200, { ...policyHooks.readConfig(), active: policyHooks.hasActive() });
+        if (req.method === 'PUT' && !parts[2]) {
+          const input = JSON.parse(await readBody(req, 65536) || '{}');
+          const saved = policyHooks.saveConfig(input);
+          return sendJSON(res, 200, { ...saved, active: policyHooks.hasActive() });
+        }
+        return sendJSON(res, 405, { error: '不支持的策略请求' });
+      } catch (error) {
+        return sendJSON(res, error.status || 400, { error: error.message });
+      }
     }
     if (type === 'schedules') {
       try {

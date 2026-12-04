@@ -15,7 +15,7 @@ async function accountRouteEnv(accounts, { sessionId, accountId }) {
 
 // Claude Code engine adapter. Panel-specific services (account routing,
 // transcript lookup) are injected so the adapter also runs inside a remote node.
-function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nativeBusy = null, nativeSessions = null, timeoutMs = Number(process.env.CCP_CHAT_TIMEOUT_MS || 0), env = process.env } = {}) {
+function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nativeBusy = null, nativeSessions = null, policyHooks = null, timeoutMs = Number(process.env.CCP_CHAT_TIMEOUT_MS || 0), env = process.env } = {}) {
   const handovers = new Map();
   async function openActual({ host, sessionId, resume, cwd, model, accountId, routeEnv, emit, onIdle, onClosed }) {
     // Enabled proxy accounts route through the panel (per-account usage); otherwise the CLI's own login is used.
@@ -27,7 +27,7 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
     const session = openClaudeSession({
       host, cli: info.path, env: claudeEnvironment({ ...base, ...clientEnv, PWD: cwd }, info), cwd, sessionId, resume, model,
       settingsEnv: clientEnv.ANTHROPIC_BASE_URL ? { ...clientEnv, ...Object.fromEntries(PROVIDER_SWITCHES.map(key => [key, ''])) } : null,
-      emit, onIdle, onClosed, timeoutMs,
+      emit, onIdle, onClosed, timeoutMs, policyHooks,
       transcript: () => transcripts.messages(sessionId),
       transcriptPath: () => transcripts.path?.(sessionId) || '',
     });

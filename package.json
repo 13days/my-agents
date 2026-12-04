@@ -72,6 +72,7 @@
     "toolbox-ui.mjs",
     "reports-ui.js",
     "session-library.js",
+    "schedules-ui.js",
     "health-ui.js",
     "mermaid-ui.js",
     "vendor/mermaid/",

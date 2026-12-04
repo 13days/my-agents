@@ -72,7 +72,7 @@ async function renderHeartflow(useCache=false) {
   try {
     const data=useCache&&heartflowData?heartflowData:await api('GET','heartflow');if(state.type!=='heartflow'||renderVersion!==heartflowRenderVersion)return;heartflowData=data;
     const pending=Object.values(data.proposals).filter(p=>['pending','deferred'].includes(p.state)).length;
-    root.innerHTML=`<section class="hf"><header class="hf-header"><h1>助理工作台</h1><div class="hf-header-actions"><a class="btn" href="/connections">管理消息渠道</a><button class="btn" id="hf-refresh">刷新</button></div></header>
+    root.innerHTML=`<section class="hf"><header class="hf-header"><h1>助理工作台 <span style="font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:rgba(217,119,87,.14);color:#d97757;vertical-align:middle">Beta</span></h1><div class="hf-header-actions"><a class="btn" href="/connections">管理消息渠道</a><button class="btn" id="hf-refresh">刷新</button></div></header>
       <div id="hf-analysis-control">${hfAnalysisControl(data)}</div><nav class="hf-tabs" aria-label="助理导航">${hfViews.map(([id,title])=>`<button class="hf-nav-item ${heartflowView===id?'active':''}" data-hf-tab="${id}" ${heartflowView===id?'aria-current="page"':''}>${title}${id==='pending'?`<span class="hf-nav-count">${pending}</span>`:''}</button>`).join('')}</nav><div id="hf-live-status">${hfProgress(data)}</div><div class="hf-view-header"><div><h2 id="hf-view-heading"></h2><p id="hf-view-description"></p></div><p id="hf-live-update" role="status"></p></div><div id="hf-notice" role="status"></div><div id="hf-content"></div></section>`;
     root.onclick=e=>{
       const retry=e.target.closest('[data-hf-retry]');if(retry){hfDo(retry,()=>api('POST','heartflow/sync',{}));return;}

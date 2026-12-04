@@ -230,6 +230,10 @@ group('toolbox', [
   ['list','GET','toolbox/list','查看指定电脑的工具','?machineId, engine, workspaceId, kind'],
   ['get','GET','toolbox/get','阅读指定电脑的工具详情','?machineId, engine, workspaceId, kind, key'],
 ]);
+group('policy', [
+  ['get','GET','policy','读取全局安全策略规则（allow/ask/deny）与 Hooks','','read'],
+  ['save','PUT','policy','保存全局安全策略规则并同步集群','rules: { allow[], ask[], deny[] }'],
+]);
 group('schedules', [
   ['list','GET','schedules','列出定时任务与最近触发状态','','read'],
   ['create','POST','schedules','创建定时任务（默认禁用，需显式启用）','name, cron, prompt, tz?, enabled?, restartPolicy?, accessGrants?, notifyFeishu?'],

@@ -870,7 +870,29 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     }
     if (command === 'schedule' || command === 'schedules') {
       if (!panel.schedules) throw new Error('当前面板未启用定时任务调度器');
-      const [sub, targetId] = arg.split(/\s+/).filter(Boolean);
+      const [sub, ...restParts] = arg.split(/\s+/).filter(Boolean);
+      const targetId = restParts[0] || '';
+      if (sub === 'create') {
+        const spec = arg.replace(/^create\s*/i, '').trim();
+        const [cron, schedName, ...promptParts] = spec.split('|').map(s => s.trim());
+        const prompt = promptParts.join(' | ').trim();
+        if (!cron || !schedName || !prompt) {
+          return send(msg, { text: '用法：/schedule create <5段cron> | <任务名> | <提示词>\n示例：/schedule create 0 9 * * 1-5 | 每日巡检 | 汇总昨日代码提交与待办' });
+        }
+        const created = panel.schedules.create({
+          name: schedName,
+          cron,
+          prompt,
+          enabled: false,
+          notifyFeishu: { owner: msg.senderId },
+          accessGrants: {
+            machineId: binding?.machineId || '',
+            workspaceId: binding?.workspaceId || '',
+            engine: binding?.engine || '',
+          },
+        });
+        return send(msg, { text: `已创建定时任务：${created.name} (\`${created.id}\`)\nCron：\`${created.cron}\` (${created.tz})\n当前默认停用，发送 \`/schedule enable ${created.id}\` 即可启用。` });
+      }
       if (sub === 'enable' && targetId) {
         const updated = panel.schedules.enable(targetId);
         return send(msg, { text: `已启用定时任务：${updated.name} (${updated.id})\nCron：${updated.cron} (${updated.tz})` });
@@ -879,14 +901,18 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
         const updated = panel.schedules.disable(targetId);
         return send(msg, { text: `已禁用定时任务：${updated.name} (${updated.id})` });
       }
+      if (sub === 'remove' && targetId) {
+        panel.schedules.remove(targetId);
+        return send(msg, { text: `已删除定时任务：${targetId}` });
+      }
       if (sub === 'run' && targetId) {
         const res = await panel.schedules.trigger(targetId);
         return send(msg, { text: res.triggered ? `已触发定时任务 ${targetId}，任务 ID：${res.outcome?.jobId || '-'}` : `触发失败：${res.error || '未知错误'}` });
       }
       const items = panel.schedules.list();
-      if (!items.length) return send(msg, { text: '暂无定时任务。可通过面板 API 或 `my-agents remote schedules create` 创建（默认禁用，需显式启用）。' });
+      if (!items.length) return send(msg, { text: '暂无定时任务。\n创建方式：`/schedule create 0 9 * * 1-5 | 任务名 | 提示词`\n或打开面板「设置 → 定时任务」。' });
       const lines = items.map(s => `${s.enabled ? '🟢' : '⚪'} ${s.name} (\`${s.id}\`)\n  Cron: \`${s.cron}\` (${s.tz}) · 最近: ${s.lastStatus || '未运行'}`);
-      return send(msg, { text: `定时任务（${items.length}）：\n\n${lines.join('\n\n')}\n\n命令：/schedule enable <id> | disable <id> | run <id>` });
+      return send(msg, { text: `定时任务（${items.length}）：\n\n${lines.join('\n\n')}\n\n命令：/schedule create <cron> | <名称> | <提示词> · enable/disable/run/remove <id>` });
     }
     // /<引擎 id 或别名> [问题] 直接切换；/use 与 /engine 带参数时同样切换
     if (command && engines.find(command) && !['new', 'use', 'engine'].includes(command)) return useEngine(msg, engines.find(command), arg);

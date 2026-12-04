@@ -29,6 +29,26 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
           <div class="agent-permission-options">${Object.entries(roles).map(([role, [name]]) => `<label><input type="radio" name="role" value="${role}"><span>${esc(name)}</span></label>`).join('')}</div>
           <p data-role-help></p></fieldset>
         <label data-project-wrap hidden>${esc(rt('授权项目','Authorized project'))}<select name="project"></select></label>
+        <details class="agent-advanced" style="margin-top:8px"><summary style="cursor:pointer;font-size:13px">${esc(rt('高级限制（有效期与范围，可选）', 'Advanced limits (expiry & scope, optional)'))}</summary>
+          <div style="display:grid;gap:8px;padding-top:8px">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <label>${esc(rt('凭证有效期', 'Token expiry'))}<select name="ttl">
+                <option value="">${esc(rt('永久有效（手动撤销）', 'No expiry'))}</option>
+                <option value="86400">${esc(rt('24 小时', '24 hours'))}</option>
+                <option value="604800">${esc(rt('7 天', '7 days'))}</option>
+                <option value="2592000">${esc(rt('30 天', '30 days'))}</option>
+              </select></label>
+              <label>${esc(rt('最大并发任务数', 'Max concurrent jobs'))}<input name="maxJobs" type="number" min="1" max="20" placeholder="${esc(rt('不限', 'Unlimited'))}"></label>
+            </div>
+            <div data-adv-machines hidden><small>${esc(rt('限定执行电脑（不勾表示不限）', 'Allowed machines (empty = all)'))}</small><div data-adv-machine-boxes style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px"></div></div>
+            <div data-adv-engines hidden><small>${esc(rt('限定可用引擎（不勾表示不限）', 'Allowed engines (empty = all)'))}</small><div data-adv-engine-boxes style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px"></div></div>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px">
+              <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" name="canReadTranscript" checked><span>${esc(rt('允许读历史对话', 'Read transcripts'))}</span></label>
+              <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" name="canReadToolOutput" checked><span>${esc(rt('允许读工具输出', 'Read tool outputs'))}</span></label>
+              <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" name="canSendIM" checked><span>${esc(rt('允许发 IM 消息', 'Send IM'))}</span></label>
+            </div>
+          </div>
+        </details>
         <footer><button type="submit" class="btn primary" data-issue>${esc(rt('生成配对命令','Create pairing command'))}</button></footer>
       </fieldset></form>
       <section class="agent-pair-result" data-issued hidden><strong data-issued-name></strong><p data-issued-help></p>
@@ -74,7 +94,14 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     listKey = key;
     list.innerHTML = grants.length ? grants.map(row => {
       const locations = (row.machineIds || []).map(id => machines.get(id) || id).join('、');
-      const meta = [roles[row.role]?.[0], projects.get(row.workspaceId) || row.workspaceId, locations ? rt('曾接入 ','Previously used ') + locations : (row.pairedAt ? rt('接入电脑待确认', 'Receiving computer unconfirmed') : '')].filter(Boolean).join(' · ');
+      const limits = [
+        row.tokenExpiresAt ? rt('有效至 ', 'Expires ') + new Date(row.tokenExpiresAt).toLocaleDateString() : '',
+        row.allowedMachines?.length ? rt('限电脑:', 'Machines:') + row.allowedMachines.map(id => machines.get(id) || id).join('/') : '',
+        row.allowedEngines?.length ? rt('限引擎:', 'Engines:') + row.allowedEngines.join('/') : '',
+        row.maxConcurrentJobs ? rt(`并发≤${row.maxConcurrentJobs}`, `Max ${row.maxConcurrentJobs} jobs`) : '',
+        row.canReadToolOutput === false ? rt('隐藏工具输出', 'No tool output') : '',
+      ].filter(Boolean);
+      const meta = [roles[row.role]?.[0], projects.get(row.workspaceId) || row.workspaceId, locations ? rt('曾接入 ','Previously used ') + locations : (row.pairedAt ? rt('接入电脑待确认', 'Receiving computer unconfirmed') : ''), ...limits].filter(Boolean).join(' · ');
       return `<div class="agent-grant-row" data-grant="${esc(row.id)}" tabindex="-1">
         <div class="agent-grant-info"><strong>${esc(row.name)}</strong><small>${esc(meta)}</small></div>
         <span class="agent-grant-state ${row.pairedAt ? 'is-paired' : ''}">${esc(row.pairedAt ? rt('已接入','Paired') : rt('待配对','Pending'))}</span>
@@ -175,7 +202,17 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
       const url = new URL(info.lanOrigin || location.origin);
       if (!['https:', 'http:'].includes(url.protocol)) throw Error(rt('面板地址无效。','Invalid panel address.'));
       const address = url.origin.replace(/'/g, "'\\''");
-      const row = await api('POST','agent-access/pair',{ name, role, workspaceId: role === 'project' ? fields.project.value : '' });
+      const payload = { name, role, workspaceId: role === 'project' ? fields.project.value : '' };
+      if (fields.ttl?.value) payload.tokenTtlSeconds = Number(fields.ttl.value);
+      if (fields.maxJobs?.value) payload.maxConcurrentJobs = Number(fields.maxJobs.value);
+      const checkedMachines = [...dialog.querySelectorAll('[data-adv-machine]:checked')].map(el => el.value);
+      if (checkedMachines.length) payload.allowedMachines = checkedMachines;
+      const checkedEngines = [...dialog.querySelectorAll('[data-adv-engine]:checked')].map(el => el.value);
+      if (checkedEngines.length) payload.allowedEngines = checkedEngines;
+      if (fields.canReadTranscript && !fields.canReadTranscript.checked) payload.canReadTranscript = false;
+      if (fields.canReadToolOutput && !fields.canReadToolOutput.checked) payload.canReadToolOutput = false;
+      if (fields.canSendIM && !fields.canSendIM.checked) payload.canSendIM = false;
+      const row = await api('POST','agent-access/pair', payload);
       changed = true;
       if (!dialog.open) { onClose?.(); return; }
       showIssued({ id:row.id, name, expiresAt:row.expiresAt, target:machines.get(info.machineId) || url.host,
@@ -202,11 +239,21 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     get('[data-retry]').hidden = true; notice(rt('正在读取授权…','Loading authorizations…'));
     try {
       const getData = path => api('GET', path, null, { signal:abort.signal });
-      const [ws, cluster] = await Promise.all([getData('workspaces').catch(() => ({})), getData('cluster').catch(() => ({}))]);
+      const [ws, cluster, eng] = await Promise.all([getData('workspaces').catch(() => ({})), getData('cluster').catch(() => ({})), getData('engines').catch(() => ({}))]);
       if (!dialog.open) return;
       for (const m of cluster.members || []) machines.set(m.id, m.label || m.id);
       for (const m of ws.machines || []) machines.set(m.id, m.label || m.id);
       for (const p of ws.config?.projects || []) projects.set(p.id,p.name);
+      const advMachines = [...machines.entries()];
+      if (advMachines.length) {
+        get('[data-adv-machines]').hidden = false;
+        get('[data-adv-machine-boxes]').innerHTML = advMachines.map(([id, label]) => `<label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" data-adv-machine value="${esc(id)}"><span>${esc(label)}</span></label>`).join('');
+      }
+      const advEngines = (eng.engines || []);
+      if (advEngines.length) {
+        get('[data-adv-engines]').hidden = false;
+        get('[data-adv-engine-boxes]').innerHTML = advEngines.map(e => `<label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" data-adv-engine value="${esc(e.id)}"><span>${esc(e.label || e.id)}</span></label>`).join('');
+      }
       const targets = (cluster.members || []).filter(m => !m.witness);
       const receiver = machines.get(cluster.leader);
       const autoTarget = receiver ? rt(`跟随接收电脑（${receiver}）`, `Follow receiver (${receiver})`) : rt('跟随聊天接收电脑','Follow chat receiver');

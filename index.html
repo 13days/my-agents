@@ -35,7 +35,7 @@ applyFontScale(savedFontScale);
 <aside id="navrail" aria-label="主导航"><div id="logo"><button class="panel-toggle" id="navToggle" type="button" aria-label="收起导航" aria-controls="navMenu" aria-expanded="true"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3.5"/><path d="M9 4.5v15"/></svg></button><img class="brand-mark" src="/assets/my-agents.png?v=b892636c45" width="30" height="30" alt=""><span class="brand-name">my-agents</span></div><div id="navMenu"><nav id="tabs">
 <div class="nav-group-label" data-nav-group="工作">工作</div>
 <button type="button" class="tab" data-type="sessions" title="对话"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg><span class="nav-label">对话</span><span class="cnt"></span></button>
-<button type="button" class="tab" data-type="heartflow" title="助理"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M4 5h16v11H9l-5 4V5Z"/><path d="M8 9h8M8 12h5"/></svg><span class="nav-label">助理</span><span class="cnt"></span></button>
+<button type="button" class="tab" data-type="heartflow" title="助理 (Beta)"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M4 5h16v11H9l-5 4V5Z"/><path d="M8 9h8M8 12h5"/></svg><span class="nav-label">助理 (Beta)</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="capabilities" title="工具箱"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M10 12v3h4v-3"/></svg><span class="nav-label">工具箱</span></button>
 <div class="nav-group-label" data-nav-group="连接">连接</div>
 <button type="button" class="tab" data-type="im" title="聊天软件"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H9l-5 4V4Z"/></svg><span class="nav-label">聊天软件</span><span class="cnt"></span></button>
@@ -1083,6 +1083,7 @@ function createConversationSearch() {
 </script>
 <script src="/session-library.js"></script>
 <script src="/reports-ui.js"></script>
+<script src="/schedules-ui.js"></script>
 <script src="/remote/access-ui.js"></script>
 <script src="/directory-browser.js"></script>
 <script src="/feishu-ui.js"></script>
@@ -1383,7 +1384,7 @@ const LANGS = [
 const DEFAULT_LANG = 'zh';
 const I18N = {
   zh: {
-    tabs: { heartflow: '助理', settings: '设置', capabilities: '工具箱', connections: '连接', tasks: '任务', today: '今日', guide: '帮助', im: '聊天软件', proxy: '电脑与 AI 账号', commands: '快捷操作', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求诊断', sessions: '对话', voyage: '工作回顾', stats: '工作报告' },
+    tabs: { heartflow: '助理 (Beta)', settings: '设置', capabilities: '工具箱', connections: '连接', tasks: '任务', today: '今日', guide: '帮助', im: '聊天软件', proxy: '电脑与 AI 账号', commands: '快捷操作', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求诊断', sessions: '对话', voyage: '工作回顾', stats: '工作报告', schedules: '定时任务', policy: '安全策略' },
     typeLabel: { commands: '命令', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求', sessions: '对话', voyage: '工作回顾', stats: '工作报告' },
     search: '搜索名称 / 描述…', mineOnly: '仅自建', all: '全部',
     newBtn: '＋ 新建', edit: '编辑', save: '保存', cancel: '取消', del: '删除', uninstall: '卸载', create: '创建',
@@ -1437,7 +1438,7 @@ const I18N = {
     },
   },
   en: {
-    tabs: { heartflow: 'Assistant', settings: 'Settings', capabilities: 'Toolbox', connections: 'Connections', tasks: 'Tasks', today: 'Today', guide: 'Help', im: 'Chat apps', proxy: 'Computers & AI accounts', commands: 'Quick actions', skills: 'Skills', agents: 'Agents', plugins: 'Plugins', config: 'Config', workflows: 'Workflows', inspector: 'Inspector', sessions: 'Sessions', voyage: 'Work history', stats: 'Work report' },
+    tabs: { heartflow: 'Assistant (Beta)', settings: 'Settings', capabilities: 'Toolbox', connections: 'Connections', tasks: 'Tasks', today: 'Today', guide: 'Help', im: 'Chat apps', proxy: 'Computers & AI accounts', commands: 'Quick actions', skills: 'Skills', agents: 'Agents', plugins: 'Plugins', config: 'Config', workflows: 'Workflows', inspector: 'Inspector', sessions: 'Sessions', voyage: 'Work history', stats: 'Work report', schedules: 'Schedules', policy: 'Tool policy' },
     typeLabel: { commands: 'command', skills: 'skill', agents: 'agent', plugins: 'plugin', config: 'config', workflows: 'workflow', inspector: 'request', sessions: 'session', voyage: 'voyage', stats: 'stats' },
     search: 'Search name / description…', mineOnly: 'Mine', all: 'All',
     newBtn: '＋ New', edit: 'Edit', save: 'Save', cancel: 'Cancel', del: 'Delete', uninstall: 'Uninstall', create: 'Create',
@@ -1491,7 +1492,7 @@ const I18N = {
     },
   },
   ja: {
-    tabs: { heartflow: 'アシスタント', settings: '設定', capabilities: 'ツールボックス', connections: '接続', tasks: 'タスク', today: '今日', guide: '使い方ガイド', im: 'IM 接続', proxy: 'コンピューターと AI アカウント', commands: '/ コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'キャプチャ', sessions: 'セッション', voyage: '航海', stats: '作業レポート' },
+    tabs: { heartflow: 'アシスタント (Beta)', settings: '設定', capabilities: 'ツールボックス', connections: '接続', tasks: 'タスク', today: '今日', guide: '使い方ガイド', im: 'IM 接続', proxy: 'コンピューターと AI アカウント', commands: '/ コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'キャプチャ', sessions: 'セッション', voyage: '航海', stats: '作業レポート', schedules: 'スケジュール', policy: '安全ポリシー' },
     typeLabel: { commands: 'コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'リクエスト', sessions: 'セッション', voyage: '航海', stats: '作業レポート' },
     search: '名前 / 説明を検索…', mineOnly: '自作のみ', all: 'すべて',
     newBtn: '＋ 新規', edit: '編集', save: '保存', cancel: 'キャンセル', del: '削除', uninstall: 'アンインストール', create: '作成',
@@ -1568,7 +1569,7 @@ const CAPS = {
   stats:    { new: false, edit: false, del: false, filter: false, dashboard: true, report: true },
 };
 // 支持项目作用域的专区
-for(const type of ['connections','capabilities','settings'])CAPS[type]={new:false,edit:false,del:false,filter:false,dashboard:true};
+for(const type of ['connections','capabilities','settings','schedules','policy'])CAPS[type]={new:false,edit:false,del:false,filter:false,dashboard:true};
 const SCOPED = ['commands', 'skills', 'agents', 'workflows', 'config'];
 // resourceEngine is validated against the registry once /api/engines has loaded (see init).
 let state = { resourceEngine: localStorage.getItem('panel-resource-engine') || LEGACY_ENGINE, type: 'commands', items: [], current: null, editing: false, keyword: '', origin: 'user', scope: '', projects: [] };
@@ -1736,15 +1737,17 @@ async function loadCounts() {
 async function renderProductPage(type) {
   $('#empty').style.display='none';$('#metabar').style.display='none';$('#render').style.display='block';$('#render').classList.add('wide');
   if(type==='capabilities')return openToolbox();
+  if(type==='schedules')return window.MyAgentsSchedulesUI?.renderSchedulesPage({ container: $('#render'), api, esc, rt, toast });
+  if(type==='policy')return window.MyAgentsSchedulesUI?.renderPolicyPage({ container: $('#render'), api, esc, rt, toast });
   const root=$('#render');root.innerHTML='<p role="status">正在加载…</p>';
   const tile=(target,title,description)=>`<button class="product-tile" data-product-target="${target}"><strong>${esc(title)}</strong><span>${esc(description)}</span><span aria-hidden="true">→</span></button>`;
   const titles=t('tabs');
   let body='';
   try{
     if(type==='connections'){
-      body=`<p class="product-muted">连接你的消息来源与执行环境。助理使用已授权的消息范围，任务使用可用的执行设备。</p><div class="product-grid">${tile('im','聊天软件','接入飞书 / Lark 或企业微信智能机器人。')}${tile('proxy',t('tabs').proxy,'连接电脑，设置项目文件夹和 AI 账号。')}${tile('heartflow','助理关注范围','选择助理关注的聊天，以及通知与确认方式。')}</div><p class="product-note">机器人连接与个人聊天读取授权是不同能力。飞书机器人已连接，不代表助理可以读取你的所有聊天。</p>`;
+      body=`<p class="product-muted">连接你的消息来源与执行环境。助理使用已授权的消息范围，任务使用可用的执行设备。</p><div class="product-grid">${tile('im','聊天软件','接入飞书 / Lark 或企业微信智能机器人。')}${tile('proxy',t('tabs').proxy,'连接电脑，设置项目文件夹和 AI 账号。')}${tile('heartflow','助理关注范围 (Beta)','选择助理关注的聊天，以及通知与确认方式。')}</div><p class="product-note">机器人连接与个人聊天读取授权是不同能力。飞书机器人已连接，不代表助理可以读取你的所有聊天。</p>`;
     }else{
-      body=`<div class="product-grid">${tile('config','偏好与指令','管理个人偏好及项目约定。')}${tile('connections','连接管理','聊天软件、电脑和 AI 账号。')}${tile('guide','帮助与使用指南','了解如何开始对话和协作。')}</div><section class="product-advanced"><h3>工具与记录</h3><p class="product-muted">需要排查问题或查看详细运行数据时使用。</p><div class="product-grid">${tile('inspector','请求诊断','查看模型请求、上下文和响应。')}${tile('stats','工作报告','查看每条对话的 Token 消耗与估算费用。')}</div></section>`;
+      body=`<div class="product-grid">${tile('config','偏好与指令','管理个人偏好及项目约定。')}${tile('connections','连接管理','聊天软件、电脑和 AI 账号。')}${tile('schedules','定时任务','配置按 Cron 定时触发的后台任务。')}${tile('policy','安全策略','配置危险命令拦截与飞书/面板审批规则。')}${tile('guide','帮助与使用指南','了解如何开始对话和协作。')}</div><section class="product-advanced"><h3>工具与记录</h3><p class="product-muted">需要排查问题或查看详细运行数据时使用。</p><div class="product-grid">${tile('inspector','请求诊断','查看模型请求、上下文和响应。')}${tile('stats','工作报告','查看每条对话的 Token 消耗与估算费用。')}</div></section>`;
     }
     if(state.type!==type)return;
     root.innerHTML=`<section class="product-page"><header><h1>${titles[type]}</h1>${type === 'settings' ? `<button type="button" class="btn" popovertarget="displayPanel">${esc(ui('字号与外观', 'Text size & appearance', '文字サイズと外観'))}</button>` : ''}</header>${body}</section>`;
@@ -1795,7 +1798,7 @@ async function switchType(type, updateRoute = true, initialKey = '') {
     const revision = detailRevision;
     initialEngineLoad.then(() => { if (state.type === 'sessions' && detailRevision === revision && !state.current) startChatDraft(); });
   } else showEmpty(!initialKey && !(updateRoute && sessionNavigation?.current));
-  if (['connections','capabilities','settings'].includes(type)) { await renderProductPage(type); return; }
+  if (['connections','capabilities','settings','schedules','policy'].includes(type)) { await renderProductPage(type); return; }
   if (type === 'guide') { renderUserGuide(); return; }
   if (type === 'proxy') { await renderProxyTab(); return; }
   if (type === 'heartflow') { await openHeartflow(); return; }
@@ -3504,7 +3507,7 @@ async function setLang(code) {
   if (state.type === 'proxy') { await renderProxyTab(); return; }
   if (state.type === 'sessions' && $('#chat-messages') && !chatAbort) { chatView.sessionId ? openSessionChat(chatView.sessionId) : renderChat(); return; }
   if (CAPS[state.type].report) { await openReport(state.current); return; }
-  if (['connections','capabilities','settings'].includes(state.type)) { await renderProductPage(state.type); return; }
+  if (['connections','capabilities','settings','schedules','policy'].includes(state.type)) { await renderProductPage(state.type); return; }
   if (state.type === 'guide') { renderUserGuide(); return; }
   const cur = state.current;
   const type = state.type;
