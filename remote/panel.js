@@ -3,7 +3,7 @@ const { operations, allowed, match } = require('./catalog');
 const { createAgentAccess, prepareRedemption, fail } = require('./access');
 const { sessionGroups, create: createView, apply: applyView } = require('../conversation-state');
 
-const views = ['sessions','heartflow','im','proxy','commands','skills','agents','plugins','workflows','stats','connections','toolbox','capabilities','voyage','inspector','config','settings','guide'];
+const views = ['sessions','heartflow','im','proxy','commands','skills','agents','plugins','workflows','stats','connections','toolbox','capabilities','inspector','config','settings','guide'];
 const receipt = row => ({
   jobId: row.id, messageId: row.messageId, state: row.state, engine: row.engine, machineId: row.jobMeta?.machineId || row.node,
   sessionId: row.sessionId || null, sessionPath: row.sessionId ? '/sessions/' + encodeURIComponent(row.sessionId) : null,

@@ -71,6 +71,7 @@ Suppose the design group asked for a change last week. You remember it was about
 1. **Label the conversation.** A session started from Feishu gets a source tag after its first successful send. The tag includes the group’s short name or identifies a DM. Open the conversation’s **··· → Edit tags** menu and add your own *Product* tag.
 2. **Search inside that group of chats.** Press **⌘K / Ctrl+K** and choose both tags under **Tags**. The results include conversations with both labels. Switch to **Messages** and search “mobile” to find the original wording, or open **Tasks** to check related runs. **Manage tags** lets you create, rename and delete labels.
 3. **Keep two conversations in view.** Drag another chat from the list to the edge of a conversation, or choose **Split**. Open up to four panes. **Artifacts** in the top-right corner saves links from the main conversation’s final replies so you can reopen them later.
+4. **Review what the work cost.** In **More → Work report**, choose a project and period, sort conversations by estimated cost or token usage, and open one to continue. Set reference prices for models used through a subscription or custom proxy.
 
 ![Sketchbook search with the Product and Feishu Design tags selected, showing two matching conversations](https://raw.githubusercontent.com/13days/my-agents/main/docs/tag-search-en.png)
 

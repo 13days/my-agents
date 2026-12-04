@@ -103,11 +103,11 @@ my-agents remote sessions artifacts SESSION_ID
 从 `my-agents remote reports machines` 取得电脑的 `id`、在线状态和 `operations`。下列命令中的 ID 使用该列表返回的值。省略电脑时读取当前面板。
 
 ```sh
-my-agents remote reports activity --machine-id ID --limit 20
+my-agents remote reports work --machine-id ID --days 7 --sort cost --limit 20
 my-agents remote usage stats --machine-id ID
 my-agents remote codex stats --machine-id ID
 my-agents remote diagnostics list --machine-id ID
 my-agents remote diagnostics get REQUEST_ID --machine-id ID
 ```
 
-工作回顾按最后活动时间排序，可用 `--project`、`--engine`、`--since`（Unix 毫秒）筛选，用 `--offset` 翻页。`archived` 表示只剩历史索引。用量和回顾支持只读授权。请求可能包含完整的输入和输出，诊断需要管理授权。按处理请求的代理所在电脑排查，同一个请求编号可能出现在不同电脑上。纯执行节点提供会话和用量，由面板代理保留诊断记录。Claude Code 每日费用提醒可通过 `reports live` 读取、用 `reports budget` 在指定面板设置。
+工作报告以对话为单位。用 `--project`、`--engine` 和 `--days`（7、30 或 0 表示全部）限定范围，`--sort` 支持 `cost`、`tokens` 和 `recent`。用 `--offset` 翻页，`totals` 始终对应全部匹配工作。时间按 UTC 日期计算。`costUsd` 为可估部分，`pricing` 区分完整估价、部分估价、无价格和无用量（`priced/partial/unpriced/unmetered`）。订阅金额按需自定参考价。管理授权可用 `my-agents remote reports rate --query machineId=ID --data '{"model":"my-model","inputUsd":1,"cachedUsd":0.1,"outputUsd":3}'` 设置每百万 Token 的估价，或提交 `{"model":"my-model","remove":true}` 恢复默认。旧的只读 `reports activity` 保留，支持 `--since`（Unix 毫秒）。`archived` 表示只剩历史索引。请求可能包含完整的输入和输出，诊断需要管理授权。按处理请求的代理所在电脑排查，同一个请求编号可能出现在不同电脑上。纯执行节点提供会话和用量，由面板代理保留诊断记录。Claude Code 每日费用提醒可通过 `reports live` 读取、用 `reports budget` 在指定面板设置。

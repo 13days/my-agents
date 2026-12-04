@@ -76,6 +76,9 @@ test('report bookmarks scope identical request IDs to the selected computer', ()
   const { context, location } = fixture();
   context.state = { type: 'inspector', current: '1', reportMachine: 'lab-b' };
   assert.equal(vm.runInContext('routePath()',context), '/inspector/1?machineId=lab-b');
+  location.pathname = '/voyage'; location.search = '?machineId=lab-b';
+  assert.equal(vm.runInContext('readRoute().type',context),'stats');
+  assert.equal(vm.runInContext('readRoute().machine',context),'lab-b');
   location.pathname = '/inspector/1'; location.search = '?machineId=lab-b';
   assert.equal(vm.runInContext('readRoute().machine',context),'lab-b');
 });

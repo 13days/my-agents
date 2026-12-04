@@ -21,9 +21,7 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
   const supported = op => machine?.operations.includes(op);
   const metric = (label, value) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
   const count = n => Number(n || 0).toLocaleString();
-  const defaults = () => ({ engine: '', project: '', days: 7, status: '', purpose: '', session: '', search: '' });
-  const day = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
-  const time = date => date.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  const defaults = () => ({ engine: '', project: '', days: 7, sort: 'recent', status: '', purpose: '', session: '', search: '' });
   const path = (base, query = {}) => base + '?' + new URLSearchParams({ ...query, machineId: machine.id });
   function stop() {
     controller?.abort();
@@ -39,8 +37,7 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
   }
   function header() {
     const titles = {
-      stats: [ui('使用统计','Usage'), ui('查看引擎消耗了多少 Token，以及用量如何变化。','Track token consumption and usage trends by engine.')],
-      voyage: [ui('工作回顾','Work history'), ui('按最后活动时间找回项目里的对话，继续上次的工作。','Find conversations by their last activity and pick up where you left off.')],
+      stats: [ui('工作报告','Work report'), ui('按对话查看项目的工作记录、Token 消耗和估算费用。','Review conversations, token usage and estimated costs by project.')],
       inspector: [ui('请求诊断','Request diagnostics'), ui('查看经过这台电脑代理的请求，定位失败原因。','Inspect requests handled by this computer’s proxy and investigate failures.')],
     };
     const [title, description] = titles[type];
@@ -90,30 +87,12 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
     fields('',()=>{});
     try {
       if (type === 'stats') {
-        const ids = engines();
-        if (!ids.length) throw Error(ui('此节点未提供用量统计，请检查节点版本。','This node does not provide usage reports. Check its version.'));
-        if (!ids.includes(filters.engine)) {
-          const saved = localStorage.getItem('panel-stats-engine');
-          filters.engine = ids.includes(saved) ? saved : ids[0];
-        }
-        fields(select('engine',ui('引擎','Engine'),ids.map(id => [id,engineLabel(id)]),filters.engine), (_,value) => {
-          filters.engine = value; localStorage.setItem('panel-stats-engine',value); load();
-        });
-        const route = filters.engine === 'claude' ? 'stats' : filters.engine + '/stats';
-        let result;
-        try { result = await api('GET',path(route),undefined,{signal}); }
-        catch(error) { if (error.status !== 404 || filters.engine !== 'claude') throw error; }
+        if (!supported('work')) throw Error(ui('这台电脑尚未支持工作报告，请更新该节点。','Update this computer to see its work report.'));
+        const { days, engine, project, sort } = filters;
+        const result = await api('GET',path('reports/work',{days,engine,project,sort,offset,limit:size}),undefined,{signal});
         if (signal.aborted) return;
         data = result;
-        if (!data || !(data.totalSessions || data.sessions || data.totalMessages || data.daily?.length)) {
-          view.innerHTML = empty(ui('这台电脑还没有该引擎的用量记录。','No usage records for this engine on this computer.'));
-        } else showUsage(signal);
-      } else if (type === 'voyage') {
-        if (!supported('activity')) throw Error(ui('此节点未提供工作回顾，请更新节点。','Update this node to read its work history.'));
-        const date = new Date(); date.setHours(0,0,0,0); date.setDate(date.getDate() - filters.days + 1);
-        const result = await api('GET',path('reports/activity',{since:filters.days ? +date : 0,engine:filters.engine,project:filters.project,offset,limit:size}),undefined,{signal});
-        if (signal.aborted) return;
-        data = result; showActivity();
+        showWork(signal);
       } else {
         if (!supported('requests')) throw Error(ui('这台电脑未提供代理请求记录。请选择运行面板代理的电脑，并确认节点已更新。','Select a computer running an up-to-date panel proxy to inspect its requests.'));
         if (detailId) {
@@ -131,7 +110,7 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
       }
     } catch (error) {
       if (signal.aborted) return;
-      problem(error, () => open(type,machine.id,detailId));
+      problem(error, () => load());
       if (type === 'inspector' && detailId) { view.insertAdjacentHTML('afterbegin',button('back',ui('← 请求列表','← Requests'))); bindBack(); }
     }
   }
@@ -140,30 +119,111 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
     selectRoute(machine.id,detailId); load();
   }
   function bindBack() { q('[data-action="back"]').onclick = () => inspect(null); }
-  function showUsage(signal) {
-    const isClaude = filters.engine === 'claude', totals = data.totals || {};
-    const value = r => isClaude ? r.totalTokens || 0 : (r.input || 0) + (r.output || 0);
-    const byDay = new Map((data.dailyTable || data.daily || []).map(r => [r.date || r.key,value(r)]));
-    const today = isClaude && data.reportDate ? data.reportDate : new Date().toISOString().slice(0,10);
-    const last = new Date(today + 'T12:00:00Z');
-    const modelRows = isClaude ? Object.entries(data.modelUsage || {}).map(([key,r]) => [key,r.inputTokens+r.outputTokens+r.cacheReadInputTokens+r.cacheCreationInputTokens]) : (data.models || []).map(r => [r.key,value(r)]);
-    modelRows.sort((a,b) => b[1]-a[1]);
-    const span = select('days',ui('趋势周期','Trend range'),[[7,ui('近 7 天','Last 7 days')],[30,ui('近 30 天','Last 30 days')]],filters.days);
-    const days = Array.from({length: Number(filters.days)},(_,i) => {
-      const date = new Date(last); date.setUTCDate(date.getUTCDate()-filters.days+1+i);
-      const key = date.toISOString().slice(0,10); return [key,byDay.get(key) || 0];
+  const money = value => '$' + Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: value > 0 && value < .01 ? 9 : 2 });
+  function changeWorkFilter(field,value) {
+    filters[field] = field === 'days' ? Number(value) : value;
+    offset = 0;
+    load();
+  }
+  function workRow(row) {
+    const project = row.project?.split(/[/\\]/).filter(Boolean).pop();
+    const meta = [project, engineLabel(row.engine), new Date(row.last).toLocaleDateString(undefined,{month:'short',day:'numeric'}),
+      row.archived && ui('仅存历史索引','History index only')].filter(Boolean).join(' · ');
+    const cost = row.costUsd !== null ? money(row.costUsd) : row.pricing === 'unpriced' ? ui('无单价','Unpriced') : '—';
+    const partial = row.pricing === 'partial' ? '<small>'+esc(ui('部分估价','Partial estimate'))+'</small>' : '';
+    const content = `<div class="work-name"><strong>${esc(row.title)}</strong><small title="${esc(row.project || '')}">${esc(meta)}</small></div>
+      <span class="work-quantity">${row.tokens === null ? esc(ui('无用量记录','No usage record')) : count(row.tokens)}</span>
+      <span class="work-cost">${esc(cost)}${partial}</span>`;
+    return row.archived ? `<div class="work-row archived">${content}</div>` : `<a class="work-row" href="/sessions/${encodeURIComponent(row.id)}" data-session="${esc(row.id)}">${content}</a>`;
+  }
+  function showWork(signal) {
+    const all = ui('全部','All');
+    fields(select('days',ui('时间','Period'),[[7,ui('近 7 天','Last 7 days')],[30,ui('近 30 天','Last 30 days')],[0,ui('全部时间','All time')]],filters.days)
+      + select('project',ui('项目','Project'),[['',all],...[...new Set([filters.project,...data.projects].filter(Boolean))].map(p=>[p,p])],filters.project)
+      + select('engine',ui('引擎','Engine'),[['',all],...[...new Set([filters.engine,...data.engines].filter(Boolean))].map(id=>[id,engineLabel(id)])],filters.engine), changeWorkFilter);
+    offset = data.offset;
+    const { totals, daily, total } = data;
+    const peak = Math.max(1,...daily.map(r => r.tokens));
+    const chart = `<div class="work-trend"><div class="report-axis"><span>${esc(ui('每日 Token','Daily tokens'))}</span><span>${daily[0].day} — ${daily.at(-1).day} UTC</span></div><div class="report-bars">${daily.map(({day,tokens}) => `<span tabindex="0" aria-label="${day} · ${count(tokens)} Token" data-tip="${day} · ${count(tokens)}" style="--bar:${tokens*100/peak}%"></span>`).join('')}</div></div>`;
+    const coverage = ui(`${total} 项中，${totals.meteredItems} 项有用量，${totals.pricedItems} 项完整估价`,`${totals.meteredItems} of ${total} items metered · ${totals.pricedItems} fully priced`)
+      + (totals.partialItems ? ui(`，${totals.partialItems} 项部分估价`,` · ${totals.partialItems} partially priced`) : '');
+    const sorting = select('sort',ui('排序','Sort'),[['recent',ui('最近活动','Recent activity')],['cost',ui('费用最高','Highest cost')],['tokens',ui('用量最高','Most tokens')]],filters.sort);
+    view.innerHTML = `<section class="work-overview"><dl class="report-metrics">${metric(ui('工作项','Work items'),count(total))}${metric(ui('已记录 Token','Recorded tokens'),totals.tokens === null ? '—' : count(totals.tokens))}${metric(ui('已知估算费用 · USD','Known estimate · USD'),totals.costUsd === null ? '—' : money(totals.costUsd))}</dl>
+      ${totals.tokens !== null ? chart : ''}</section>
+      <section class="work-list"><div class="report-line"><h2>${esc(ui('工作明细','Work items'))}</h2>${sorting}</div>
+      ${total ? `<p class="work-coverage">${esc(coverage)}</p><div class="work-columns" aria-hidden="true"><span>${esc(ui('对话 / 项目','Conversation / Project'))}</span><span>Token</span><span>${esc(ui('估算费用','Est. USD'))}</span></div>${data.items.map(workRow).join('')}` : empty(ui('这个范围内没有工作记录。可以切换时间或项目。','No work items in this range. Try another period or project.'))}
+      <div class="report-pager"></div></section><div class="work-extras"></div>`;
+    q('[data-field="sort"]').onchange = e => changeWorkFilter('sort',e.target.value);
+    view.querySelectorAll('[data-session]').forEach(a => a.onclick = e => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault(); openSession(a.dataset.session);
     });
-    const peak = Math.max(1,...days.map(row => row[1]));
-    const cost = isClaude ? (totals.costKnown ? '$'+Number(totals.cost || 0).toFixed(2) : ui('价格不全','Partial pricing')) : count(totals.cached);
-    view.innerHTML = `<dl class="report-metrics">${metric(ui('累计会话','Total sessions'),count(data.totalSessions ?? data.sessions))}${metric(ui('累计 Token','Total tokens'),count(value(totals)))}${metric(isClaude ? ui('估算费用 · USD','Estimated cost · USD') : ui('缓存输入 Token','Cached input tokens'),cost)}</dl>
-      <div class="report-charts"><section class="report-block"><div class="report-line"><h2>${esc(ui('每日 Token','Daily tokens'))}</h2>${span}</div><div class="report-bars" aria-label="${esc(ui('每日 Token 用量','Daily token usage'))}">${days.map(([date,n])=>`<span tabindex="0" aria-label="${date} · ${count(n)} Token" data-tip="${date} · ${count(n)}" style="--bar:${100*n/peak}%"></span>`).join('')}</div><div class="report-axis"><span>${days[0][0]}</span><span>${today}</span></div></section>
-      <section class="report-block"><h2>${esc(ui('模型用量','Tokens by model'))}</h2>${modelRows.length ? `<ol class="report-models">${modelRows.slice(0,5).map(([name,n])=>`<li><span title="${esc(name)}">${esc(name)}</span><b>${count(n)}</b><i style="--bar:${100*n/(modelRows[0][1] || 1)}%"></i></li>`).join('')}</ol>` : empty(ui('暂无模型明细','No model breakdown'))}</section></div>
-      <details class="report-fold"><summary>${esc(ui('查看统计明细','Usage breakdown'))}</summary><div data-usage-detail></div></details>
-      ${isClaude && supported('live') ? `<details class="report-fold" data-live><summary>${esc(ui('今日用量与预算提醒','Today’s usage and budget alert'))}</summary><div data-live-body></div></details>` : ''}
-      ${isClaude && supported('wrapped') ? button('share',ui('生成工作回顾卡片','Create a share card')) : ''}`;
-    q('[data-field="days"]').onchange = e => { filters.days = Number(e.target.value); clearTimeout(timer); showUsage(signal); };
-    const details = q('.report-fold');
-    details.ontoggle = () => { if (details.open && !details.dataset.loaded) { usageDetails(q('[data-usage-detail]'),data,filters.engine); details.dataset.loaded = 'true'; } };
+    pager(total,load);
+    engineExtras(signal);
+  }
+  function rateEditor(host, signal) {
+    const fold = document.createElement('details');
+    fold.className = 'report-fold';
+    const rates = new Map(data.rates.map(r => [r.model,r]));
+    const names = [...new Set([...data.models,...rates.keys()])].sort();
+    const numeric = (key,label) => `<label>${esc(label)}<input name="${key}" type="number" min="0" step="any" required></label>`;
+    fold.innerHTML = `<summary>${esc(ui('模型参考单价','Model reference prices'))}</summary>
+      <p>${esc(ui('按这台电脑记录的模型名称估算，每百万 Token 以美元计。保存后重算历史工作项；订阅账单以服务商为准。','Prices apply to matching model names on this computer, in USD per million tokens. Saving recalculates work history. Subscription billing is separate.'))}</p>
+      <form class="work-rate-form"><label>${esc(ui('模型名称','Model name'))}<input name="model" list="work-rate-models" required autocomplete="off"></label>
+      <datalist id="work-rate-models">${names.map(m=>`<option value="${esc(m)}"></option>`).join('')}</datalist>
+      ${numeric('inputUsd',ui('输入（含缓存写入）','Input (including cache writes)'))}${numeric('cachedUsd',ui('缓存读取','Cache reads'))}${numeric('outputUsd',ui('输出','Output'))}
+      <div class="work-rate-actions"><button class="btn" type="submit">${esc(ui('保存并重算','Save and recalculate'))}</button>${button('remove-rate',ui('恢复默认','Restore default'))}</div><p role="status"></p></form>`;
+    host.prepend(fold);
+    const form = fold.querySelector('form'), fields = form.elements;
+    const remove = form.querySelector('[data-action="remove-rate"]');
+    function fill() {
+      const rate = rates.get(fields.model.value);
+      for (const key of ['inputUsd','cachedUsd','outputUsd']) fields[key].value = rate?.[key] ?? '';
+      remove.disabled = !rate;
+    }
+    fields.model.oninput = fill;
+    if (names.length === 1) fields.model.value = names[0];
+    fill();
+    async function save(removeRate) {
+      const model = fields.model.value.trim();
+      const body = removeRate ? { model, remove:true } : { model, inputUsd:fields.inputUsd.valueAsNumber,
+        cachedUsd:fields.cachedUsd.valueAsNumber, outputUsd:fields.outputUsd.valueAsNumber };
+      const submit = form.querySelector('[type=submit]');
+      remove.disabled = submit.disabled = true;
+      try {
+        await api('PUT',path('reports/rate'),body,{signal});
+        if (!signal.aborted) await load();
+      } catch (error) {
+        if (!signal.aborted) { form.querySelector('[role="status"]').textContent = error.message; submit.disabled = false; remove.disabled = !rates.has(model); }
+      }
+    }
+    form.onsubmit = e => { e.preventDefault(); save(false); };
+    remove.onclick = () => save(true);
+  }
+  function engineExtras(signal) {
+    const host = q('.work-extras');
+    host.innerHTML = engines().map(engine => `<details class="report-fold" data-detail-engine="${esc(engine)}"><summary>${esc(engineLabel(engine))} · ${esc(ui('整机用量明细','Machine-wide usage'))}</summary><div data-usage-detail></div></details>`).join('')
+      + (supported('live') ? `<details class="report-fold" data-live><summary>${esc(ui('Claude Code · 今日用量与预算提醒','Claude Code · Today’s usage and budget alert'))}</summary><div data-live-body></div></details>` : '')
+      + (supported('wrapped') ? button('share',ui('生成整机回顾卡片','Create a machine recap card')) : '');
+    if (supported('rate')) rateEditor(host,signal);
+    for (const fold of host.querySelectorAll('[data-detail-engine]')) {
+      fold.ontoggle = async () => {
+        if (!fold.open || fold.dataset.loaded) return;
+        fold.dataset.loaded = 'pending';
+        const body = fold.querySelector('[data-usage-detail]'), engine = fold.dataset.detailEngine;
+        body.innerHTML = loading();
+        try {
+          const result = await api('GET',path(engine === 'claude' ? 'stats' : engine+'/stats'),undefined,{signal});
+          if (signal.aborted) return;
+          if (result) usageDetails(body,result,engine);
+          else body.innerHTML = empty(ui('暂无用量记录','No usage records'));
+        } catch (error) {
+          if (signal.aborted) return;
+          delete fold.dataset.loaded;
+          body.innerHTML = empty(error.status === 404 ? ui('暂无用量记录','No usage records') : error.message);
+        }
+      };
+    }
     const shareButton = q('[data-action="share"]');
     if (shareButton) shareButton.onclick = () => share(machine.id,signal);
     const live = q('[data-live]');
@@ -201,26 +261,6 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
       const b=host.querySelector(`[data-action="${action}"]`); if (!b) continue;
       b.disabled=disabled; b.onclick=()=>{offset+=step; move();};
     }
-  }
-  function showActivity() {
-    const all = ui('全部','All');
-    const projects = [...new Set([filters.project,...data.projects].filter(Boolean))];
-    const engineIds = [...new Set([filters.engine,...data.engines].filter(Boolean))];
-    fields(select('days',ui('时间','Period'),[[7,ui('近 7 天','Last 7 days')],[30,ui('近 30 天','Last 30 days')],[0,all]],filters.days)
-      + select('project',ui('项目','Project'),[['',all],...projects.map(p=>[p,p])],filters.project)
-      + select('engine',ui('引擎','Engine'),[['',all],...engineIds.map(id=>[id,engineLabel(id)])],filters.engine), (field,value) => {
-        filters[field] = field === 'days' ? Number(value) : value; offset=0; load();
-      });
-    const groups = new Map();
-    for (const row of data.items) { const key = day(new Date(row.last)); if (!groups.has(key)) groups.set(key,[]); groups.get(key).push(row); }
-    const rowHTML = row => {
-      const project = row.project?.split(/[/\\]/).filter(Boolean).pop() || '';
-      const content = `<time>${time(new Date(row.last))}</time><div><strong>${esc(row.title)}</strong><small title="${esc(row.project)}">${esc([project,engineLabel(row.engine),row.archived && ui('仅存历史索引','History index only')].filter(Boolean).join(' · '))}</small></div>`;
-      return row.archived ? `<div class="report-row archived">${content}</div>` : `<a class="report-row" href="/sessions/${encodeURIComponent(row.id)}" data-session="${esc(row.id)}">${content}<span aria-hidden="true">↗</span></a>`;
-    };
-    view.innerHTML = (groups.size ? [...groups].map(([date,rows])=>`<section class="report-day"><h2>${date}</h2>${rows.map(rowHTML).join('')}</section>`).join('') : empty(ui('这个范围内没有对话。可以放宽时间或项目筛选。','No conversations in this range. Try another period or project.'))) + '<div class="report-pager"></div>';
-    view.querySelectorAll('[data-session]').forEach(a => a.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); openSession(a.dataset.session); });
-    pager(data.total,load);
   }
   function diagnosticControls() {
     const ids = [...new Set(data.items.map(r => r.engine).concat(filters.engine).filter(Boolean))];

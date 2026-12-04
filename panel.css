@@ -2337,3 +2337,35 @@ html[data-split-pane] :is(#workspace-search,#mobile-nav-open) { display:none !im
   .report-request { grid-template-columns:auto minmax(0,1fr) auto; }
   .report-request time { grid-column:2 / -1; text-align:start; }
 }
+
+/* Work report: every numeric column uses the same scope as the conversation list. */
+.work-overview { border:1px solid var(--border); border-radius:var(--radius,10px); background:var(--panel); }
+.work-overview .report-metrics { border:0; margin:0; background:transparent; }
+.work-trend { border-top:1px solid var(--border); padding:.65rem 1rem .5rem; }
+.work-trend .report-bars { height:2.4rem; margin:.35rem 0 0; }
+.work-list { margin:1.4rem 0 1rem; }
+.work-list .report-line { align-items:center; }
+#render .work-coverage { margin:.25rem 0 .85rem; color:var(--muted); font-size:.8rem; }
+.work-row,.work-columns { display:grid; grid-template-columns:minmax(0,1fr) clamp(6rem,16%,11rem) clamp(6rem,16%,11rem); align-items:center; gap:.75rem; padding:.65rem .6rem; color:var(--text); border-bottom:1px solid var(--border); }
+.work-columns { background:var(--panel2); color:var(--muted); font-size:.75rem; border-radius:.4rem .4rem 0 0; }
+#render a.work-row { color:var(--text); text-decoration:none; }
+.work-name { min-width:0; }
+.work-name strong,.work-name small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.work-name strong { font-size:.9rem; font-weight:600; }
+.work-name small,.work-cost small { display:block; font-size:.74rem; margin-top:.15rem; }
+.work-quantity,.work-cost,.work-columns span:not(:first-child) { text-align:end; font-variant-numeric:tabular-nums; font-size:.82rem; }
+.work-extras { border-top:1px solid var(--border); padding-top:.65rem; }
+.work-extras > .btn { margin-top:.7rem; }
+@media (max-width:650px) {
+  .work-columns,.work-row { grid-template-columns:minmax(0,1fr) 5.2rem 4.7rem; gap:.3rem; padding-inline:.15rem; }
+  .work-row strong { white-space:normal; overflow-wrap:anywhere; }
+  .work-trend .report-axis { gap:.4rem; flex-wrap:wrap; }
+}
+@container (max-width:30rem) {
+  .work-columns,.work-row { grid-template-columns:minmax(0,1fr) 5.2rem 4.7rem; gap:.3rem; }
+}
+.work-rate-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:.6rem; padding:.35rem .8rem .8rem; }
+.work-rate-form label { display:grid; align-content:end; gap:.25rem; font-size:.8rem; color:var(--muted); }
+.work-rate-form input { min-width:0; width:100%; box-sizing:border-box; font:inherit; padding:.4rem .5rem; border:1px solid var(--border); background:var(--panel); color:var(--text); border-radius:.4rem; }
+.work-rate-actions { display:flex; flex-wrap:wrap; gap:.45rem; grid-column:1/-1; }
+.work-rate-form [role=status]:empty { display:none; }

@@ -43,6 +43,8 @@ async function freePort() {
         const clientEnv = { ...process.env, MY_AGENTS_PANEL_URL: base, MY_AGENTS_TOKEN: '', MY_AGENTS_CLIENT_DIR: path.join(temp, 'remote-client') };
         const identity = JSON.parse(execFileSync(process.execPath, ['server.js','remote','whoami'], {cwd, env: clientEnv, encoding:'utf8'}));
         if (identity.protocol !== 1 || identity.panel !== base) throw Error('Packaged remote CLI could not connect to packaged panel');
+        const work = JSON.parse(execFileSync(process.execPath, ['server.js','remote','reports','work','--days','7'], {cwd, env:clientEnv, encoding:'utf8'}));
+        if (work.total !== 0 || work.totals.costUsd !== null) throw Error('Packaged CLI work report returned incorrect empty totals');
         const [engines, wecom, folders, initial, sessionTags] = await Promise.all([
           read('/api/engines'), read('/api/wecom'), read('/api/workspaces/directories?machineId=local&path=~'), read('/api/heartflow'), read('/api/session-tags'),
         ]);
