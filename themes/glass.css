@@ -1,0 +1,100 @@
+/* The wallpaper belongs to the workspace. Scrolling messages only paint their own surfaces. */
+:root[data-skin="glass"] {
+  --bg: #e2edf9; --panel: #f6faff; --panel2: #e6eff9; --bg2: var(--panel);
+  --code-bg: #eaf1f8; --text: #142b45; --muted: #3f566f; --faint: #4f637b;
+  --accent: #155db6; --accent2: #134e9c; --accent-ink: white; --accent-glow: #3774d02a;
+  --border: #446b982e; --border-strong: #44699060; --selected: #cde0f6; --hover: #6d99c923;
+  --glass-canvas: linear-gradient(132deg, #bce7ef, #dceafa 34%, #e7e4f9 64%, #bcdef1);
+  --glass-rim: #ffffffa6; --glass-tint: #6da7d84f; --glass-glint: #f8ffffd6;
+  --glass-rail: #f2faff55; --glass-sidebar: #f6faff88; --glass-surface: #f8fcffb8;
+  --glass-user: #d3e7f9c9; --glass-overlay: #eff7fce3; --glass-stroke: #ffffffb8;
+  --glass-lift: inset 0 1px var(--glass-stroke), 0 5px 18px -9px #31578260;
+  --glass-action: linear-gradient(160deg, #3180d4, #1756a9);
+}
+:root[data-skin="glass"][data-theme="dark"] {
+  --bg: #131e32; --panel: #1c2c42; --panel2: #253850;
+  --code-bg: #152235; --text: #eef6ff; --muted: #b4c6db; --faint: #a1b4cb;
+  --accent: #86beff; --accent2: #b5d9ff; --accent-ink: #081a2d; --accent-glow: #64afff35;
+  --border: #a6c4e533; --border-strong: #a6c4e566; --selected: #304e70; --hover: #a7cdf31c;
+  --glass-canvas: linear-gradient(132deg, #0d3340, #192c44 34%, #292844 64%, #14364b);
+  --glass-rim: #b2dfff29; --glass-tint: #599fd746; --glass-glint: #a0ddff64;
+  --glass-rail: #17273773; --glass-sidebar: #19293b9c; --glass-surface: #223349d4;
+  --glass-user: #294a6bcf; --glass-overlay: #1a2b40ed; --glass-stroke: #c0e9ff38;
+  --glass-lift: inset 0 1px var(--glass-stroke), 0 6px 19px -8px #08112182;
+  --glass-action: linear-gradient(155deg, #b3deff, #7bb4f4);
+}
+[data-skin="glass"] body {
+  background:
+    radial-gradient(ellipse 83% 105% at 108% -19%, transparent 55%, var(--glass-rim) 61%, var(--glass-glint) 61.4%, var(--glass-tint) 62%, transparent 68%),
+    radial-gradient(ellipse 75% 79% at 3% 124%, transparent 53%, var(--glass-rim) 62%, var(--glass-glint) 62.5%, var(--glass-tint) 63%, transparent 74%),
+    var(--glass-canvas);
+}
+[data-skin="glass"] #navrail {
+  background: var(--glass-rail);
+  box-shadow: inset -1px 0 var(--glass-stroke);
+}
+[data-skin="glass"] #sidebar {
+  background: var(--glass-sidebar);
+  box-shadow: inset -1px 0 var(--glass-stroke);
+}
+:root[data-skin="glass"] #toolbar {
+  background: var(--glass-sidebar);
+  box-shadow: inset 0 1px var(--glass-stroke);
+}
+[data-skin="glass"] .tab.active {
+  color: var(--accent2); border-radius: 12px;
+  background: var(--glass-surface); box-shadow: var(--glass-lift);
+}
+[data-skin="glass"] .tab.active::before { content: none; }
+[data-skin="glass"] .session-row:has(.item.active) { background: var(--selected); }
+[data-skin="glass"] .chat-message.assistant, [data-skin="glass"] .bubble.assistant {
+  background: var(--glass-surface); border-color: var(--border); border-radius: 15px 15px 15px 5px;
+}
+[data-skin="glass"] .chat-message.user, [data-skin="glass"] .bubble.user {
+  background: var(--glass-user); border-color: var(--border); border-radius: 15px 15px 5px 15px;
+}
+[data-skin="glass"] .chat-compose.chat-dock { background: transparent; border-top-color: transparent; }
+[data-skin="glass"] :is(.chat-launch > .chat-compose, .composer-line) {
+  background: var(--glass-surface); border-color: var(--glass-stroke); box-shadow: var(--glass-lift);
+}
+[data-skin="glass"] .composer-line { border-radius: 17px; }
+[data-skin="glass"] :is(.chat-launch > .chat-compose, .composer-line):focus-within { border-color: var(--accent); }
+[data-skin="glass"] .btn.primary, [data-skin="glass"] #chat-send, [data-skin="glass"] .library-header #newbtn {
+  background: var(--glass-action); border-color: var(--border); color: var(--accent-ink);
+  box-shadow: var(--glass-lift);
+}
+[data-skin="glass"] :is(.machine-card, .channel-setup, .hf-card, .toolbox-selectors, .report-block, .report-fold) {
+  background: var(--glass-surface); box-shadow: var(--highlight);
+}
+[data-skin="glass"] :is(#displayPanel, .panel-select-menu, .chat-links > section, .split-picker, .conversation-finder) {
+  background: var(--panel); border-color: var(--border-strong); border-radius: 16px;
+  box-shadow: var(--glass-lift), 0 14px 42px -13px #12233c59;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  [data-skin="glass"] :is(#displayPanel, .panel-select-menu, .chat-links > section) {
+    background: var(--glass-overlay);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+}
+/* Overlapping drawers need a solid reading surface even before a filter can paint. */
+[data-skin="glass"] body[data-sidebar-preview="true"] #sidebar,
+[data-skin="glass"] #mobile-nav-drawer { background: var(--panel); }
+@media (max-width: 760px) {
+  [data-skin="glass"] #sidebar { background: var(--panel); }
+}
+[data-skin="glass"] .is-split #split-primary, html[data-skin="glass"][data-split-pane] body {
+  background: var(--glass-canvas);
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-skin="glass"][data-theme] {
+    --glass-canvas: var(--bg); --glass-rail: var(--panel2); --glass-sidebar: var(--panel);
+    --glass-surface: var(--panel); --glass-user: var(--selected); --glass-overlay: var(--panel);
+    --glass-stroke: var(--border); --glass-lift: none;
+  }
+  [data-skin="glass"] body { background: var(--bg); }
+  [data-skin="glass"] :is(#displayPanel, .panel-select-menu, .chat-links > section, #modal, #wmodal),
+  [data-skin="glass"] dialog::backdrop, [data-skin="glass"] #route-dialog::backdrop {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+}

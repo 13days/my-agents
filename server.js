@@ -2828,16 +2828,16 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' });
       return res.end(fs.readFileSync(path.join(__dirname, 'assets/my-agents.png')));
     }
-    if (url.pathname === '/panel.css' && req.method === 'GET') {
+    if (req.method === 'GET' && ['/panel.css', '/themes/glass.css'].includes(url.pathname)) {
       res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(fs.readFileSync(path.join(__dirname, 'panel.css')));
+      return res.end(fs.readFileSync(path.join(__dirname, url.pathname.slice(1))));
     }
     if (parts[0] !== 'api') {
       // 静态页面
       if (auth.login(req, res, url)) { res.writeHead(302, { Location: '/' }); return res.end(); }
       if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已打开的面板进入「电脑与 AI 账号」，点击页面顶部的「复制登录链接」，或使用启动日志中的登录链接。'); }
       // A missing script must never receive the SPA document during a rolling update.
-      if (/\.(?:js|mjs|css|woff2?|png|svg|ico|map)$/i.test(url.pathname) && (parts.length === 1 || ['assets', 'vendor'].includes(parts[0]))) {
+      if (/\.(?:js|mjs|css|woff2?|png|svg|ico|map)$/i.test(url.pathname) && (parts.length === 1 || ['assets', 'vendor', 'themes'].includes(parts[0]))) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end('Asset not found');
       }

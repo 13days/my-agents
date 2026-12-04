@@ -291,7 +291,9 @@ node server.js service status
 
 各分组默认展开，直接点击具体功能即可进入。工具箱按所选电脑与引擎展示可浏览的类型。
 
-在右上角的外观选择器中可选「跟随系统」「浅色」「深色」或「手绘纸张」。选择会保存在当前浏览器。
+打开右上角的「显示 → 主题」可选择跟随系统、浅色、深色、手绘纸张或液态玻璃。液态玻璃使用半透明导航和输入框，随系统切换明暗。在支持「减少透明度」的浏览器中，开启该系统偏好即可使用实色背景。主题偏好保存在当前浏览器，同一面板的其他标签页和分屏也会同步。
+
+![液态玻璃主题在桌面浅色与手机深色模式下的同一段对话](https://raw.githubusercontent.com/13days/my-agents/main/docs/liquid-glass.webp)
 
 ![对话搜索中的项目和最近会话](https://raw.githubusercontent.com/13days/my-agents/main/docs/conversation-finder.png)
 

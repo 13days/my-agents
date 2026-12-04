@@ -79,6 +79,7 @@
     "vendor/qr.js",
     "mac-runtime.js",
     "panel.css",
+    "themes/",
     "assets/my-agents.png",
     "capture-store.js",
     "capture-index-worker.js",

@@ -66,6 +66,11 @@ async function freePort() {
         const page = await fetch(base + '/sessions/example');
         const html = await page.text();
         if (!page.ok || !['function createConversationSearch()', 'function createSplitWorkspace(', 'data-manage-tags'].every(marker => html.includes(marker))) throw Error('Packaged conversation controls are unavailable');
+        const glass = await fetch(base + '/themes/glass.css');
+        if (!glass.ok || !glass.headers.get('content-type')?.startsWith('text/css') ||
+            await glass.text() !== fs.readFileSync(path.join(cwd, 'themes/glass.css'), 'utf8')) throw Error('Packaged glass theme unavailable');
+        const missingTheme = await fetch(base + '/themes/missing.css');
+        if (missingTheme.status !== 404) throw Error('Missing themes must return 404');
         const missing = await fetch(base + '/missing-panel-script.js');
         if (missing.status !== 404 || missing.headers.get('content-type')?.includes('html')) throw Error('Missing scripts must not receive an HTML fallback');
         const runtime = await read('/api/im-runtime');
