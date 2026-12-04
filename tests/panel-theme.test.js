@@ -44,7 +44,7 @@ test('appearance preferences restore the color scheme and load only the chosen s
   }
 });
 
-test('drop-in manifests drive the rendered catalog and the stylesheet allowlist', t => {
+test('drop-in manifests drive the rendered catalog and the asset allowlist', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-themes-'));
   t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
   const write = (name, value) => fs.writeFileSync(path.join(dir, name), value);
@@ -56,11 +56,16 @@ test('drop-in manifests drive the rendered catalog and the stylesheet allowlist'
   write('broken.json', '{');
   write('missing.json', JSON.stringify(manifest));
   write('unused.css', '');
+  fs.mkdirSync(path.join(dir, 'mountains'));
+  write('mountains/snow.webp', 'fixture');
+  write('mountains/notes.txt', 'private');
+  fs.symlinkSync('notes.txt', path.join(dir, 'mountains', 'alias.webp'));
   const warnings = [];
   const catalog = loadPanelThemes(dir, message => warnings.push(message));
   assert.equal(warnings.length, 2);
   assert.deepEqual(catalog.themes.map(theme => theme.id), ['auto','mountains']);
-  assert.deepEqual([...catalog.styles], [['/themes/mountains.css', path.join(dir, 'mountains.css')]]);
+  assert.deepEqual([...catalog.assets.keys()].sort(), ['/themes/mountains.css', '/themes/mountains/snow.webp']);
+  assert.equal(catalog.assets.get('/themes/mountains/snow.webp').type, 'image/webp');
   const data = embedded(catalog.render(html));
   assert.deepEqual(JSON.parse(data), catalog.themes);
   assert.equal(JSON.parse(data)[1].label.en, label.en);

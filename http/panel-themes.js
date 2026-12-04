@@ -4,10 +4,11 @@ const path = require('node:path');
 const catalogTag = '<script type="application/json" id="panelThemes">';
 
 function loadPanelThemes(directory, warn = console.warn) {
-  const files = new Set(fs.readdirSync(directory, { withFileTypes: true })
-    .filter(entry => entry.isFile()).map(entry => entry.name));
+  const entries = fs.readdirSync(directory, { withFileTypes: true });
+  const files = new Set(entries.filter(entry => entry.isFile()).map(entry => entry.name));
+  const folders = new Set(entries.filter(entry => entry.isDirectory()).map(entry => entry.name));
   const themes = [];
-  const styles = new Map();
+  const assets = new Map();
   for (const file of [...files].sort()) {
     if (!file.endsWith('.json')) continue;
     const id = path.basename(file, '.json');
@@ -25,7 +26,12 @@ function loadPanelThemes(directory, warn = console.warn) {
         const css = id + '.css';
         if (!files.has(css)) throw Error('Missing ' + css);
         theme.stylesheet = '/themes/' + css;
-        styles.set(theme.stylesheet, path.join(directory, css));
+        const images = folders.has(id) ? fs.readdirSync(path.join(directory, id), { withFileTypes: true }) : [];
+        assets.set(theme.stylesheet, { file: path.join(directory, css), type: 'text/css; charset=utf-8' });
+        for (const image of images) {
+          if (!image.isFile() || !/^[a-z0-9][a-z0-9-]*\.webp$/.test(image.name)) continue;
+          assets.set('/themes/' + id + '/' + image.name, { file: path.join(directory, id, image.name), type: 'image/webp' });
+        }
       }
       themes.push(theme);
     } catch (error) {
@@ -42,7 +48,7 @@ function loadPanelThemes(directory, warn = console.warn) {
   const json = JSON.stringify(themes).replace(/</g, '\\u003c');
   const tag = catalogTag + json + '</script>';
   return {
-    themes, styles,
+    themes, assets,
     render(html) {
       return html.replace(catalogTag + '[]</script>', () => tag);
     },

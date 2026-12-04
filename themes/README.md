@@ -32,4 +32,5 @@
 - `scheme` 可取 `light`、`dark` 或 `system`。系统明暗改变时，图表和主题同时更新。
 - `order` 控制菜单顺序，默认 100。仅复用基础配色的选项可声明 `"baseOnly": true` 并省略 CSS。内置的默认选项声明 `"default": true`。
 - 颜色和材质使用 `--bg`、`--panel`、`--text`、`--muted`、`--accent`、`--border` 等公共变量。导航、列表、工具栏、提问、回复和输入框分别使用 `--surface-nav`、`--surface-library`、`--surface-toolbar`、`--surface-question`、`--surface-reply` 和 `--surface-composer`，支持纯色和渐变。装饰效果可参考同目录的玻璃和手绘主题，透明材质按系统的「减少透明度」偏好降级。
+- 主题壁纸可放在与主题同名的子目录，CSS 通过相对路径引用，例如 `url("./ocean/day.webp")`。支持小写字母、数字和短横线命名的 WebP 文件。
 - 运行 `npm run test:package` 检查发布包、网页和远程 CLI 看到的主题是否一致。已连接的 Agent 也可以运行 `my-agents remote panel themes` 查看当前面板的主题目录。

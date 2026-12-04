@@ -2830,11 +2830,11 @@ const server = http.createServer(async (req, res) => {
       return res.end(fs.readFileSync(path.join(__dirname, 'assets/my-agents.png')));
     }
     if (req.method === 'GET' && (url.pathname === '/panel.css' || parts[0] === 'themes')) {
-      const file = url.pathname === '/panel.css' ? path.join(__dirname, 'panel.css') : panelThemes.styles.get(url.pathname);
-      if (!file) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('Theme not found'); }
-      const css = fs.readFileSync(file);
-      res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(css);
+      const asset = url.pathname === '/panel.css' ? { file: path.join(__dirname, 'panel.css'), type: 'text/css; charset=utf-8' } : panelThemes.assets.get(url.pathname);
+      if (!asset) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('Theme asset not found'); }
+      const bytes = fs.readFileSync(asset.file);
+      res.writeHead(200, { 'Content-Type': asset.type, 'Cache-Control': 'no-cache' });
+      return res.end(bytes);
     }
     if (parts[0] !== 'api') {
       // 静态页面

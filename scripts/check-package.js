@@ -73,10 +73,10 @@ async function freePort() {
         const { themes } = JSON.parse(execFileSync(process.execPath, ['server.js','remote','panel','themes'], {cwd, env:clientEnv, encoding:'utf8'}));
         assert.deepEqual(themes, sourceThemes.themes);
         assert.deepEqual(JSON.parse(html.match(/id="panelThemes">([^<]+)<\/script>/)[1]), themes);
-        for (const [url, file] of sourceThemes.styles) {
-          const css = await fetch(base + url);
-          assert.ok(css.ok && css.headers.get('content-type')?.startsWith('text/css'), url);
-          assert.equal(await css.text(), fs.readFileSync(file, 'utf8'), url);
+        for (const [url, asset] of sourceThemes.assets) {
+          const response = await fetch(base + url);
+          assert.ok(response.ok && response.headers.get('content-type') === asset.type, url);
+          assert.deepEqual(Buffer.from(await response.arrayBuffer()), fs.readFileSync(asset.file), url);
         }
         const missingTheme = await fetch(base + '/themes/missing.css');
         if (missingTheme.status !== 404) throw Error('Missing themes must return 404');

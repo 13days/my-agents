@@ -1,92 +1,149 @@
-/* The wallpaper belongs to the workspace. Scrolling messages only paint their own surfaces. */
+/* One canvas behind the workspace. Every material gets its color from that same light. */
 :root[data-skin="glass"] {
-  --bg: #e2edf9; --panel: #f6faff; --panel2: #e6eff9; --bg2: var(--panel);
-  --code-bg: #eaf1f8; --text: #142b45; --muted: #3f566f; --faint: #4f637b;
-  --accent: #155db6; --accent2: #134e9c; --accent-ink: white; --accent-glow: #3774d02a;
-  --border: #446b982e; --border-strong: #44699060; --selected: #cde0f6; --hover: #6d99c923;
-  --glass-canvas: linear-gradient(132deg, #bce7ef, #dceafa 34%, #e7e4f9 64%, #bcdef1);
-  --glass-rim: #ffffffa6; --glass-tint: #6da7d84f; --glass-glint: #f8ffffd6;
-  --glass-rail: #f2faff55; --glass-sidebar: #f6faff88; --glass-surface: #f8fcffb8;
-  --glass-user: #d3e7f9c9; --glass-overlay: #eff7fce3; --glass-stroke: #ffffffb8;
-  --glass-lift: inset 0 1px var(--glass-stroke), 0 5px 18px -9px #31578260;
-  --surface-nav: var(--glass-rail); --surface-library: var(--glass-sidebar); --surface-toolbar: var(--glass-sidebar);
-  --surface-reply: var(--glass-surface); --surface-question: var(--glass-user); --surface-composer: var(--glass-surface);
-  --glass-action: linear-gradient(160deg, #3180d4, #1756a9);
+  --bg:#c3d8ed; --text:#11283d; --muted:#354e65; --faint:#415871;
+  --accent:#145cab; --accent2:#114883; --accent-ink:white; --accent-glow:#3678be36;
+  --border:#34587733; --border-strong:#365c8361; --hover:#f8fdff66; --selected:#d6eafd9e;
+  --glass-scene:url("./glass/light.webp");
+  --glass-solid:#eaf2fc; --glass-frost:#f5fbff8a; --glass-ink:#203f6433;
+  --glass-rim:#ffffffd9; --glass-flare:#ffffffa3; --glass-shade:#7d98bd4a;
+  --glass-tint:#a9d9f38c; --glass-popup:#eff6ffeb;
+  --glass-glimmer:linear-gradient(105deg, transparent 38%, #ffffff3d 48%, transparent 58%);
+  --glass-button:radial-gradient(100% 100% at 20% -45%, #d3fbff 0%, transparent 78%),
+    linear-gradient(158deg, #3f85bc, #1c65ad 49%, #114d98);
+  --panel:var(--glass-frost); --panel2:#e1edf9bf; --bg2:var(--panel); --code-bg:#e8f2fbd4;
+  --glass-canvas:var(--glass-scene) center / cover no-repeat var(--bg);
+  --glass-sheen:linear-gradient(146deg, var(--glass-flare), transparent 34%, transparent 72%, var(--glass-shade));
+  --glass-sheet:var(--glass-sheen), var(--glass-frost);
+  --glass-lens:linear-gradient(165deg, var(--glass-rim) -16%, transparent 34%, transparent 66%, var(--glass-flare) 126%), var(--glass-frost);
+  --glass-edge:inset 0 1px 1px var(--glass-rim), inset 1px 0 1px var(--glass-flare), inset -1px -1px 1px var(--glass-shade);
+  --glass-lift:var(--glass-edge), 0 3px 9px -5px var(--glass-ink);
+  --glass-float:var(--glass-edge), 0 8px 22px -10px var(--glass-ink);
+  --surface-nav:var(--glass-sheen), color-mix(in srgb, var(--glass-frost) 42%, transparent);
+  --surface-library:var(--glass-sheet); --surface-toolbar:var(--glass-lens);
+  --surface-composer:var(--glass-lens); --surface-reply:var(--glass-sheet);
+  --surface-question:var(--glass-sheen), var(--glass-tint);
 }
 :root[data-skin="glass"][data-theme="dark"] {
-  --bg: #131e32; --panel: #1c2c42; --panel2: #253850;
-  --code-bg: #152235; --text: #eef6ff; --muted: #b4c6db; --faint: #a1b4cb;
-  --accent: #86beff; --accent2: #b5d9ff; --accent-ink: #081a2d; --accent-glow: #64afff35;
-  --border: #a6c4e533; --border-strong: #a6c4e566; --selected: #304e70; --hover: #a7cdf31c;
-  --glass-canvas: linear-gradient(132deg, #0d3340, #192c44 34%, #292844 64%, #14364b);
-  --glass-rim: #b2dfff29; --glass-tint: #599fd746; --glass-glint: #a0ddff64;
-  --glass-rail: #17273773; --glass-sidebar: #19293b9c; --glass-surface: #223349d4;
-  --glass-user: #294a6bcf; --glass-overlay: #1a2b40ed; --glass-stroke: #c0e9ff38;
-  --glass-lift: inset 0 1px var(--glass-stroke), 0 6px 19px -8px #08112182;
-  --glass-action: linear-gradient(155deg, #b3deff, #7bb4f4);
+  --bg:#243b55; --text:#f1f8ff; --muted:#cad9ed; --faint:#b7cbe0;
+  --accent:#98cdff; --accent2:#c6e7ff; --accent-ink:#0b2542; --accent-glow:#74c5ff40;
+  --border:#c7e5ff33; --border-strong:#b0d6f968; --hover:#b1daff29; --selected:#4a7395a8;
+  --glass-scene:url("./glass/dark.webp");
+  --glass-solid:#22344b; --glass-frost:#1a3049a3; --glass-ink:#07152388;
+  --glass-rim:#d0efff84; --glass-flare:#cee7ff29; --glass-shade:#071b3f5c;
+  --glass-tint:#305e87ab; --glass-popup:#203449ed;
+  --glass-button:radial-gradient(100% 100% at 20% -45%, #f0ffff 0%, transparent 80%),
+    linear-gradient(155deg, #c5eaff, #93cafa 50%, #77ade9);
+  --panel2:#2a415bcc; --code-bg:#172c43db;
 }
-[data-skin="glass"] body {
-  background:
-    radial-gradient(ellipse 83% 105% at 108% -19%, transparent 55%, var(--glass-rim) 61%, var(--glass-glint) 61.4%, var(--glass-tint) 62%, transparent 68%),
-    radial-gradient(ellipse 75% 79% at 3% 124%, transparent 53%, var(--glass-rim) 62%, var(--glass-glint) 62.5%, var(--glass-tint) 63%, transparent 74%),
-    var(--glass-canvas);
+[data-skin="glass"] body, [data-skin="glass"] .is-split #split-primary { background:var(--glass-canvas); }
+[data-skin="glass"] :is(#navrail, #sidebar, #toolbar) {
+  border-color:var(--glass-rim); box-shadow:var(--glass-float);
 }
-[data-skin="glass"] :is(#navrail, #sidebar) { box-shadow: inset -1px 0 var(--glass-stroke); }
-[data-skin="glass"] #toolbar { box-shadow: inset 0 1px var(--glass-stroke); }
-[data-skin="glass"] .tab.active {
-  color: var(--accent2); border-radius: 12px;
-  background: var(--glass-surface); box-shadow: var(--glass-lift);
+/* The library is an inline pane at tablet widths. Only overlapping drawers need the denser material. */
+@media (min-width:561px) {
+  [data-skin="glass"] body > :is(#navrail, #sidebar) {
+    margin:6px 0 6px 6px; border:1px solid var(--glass-rim); border-radius:18px;
+  }
+  [data-skin="glass"] body[data-sidebar-preview="true"] #sidebar { margin:0; }
+  [data-skin="glass"] #toolbar {
+    margin:6px 7px 2px; border:1px solid var(--glass-rim); border-radius:16px;
+  }
 }
-[data-skin="glass"] .tab.active::before { content: none; }
-[data-skin="glass"] .session-row:has(.item.active) { background: var(--selected); }
-[data-skin="glass"] .chat-message.assistant, [data-skin="glass"] .bubble.assistant {
-  border-color: var(--border); border-radius: 15px 15px 15px 5px;
+[data-skin="glass"] .tab.active, [data-skin="glass"] #list .item.active {
+  color:var(--accent2); border-radius:12px; background:var(--glass-lens); box-shadow:var(--glass-lift);
 }
-[data-skin="glass"] .chat-message.user, [data-skin="glass"] .bubble.user {
-  border-color: var(--border); border-radius: 15px 15px 5px 15px;
+[data-skin="glass"] .tab.active::before { content:none; }
+[data-skin="glass"] body[data-section="sessions"] #conversation-search-open,
+[data-skin="glass"] #session-engines .engine-filter, [data-skin="glass"] .infrastructure-tabs {
+  background:var(--glass-sheet); border:1px solid var(--glass-rim); border-radius:16px; box-shadow:var(--glass-edge);
 }
-[data-skin="glass"] .chat-compose.chat-dock { background: transparent; border-top-color: transparent; }
+[data-skin="glass"] #conversation-search-open kbd, [data-skin="glass"] .session-tag-chip {
+  background:var(--glass-frost); border-radius:6px;
+}
+[data-skin="glass"] #session-engines .engine-filter button,
+[data-skin="glass"] .infrastructure-tabs button { border-radius:12px; }
+[data-skin="glass"] #session-engines button[aria-pressed="true"], [data-skin="glass"] .infrastructure-tabs button[aria-selected="true"] {
+  background:var(--glass-lens); color:var(--accent2); box-shadow:var(--glass-lift);
+}
+[data-skin="glass"] :is(.list-pager button, .chat-links > summary, .window-expand, .chat-scroll-controls) {
+  background:var(--glass-lens); border-color:var(--glass-rim); border-radius:12px; box-shadow:var(--glass-lift);
+}
+[data-skin="glass"] :is(.chat-links > summary, .window-expand) { border-radius:999px; }
+[data-skin="glass"] :is(.chat-message, .bubble):is(.user, .assistant) {
+  border:1px solid var(--glass-rim); border-radius:19px; box-shadow:var(--glass-lift);
+}
+[data-skin="glass"] :is(.chat-message, .bubble).assistant { border-end-start-radius:7px; }
+[data-skin="glass"] :is(.chat-message, .bubble).user { border-end-end-radius:7px; }
+[data-skin="glass"] .chat-compose.chat-dock { background:transparent; border-top-color:transparent; }
 [data-skin="glass"] :is(.chat-launch > .chat-compose, .composer-line) {
-  border-color: var(--glass-stroke); box-shadow: var(--glass-lift);
+  border:1px solid var(--glass-rim); border-radius:20px; box-shadow:var(--glass-float);
 }
-[data-skin="glass"] .composer-line { border-radius: 17px; }
-[data-skin="glass"] :is(.chat-launch > .chat-compose, .composer-line):focus-within { border-color: var(--accent); }
+[data-skin="glass"] :is(.chat-launch > .chat-compose, .composer-line):focus-within {
+  border-color:var(--accent); box-shadow:var(--glass-float), 0 0 0 2px var(--accent-glow);
+}
 [data-skin="glass"] .btn.primary, [data-skin="glass"] #chat-send, [data-skin="glass"] .library-header #newbtn {
-  background: var(--glass-action); border-color: var(--border); color: var(--accent-ink);
-  box-shadow: var(--glass-lift);
+  background:var(--glass-glimmer) 100% center / 280% 100% no-repeat, var(--glass-button); border-color:var(--border-strong); color:var(--accent-ink);
+  border-radius:999px; box-shadow:var(--glass-lift);
 }
-[data-skin="glass"] :is(.machine-card, .channel-setup, .hf-card, .toolbox-selectors, .report-block, .report-fold) {
-  background: var(--glass-surface); box-shadow: var(--highlight);
+[data-skin="glass"] #render #chat-prompt::placeholder { color:var(--muted); opacity:1; }
+/* Use one surface recipe for the cards across tools, connections, reports and the assistant. */
+[data-skin="glass"] :is(.machine-card, .machine-routing, .channel-setup, .im-channel, .product-tile,
+  .hf-home > section, .hf-settings-section, .hf-metrics, .toolbox-selectors, .report-block, .report-fold, .cards .card) {
+  background:var(--glass-sheet); border-color:var(--glass-rim); box-shadow:var(--glass-lift);
 }
-[data-skin="glass"] :is(#displayPanel, .panel-select-menu, .chat-links > section, .split-picker, .conversation-finder) {
-  background: var(--panel); border-color: var(--border-strong); border-radius: 16px;
-  box-shadow: var(--glass-lift), 0 14px 42px -13px #12233c59;
+[data-skin="glass"] :is(dialog, [popover], .session-menu-actions, .chat-links > section, #chat-settings-panel) {
+  --panel:var(--glass-solid);
+}
+[data-skin="glass"] :is(dialog, #displayPanel, .panel-select-menu, .session-menu-actions, .chat-links > section),
+[data-skin="glass"] body[data-nav-preview="true"] #navMenu,
+[data-skin="glass"] body[data-sidebar-preview="true"] #sidebar {
+  background:var(--glass-sheen), var(--glass-popup); border-color:var(--glass-rim); box-shadow:var(--glass-float);
+}
+[data-skin="glass"] :is(#displayPanel, .panel-select-menu, .split-picker, .conversation-finder) { border-radius:17px; }
+@media (max-width:560px) {
+  [data-skin="glass"] body[data-library-open="true"] #sidebar { background:var(--glass-sheen), var(--glass-popup); }
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  [data-skin="glass"] :is(#displayPanel, .panel-select-menu, .chat-links > section) {
-    background: var(--glass-overlay);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
+  /* Inline panes sample stationary wallpaper. Keep the scrolling rows and messages filter-free. */
+  @media (min-width:561px) {
+    [data-skin="glass"] body > #navrail, [data-skin="glass"] body:not([data-sidebar-preview="true"]) > #sidebar {
+      -webkit-backdrop-filter:blur(5px) saturate(1.18); backdrop-filter:blur(5px) saturate(1.18);
+    }
+  }
+  [data-skin="glass"] :is(.composer-line, .chat-launch > .chat-compose, #displayPanel, .panel-select-menu, .chat-links > section,
+    .session-menu-actions, .conversation-finder[open]) {
+    -webkit-backdrop-filter:blur(12px) saturate(1.18); backdrop-filter:blur(12px) saturate(1.18);
   }
 }
-/* Overlapping drawers need a solid reading surface even before a filter can paint. */
-[data-skin="glass"] body[data-sidebar-preview="true"] #sidebar,
-[data-skin="glass"] #mobile-nav-drawer { background: var(--panel); }
-@media (max-width: 760px) {
-  [data-skin="glass"] #sidebar { background: var(--panel); }
+@media (hover:hover) {
+  [data-skin="glass"] :is(.list-pager button, .window-expand, .btn.primary, #chat-send, #newbtn):enabled:hover,
+  [data-skin="glass"] body[data-section="sessions"] #conversation-search-open:hover {
+    border-color:var(--accent); box-shadow:var(--glass-float);
+  }
 }
-[data-skin="glass"] .is-split #split-primary, html[data-skin="glass"][data-split-pane] body {
-  background: var(--glass-canvas);
+@media (prefers-reduced-motion:no-preference) {
+  [data-skin="glass"] .btn.primary, [data-skin="glass"] #chat-send, [data-skin="glass"] .library-header #newbtn {
+    transition:background-position .38s ease-out, box-shadow .16s ease-out;
+  }
+  [data-skin="glass"] :is(.btn.primary, #chat-send, #newbtn):enabled:active {
+    background-position:0% center, center, center; transform:scale(.98);
+  }
+  @media (hover:hover) {
+    [data-skin="glass"] :is(.btn.primary, #chat-send, #newbtn):enabled:hover { background-position:0% center, center, center; }
+  }
 }
-@media (prefers-reduced-transparency: reduce) {
+@media (prefers-reduced-transparency:reduce) {
   :root[data-skin="glass"][data-theme] {
-    --glass-canvas: var(--bg); --glass-rail: var(--panel2); --glass-sidebar: var(--panel);
-    --glass-surface: var(--panel); --glass-user: var(--selected); --glass-overlay: var(--panel);
-    --glass-stroke: var(--border); --glass-lift: none;
+    --glass-canvas:var(--bg); --glass-sheen:linear-gradient(transparent,transparent);
+    --glass-sheet:var(--glass-solid); --glass-lens:var(--glass-solid); --glass-popup:var(--glass-solid);
+    --glass-frost:var(--glass-solid); --surface-nav:var(--glass-solid); --surface-question:var(--bg);
+    --glass-rim:var(--border-strong); --panel2:var(--glass-solid); --code-bg:var(--bg);
+    --glass-edge:none; --glass-lift:none; --glass-float:0 0 0 transparent;
   }
-  [data-skin="glass"] body { background: var(--bg); }
-  [data-skin="glass"] :is(#displayPanel, .panel-select-menu, .chat-links > section, #modal, #wmodal),
+  [data-skin="glass"] body > #navrail, [data-skin="glass"] body:not([data-sidebar-preview="true"]) > #sidebar,
+  [data-skin="glass"] :is(.composer-line, .chat-launch > .chat-compose, #displayPanel, .panel-select-menu,
+    .chat-links > section, .session-menu-actions, .conversation-finder[open], #modal, #wmodal),
   [data-skin="glass"] dialog::backdrop, [data-skin="glass"] #route-dialog::backdrop {
-    -webkit-backdrop-filter: none; backdrop-filter: none;
+    -webkit-backdrop-filter:none; backdrop-filter:none;
   }
 }
