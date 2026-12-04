@@ -3537,20 +3537,21 @@ function resetChatModelPicker(v) {
   if ($('#chat-custom-model')) $('#chat-custom-model').value = value;
   syncChatPicker(select);
 }
-function chatModelEvidence(request, transcript) {
+function chatModelEvidence(request, transcript, labelOf = id => id) {
+  const fmt = id => (id ? labelOf(id) : id);
   const lines = [];
   if (request) {
     const requested = request.requestedModel || request.model || request.responseModel;
     const failed = request.state === 'error', pending = request.state === 'pending';
     const label = failed ? rt('最近请求失败', 'Last request failed') : pending ? rt('正在请求', 'Request in progress')
       : request.responseModel && request.responseModel === requested && request.model === requested ? rt('最近调用（上游已返回）', 'Last call (confirmed by upstream)') : rt('最近请求', 'Last request');
-    lines.push(label + ' · ' + requested);
-    if (request.model && request.model !== requested) lines.push(rt('代理转发', 'Sent by proxy') + ' · ' + request.model);
-    if (request.responseModel && (request.responseModel !== requested || request.model !== requested)) lines.push(rt('上游返回', 'Upstream response') + ' · ' + request.responseModel);
+    lines.push(label + ' · ' + fmt(requested));
+    if (request.model && request.model !== requested) lines.push(rt('代理转发', 'Sent by proxy') + ' · ' + fmt(request.model));
+    if (request.responseModel && (request.responseModel !== requested || request.model !== requested)) lines.push(rt('上游返回', 'Upstream response') + ' · ' + fmt(request.responseModel));
     else if (!request.responseModel && request.state === 'success') lines.push(rt('上游未报告响应模型', 'Upstream did not report a response model'));
   }
   if (transcript?.model && (!request || Date.parse(transcript.at) > Date.parse(request.at) && transcript.model !== (request.responseModel || request.model))) {
-    lines.push((transcript.source === 'reply' ? rt('最近回复记录', 'Last recorded reply') : rt('终端记录的模型设置', 'Recorded terminal setting')) + ' · ' + transcript.model);
+    lines.push((transcript.source === 'reply' ? rt('最近回复记录', 'Last recorded reply') : rt('终端记录的模型设置', 'Recorded terminal setting')) + ' · ' + fmt(transcript.model));
   }
   return lines.join('\n');
 }
@@ -3566,8 +3567,23 @@ function paintChatModel(v) {
     : mode === 'loading' ? rt('正在确认会话…', 'Checking session…') : '';
   const state = v.modelState;
   const request = state?.sessionId === v.sessionId && state.engine === v.engine ? state.request : null;
-  const evidence = v.sessionId && !v.switchMachine && chatModelEvidence(request, v.transcriptModel);
+  const labelOf = id => {
+    const opt = Array.from(select.options || []).find(o => o.value === id);
+    const friendly = opt?.textContent?.trim();
+    return friendly && friendly !== id ? `${friendly} (${id})` : id;
+  };
+  const evidence = v.sessionId && !v.switchMachine && chatModelEvidence(request, v.transcriptModel, labelOf);
   const hint = mode === 'terminal' ? rt('在原终端用 /model 切换。', 'Use /model in the original terminal to switch.') : '';
+  const busyRun = v.run && !v.run.nativeAttached && Array.from(v.run.turns?.values?.() || []).some(item => !item.finished);
+  const nextModel = chatModelChoice(v);
+  const deferredNotice = mode === 'panel' && busyRun && nextModel !== (v.run.model || '')
+    ? rt(`当前回复仍使用 ${labelOf(v.run.model || request?.model || '当前模型')}，本轮结束后发下一条消息生效`, `Current reply still uses ${labelOf(v.run.model || request?.model || 'current model')}; the new model applies on your next message after this turn finishes`)
+    : '';
+  const hintEl = $('#chat-model-hint');
+  if (hintEl && (deferredNotice || hintEl.dataset.deferred === '1')) {
+    hintEl.textContent = deferredNotice;
+    hintEl.dataset.deferred = deferredNotice ? '1' : '';
+  }
   const text = [heading, evidence, mode === 'terminal' && !evidence && rt('尚无模型调用记录', 'No recorded model call yet'), hint].filter(Boolean).join('\n');
   if (status.textContent !== text) status.textContent = text;
   status.hidden = !text;
@@ -3689,6 +3705,7 @@ async function loadChatModels(force = false) {
     hint.textContent = data.forcedModel
       ? rt(`账号固定映射到 ${data.forcedModel}，会覆盖模型选择`, `Account mapping overrides selection: ${data.forcedModel}`)
       : (data.models?.length ? `${data.models.length} ${rt('个可选模型', 'available models')}` : rt('未获取到模型，可刷新或手动输入', 'No models returned. Refresh or enter a model ID.'));
+    paintChatModel(chatView);
   } catch (error) {
     if (select.isConnected && select.modelsRequest === request) hint.textContent = rt('模型列表加载失败，可刷新或手动输入', 'Unable to load models. Refresh or enter a model ID.');
   }
@@ -4471,6 +4488,7 @@ function renderChat(position = null) {
     if (chatModelMode(v) !== 'panel') return;
     const model = e.target.value.trim(); saveChatModel(v, model);
     if ($('#chat-custom-model')) $('#chat-custom-model').value = model;
+    paintChatModel(v);
   };
   $('#chat-custom-model')?.addEventListener('change', e => {
     const select = $('#chat-model'), value = e.target.value.trim();
