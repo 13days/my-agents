@@ -256,6 +256,45 @@ test('session pins route one session to its own account while others follow the 
   assert.throws(() => f.router.setSessionRoute(sid, 'missing'));
 });
 
+test('a token-count rate limit cannot switch inference or overwrite session activity', async t => {
+  const f = await fixture(t, [(req,res,body) => {
+    if (req.url.endsWith('/count_tokens')) { res.writeHead(429, {'retry-after':'300'}); res.end(); }
+    else reply(req,res,body);
+  }, reply]);
+  f.router.save({mode:'manual',selected:'a0',accounts:f.accounts});
+  const id = '11111111-1111-4111-8111-111111111111';
+  const message = id => ({model:'test', metadata:{user_id:'user_session_' + id}});
+  f.router.setSessionRoute(id,'a0');
+  await (await f.send(message(id))).text();
+  for (const sid of [id, '22222222-2222-4222-8222-222222222222']) {
+    const count = await fetch(f.url + '/v1/messages/count_tokens', {method:'POST',body:JSON.stringify(message(sid))});
+    assert.equal((await count.json()).id,'Bearer secret-1');
+  }
+  assert.deepEqual(f.router.sessions().items.map(row=>[row.id,row.accountId]),[[id,'a0']]);
+  assert.equal(f.router.status().lastUsed,'a0');
+  assert.equal((await (await f.send(message(id))).json()).id,'Bearer secret-0');
+  assert.equal(f.router.sessions().items[0].fallback,false);
+});
+
+test('changing a session preference preserves its active stream and uses the new account on the next request', async t => {
+  let finish;
+  const f = await fixture(t, [(req,res) => {
+    res.writeHead(200, {'content-type':'text/event-stream'}); res.write('data: start\n\n');
+    finish = () => res.end('data: end\n\n');
+  }, reply]);
+  const id = '11111111-1111-4111-8111-111111111111';
+  const body = {model:'test',metadata:{user_id:'user_session_'+id}};
+  f.router.save({mode:'manual',selected:'a0',accounts:f.accounts});
+  const first = await f.send(body);
+  f.router.setSessionRoute(id,'a1');
+  const row = () => f.router.sessions().items.find(row=>row.id===id);
+  assert.deepEqual([row().accountId,row().routeAccountId,row().running],['a0','a1',true]);
+  assert.equal((await (await f.send(body)).json()).id,'Bearer secret-1');
+  assert.deepEqual([row().accountId,row().inflight],['a0',1]);
+  finish(); await first.text();
+  assert.deepEqual([row().accountId,row().running],['a1',false]);
+});
+
 test('all API endpoints and full responses over 8 MB are captured, including failed failover attempts', async t => {
   const large = 'x'.repeat(8 * 1024 * 1024 + 123);
   const f = await fixture(t, [(req, res) => { res.writeHead(429); res.end('complete rate limit body'); }, (req, res) => { res.end(req.url.includes('/models') ? large : '{"ok":true}'); }]);

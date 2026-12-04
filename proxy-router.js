@@ -59,7 +59,8 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
   const accountsOf = () => [...config.accounts, ...shared];
   const { createBoundedMap } = require('./core/bounded-map');
   const health = new Map();
-  const live = createBoundedMap({ maxEntries: 500, ttlMs: LIVE_TTL }); // sessionId -> { accountId, accountName, inflight, lastAt, lastStatus, model, pinned }
+  const countHealth = createBoundedMap({ maxEntries:512, ttlMs:86400000 });
+  const live = createBoundedMap({ maxEntries: 500 });
   const modelCache = createBoundedMap({ maxEntries: 128, ttlMs: 30 * 60 * 1000 });
   const modelHealth = createBoundedMap({ maxEntries: 512, ttlMs: 30 * 60 * 1000 });
   const modelKey = (a,m) => JSON.stringify([a.id,a.url,a.token,m]);
@@ -144,7 +145,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
     atomicJSON(file, next);
     for (const a of accounts) {
       const old = config.accounts.find(x => x.id === a.id);
-      if (!old || old.url !== a.url || old.token !== a.token || old.authType !== a.authType) health.delete(a.id);
+      if (!old || old.url !== a.url || old.token !== a.token || old.authType !== a.authType) { health.delete(a.id); countHealth.delete(a.id); }
     }
     config = next;
     routeObserver?.({mode:config.mode,selected:config.selected});
@@ -243,10 +244,14 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
       const body = Buffer.concat(chunks), started = Date.now();
       const snapshot = { ...config, mode: config.mode === 'manual' && !config.selected && shared.length ? 'failover' : config.mode, accounts: accountsOf() };
       const isOAuth = /^\/(?:v1|api)\/oauth\//.test(req.url);
+      const endpoint = req.url.split('?')[0].replace(/\/$/, '');
+      const countTokens = endpoint.endsWith('/messages/count_tokens');
+      const accountHealth = countTokens ? countHealth : health;
       if (poolRequired && !snapshot.accounts.length && !isOAuth) { res.writeHead(401,{'content-type':'application/json'});return res.end(JSON.stringify({error:'Claude 账号池中没有启用的账号，请登录或启用账号'})); }
       const enabled = snapshot.accounts.filter(a => a.enabled);
       let sessionId = '', model = '';
       try { const parsed = JSON.parse(body.toString()); sessionId = sessionIdOf(parsed); model = typeof parsed.model === 'string' ? parsed.model : ''; } catch {}
+      const usableModel = account => countTokens || modelRank(account,model) < 3;
       const trusted = req.headers.authorization === 'Bearer ' + config.localToken || req.headers['x-api-key'] === config.localToken;
       const harnessSession = req.headers['x-my-agents-session'];
       if (trusted && typeof harnessSession === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(harnessSession)) {
@@ -263,22 +268,22 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
       const routable = enabled.filter(a => !(a.authType === 'passthrough' && trusted));
       const preferred = pinned || routable.find(a => a.id === snapshot.selected);
       let candidates = delegated ? [pinned] : !snapshot.accounts.length || isOAuth ? [{ id: '', name: 'Anthropic', url: isOAuth && req.url.startsWith('/v1/oauth/') ? 'https://platform.claude.com' : 'https://api.anthropic.com', authType: 'passthrough', modelMap: {} }]
-        : routable.filter(a => (health.get(a.id)?.cooldownUntil || 0) <= Date.now());
+        : routable.filter(a => (accountHealth.get(a.id)?.cooldownUntil || 0) <= Date.now());
       if (snapshot.mode === 'round-robin' && candidates.length && !isOAuth && !pinned) {
-        const offset = cursor++ % candidates.length;
+        const offset = (countTokens ? cursor : cursor++) % candidates.length;
         candidates = candidates.slice(offset).concat(candidates.slice(0, offset));
       } else if (preferred && candidates.includes(preferred)) {
         candidates = [preferred, ...candidates.filter(a => a !== preferred)];
       }
-      if(!delegated&&!isOAuth&&!pinned&&snapshot.mode==='failover')candidates.sort((a,b)=>modelRank(a,model)-modelRank(b,model));
-      candidates=candidates.filter(a=>delegated||isOAuth||modelRank(a,model)<3);
-      // Only real turns (not count_tokens) mark a session as running.
-      if (sessionId && /\/messages(\?|$)/.test(req.url)) {
-        const entry = live.get(sessionId) || { inflight: 0 };
-        entry.inflight++; entry.lastAt = Date.now(); entry.model = model || entry.model; entry.pinned = !!pinned;
+      if(!countTokens&&!delegated&&!isOAuth&&!pinned&&snapshot.mode==='failover')candidates.sort((a,b)=>modelRank(a,model)-modelRank(b,model));
+      candidates=candidates.filter(a=>delegated||isOAuth||usableModel(a));
+      let turn;
+      if (sessionId && endpoint.endsWith('/messages')) {
+        const entry = live.get(sessionId) || { active:new Set() };
+        turn = { model, pinned:!!pinned };
+        entry.active.add(turn); entry.latest = turn; entry.lastAt = Date.now();
         live.set(sessionId, entry);
-        let done = false;
-        res.on('close', () => { if (!done) { done = true; entry.inflight = Math.max(0, entry.inflight - 1); entry.lastAt = Date.now(); } });
+        res.once('close', () => { entry.active.delete(turn); entry.lastAt = Date.now(); });
       }
       let lastAttemptCaptured = false;
       const fail = (code, message) => {
@@ -297,11 +302,12 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
         const account = candidates[index++];
         if (!account) return fail(503, routable.length ? '所有可用上游仍在冷却，请按 Retry-After 重试；未禁用账号或更改会话引擎' : '没有已启用且可连接的模型路由，请恢复账号或来源节点连接');
         if (account.id && !accountsOf().some(a => a.id === account.id && a.enabled)) return attempt();
-        const entry = sessionId && live.get(sessionId);
-        if (entry) Object.assign(entry, { accountId: account.id, accountName: account.name });
+        const preference = !isOAuth && (delegated || snapshot.sessionRoutes?.[sessionId] || (snapshot.mode === 'manual' && snapshot.selected));
+        const fallback = index > 1 || !!(preference && preference !== account.id);
+        if (turn) Object.assign(turn, { accountId:account.id, accountName:account.name, fallback, lastStatus:0 });
         const target = new URL(account.url);
         const attemptInfo = { ...(index === 1 ? requestInfo : reserveCapture()), requestOrder: requestInfo.id, sessionId, engine: requestInfo.engine, method: req.method,
-          routing: { mode: snapshot.mode, reason: index > 1 ? 'failover' : pinned ? 'session_pin' : !snapshot.accounts.length || isOAuth ? 'passthrough' : snapshot.mode === 'manual' ? 'manual' : index > 1 ? 'failover' : snapshot.mode, attempt: index, requestedModel: model, actualModel: model } };
+          routing: { mode: snapshot.mode, reason: fallback ? 'failover' : pinned ? 'session_pin' : !snapshot.accounts.length || isOAuth ? 'passthrough' : snapshot.mode === 'manual' ? 'manual' : snapshot.mode, attempt: index, requestedModel: model, actualModel: model } };
         const saveAttempt = (code, responseBody, stream = false, encoding = '', incomplete = false) => {
           if (lastAttemptCaptured) return; lastAttemptCaptured = true;
           try { record(req.url, code, Date.now() - started, data, responseBody, stream, req.headers, encoding, account.id, account.name, { ...attemptInfo, incomplete }); } catch {}
@@ -352,17 +358,18 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
         let moved = false;
         const cool = status => {
           const seconds = cooldownSeconds(status);
-          health.set(account.id, { ...health.get(account.id), lastStatus: status, cooldownUntil: Date.now() + seconds * 1000 });
+          accountHealth.set(account.id, { ...accountHealth.get(account.id), lastStatus: status, cooldownUntil: Date.now() + seconds * 1000 });
         };
         const upstream = (target.protocol === 'https:' ? https : http).request({ ...upstreamNetwork, timeout: 120000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: requestPath, method: req.method, headers }, response => {
           if (res.destroyed) { response.destroy(); return; }
           const code = response.statusCode;
+          if (turn) turn.lastStatus = code;
           const retry = retryableStatus(code);
           if (retry) {
             cool(code);
             const retryAfter = response.headers['retry-after'];
             const delay = /^\d+(\.\d+)?$/.test(retryAfter || '') ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
-            if (delay > 0) health.get(account.id).cooldownUntil = Date.now() + Math.min(delay, 86400000);
+            if (delay > 0) accountHealth.get(account.id).cooldownUntil = Date.now() + Math.min(delay, 86400000);
           }
           const shouldRetry = retry && index < candidates.length && !isOAuth && !delegated;
           const inspectModelError = [400,404].includes(code) && !isOAuth;
@@ -386,7 +393,10 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
             if(inspectModelError){
               const errorText=Buffer.concat(captured).toString();
               const unavailable=/model/i.test(errorText)&&/not.found|not.exist|unavailable|unsupported|not.support|no.access|not.have.access|不存在|不支持|不可用/i.test(errorText);
-              if(unavailable){modelHealth.set(modelKey(account,attemptInfo.routing.actualModel),{ok:false,at:Date.now()});if(index<candidates.length&&!delegated){moved=true;attempt();return;}}
+              if (unavailable) {
+                if (!countTokens) modelHealth.set(modelKey(account,attemptInfo.routing.actualModel),{ok:false,at:Date.now()});
+                if (index < candidates.length && !delegated) { moved = true; attempt(); return; }
+              }
               res.writeHead(code,cleanHeaders(response.headers));res.end(Buffer.concat(captured));return;
             }
             if(shouldRetry){moved=true;attempt();}
@@ -394,13 +404,9 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           response.on('close', () => saveResponse(!response.complete));
           response.on('error', () => { saveResponse(true); res.destroy(); });
           if (shouldRetry || inspectModelError) { response.resume(); return; }
-          if(code>=200&&code<300)modelHealth.set(modelKey(account,attemptInfo.routing.actualModel),{ok:true,at:Date.now()});
-          if (!retry) health.set(account.id, { lastStatus: code, cooldownUntil: 0, lastUsedAt: Date.now() });
-          lastUsed = account.id;
-          if (sessionId) {
-            const entry = live.get(sessionId);
-            if (entry) Object.assign(entry, { accountId: account.id, accountName: account.name, lastStatus: code, lastAt: Date.now() });
-          }
+          if(!countTokens&&code>=200&&code<300)modelHealth.set(modelKey(account,attemptInfo.routing.actualModel),{ok:true,at:Date.now()});
+          if (!retry) accountHealth.set(account.id, { lastStatus: code, cooldownUntil: 0, lastUsedAt: Date.now() });
+          if (!countTokens) lastUsed = account.id;
           res.writeHead(code, cleanHeaders(response.headers));
           response.pipe(res);
         });
@@ -418,7 +424,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
       // Respect cooldowns, but keep a request alive for short recovery windows.
       // Disconnect cancels the timer; repeated requests cannot hammer a cooling account.
       if (!candidates.length && routable.length && !isOAuth && !delegated) {
-        const readyAt = Math.min(...routable.map(a => health.get(a.id)?.cooldownUntil || 0));
+        const readyAt = Math.min(...routable.map(a => accountHealth.get(a.id)?.cooldownUntil || 0));
         const delay = Math.max(0, readyAt - Date.now());
         if (delay <= recoveryWaitMs) {
           let timer;
@@ -427,7 +433,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
             timer = setTimeout(done, delay + 5);res.once('close', done);
           });
           if (res.destroyed) return;
-          candidates = routable.filter(a => (health.get(a.id)?.cooldownUntil || 0) <= Date.now()&&modelRank(a,model)<3);
+          candidates = routable.filter(a => (accountHealth.get(a.id)?.cooldownUntil || 0) <= Date.now()&&usableModel(a));
           if (preferred && candidates.includes(preferred)) candidates = [preferred, ...candidates.filter(a => a !== preferred)];
         }
         if (!candidates.length) res.setHeader('Retry-After', String(Math.max(1, Math.ceil((readyAt-Date.now())/1000))));
@@ -493,8 +499,11 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
   // Live view of sessions that recently went through the proxy, plus per-session account pins.
   function sessions() {
     const now = Date.now();
-    for (const [id, e] of live) if (!e.inflight && now - e.lastAt > LIVE_TTL) live.delete(id);
-    const items = [...live].map(([id, e]) => ({ id, ...e, running: e.inflight > 0, routeAccountId: config.sessionRoutes[id] || '' }));
+    for (const [id, e] of live) if (!e.active.size && now - e.lastAt > LIVE_TTL) live.delete(id);
+    const items = [...live].map(([id, e]) => ({
+      id, ...([...e.active].at(-1) || e.latest), running:e.active.size > 0, inflight:e.active.size,
+      lastAt:e.lastAt, routeAccountId:config.sessionRoutes[id] || '',
+    }));
     return { items, routes: { ...config.sessionRoutes }, accounts: accountsOf().map(a => ({ id: a.id, name: a.name, enabled: a.enabled })), mode: config.mode, selected: config.selected };
   }
   function setSessionRoute(sessionId, accountId) {
@@ -518,6 +527,6 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
     if (!accountsOf().some(a => a.id === selected && a.enabled)) selected = '';
     return save({ mode, selected, accounts: accountsOf().map(({ token, env, delegateAccount, ...a }) => a) });
   }
-  return { requirePool: value => { poolRequired=!!value; }, setRoutingObserver: fn => { routeObserver = fn; }, applyPoolRouting: input => { if (config.mode === input.mode && config.selected === input.selected) return; config={...config,mode:input.mode,selected:input.selected};atomicJSON(file,config); }, setPreparation: fn => { prepare = fn; }, exportAccounts: () => JSON.parse(JSON.stringify(config.accounts)), sharedCatalog: () => ({ token: config.localToken, accounts: config.accounts.filter(a => a.enabled && a.authType !== 'passthrough').map(({ id, name, modelMap }) => ({ id, name, modelMap })) }), setShared: accounts => { for (const account of accounts) {const old=shared.find(row=>row.id===account.id);if(old&&old.token!==account.token)health.delete(account.id);} shared = accounts; }, status, save, saveValidated, route, importSettings, setup, handle, clientEnv, modelEnvForSession, models, configuredTarget, sessions, setSessionRoute, reset: () => { health.clear(); modelHealth.clear(); return status(); } };
+  return { requirePool: value => { poolRequired=!!value; }, setRoutingObserver: fn => { routeObserver = fn; }, applyPoolRouting: input => { if (config.mode === input.mode && config.selected === input.selected) return; config={...config,mode:input.mode,selected:input.selected};atomicJSON(file,config); }, setPreparation: fn => { prepare = fn; }, exportAccounts: () => JSON.parse(JSON.stringify(config.accounts)), sharedCatalog: () => ({ token: config.localToken, accounts: config.accounts.filter(a => a.enabled && a.authType !== 'passthrough').map(({ id, name, modelMap }) => ({ id, name, modelMap })) }), setShared: accounts => { for (const account of accounts) {const old=shared.find(row=>row.id===account.id);if(old&&old.token!==account.token){health.delete(account.id);countHealth.delete(account.id);}} shared = accounts; }, status, save, saveValidated, route, importSettings, setup, handle, clientEnv, modelEnvForSession, models, configuredTarget, sessions, setSessionRoute, reset: () => { health.clear(); countHealth.clear(); modelHealth.clear(); return status(); } };
 }
 module.exports = { createRouter, parseEnvInput };

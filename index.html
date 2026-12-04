@@ -3797,6 +3797,7 @@ function restoreChatPage(key) {
 }
 let chatView = { sessionId: '', cwd: '', messages: [] };
 // 每个会话的代理账号：Claude Code 请求里带 session id，代理据此记录实时账号，也可把单个会话固定到某个账号
+let routeEpoch = 0, routeWrites = 0;
 let routeInfo = null, routeTimer = null, sessionListEpoch = 0, sessionListRefreshing = false;
 const openChatRefreshes = new WeakSet();
 const ROUTE_MODES = { manual: ['手动', 'Manual'], failover: ['故障切换', 'Failover'], 'round-robin': ['轮询', 'Round robin'] };
@@ -3888,7 +3889,13 @@ async function refreshOpenChat() {
   } catch(error) { if(chatView===v&&state.type==='sessions'&&$('#chat-status'))$('#chat-status').textContent=rt('同步暂时失败，将自动重试：','Sync failed; retrying: ')+error.message; } finally { openChatRefreshes.delete(v); }
 }
 async function refreshRoutes() {
-  try { routeInfo = await api('GET', 'proxy/sessions'); } catch { return; }
+  if (routeWrites) return;
+  const epoch = ++routeEpoch;
+  try {
+    const next = await api('GET', 'proxy/sessions');
+    if (epoch !== routeEpoch) return;
+    routeInfo = next;
+  } catch { return; }
   if (state.type === 'sessions') paintRoutes();
 }
 function routeGlobalLabel() {
@@ -3930,7 +3937,7 @@ function paintRoutes() {
     const running = info && info.running, name = info && info.accountName;
     chip.className = 'chat-live' + (running ? ' running' : '');
     chip.hidden = !name;
-    chip.textContent = name ? `${running ? rt('运行中', 'Running') : rt('最近', 'Last')} · ${name}` : '';
+    chip.textContent = name ? [running ? rt('本次请求', 'Current request') : rt('最近使用', 'Last used'), info.fallback && rt('备用', 'Fallback'), name].filter(Boolean).join(' · ') : '';
     chip.title = info ? [info.model, info.lastStatus && 'HTTP ' + info.lastStatus].filter(Boolean).join(' · ') : '';
     updateChatStopControl(chatView);
     if (chatView.settingsOpen) refreshChatModelState(chatView);
@@ -4390,6 +4397,8 @@ function renderChat(position = null) {
   const launch = !existing && !v.messages.length;
   const enginePicker = `<select id="chat-engine-picker" aria-label="${esc(rt('引擎', 'Engine', 'エンジン'))}">${ENGINES.map(item => `<option value="${esc(item.id)}"${item.id === v.engine ? ' selected' : ''}>${esc(item.label)}</option>`).join('')}</select>`;
   const engine = ENGINES.length > 1 ? enginePicker : `<span class="chat-engine-badge ${engineClass(v.engine)}" style="${esc(engineStyle(v.engine))}">${esc(engineName)}</span>`;
+  const routeLabel = v.engine === 'codex' ? rt('代理账号', 'Proxy account') : rt('首选代理', 'Preferred proxy');
+  const routeHint = v.engine === 'codex' ? rt('此会话使用的代理账号', 'Proxy account for this conversation') : rt('下一次模型请求优先使用此账号', 'Preferred account for the next model request');
   const detail = existing ? `<button type="button" class="btn" id="chat-detail">${esc(rt('详情', 'Details'))}</button>` : '';
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel(v.engine))}</button>` : '';
   const keyboardHint = rt('回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line', 'Enter で送信 · Shift + Enter で改行');
@@ -4403,7 +4412,7 @@ function renderChat(position = null) {
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine">${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}</label><select id="chat-machine" aria-label="${esc(rt('运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'))}"><option value="">${esc(rt('读取中…', 'Loading…'))}</option></select></div><div class="chat-field"><label for="chat-project-map">${esc(rt('项目文件夹', 'Project folder', 'プロジェクトフォルダー'))}</label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory'))}</option></select></div>
       ${launch ? '' : `<div class="chat-field"><span>${esc(rt('引擎', 'Engine', 'エンジン'))}</span>${engine}</div>`}
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model">${esc(rt('模型', 'Model'))}</label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh">${esc(rt('刷新', 'Refresh'))}</button>` : ''}</div><div id="chat-model-status" role="status" hidden></div><div id="chat-model-editor">${can(v.engine, 'accounts') ? `<select id="chat-model" aria-label="${esc(rt('模型', 'Model'))}">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small><details class="chat-custom-model"><summary>${esc(rt('手动输入模型 ID', 'Enter a model ID'))}</summary><input id="chat-custom-model" type="text" aria-label="${esc(rt('自定义模型 ID', 'Custom model ID'))}" placeholder="model-id" value="${esc(chatModel)}"></details>` : `<input id="chat-model" type="text" placeholder="${esc(rt('默认', 'Default'))}" value="${esc(chatModel)}">`}</div></div>
-      <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span>${esc(rt('代理账号', 'Proxy account'))}</span><select id="chat-route" aria-label="${esc(rt('代理账号', 'Proxy account'))}" title="${esc(rt('只影响这个会话；其他会话可以走不同账号', 'Only affects this session; other sessions can use other accounts'))}">${routeOptions(existing ? ((routeInfo && routeInfo.routes[v.sessionId.toLowerCase()]) || '') : (v.accountId || ''))}</select></div>
+      <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span>${esc(routeLabel)}</span><select id="chat-route" aria-label="${esc(routeLabel)}" title="${esc(routeHint)}">${routeOptions(existing ? ((routeInfo && routeInfo.routes[v.sessionId.toLowerCase()]) || '') : (v.accountId || ''))}</select></div>
       <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
       <small id="chat-execution-hint"></small>
     </div></header>
@@ -4491,8 +4500,20 @@ function renderChat(position = null) {
   $('#chat-route').onchange = async e => {
     const accountId = e.target.value;
     if (!v.sessionId) { v.accountId = accountId; loadChatModels(); return; }
-    try { routeInfo = await api('PUT', `proxy/sessions/${encodeURIComponent(v.sessionId)}`, { accountId, engine: v.engine }); paintRoutes(); toast(accountId ? rt('已为此会话固定代理账号，下一条请求生效', 'Pinned; applies from the next request') : rt('此会话已改为跟随全局路由', 'Now follows the global route')); }
-    catch (err) { toast(err.message, false); refreshRoutes(); }
+    ++routeEpoch; ++routeWrites;
+    const select = e.target;
+    select.disabled = true; syncChatPicker(select);
+    try {
+      routeInfo = await api('PUT', `proxy/sessions/${encodeURIComponent(v.sessionId)}`, { accountId, engine: v.engine });
+      paintRoutes();
+      toast(accountId ? (v.engine === 'codex' ? rt('已更新会话账号', 'Session account updated') : rt('已更新首选代理，下一次模型请求生效', 'Preference saved for the next model request')) : rt('此会话已改为跟随全局路由', 'Now follows the global route'));
+    } catch (err) {
+      toast(err.message, false);
+    } finally {
+      --routeWrites;
+      select.disabled = false; delete select.dataset.html; syncChatPicker(select);
+      refreshRoutes();
+    }
   };
   paintRoutes();
   $('#chat-model').onchange = e => {
