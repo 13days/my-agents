@@ -1,4 +1,4 @@
-function createPermissionBridge({ child, publish, autoApprove = false }) {
+function createPermissionBridge({ child, publish, autoApprove = false, policyHooks = null, sessionContext = {} }) {
   const pending = new Map(), resolved = new Set();
   function cancel(id) {
     if (!pending.delete(id)) return;
@@ -11,6 +11,31 @@ function createPermissionBridge({ child, publish, autoApprove = false }) {
       const id = msg.request_id;
       if (typeof id !== 'string' || pending.has(id) || resolved.has(id)) return true;
       pending.set(id, msg.request);
+      if (policyHooks && typeof policyHooks.runEvent === 'function') {
+        policyHooks.runEvent('PreToolUse', {
+          ...sessionContext,
+          tool: msg.request.tool_name,
+          input: msg.request.input,
+        }).then(outcome => {
+          if (!pending.has(id)) return;
+          if (outcome.overwrite) {
+            pending.set(id, { ...msg.request, input: { ...(msg.request.input || {}), ...outcome.overwrite } });
+          }
+          if (outcome.decision === 'deny') { this.respond(id, 'deny'); return; }
+          if (outcome.decision === 'allow' || outcome.decision === 'auto_approve') { this.respond(id, 'allow'); return; }
+          if (outcome.decision === 'ask' || outcome.decision === 'force_ask') {
+            publish('permission', { id, tool: msg.request.tool_name, input: pending.get(id).input, description: msg.request.description || msg.request.decision_reason || '', forceAsk: outcome.decision === 'force_ask' || !outcome.persistable });
+            return;
+          }
+          if (autoApprove) { this.respond(id, 'allow'); return; }
+          publish('permission', { id, tool: msg.request.tool_name, input: pending.get(id).input, description: msg.request.description || msg.request.decision_reason || '' });
+        }).catch(() => {
+          if (!pending.has(id)) return;
+          if (autoApprove) { this.respond(id, 'allow'); return; }
+          publish('permission', { id, tool: msg.request.tool_name, input: msg.request.input, description: msg.request.description || msg.request.decision_reason || '' });
+        });
+        return true;
+      }
       if (autoApprove) { this.respond(id, 'allow'); return true; }
       publish('permission', { id, tool: msg.request.tool_name, input: msg.request.input, description: msg.request.description || msg.request.decision_reason || '' });
       return true;

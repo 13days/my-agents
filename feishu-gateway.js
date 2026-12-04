@@ -868,6 +868,26 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       rememberCard(result, msg);
       return result;
     }
+    if (command === 'schedule' || command === 'schedules') {
+      if (!panel.schedules) throw new Error('当前面板未启用定时任务调度器');
+      const [sub, targetId] = arg.split(/\s+/).filter(Boolean);
+      if (sub === 'enable' && targetId) {
+        const updated = panel.schedules.enable(targetId);
+        return send(msg, { text: `已启用定时任务：${updated.name} (${updated.id})\nCron：${updated.cron} (${updated.tz})` });
+      }
+      if (sub === 'disable' && targetId) {
+        const updated = panel.schedules.disable(targetId);
+        return send(msg, { text: `已禁用定时任务：${updated.name} (${updated.id})` });
+      }
+      if (sub === 'run' && targetId) {
+        const res = await panel.schedules.trigger(targetId);
+        return send(msg, { text: res.triggered ? `已触发定时任务 ${targetId}，任务 ID：${res.outcome?.jobId || '-'}` : `触发失败：${res.error || '未知错误'}` });
+      }
+      const items = panel.schedules.list();
+      if (!items.length) return send(msg, { text: '暂无定时任务。可通过面板 API 或 `my-agents remote schedules create` 创建（默认禁用，需显式启用）。' });
+      const lines = items.map(s => `${s.enabled ? '🟢' : '⚪'} ${s.name} (\`${s.id}\`)\n  Cron: \`${s.cron}\` (${s.tz}) · 最近: ${s.lastStatus || '未运行'}`);
+      return send(msg, { text: `定时任务（${items.length}）：\n\n${lines.join('\n\n')}\n\n命令：/schedule enable <id> | disable <id> | run <id>` });
+    }
     // /<引擎 id 或别名> [问题] 直接切换；/use 与 /engine 带参数时同样切换
     if (command && engines.find(command) && !['new', 'use', 'engine'].includes(command)) return useEngine(msg, engines.find(command), arg);
     if (command === 'engine' || command === 'use') {

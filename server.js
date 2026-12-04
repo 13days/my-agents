@@ -8,9 +8,19 @@
  *   - Skill ~/.claude/skills/<name>/SKILL.md
  *   - Agent ~/.claude/agents/<name>.md
  */
-// Remote clients and skill installation run without initializing a local panel or engine.
+// Remote clients, ACP server, and skill installation run without initializing a local panel or engine.
 if (require.main === module && require('node:worker_threads').isMainThread && ['remote','skill'].includes(process.argv[2])) {
   require('./remote/cli').main(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
+  return;
+}
+if (require.main === module && require('node:worker_threads').isMainThread && process.argv[2] === 'acp') {
+  const { createAcpServer, createHttpAcpBackend } = require('./core/acp-server');
+  const args = process.argv.slice(3);
+  const urlIdx = args.indexOf('--url');
+  const base = (urlIdx >= 0 && args[urlIdx + 1]) || process.env.MY_AGENTS_PANEL_URL || `http://127.0.0.1:${process.env.PORT || 4321}`;
+  const token = process.env.MY_AGENTS_TOKEN || '';
+  const acp = createAcpServer({ backend: createHttpAcpBackend({ base, token }) });
+  acp.start();
   return;
 }
 // New names take precedence; legacy environment variables remain supported.
@@ -210,6 +220,10 @@ const transcriptReports = historyReports(historyWorker, codexStats);
 const CLI_CMD = process.argv[2];
 // `my-agents node …` runs only the remote node daemon, never the panel.
 if (CLI_CMD === 'node') {
+  if (['install', 'start', 'stop', 'restart', 'status', 'uninstall'].includes(process.argv[3])) {
+    require('./node/service-cli').run([process.argv[3], '--mode', 'node', ...process.argv.slice(4)]);
+    return;
+  }
   const history = {
     list: () => historyWorker.read('sessionList', { running: [], proxyRuns: [] }),
     messages: (id, page) => historyWorker.read('messages', { id, page }, { cache: false }),
@@ -2063,6 +2077,7 @@ async function waitForMachine(id, timeoutMs) {
   if (!registry.node(id)) throw Object.assign(new Error(`执行机器 ${id} 连接中断，等待 ${Math.round(timeoutMs / 1000)} 秒仍未恢复`), { status: 503 });
 }
 registry.register(require('./engines/deepseek').createDeepseekEngine({ dir: DATA_DIR, route: deepseekRoute }));
+registry.register(require('./engines/antigravity').createAntigravityEngine({ dir: DATA_DIR }));
 let nodeHub;
 const executionMachines = () => {
   const members = clusterConfig?.members || [], result = new Map();
@@ -2388,6 +2403,12 @@ function imModels({ engine, sessionId, refresh, node = 'local' }) {
 const feishuGateway = require('./feishu-bots').createFeishuBots({
   dir: DATA_DIR, runtime: macRuntime, replyURL: `http://127.0.0.1:${PORT}/api/feishu/reply`, leadership: clusterLeadership,
   panel: {
+    schedules: {
+      list: () => scheduler?.list() || [],
+      enable: id => scheduler?.enable(id),
+      disable: id => scheduler?.disable(id),
+      trigger: id => scheduler?.trigger(id, { manual: true }),
+    },
     heartflowReview: async (value,sender) => {
       if(value.coordinator !== machineId()) return clusterNetwork.call(value.coordinator,'heartflow.review',{value,sender},{timeout:20000});
       if(heartflowStore.snapshot().config.notifyUserId!==sender)throw new Error('此建议不属于当前用户');
@@ -2544,11 +2565,59 @@ function subscribeChat(run, req, res, url) {
   const meta = run.job.meta;
   const display = meta.engine === 'codex' ? { ...meta, codexLogin: codexLoginSource(run) } : meta;
   const cursor = require('./core/chat-job').parseCursor(req.headers['last-event-id'] || url.searchParams.get('after'), meta.jobId);
-  return run.job.subscribe(res, cursor, display);
+  const format = url.searchParams.get('format') === 'standard' ? 'standard' : 'raw';
+  return run.job.subscribe(res, cursor, display, { format });
 }
+const scheduler = HISTORY_WORKER ? null : require('./core/scheduler').createScheduler({
+  dir: DATA_DIR,
+  canRun: () => !cluster?.status().enabled || cluster.canStart(),
+  async dispatch(item, { messageId }) {
+    const grants = item.accessGrants || {};
+    const record = await new Promise((resolve, reject) => {
+      manager.start({
+        prompt: item.prompt,
+        messageId,
+        workspaceId: grants.workspaceId || undefined,
+        engine: grants.engine || undefined,
+        machineId: grants.machineId || undefined,
+        kind: 'background',
+      }, { prepared: resolve }).catch(reject);
+    });
+    return { jobId: record?.id || null, status: record?.state || 'dispatched' };
+  },
+  async onNotify(item, outcome) {
+    if (!item.notifyFeishu?.owner) return;
+    await sharedGateway('heartflowNotice', {
+      owner: item.notifyFeishu.owner,
+      card: {
+        header: { title: { tag: 'plain_text', content: `定时任务 · ${item.name}` } },
+        elements: [{ tag: 'div', text: { tag: 'plain_text', content: `状态：${outcome?.status || 'dispatched'}\n任务 ID：${outcome?.jobId || '-'}` } }],
+      },
+    });
+  },
+});
 const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgentPanel({
   dir: DATA_DIR, workspaces: workspaceStore, directory: sessionDirectory, tags: sessionTags,
   ownerOf: resolveSessionReference, manager, runs: runStore, machineId, readBody, sendJSON,
+  capabilitiesContext() {
+    const selfId = machineId();
+    const machines = executionMachines().map(m => {
+      const node = registry.node(m.id === selfId ? 'local' : m.id);
+      const recovery = node?.remote
+        ? (node.info?.recovery || { controlReconnect: !!node.info?.sessionRecovery, executorReattach: !!node.info?.sessionRecovery, executorRestart: false, machineRestart: false })
+        : { controlReconnect: true, executorReattach: true, executorRestart: false, machineRestart: false };
+      return { id: m.id, label: m.label, online: !!node, recovery };
+    });
+    const engines = registry.list().map(engine => ({
+      id: engine.id,
+      label: engine.meta.label,
+      nodes: registry.nodes().filter(n => n.engines.has(engine.id)).map(n => ({
+        machineId: n.id === 'local' ? selfId : n.id,
+        capabilities: n.engines.get(engine.id).capabilities,
+      })),
+    }));
+    return { machines, engines };
+  },
   async connectionInfo(requested = 'auto') {
     const selfId = machineId(), clusterState = cluster?.status();
     const targetId = !requested || requested === 'auto' ? (clusterState?.enabled && clusterState.leader ? clusterState.leader : selfId) : requested;
@@ -2713,6 +2782,29 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return sendJSON(res, 404, { error: '接口不存在' });
+    }
+    if (type === 'schedules') {
+      try {
+        if (req.method === 'GET' && !parts[2]) return sendJSON(res, 200, { items: scheduler.list() });
+        if (req.method === 'POST' && !parts[2]) {
+          const input = JSON.parse(await readBody(req, 65536) || '{}');
+          return sendJSON(res, 201, scheduler.create(input));
+        }
+        const id = decodeURIComponent(parts[2] || '');
+        if (!id) return sendJSON(res, 400, { error: '缺少定时任务 ID' });
+        if (req.method === 'GET' && parts[3] === 'history') return sendJSON(res, 200, { id, items: scheduler.history(id, url.searchParams.get('limit')) });
+        if (req.method === 'PUT' && !parts[3]) {
+          const input = JSON.parse(await readBody(req, 65536) || '{}');
+          return sendJSON(res, 200, scheduler.update(id, input));
+        }
+        if (req.method === 'POST' && parts[3] === 'enable') return sendJSON(res, 200, scheduler.enable(id));
+        if (req.method === 'POST' && parts[3] === 'disable') return sendJSON(res, 200, scheduler.disable(id));
+        if (req.method === 'POST' && parts[3] === 'run') return sendJSON(res, 202, await scheduler.trigger(id, { manual: true }));
+        if (req.method === 'DELETE' && !parts[3]) return sendJSON(res, 200, scheduler.remove(id));
+        return sendJSON(res, 405, { error: '不支持的定时任务请求' });
+      } catch (error) {
+        return sendJSON(res, error.status || 400, { error: error.message });
+      }
     }
     if (type === 'heartflow') {
       res.setHeader('Cache-Control','no-store');
@@ -3758,6 +3850,7 @@ const clusterAlert = require('./core/cluster-alert').createClusterAlert({
 diskJanitor.start();
 healthMonitor.start();
 clusterAlert.start();
+scheduler?.start();
 // Watches every bot and the machines conversations are bound to; reports lasting problems to the owner.
 const imWatchdog = HISTORY_WORKER ? null : require('./core/im-watchdog').createImWatchdog({
   bots: feishuGateway, leadership: () => cluster.canStart(), machines: executionMachines,
@@ -3811,6 +3904,7 @@ const stopPanel = async (code = 0, replaceProcess = false) => {
   try { server.close(); } catch {}
   try { proxyServer.close(); } catch {}
   panelUpdates?.stop();
+  scheduler?.stop?.();
   imWatchdog?.stop?.();
   clusterAlert?.stop?.();
   healthMonitor?.stop?.();

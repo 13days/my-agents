@@ -1,8 +1,109 @@
 // This is the wire contract published by each installed panel. Paths are relative to /api/.
+const PROTOCOL = Object.freeze({ name: 'my-agents-remote', major: 1, minor: 1 });
 const operations = [];
+
+const SCHEMAS = {
+  'access.pair': {
+    type: 'object', required: ['name', 'role'],
+    properties: {
+      name: { type: 'string', maxLength: 80 },
+      role: { type: 'string', enum: ['read', 'project', 'manage'] },
+      workspaceId: { type: 'string' },
+      tokenTtlSeconds: { type: 'integer', minimum: 60 },
+      operationGroups: { type: 'array', items: { type: 'string' } },
+      allowedMachines: { type: 'array', items: { type: 'string' } },
+      allowedEngines: { type: 'array', items: { type: 'string' } },
+      maxConcurrentJobs: { type: 'integer', minimum: 1 },
+      canReadTranscript: { type: 'boolean' },
+      canReadToolOutput: { type: 'boolean' },
+      canSendIM: { type: 'boolean' },
+      rules: { type: 'object' },
+    },
+  },
+  'jobs.submit': {
+    type: 'object', required: ['prompt', 'messageId'],
+    properties: {
+      prompt: { type: 'string' },
+      messageId: { type: 'string' },
+      sessionId: { type: 'string' },
+      engine: { type: 'string' },
+      machineId: { type: 'string' },
+      workspaceId: { type: 'string' },
+      cwd: { type: 'string' },
+      model: { type: 'string' },
+      worktree: { type: 'boolean' },
+      parentRunId: { type: 'string' },
+      kind: { type: 'string', enum: ['foreground', 'background', 'daemon'] },
+      blocksParentCompletion: { type: 'boolean' },
+    },
+  },
+  'jobs.events': {
+    type: 'object',
+    properties: {
+      after: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 500 },
+      format: { type: 'string', enum: ['raw', 'standard'] },
+    },
+  },
+  'jobs.input': {
+    type: 'object', required: ['messageId'],
+    properties: {
+      prompt: { type: 'string' },
+      messageId: { type: 'string' },
+      mode: { type: 'string', enum: ['insert', 'queue', 'steer'] },
+    },
+  },
+  'chat.permission': {
+    type: 'object', required: ['id', 'behavior'],
+    properties: {
+      id: { type: 'string' },
+      behavior: { type: 'string', enum: ['allow', 'deny'] },
+    },
+  },
+  'sessions.find': {
+    type: 'object',
+    properties: {
+      q: { type: 'string' },
+      tag: { type: 'string' },
+      engine: { type: 'string' },
+      machineId: { type: 'string' },
+      cachedPeers: { type: 'string' },
+      limit: { type: 'integer', minimum: 1, maximum: 200 },
+      offset: { type: 'integer', minimum: 0 },
+    },
+  },
+  'schedules.create': {
+    type: 'object', required: ['name', 'cron', 'prompt'],
+    properties: {
+      name: { type: 'string' },
+      cron: { type: 'string' },
+      tz: { type: 'string' },
+      prompt: { type: 'string' },
+      enabled: { type: 'boolean' },
+      restartPolicy: { type: 'string', enum: ['always', 'on-failure', 'never'] },
+      accessGrants: { type: 'object' },
+      notifyFeishu: { type: 'object' },
+    },
+  },
+};
+
 function group(area, rows) {
   for (const [name, method, path, summary, input = '', access = 'manage'] of rows) {
-    operations.push({ name: area + '.' + name, method, path, summary, input, access });
+    const fullName = area + '.' + name;
+    const streaming = fullName === 'chat.start' || fullName === 'chat.watch';
+    const idempotent = method === 'GET' || method === 'PUT' || method === 'DELETE' || fullName === 'jobs.submit';
+    operations.push({
+      name: fullName,
+      group: area,
+      method,
+      path,
+      summary,
+      input,
+      access,
+      idempotent,
+      streaming,
+      ...(SCHEMAS[fullName] ? { inputSchema: SCHEMAS[fullName] } : {}),
+    });
   }
 }
 group('panel', [
@@ -121,6 +222,16 @@ group('toolbox', [
   ['list','GET','toolbox/list','查看指定电脑的工具','?machineId, engine, workspaceId, kind'],
   ['get','GET','toolbox/get','阅读指定电脑的工具详情','?machineId, engine, workspaceId, kind, key'],
 ]);
+group('schedules', [
+  ['list','GET','schedules','列出定时任务与最近触发状态','','read'],
+  ['create','POST','schedules','创建定时任务（默认禁用，需显式启用）','name, cron, prompt, tz?, enabled?, restartPolicy?, accessGrants?, notifyFeishu?'],
+  ['update','PUT','schedules/:id','更新定时任务配置','name?, cron?, prompt?, tz?, enabled?, restartPolicy?, accessGrants?'],
+  ['enable','POST','schedules/:id/enable','启用定时任务'],
+  ['disable','POST','schedules/:id/disable','禁用定时任务'],
+  ['run','POST','schedules/:id/run','立即手动触发一次定时任务'],
+  ['remove','DELETE','schedules/:id','删除定时任务'],
+  ['history','GET','schedules/:id/history','查看定时任务执行历史与事件','?limit','read'],
+]);
 for (const type of ['commands','skills','agents','workflows','plugins','config']) {
   const rows = [['list','GET',type,'列出 '+type,'?engine, scope'],['get','GET',type+'/:key','读取资源','?engine, scope']];
   if (!['plugins','config'].includes(type)) rows.push(['create','POST',type,'新建资源','name, content；?engine, scope']);
@@ -129,16 +240,48 @@ for (const type of ['commands','skills','agents','workflows','plugins','config']
   group(type, rows);
 }
 
-function allowed(op, role) {
+function allowed(op, role, grant = null) {
+  if (grant?.operationGroups?.length && !grant.operationGroups.includes(op.group)) return false;
+  if (grant?.canSendIM === false && ['feishu.reply', 'feishu.configure', 'wecom.configure'].includes(op.name)) return false;
+  if (grant?.canReadTranscript === false && ['sessions.messages', 'sessions.replay', 'search.messages'].includes(op.name)) return false;
   if (role === 'owner') return true;
   if (role === 'manage') return op.access !== 'owner';
   if (role === 'read') return op.access === 'read' || ['sessions.find','sessions.messages','sessions.artifacts','jobs.show','jobs.result','jobs.events'].includes(op.name);
   return role === 'project' && op.access === 'project';
 }
+
+function validateInput(op, data = {}, query = null) {
+  const schema = op?.inputSchema;
+  if (!schema) return { valid: true };
+  const source = op.method === 'GET' && query ? Object.fromEntries(query.entries()) : (data || {});
+  if (Array.isArray(schema.required)) {
+    for (const req of schema.required) {
+      if (source[req] === undefined || source[req] === '') return { valid: false, error: `缺少必填参数：${req}` };
+    }
+  }
+  if (schema.properties) {
+    for (const [key, prop] of Object.entries(schema.properties)) {
+      const val = source[key];
+      if (val === undefined) continue;
+      if (prop.enum && !prop.enum.includes(val)) return { valid: false, error: `参数 ${key} 必须为 ${prop.enum.join(' / ')}` };
+      if (prop.type === 'integer') {
+        const n = typeof val === 'number' ? val : Number(val);
+        if (!Number.isInteger(n)) return { valid: false, error: `参数 ${key} 必须为整数` };
+        if (prop.minimum !== undefined && n < prop.minimum) return { valid: false, error: `参数 ${key} 不能小于 ${prop.minimum}` };
+        if (prop.maximum !== undefined && n > prop.maximum) return { valid: false, error: `参数 ${key} 不能大于 ${prop.maximum}` };
+      }
+      if (prop.type === 'boolean' && typeof val !== 'boolean' && !['true', 'false', '1', '0'].includes(String(val))) {
+        return { valid: false, error: `参数 ${key} 必须为布尔值` };
+      }
+    }
+  }
+  return { valid: true };
+}
+
 const matchers = operations.map(op => ({ op, parts: op.path.split('/') }));
 function match(method, path) {
   const parts = path.split('/');
   return matchers.find(row => row.op.method === method && row.parts.length === parts.length &&
     row.parts.every((part,i) => part === parts[i] || part.startsWith(':') && parts[i] && !/%2f|%5c/i.test(parts[i])))?.op;
 }
-module.exports = { operations, allowed, match };
+module.exports = { PROTOCOL, operations, allowed, match, validateInput };

@@ -35,7 +35,13 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
     } : undefined,
     join: (...parts) => parts.join('/').replace(/\/+/g, '/'),
   };
-  const node = registry.addNode({ id, label: info.label || id, host, remote: true, info: { reports: Array.isArray(info.runtimeCapabilities?.reports) ? info.runtimeCapabilities.reports : [], toolbox: info.runtimeCapabilities?.toolbox === true, build: info.build, platform: info.platform, version: info.version, transport, home: info.home, lanOrigin: info.lanOrigin || '', projects: Array.isArray(info.projects) ? info.projects : [] } });
+  const recovery = info.runtimeCapabilities?.recovery || {
+    controlReconnect: !!info.runtimeCapabilities?.sessionRecovery,
+    executorReattach: !!info.runtimeCapabilities?.sessionRecovery,
+    executorRestart: false,
+    machineRestart: false,
+  };
+  const node = registry.addNode({ id, label: info.label || id, host, remote: true, info: { recovery, sessionRecovery: !!info.runtimeCapabilities?.sessionRecovery, reports: Array.isArray(info.runtimeCapabilities?.reports) ? info.runtimeCapabilities.reports : [], toolbox: info.runtimeCapabilities?.toolbox === true, build: info.build, platform: info.platform, version: info.version, transport, home: info.home, lanOrigin: info.lanOrigin || '', projects: Array.isArray(info.projects) ? info.projects : [] } });
   node.peer = peer;
 
   if (routing?.target) serveRelay({ peer, target: routing.target });
