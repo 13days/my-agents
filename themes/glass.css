@@ -3,6 +3,7 @@
   --bg:#c3d8ed; --text:#11283d; --muted:#354e65; --faint:#415871;
   --accent:#145cab; --accent2:#114883; --accent-ink:white; --accent-glow:#3678be36;
   --border:#34587733; --border-strong:#365c8361; --hover:#f8fdff66; --selected:#d6eafd9e;
+  --wallpaper-tint:42%;
   --glass-scene:url("./glass/light.webp");
   --glass-solid:#eaf2fc; --glass-frost:#f5fbff8a; --glass-ink:#203f6433;
   --glass-rim:#ffffffd9; --glass-flare:#ffffffa3; --glass-shade:#7d98bd4a;

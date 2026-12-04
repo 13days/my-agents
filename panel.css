@@ -1737,6 +1737,22 @@ body[data-section="sessions"] #conversation-search-open {
 .display-row { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:16px; font-size:.8125rem; }
 .display-row > :last-child { justify-self:end; width:9rem; }
 .display-row .panel-select-trigger { padding:4px 8px; min-height:30px; font-size:inherit; }
+#wallpaperControls { display:flex; align-items:center; gap:5px; }
+#wallpaperControls button { min-height:32px; padding:3px 7px; border-radius:7px; font:inherit; color:var(--text); }
+#wallpaperChoose { display:flex; align-items:center; justify-content:center; flex:1; gap:6px; background:var(--panel); border:1px solid var(--border-strong); }
+.wallpaper-swatch { display:none; }
+[data-wallpaper] .wallpaper-swatch { display:block; width:19px; height:19px; border-radius:4px; border:1px solid var(--border); background:var(--user-wallpaper) center / cover; }
+#wallpaperControls #wallpaperReset { border:0; background:transparent; color:var(--muted); }
+#wallpaperControls button:hover:enabled { background-color:var(--hover); }
+#wallpaperStatus { margin:0; max-width:15rem; font-size:.75rem; color:var(--danger); }
+#wallpaperStatus:empty { display:none; }
+@media not all and (prefers-reduced-transparency:reduce) {
+  :root[data-wallpaper] body, :root[data-wallpaper] .is-split #split-primary {
+    --wallpaper-veil:color-mix(in srgb, var(--bg) var(--wallpaper-tint, 68%), transparent);
+    background:linear-gradient(var(--wallpaper-veil),var(--wallpaper-veil)), var(--user-wallpaper) center / cover no-repeat var(--bg);
+  }
+  :root[data-wallpaper] #content { background:transparent; }
+}
 #fontScaleControls { display:flex; align-items:center; justify-content:space-between; gap:2px; padding:2px; border:1px solid var(--border); border-radius:7px; }
 #fontScaleControls button { min-width:28px; min-height:26px; border:0; border-radius:4px; background:transparent; color:var(--text); font-size:1rem; line-height:1; }
 #fontScaleControls button:hover:enabled { background:var(--hover); }

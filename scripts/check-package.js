@@ -68,6 +68,10 @@ async function freePort() {
         const page = await fetch(base + '/sessions/example');
         const html = await page.text();
         if (!page.ok || !['function createConversationSearch()', 'function createSplitWorkspace(', 'data-manage-tags'].every(marker => html.includes(marker))) throw Error('Packaged conversation controls are unavailable');
+        const wallpaperScript = await fetch(base + '/panel-wallpaper.js');
+        assert.ok(html.includes('id="wallpaperFile"') && html.includes('src="/panel-wallpaper.js"'));
+        assert.equal(wallpaperScript.status, 200);
+        assert.equal(await wallpaperScript.text(), fs.readFileSync(path.join(cwd, 'panel-wallpaper.js'), 'utf8'));
         const sourceThemes = loadPanelThemes(path.join(__dirname, '..', 'themes'), message => { throw Error(message); });
         assert.equal(sourceThemes.themes.filter(theme => theme.default).length, 1);
         const { themes } = JSON.parse(execFileSync(process.execPath, ['server.js','remote','panel','themes'], {cwd, env:clientEnv, encoding:'utf8'}));
