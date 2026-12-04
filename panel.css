@@ -2387,3 +2387,6 @@ html[data-split-pane] :is(#workspace-search,#mobile-nav-open) { display:none !im
 .work-rate-form input { min-width:0; width:100%; box-sizing:border-box; font:inherit; padding:.4rem .5rem; border:1px solid var(--border); background:var(--panel); color:var(--text); border-radius:.4rem; }
 .work-rate-actions { display:flex; flex-wrap:wrap; gap:.45rem; grid-column:1/-1; }
 .work-rate-form [role=status]:empty { display:none; }
+.message-qr,.message-image { display:inline-block; vertical-align:middle; max-width:100%; height:auto; }
+.message-qr { width:min(240px,100%); background:#fff; border-radius:4px; }
+.message-image { max-height:28rem; object-fit:contain; }

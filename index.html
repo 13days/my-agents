@@ -2975,14 +2975,15 @@ function previewUrl(value, fromAddress = false) {
     return /^(https?:)$/.test(url.protocol) && !url.username && !url.password ? url : null;
   } catch { return null; }
 }
-function messageLinks(source, markdown = false) {
+function messageLinks(source, markdown = false, verification = '') {
   const tokens = [];
-  const pattern = markdown ? /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi : /(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
+  const pattern = markdown ? markdownLinks : /(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
   const text = String(source ?? '').replace(/\u0000/g, '\uFFFD').replace(pattern, (...match) => {
     let html;
     if (markdown && match[1] !== undefined) html = '<code>' + esc(match[1]) + '</code>';
+    else if (markdown && match[2] === '!') html = markdownImage(match[3],match[4].replace(/^<|>$/g,''),verification);
     else if (markdown && match[2] !== undefined) {
-      const label = esc(match[2]), href = match[3];
+      const label = esc(match[3]), href = match[4].replace(/^<|>$/g,'');
       let allowed = false;
       try { allowed = ['http:', 'https:', 'mailto:'].includes(new URL(href, location.href).protocol); } catch {}
       html = allowed ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
@@ -3003,8 +3004,55 @@ function messageLinks(source, markdown = false) {
   if (markdown) html = html.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
   return html.replace(/\u0000(\d+)\u0000/g, (_, index) => tokens[index]);
 }
-function inline(s) { return messageLinks(s, true); }
-function md(src) {
+const markdownLinks = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\((<[^>\n]+>|[^)\s]+)(?:[ \t]+"[^"\n]*")?\)|(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
+function deviceVerificationUrl(value) {
+  const url = previewUrl(value);
+  if (!url || !['https://accounts.feishu.cn','https://accounts.larksuite.com'].includes(url.origin)
+      || url.pathname !== '/oauth/v1/device/verify' || !url.searchParams.get('user_code')) return '';
+  return url.href;
+}
+function messageVerificationUrl(source) {
+  if (!/!\[[^\]\n]*(?:二维码|二維碼|QR)[^\]\n]*\]/i.test(source)) return '';
+  const targets = new Set();
+  let fence = false;
+  for (const line of source.split(/\r?\n/)) {
+    if (line.trimStart().startsWith('```')) { fence = !fence; continue; }
+    if (fence) continue;
+    // Only a link in the prose can stand in for an executor-local QR image.
+    for (const match of line.matchAll(markdownLinks)) {
+      if (match[1] !== undefined || match[2] === '!') continue;
+      const url = match[2] === '' ? match[4].replace(/^<|>$/g,'') : match[0].replace(/[).,;!\]>*]+$/g,'');
+      const href = deviceVerificationUrl(url);
+      if (href) targets.add(href);
+    }
+  }
+  return targets.size === 1 ? [...targets][0] : '';
+}
+let lastDeviceQR;
+function markdownImage(label, href, verification) {
+  if (/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/=]+$/i.test(href)) {
+    return '<img class="message-image" loading="lazy" src="'+esc(href)+'" alt="'+esc(label)+'">';
+  }
+  const remote = previewUrl(href);
+  const authQR = /(?:二维码|二維碼|QR)/i.test(label) && /(?:飞书|飛書|授权|授權|登录|登入|feishu|lark|verification|authori[sz]|sign[ -]?in|login)/i.test(label);
+  const localImage = !remote && !href.startsWith('//') && /^(?:(?:file|sandbox):|(?:[a-z]:)?[\\/]|\.{1,2}\/|[^:]+\.(?:png|jpe?g|gif|webp)$)/i.test(href);
+  if (authQR && verification && localImage) {
+    const link = '<a href="'+esc(verification)+'" target="_blank" rel="noopener noreferrer">';
+    try {
+      // Streaming paints may render the same reply many times. Keep only the most recent QR in memory.
+      if (lastDeviceQR?.url !== verification) lastDeviceQR = { url:verification,
+        src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(QR.svg(verification,{size:240})) };
+      return link+'<img class="message-qr" width="240" height="240" src="'+esc(lastDeviceQR.src)+'" alt="'+esc(label)+'"></a>';
+    } catch { return link+esc(label)+'</a>'; }
+  }
+  if (remote) return '<a href="'+esc(remote.href)+'" target="_blank" rel="noopener noreferrer">'+esc(label || remote.hostname)+'</a>';
+  if (/^\/(?:assets|docs)\/[\w./-]+\.(?:png|jpe?g|webp|gif)$/i.test(href) && !href.includes('..')) {
+    return '<img class="message-image" loading="lazy" src="'+esc(href)+'" alt="'+esc(label)+'">';
+  }
+  return esc(label);
+}
+function md(src, verification = messageVerificationUrl(src)) {
+  const inline = value => messageLinks(value, true, verification);
   const lines = src.split(/\r?\n/);
   let html = '', i = 0;
   while (i < lines.length) {
@@ -3043,7 +3091,7 @@ function md(src) {
     if (/^\s*>/.test(l)) {
       let buf = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      html += `<blockquote>${md(buf.join('\n'))}</blockquote>`;
+      html += `<blockquote>${md(buf.join('\n'), verification)}</blockquote>`;
       continue;
     }
     // 列表
