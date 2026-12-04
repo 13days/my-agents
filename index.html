@@ -48,7 +48,12 @@ applyFontScale(savedFontScale);
 <dialog id="mobile-nav-drawer" aria-label="主导航"></dialog>
 <aside id="sidebar"><div class="library-header"><span id="libraryTitle">资源</span><span id="libraryCount"></span><button type="button" id="libraryCollapse" class="panel-toggle" aria-label="收起列表" title="收起列表"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="projbar"><select id="projSel"><option value="">全局</option></select></div>
-  <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button></div>
+  <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button>
+    <div id="session-history" role="group">
+      <button type="button" data-library-nav="back"></button>
+      <button type="button" data-library-nav="forward"></button>
+    </div>
+  </div>
   <button type="button" id="session-tag-clear" hidden></button>
   <button type="button" id="search-project-clear" hidden></button>
   <div id="session-engines" hidden></div>
@@ -799,7 +804,9 @@ function createConversationSearch() {
   function inProject(p) { return !project || (p && (p.key === project.key || (p.node === project.node && p.path === project.path))); }
   function matchesProject(item) { return inProject(where(item)); }
   function syncTrigger() {
-    trigger.querySelector('span').textContent = tr('搜索对话、标签、项目…','Search chats, tags, projects…');
+    trigger.querySelector('span').textContent = rt('搜索对话','Search chats','会話を検索');
+    trigger.title = rt('搜索对话、问答、标签和项目','Search chats, messages, tags and projects','会話・メッセージ・タグ・プロジェクトを検索');
+    trigger.setAttribute('aria-label',trigger.title);
     trigger.querySelector('kbd').textContent = shortcut;
     const globalTrigger = $('#workspace-search');
     globalTrigger.setAttribute('aria-keyshortcuts','Meta+K Control+K');
@@ -1839,6 +1846,7 @@ function renderSessionEngines() {
     create.removeAttribute('title');
     return;
   }
+  sessionVisitHistory.sync();
   header.insertBefore(create, $('#libraryCollapse'));
   create.title = newBtnLabel('sessions');
   const selected = selectedSessionEngine();
@@ -1887,7 +1895,7 @@ function renderList({ revealCurrent = false } = {}) {
     .filter(it => !kw || (state.type === 'sessions' ? (it.stages || [it]).some(row => kw.trim().split(/\s+/).every(word => [row.name, row.description, row.key, row.cwd, row.gitBranch, ...sessionTagView.forItem(it).map(tag => tag.name)].filter(Boolean).join(' ').toLowerCase().includes(word))) : it.name.toLowerCase().includes(kw) || (it.description || '').toLowerCase().includes(kw)));
   if (state.type === 'sessions') visibleItems.sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
   const isSessionList = state.type === 'sessions';
-  const ordinary = isSessionList ? sessionLibrary.layout(visibleItems,fragment,makeRow) : visibleItems;
+  const ordinary = isSessionList ? sessionLibrary.layout(visibleItems,fragment,makeRow,revealCurrent) : visibleItems;
   const isCurrent = item => item.key === state.current || item.stages?.some(stage => stage.key === state.current);
   const pageKey = JSON.stringify([state.type, state.resourceEngine, state.scope, state.origin, kw, sessionEngine, sessionLibrary.mode(), sessionTagView.filterKey()]);
   const samePage = listPage.key === pageKey;
@@ -2000,7 +2008,7 @@ function renderList({ revealCurrent = false } = {}) {
     next.onclick = () => { listPage.index++; renderList(); list.scrollTop = 0; };
     pager.append(previous, range, next);
   }
-  if (state.type === 'sessions') paintRoutes();
+  if (isSessionList) { sessionVisitHistory.sync(); paintRoutes(); }
   list.scrollTop = samePage ? previousScroll : 0;
 
 }
@@ -2073,11 +2081,17 @@ function editSession(item, action) {
       const target = starting ? view.sessionId : id;
       const result = await api(removing ? 'DELETE' : 'PATCH', `sessions/${encodeURIComponent(target)}`, removing ? undefined : { title: input.value });
       sessionListRevision++;
-      if (removing) {localStorage.removeItem('panel-link-history:' + id);state.items = state.items.filter(it => it.key !== id);chatPageCache.delete(id);if(sessionNavigation?.current===id)sessionNavigation.current='';}
+      if (removing) {
+        sessionVisitHistory.updateId(id, null);
+        localStorage.removeItem('panel-link-history:' + id);
+        state.items = state.items.filter(it => it.key !== id);
+        chatPageCache.delete(id);
+        if (sessionNavigation?.current === id) sessionNavigation.current = '';
+      }
       else { item.name = result.title; item.titleSource = 'manual'; const stored = state.items.find(it => it.key === target); if (stored) { stored.name = result.title; stored.titleSource = 'manual'; } }
       if (state.type === 'sessions') {
-        renderList(); document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(state.items).length;
         if (state.current === target) { if (removing) { chatAbort?.abort(); state.current = null; showEmpty(); } else $('#title').firstChild.textContent = result.title; }
+        renderList(); document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(state.items).length;
       }
       close();
     } catch (err) { dialog.querySelector('.session-dialog-error').textContent = err.message; submit.disabled = false; }
@@ -2251,38 +2265,15 @@ async function createItem() {
 }
 $('#newName').addEventListener('keydown', e => { if (e.key === 'Enter') createItem(); });
 
-const sessionVisitHistory = (() => {
-  const stack = [];
-  let index = -1, jumping = false;
-  return {
-    record(id) {
-      if (!id || jumping) return;
-      if (stack[index] === id) return;
-      stack.splice(index + 1);
-      stack.push(id);
-      if (stack.length > 50) stack.shift();
-      index = stack.length - 1;
-    },
-    canBack: () => index > 0,
-    canForward: () => index >= 0 && index < stack.length - 1,
-    async back() {
-      if (index <= 0) return;
-      index--;
-      jumping = true;
-      try { await openSessionChat(stack[index]); } finally { jumping = false; renderSessionEngines(); }
-    },
-    async forward() {
-      if (index < 0 || index >= stack.length - 1) return;
-      index++;
-      jumping = true;
-      try { await openSessionChat(stack[index]); } finally { jumping = false; renderSessionEngines(); }
-    },
-  };
-})();
+const sessionVisitHistory = createSessionVisitHistory($('#session-history'), {
+  icon, rt, current: () => state.current,
+  title: id => state.items.find(item => item.key === id)?.name,
+  open: id => openSessionChat(id),
+});
 const sessionTagView = createSessionTagView({ api, rt, esc, icon, groups: () => ConversationState.sessionGroups(state.items),
   changed: () => { sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const sessionLibrary = createSessionLibrary({ api, rt, icon, tags:sessionTagView, dragged:()=>draggingSession,
-  history: sessionVisitHistory, activeId: () => state.type === 'sessions' ? state.current : '',
+  activeId: () => state.type === 'sessions' ? state.current : '',
   endDrag:()=>{ draggingSession=null; splitWorkspace?.endDrag(); }, notify:message=>toast(message,false), paintRow:paintSessionActivity,
   changed:mutated=>{ if (mutated) sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const conversationSearch = createConversationSearch();
@@ -4183,10 +4174,27 @@ function openNewChat() {
   }
   ++detailRevision;
   rememberChatPage(); chatAbort?.abort();
-  state.current = null; routeView = ''; writeRoute(); renderList();
+  state.current = null; routeView = ''; writeRoute();
   sessionEngine = 'all'; localStorage.setItem('panel-session-engine', 'all'); renderSessionEngines();
-  if (state.keyword) renderList();
+  renderList();
   startChatDraft();
+}
+function selectSessionInList(id) {
+  if (splitFrame) return;
+  const list = $('#list');
+  if (list.querySelector('[role="status"]')) return;
+  const matches = new Set(list.querySelectorAll(`[data-sid="${CSS.escape(id.toLowerCase())}"], [data-stages~="${CSS.escape(id)}"]`));
+  if (!matches.size) { renderList({revealCurrent:true}); return; }
+  for (const row of list.querySelectorAll('[aria-current="true"]')) {
+    if (matches.has(row)) continue;
+    row.classList.remove('active');
+    row.removeAttribute('aria-current');
+    paintSessionActivity(row);
+  }
+  for (const row of matches) {
+    row.classList.add('active');
+    row.setAttribute('aria-current','true');
+  }
 }
 async function openSessionChat(id, { fresh=false } = {}) {
   rememberChatPage();
@@ -4195,9 +4203,8 @@ async function openSessionChat(id, { fresh=false } = {}) {
   const revision = ++detailRevision;
   state.current = id; routeView = ''; writeRoute();
   sessionVisitHistory.record(id);
-  sessionLibrary.reveal(id);
-  renderSessionEngines();
-  renderList();
+  sessionVisitHistory.sync();
+  selectSessionInList(id);
   if(!fresh&&restoreChatPage(id))return;
   chatChrome(state.items.find(item => item.key === id)?.name || t('tabs').sessions, '');
   $('#render').innerHTML = `<p class="route-muted">${esc(rt('正在读取会话…', 'Loading session…'))}</p>`;
@@ -4840,7 +4847,7 @@ function registerChatInSidebar(v, prompt) {
     state.items.unshift(...state.items.splice(index, 1));
   }
   $('#title').firstChild.textContent = state.items.find(item => item.key === v.sessionId).name;
-  state.current = v.sessionId; routeView = ''; writeRoute(); renderList();
+  state.current = v.sessionId; sessionVisitHistory.record(v.sessionId); routeView = ''; writeRoute(); renderList();
   document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(state.items).length;
 }
 function createChatTurn(v, prompt, images, id = ConversationState.createChatId(), fromStream = false) {
@@ -5067,6 +5074,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         const previous = v.sessionId, item = state.items.find(entry => entry.key === previous);
         v.sessionId = payload.sessionId; v.modelState = null; v.transcriptModel = null; v.modelChecked = 0;
         if (item) { item.key = payload.sessionId; item.engine = payload.engine; }
+        sessionVisitHistory.updateId(previous, payload.sessionId);
         if (state.current === previous) { state.current = payload.sessionId; if (state.type === 'sessions') { writeRoute(); renderList(); } }
       }
       if (payload.engine) v.engine = payload.engine;

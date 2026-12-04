@@ -82,3 +82,34 @@ test('report bookmarks scope identical request IDs to the selected computer', ()
   location.pathname = '/inspector/1'; location.search = '?machineId=lab-b';
   assert.equal(vm.runInContext('readRoute().machine',context),'lab-b');
 });
+
+test('visits branch immediately during slow navigation, survive engine ID changes and skip deleted chats', () => {
+  const library = fs.readFileSync(path.join(__dirname, '..', 'session-library.js'), 'utf8');
+  const { createSessionVisitHistory } = vm.runInNewContext(library + '\n;({createSessionVisitHistory})');
+  const button = direction => ({ dataset: { libraryNav: direction }, setAttribute(key, value) { this[key] = value; } });
+  const back = button('back'), forward = button('forward');
+  const host = { querySelectorAll: () => [back, forward], setAttribute() {} };
+  let current = null;
+  function visit(id) {
+    current = id;
+    history.record(id);
+    history.sync();
+  }
+  const history = createSessionVisitHistory(host, {
+    icon: () => '', rt: zh => zh, title: id => id, current: () => current,
+    open(id) { visit(id); return new Promise(() => {}); }, // Transcript is still loading.
+  });
+  visit('A'); visit('B'); visit('C');
+  back.onclick(); assert.equal(current, 'B');
+  visit('temporary'); history.updateId('temporary', 'D'); current = 'D';
+  assert.equal(forward['aria-disabled'], 'true');
+  back.onclick(); back.onclick(); assert.equal(current, 'A');
+  forward.onclick(); assert.equal(current, 'B');
+  assert.match(forward.title, /D/);
+  history.updateId('B', null); current = null; history.sync();
+  assert.match(back.title, /A/);
+  back.onclick(); forward.onclick(); assert.equal(current, 'D');
+  visit('A'); history.updateId('D', null);
+  assert.equal(back['aria-disabled'], 'true');
+  assert.equal(forward['aria-disabled'], 'true');
+});

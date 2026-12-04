@@ -4,6 +4,12 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const source = html.slice(html.indexOf('function captureChatPosition('), html.indexOf('const chatPageCache =')) + html.slice(html.indexOf('let stopChatHistoryFollow ='), html.indexOf('async function loadOlderChat('));
 const user = text => ({ role: 'user', text }), answer = text => ({ role: 'assistant', text });
 function setup(messages = [user('first'), answer('first reply')]) {
+  // Queue rows contain a text span and may also contain a resend button.
+  const element = () => ({
+    childNodes: [], append(child) { this.childNodes.push(child); },
+    set textContent(value) { this.childNodes = [value]; },
+    get textContent() { return this.childNodes.map(child => child.textContent ?? child).join(''); },
+  });
   const timers = [], calls = [], box = { scrollHeight: 300, scrollTop: 12, clientHeight: 30, paints: 0, querySelectorAll: () => [], getBoundingClientRect: () => ({top:0}), replaceChildren() { this.paints++; } };
   const summary = {}, list = { replaceChildren(...items) { this.items = items; } };
   const control = () => ({ hidden:false, disabled:false, focus(){}, click(){ this.onclick?.(); } });
@@ -14,7 +20,7 @@ function setup(messages = [user('first'), answer('first reply')]) {
   const view = { sessionId: 'original-thread', messages };
   let incoming = { messages: [...messages, user('CLI second'), answer('CLI reply')], messageCount: 4, revision: 'next' };
   const context = vm.createContext({ splitFrame: null, chatView: view, state: { type: 'sessions' }, expandedWindow: null,
-    getSelection: () => null, $: selector => selector === '#chat-native-queue' ? queue : box, document: { hidden: false, createElement: () => ({ childNodes: [], append() {} }) },
+    getSelection: () => null, $: selector => selector === '#chat-native-queue' ? queue : box, document: { hidden: false, createElement: element },
     api: async (...args) => { calls.push(args); return typeof incoming === 'function' ? incoming() : incoming; },
     setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
     rt: text => text, appendChatMessage: () => ({}), paintChatImages() {}, paintChatReasoning() {}, paintChatTool() {}, loadOlderChat() {},

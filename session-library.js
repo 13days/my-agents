@@ -1,5 +1,5 @@
 // Folder membership is shared by the panel. Expansion belongs to this page instance.
-function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow, history = null, activeId = null }) {
+function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow, activeId = null }) {
   let catalog = ConversationState.sessionFolderCatalog();
   const expanded = new Set(), userCollapsed = new Set(), limits = new Map(), batchSize = 80;
   let mode = localStorage.getItem('panel-session-grouping') === 'tags' ? 'tags' : 'list';
@@ -25,15 +25,6 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
   function location(item) {
     const assigned = keys(item).map(id=>catalog.locations[id]).filter(Boolean);
     return assigned.find(id=>id !== catalog.defaultFolderId) || assigned[0] || (catalog.revision < 0 && item.favoriteAt ? catalog.defaultFolderId : null);
-  }
-  function reveal(sessionId) {
-    if (!sessionId) return;
-    const folderId = catalog.locations[sessionId];
-    if (folderId) {
-      const key = 'folder:' + folderId;
-      userCollapsed.delete(key);
-      expanded.add(key);
-    }
   }
   function folderName(folder) {
     return folder.translations ? rt(folder.name,folder.translations.en,folder.translations.ja) : folder.name;
@@ -65,25 +56,12 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       };
       modes.append(b);
     }
-    const nav = document.createElement('div');
-    nav.className = 'library-nav'; nav.setAttribute('role', 'group');
-    nav.setAttribute('aria-label', rt('最近访问跳转', 'Recent conversation navigation', '最近の会話ナビゲーション'));
-    const prevBtn = button(rt('上一个访问的任务', 'Previous visited conversation', '前に開いた会話'));
-    prevBtn.textContent = '<'; prevBtn.dataset.libraryNav = 'back';
-    prevBtn.disabled = !history?.canBack?.();
-    prevBtn.onclick = () => history?.back?.();
-    const nextBtn = button(rt('下一个访问的任务', 'Next visited conversation', '次に開いた会話'));
-    nextBtn.textContent = '>'; nextBtn.dataset.libraryNav = 'forward';
-    nextBtn.disabled = !history?.canForward?.();
-    nextBtn.onclick = () => history?.forward?.();
-    nav.append(prevBtn, nextBtn);
-
     const label = mode === 'list' ? rt('新建文件夹','New folder','フォルダーを作成') : rt('管理标签','Manage tags','タグを管理');
     const action = button(label, mode === 'list' ? 'folderPlus' : 'tag');
     const text = document.createElement('span'); text.textContent = label; action.append(text);
     action.className = 'library-tool'; action.dataset.libraryAction = mode;
     action.onclick = () => mode === 'list' ? folderDialog({}) : tags.open(null);
-    host.replaceChildren(modes, nav, action);
+    host.replaceChildren(modes, action);
   }
   function folderDialog({folder,item} = {}) {
     const d = document.createElement('dialog');
@@ -201,7 +179,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     }
     append(0,limits.get(key) || batchSize);
   }
-  function layout(items,fragment,makeRow) {
+  function layout(items,fragment,makeRow,revealCurrent) {
     const buckets = new Map();
     const add = (id,item) => { if (!buckets.has(id)) buckets.set(id,[]); buckets.get(id).push(item); };
     if (mode === 'tags') {
@@ -227,13 +205,69 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     const currentId = activeId?.() || '';
     for (const folder of catalog.folders) {
       const rows = buckets.get(folder.id) || [], key = 'folder:'+folder.id;
-      if (currentId && !userCollapsed.has(key) && rows.some(item => item.key === currentId || keys(item).includes(currentId))) {
-        expanded.add(key);
+      if (currentId && (revealCurrent || !userCollapsed.has(key))) {
+        const at = rows.findIndex(item => item.key === currentId || keys(item).includes(currentId));
+        if (at >= 0) {
+          userCollapsed.delete(key);
+          expanded.add(key);
+          if (at >= (limits.get(key) || batchSize)) limits.set(key, (Math.floor(at / batchSize) + 1) * batchSize);
+        }
       }
       fragment.append(group({key,label:folderName(folder),glyph:'folder',count:rows.length,onEdit:folder.id === catalog.defaultFolderId ? null : ()=>folderDialog({folder}),
         onOpen:body=>appendRows(body,rows,key,makeRow),onDrop:item=>edit({action:'move',id:folder.id,sessions:keys(item)})}));
     }
     return ordinary;
   }
-  return { sync, toolbar, layout, reveal, mode:()=>mode, choose:item=>folderDialog({item}) };
+  return { sync, toolbar, layout, mode:()=>mode, choose:item=>folderDialog({item}) };
+}
+
+// Recent visits are scoped to this browser tab. Advance the cursor before starting
+// a load so slower responses cannot swallow a newer click or rewrite its history.
+function createSessionVisitHistory(host, {icon, rt, current, title, open}) {
+  const visits = [];
+  let cursor = -1;
+  const controls = [...host.querySelectorAll('button')].map(button => {
+    const back = button.dataset.libraryNav === 'back';
+    const target = () => back ? (current() ? cursor - 1 : cursor) : cursor + 1;
+    button.innerHTML = icon('arrow');
+    button.onclick = () => {
+      const index = target();
+      if (!visits[index]) return;
+      cursor = index;
+      open(visits[index]);
+    };
+    return {button, back, target};
+  });
+  function sync() {
+    host.setAttribute('aria-label', rt('对话访问历史','Conversation history','会話の閲覧履歴'));
+    for (const {button, back, target} of controls) {
+      const id = visits[target()], name = id && title(id);
+      const label = back
+        ? (name ? rt(`返回「${name}」`,`Back to “${name}”`,`「${name}」に戻る`) : rt('返回上一个对话','Back to previous chat','前の会話に戻る'))
+        : (name ? rt(`前往「${name}」`,`Forward to “${name}”`,`「${name}」に進む`) : rt('前进到下一个对话','Forward to next chat','次の会話に進む'));
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      // Keep keyboard focus on the arrow when it reaches the end of the history.
+      button.setAttribute('aria-disabled', String(!id));
+      button.tabIndex = id ? 0 : -1;
+    }
+  }
+  return {
+    sync,
+    record(id) {
+      if (!id || id === visits[cursor]) return;
+      visits.splice(cursor + 1, Infinity, id);
+      if (visits.length > 50) visits.shift();
+      cursor = visits.length - 1;
+    },
+    updateId(previous, id) {
+      for (let i = 0; i < visits.length;) {
+        if (visits[i] === previous) visits[i] = id;
+        if (visits[i] && visits[i] !== visits[i - 1]) { i++; continue; }
+        visits.splice(i, 1);
+        if (i <= cursor) cursor--;
+      }
+      sync();
+    },
+  };
 }
