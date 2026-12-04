@@ -8,20 +8,20 @@
   globalThis.machineHealthMarkup = function machineHealthMarkup(node, online) {
     if (!node || !online) return '';
     const st = node.stability;
-    if (!st) return '<small class="machine-health-note">' + esc(rt('运行指标同步中…', 'Waiting for metrics…')) + '</small>';
+    if (!st) return '<small class="machine-health-note">' + esc(rt('运行指标同步中…', 'Waiting for metrics…', '稼働状況を同期中…')) + '</small>';
 
     const latency = st.eventLoop?.p99Ms;
     const metrics = [
-      [rt('磁盘可用', 'Free disk'), formatSpace(st.disk?.freeMb)],
-      [rt('面板内存', 'Panel memory'), formatSpace(st.memory?.rssMb)],
-      [rt('事件循环延迟', 'Event loop lag'), Number.isFinite(latency) ? latency + ' ms' : '—'],
+      [rt('磁盘可用', 'Free disk', 'ディスク空き容量'), formatSpace(st.disk?.freeMb)],
+      [rt('面板内存', 'Panel memory', 'パネルのメモリ'), formatSpace(st.memory?.rssMb)],
+      [rt('事件循环延迟', 'Event loop lag', 'イベントループの遅延'), Number.isFinite(latency) ? latency + ' ms' : '—'],
     ];
     const notices = [];
-    if (st.level === 'red') notices.push(rt('需要处理', 'Attention needed'));
-    if (st.level === 'yellow') notices.push(rt('资源偏紧', 'Under pressure'));
-    if (st.degradation?.capturesPaused || st.degradation?.worktreesBlocked) notices.push(rt('已开启自动保护', 'Automatic protection active'));
+    if (st.level === 'red') notices.push(rt('需要处理', 'Attention needed', '要対応'));
+    if (st.level === 'yellow') notices.push(rt('资源偏紧', 'Under pressure', 'リソース不足'));
+    if (st.degradation?.capturesPaused || st.degradation?.worktreesBlocked) notices.push(rt('已开启自动保护', 'Automatic protection active', '自動保護が有効'));
     const count = st.dirtyWorktrees?.count;
-    if (count) notices.push(rt(`${count} 个未清理工作区`, `${count} uncleaned workspaces`));
+    if (count) notices.push(rt(`${count} 个未清理工作区`, `${count} uncleaned workspaces`, `未削除の作業ツリー ${count} 件`));
 
     return `<dl class="machine-metrics">${metrics.map(([name, value]) => `<div><dt>${esc(name)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${notices.length ? `<small class="machine-health-note ${st.level === 'red' ? 'is-danger' : 'is-warning'}">${esc(notices.join(' · '))}</small>` : ''}`;
   };

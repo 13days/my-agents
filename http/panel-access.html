@@ -15,14 +15,33 @@
     const key = location.hash.slice(1);
     history.replaceState(null, '', location.pathname);
     const status = document.querySelector('[role=status]');
-    if (!key) { status.textContent = '链接缺少密钥，请在原面板重新复制。'; return; }
+    let preferred = navigator.language;
+    try { preferred = localStorage.getItem('panel-lang') || preferred; } catch {}
+    const language = String(preferred).toLowerCase().split(/[-_]/)[0];
+    const locale = ['en', 'ja'].includes(language) ? language : 'zh';
+    document.documentElement.lang = locale;
+    const text = (zh, en, ja) => ({ zh, en, ja })[locale];
+    document.title = text('登录 my-agents', 'Sign in to my-agents', 'my-agents にログイン');
+    status.textContent = text('正在打开面板…', 'Opening the panel…', 'パネルを開いています…');
+    if (!key) {
+      status.textContent = text('链接缺少密钥，请在原面板重新复制。', 'The link is missing its key. Copy a new link from the original panel.', 'リンクにキーがありません。元のパネルで新しいリンクをコピーしてください。');
+      return;
+    }
     try {
       const response = await fetch('/panel-access', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key })
       });
-      if (!response.ok) { status.textContent = (await response.json()).error; return; }
+      if (!response.ok) {
+        const failures = {
+          400: text('链接无效，请重新复制。', 'Invalid link. Copy a new one.', '無効なリンクです。新しいリンクをコピーしてください。'),
+          401: text('链接已使用或已失效，请在原面板重新复制。', 'The link was used or expired. Copy a new link from the original panel.', '使用済みまたは期限切れのリンクです。元のパネルで新しいリンクをコピーしてください。'),
+          403: text('访问请求被拒绝。', 'The access request was denied.', 'アクセスが拒否されました。')
+        };
+        status.textContent = failures[response.status] || text('暂时无法打开面板', 'Could not open the panel', 'パネルを開けません') + ' (HTTP ' + response.status + ')';
+        return;
+      }
       location.replace('/');
-    } catch { status.textContent = '无法连接面板，请确认两台电脑的网络连接后重新打开链接。'; }
+    } catch { status.textContent = text('无法连接面板，请确认两台电脑的网络连接后重新打开链接。', 'Cannot reach the panel. Check the network connection on both devices and reopen the link.', '接続できません。両方の端末のネットワークを確認し、リンクを開き直してください。'); }
   })();
 </script>
 </html>

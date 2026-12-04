@@ -2,6 +2,10 @@
 (() => {
   let library, libraryTheme, serial = Promise.resolve(), nextId = 0;
   const cache = new Map(), queued = new WeakSet();
+  function label(node, key) {
+    node.dataset.i18n = key;
+    node.textContent = ui(...panelCopy[key]);
+  }
   function load() {
     if (!library) library = new Promise((resolve, reject) => {
       const script = document.createElement('script');
@@ -23,10 +27,10 @@
     const button = block.querySelector('.mermaid-toggle');
     button.onclick = () => {
       source.hidden = !source.hidden;
-      button.textContent = source.hidden ? '查看源码' : '收起源码';
+      label(button, source.hidden ? 'viewSource' : 'hideSource');
       button.setAttribute('aria-expanded', String(!source.hidden));
     };
-    status.textContent = '正在绘制图表…';
+    label(status, 'diagramLoading');
     try {
       const text = source.querySelector('code').textContent;
       if (text.length > 30000) throw new Error('图表过大');
@@ -51,13 +55,13 @@
       canvas.querySelector(':scope > svg')?.remove();
       canvas.hidden = false;
       canvas.insertAdjacentHTML('afterbegin', svg);
-      status.textContent = '图表';
+      label(status, 'diagram');
       if (first) source.hidden = true;
     } catch (error) {
-      status.textContent = '图表未能绘制，请查看源码';
+      label(status, 'diagramFailed');
       canvas.hidden = true;
       source.hidden = false;
-      button.textContent = '收起源码';
+      label(button, 'hideSource');
       button.setAttribute('aria-expanded', 'true');
     }
   }

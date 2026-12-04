@@ -96,7 +96,7 @@ export function createToolbox() {
     const results=host.querySelector('.toolbox-catalog');
     controls();
     if(!machine?.online || !machine.supported || !engine?.kinds.length) {
-      const msg=!machine?text('这台电脑已从面板移除。','This computer is no longer on the panel.'):!machine.online?text('电脑已离线。重新连接后，可以在这里查看它的工具。','This computer is offline. Reconnect it to browse its tools.'):!machine.supported?text('请更新这台电脑上的 my-agents 并重新连接。','Update my-agents on this computer and reconnect.'):text('这个引擎尚未提供可浏览的工具目录。','This engine does not expose a browsable tool catalog.');
+      const msg=!machine?text('这台电脑已从面板移除。','This computer is no longer on the panel.', 'このマシンはパネルから削除されました。'):!machine.online?text('电脑已离线。重新连接后，可以在这里查看它的工具。','This computer is offline. Reconnect it to browse its tools.', 'マシンがオフラインです。再接続するとツールを確認できます。'):!machine.supported?text('请更新这台电脑上的 my-agents 并重新连接。','Update my-agents on this computer and reconnect.', 'このマシンの my-agents を更新して再接続してください。'):text('这个引擎尚未提供可浏览的工具目录。','This engine does not expose a browsable tool catalog.', 'このエンジンはツール一覧の参照に対応していません。');
       results.innerHTML=status(msg,!machine?.online||!machine.supported);return;
     }
     results.innerHTML=status(text('正在读取这台电脑的工具…','Reading tools from this computer…','ツールを読み込み中…'));

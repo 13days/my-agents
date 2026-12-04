@@ -19,7 +19,7 @@ function setup(messages = [user('first'), answer('first reply')]) {
   const queue = { dataset: {}, isConnected:true, querySelector: selector => selector === 'ul' ? list : selector === 'summary' ? summary : buttons[selector] };
   const view = { sessionId: 'original-thread', messages };
   let incoming = { messages: [...messages, user('CLI second'), answer('CLI reply')], messageCount: 4, revision: 'next' };
-  const context = vm.createContext({ installWindowControls() {}, splitFrame: null, chatView: view, state: { type: 'sessions' }, expandedWindow: null,
+  const context = vm.createContext({ installWindowControls() {}, splitFrame: null, lang: 'zh', chatView: view, state: { type: 'sessions' }, expandedWindow: null,
     getSelection: () => null, $: selector => selector === '#chat-native-queue' ? queue : box, document: { hidden: false, createElement: element },
     api: async (...args) => { calls.push(args); return typeof incoming === 'function' ? incoming() : incoming; },
     setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
@@ -103,4 +103,21 @@ test('clearing an attached queue confirms inline, invalidates stale consent and 
   assert.deepEqual(Array.from(s.calls[0][2].ids),['waiting-a','waiting-b']); assert.equal(s.calls[0][2].jobId,'job-a');
   assert.match(s.buttons['[data-queue-status]'].textContent,/后台更新/);
   assert.equal(run.turns.size,2); assert.equal(s.calls.length,1);
+});
+
+test('changing language relabels the pending queue and keeps an open confirmation without sending', () => {
+  const s = setup();
+  const turn = { id: 'one', user: { text: '排队发送' } };
+  const run = s.view.run = { jobId:'job', nativeAttached:true, replayed:true, turns:new Map([['one',turn]]) };
+  s.context.rt = (zh,en,ja) => ({zh,en,ja})[s.context.lang];
+  const paint = () => s.context.paintNativeQueue(s.view,run,s.view.messages);
+  paint(); s.buttons['[data-clear-pending]'].click();
+  for (const language of ['en','ja']) {
+    s.context.lang = language; paint();
+    assert.equal(s.buttons['[data-queue-confirm]'].hidden,false);
+    assert.match(s.summary.textContent,language === 'en' ? /awaiting confirmation/ : /受信確認待ち/);
+    assert.match(s.title.textContent,language === 'en' ? /Disconnect sync/ : /同期を切断/);
+    assert.match(s.list.items[0].textContent,/排队发送/);
+  }
+  assert.equal(s.calls.length,0);
 });

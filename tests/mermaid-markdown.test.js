@@ -5,7 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const source = html.slice(html.indexOf('function esc(s)'), html.indexOf('// ---------- 项目作用域 ----------'));
-const ctx = vm.createContext({});
+const ctx = vm.createContext({ ui:(_zh,en)=>en });
+vm.runInContext(html.slice(html.indexOf('const panelCopy ='), html.indexOf('const copyBindings =')), ctx);
 vm.runInContext(source, ctx);
 const md = text => { ctx.text = text; return vm.runInContext('md(text)', ctx); };
 
@@ -13,6 +14,7 @@ test('complete Mermaid fences become diagrams with escaped source', () => {
   const result = md('```mermaid\nflowchart TD\n A[<script>alert(1)</script>] --> B\n```');
   assert.match(result, /data-mermaid-pending/);
   assert.match(result, /mermaid-source/);
+  assert.match(result, /View source/);
   assert.match(result, /&lt;script&gt;/);
   assert.doesNotMatch(result, /<script>/);
 });
