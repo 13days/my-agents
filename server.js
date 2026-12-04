@@ -3082,7 +3082,7 @@ const server = http.createServer(async (req, res) => {
         catch(error){return sendJSON(res,400,{error:error.message});}
       }
       if (req.method === 'POST' && parts.length === 3 && parts[2] === 'reply') {
-        try { return sendJSON(res, 200, await feishuGateway.sendReply(JSON.parse(await readBody(req)))); }
+        try { return sendJSON(res, 200, await sharedGateway('sendReply', JSON.parse(await readBody(req)))); }
         catch (e) { return sendJSON(res, 400, { error: e.message }); }
       }
       if (req.method === 'DELETE' && parts.length === 4 && parts[2] === 'bots') { try { return sendJSON(res, 200, await sharedGateway('removeBot', decodeURIComponent(parts[3]))); } catch (error) { return sendJSON(res, 400, { error: error.message }); } }
@@ -3954,7 +3954,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   });
   clusterNetwork.handle('gateway.invoke', async (_, { method, input }) => {
     if (!cluster.canStart()) throw new Error('当前节点没有 IM 主节点租约');
-    if (!['status', 'configure', 'messages', 'refreshContacts', 'labelContact', 'newPairing', 'start', 'revealSecret', 'repairCard', 'removeBot', 'heartflowNotice'].includes(method)) throw new Error('未知网关操作');
+    if (!['status', 'configure', 'messages', 'refreshContacts', 'labelContact', 'newPairing', 'start', 'revealSecret', 'repairCard', 'removeBot', 'heartflowNotice', 'sendReply'].includes(method)) throw new Error('未知网关操作');
     return feishuGateway[method](input);
   });
   clusterNetwork.handle('health.snapshot', () => healthMonitor?.snapshot() || null);
