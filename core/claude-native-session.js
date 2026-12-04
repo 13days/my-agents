@@ -99,21 +99,48 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
     }
     return 'feishu:unknown';
   }
-  function open({ record, sessionId, emit, onIdle, onClosed }) {
+  function open({ record, sessionId, emit, onIdle, onClosed, fallback = null }) {
     const file = transcriptPath(sessionId);
     if (!file) throw new Error('原终端的会话记录暂不可读，未另建会话');
     const outbox = [], deferred = [], inFlight = [], seen = new Set(), decoder = new StringDecoder('utf8');
     let offset = fs.statSync(file).size, fragments = '', active = null, timer, closed = false, polling = false, needsPoll = false;
+    let fallbackSession = null, fallingBack = false;
     const allQueued = () => [...inFlight, ...outbox, ...deferred];
     const close = () => {
+      if (fallbackSession) return fallbackSession.close();
       if (closed) return;
       closed = true; clearTimeout(timer);
       outbox.length = 0; deferred.length = 0; inFlight.length = 0; active = null;
       onClosed();
     };
-    const fail = error => {
-      const items = [...(active?.members || []), ...inFlight, ...outbox, ...deferred];
-      for (const item of items) emit('error', { messageId: item.id, error: error.message });
+    const isTerminalGone = error => /原终端会话已退出或切换|原终端已经退出或切换|ENOENT|ECONNREFUSED/.test(String(error?.message || error?.code || ''));
+    const fail = async error => {
+      // If the native terminal exited before any unsent outbox/deferred messages were written to the socket,
+      // and no turn is active or in-flight, seamlessly fall back to a background `claude --resume` process
+      // so queued messages are guaranteed to be delivered without risk of duplication.
+      const unsent = [...outbox, ...deferred];
+      if (fallback && !fallingBack && !fallbackSession && !closed && !active && !inFlight.length && unsent.length && isTerminalGone(error)) {
+        fallingBack = true;
+        clearTimeout(timer);
+        outbox.length = 0; deferred.length = 0;
+        try {
+          const next = await fallback();
+          if (closed) { next.close(); return; }
+          fallbackSession = next;
+          emit('warning', { messageId: unsent[0].id, kind: 'native_handoff', warning: '原终端会话已退出，已自动在后台接续同一会话并发送消息。' });
+          for (const item of unsent) {
+            fallbackSession.submit(item.id, item.rawInput, false);
+          }
+          return;
+        } catch (fallbackError) {
+          error = new Error(`${error.message}（自动后台接续失败：${fallbackError.message}）`);
+        } finally {
+          fallingBack = false;
+        }
+      }
+      const inFlightItems = [...(active?.members || []), ...inFlight];
+      for (const item of inFlightItems) emit('error', { messageId: item.id, error: error.message });
+      for (const item of unsent) emit('error', { messageId: item.id, error: error.message, notDelivered: true });
       close();
     };
     const textOf = message => typeof message?.content === 'string' ? message.content : (message?.content || []).filter(block => block.type === 'text').map(block => block.text || '').join('\n');
@@ -312,7 +339,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
           }
         }
         // Deliver immediate (non-queue) inputs without waiting for the previous turn to finish.
-        while (!closed && outbox.length) {
+        while (!closed && !fallbackSession && outbox.length) {
           const item = outbox.shift();
           item.sentAt = now();
           item.deadlineBase = item.sentAt;
@@ -320,12 +347,15 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
             await deliver(record, item.body);
             inFlight.push(item);
           } catch (error) {
-            if (/原终端已经退出或切换|权限不安全|不是套接字|协议不受支持/.test(error.message)) throw error;
+            if (isTerminalGone(error) || /权限不安全|不是套接字|协议不受支持/.test(error.message)) {
+              outbox.unshift(item);
+              throw error;
+            }
             emit('error', { messageId: item.id, error: error.message });
           }
         }
         // Explicit `mode: 'queue'` inputs still wait until the terminal is idle and no turn is active.
-        if (!closed && !active && !inFlight.length && !outbox.length && deferred.length && waiting && offset >= size) {
+        if (!closed && !fallbackSession && !active && !inFlight.length && !outbox.length && deferred.length && waiting && offset >= size) {
           const item = deferred.shift();
           item.sentAt = now();
           item.deadlineBase = item.sentAt;
@@ -333,19 +363,25 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
             await deliver(record, item.body);
             inFlight.push(item);
           } catch (error) {
-            if (/原终端已经退出或切换|权限不安全|不是套接字|协议不受支持/.test(error.message)) throw error;
+            if (isTerminalGone(error) || /权限不安全|不是套接字|协议不受支持/.test(error.message)) {
+              deferred.unshift(item);
+              throw error;
+            }
             emit('error', { messageId: item.id, error: error.message });
           }
         }
-      } catch (error) { fail(error); }
+      } catch (error) { await fail(error); }
       finally {
         polling = false;
-        if (!closed) { timer = setTimeout(poll, needsPoll ? 0 : pollMs); timer.unref?.(); }
+        if (!closed && !fallbackSession && !fallingBack) { timer = setTimeout(poll, needsPoll ? 0 : pollMs); timer.unref?.(); }
       }
     }
     return {
-      ready: Promise.resolve(sessionId), routed: false, nativeAttached: true,
-      submit(id, input, _steer, accept) {
+      ready: Promise.resolve(sessionId),
+      get routed() { return !!fallbackSession?.routed; },
+      get nativeAttached() { return !fallbackSession; },
+      submit(id, input, steer, accept) {
+        if (fallbackSession) return fallbackSession.submit(id, input, steer, accept);
         if (closed) throw new Error('原终端同步已断开，请重新选择会话');
         if (seen.has(id)) return;
         if (outbox.length + deferred.length + inFlight.length >= 20) throw new Error('等待中的消息太多，请稍后发送');
@@ -363,7 +399,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         const marker = `my-agents-im:${id}`, body = `[来自${source} · ${marker}]\n${context}\n\n${input.prompt || ''}${attached}`;
         if (Buffer.byteLength(body) > 512 * 1024) throw new Error('发送给原终端的消息过长');
         seen.add(id);
-        const entry = { id, marker, body, topicKey, sentAt: 0, deadlineBase: 0, held: false, deliveryPending: false };
+        const entry = { id, marker, body, rawInput: input, topicKey, sentAt: 0, deadlineBase: 0, held: false, deliveryPending: false };
         if (input.mode === 'queue') deferred.push(entry);
         else outbox.push(entry);
         accept?.();
@@ -371,11 +407,15 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         if (polling) needsPoll = true;
         else { clearTimeout(timer); timer = setTimeout(poll, 0); timer.unref?.(); }
       },
-      stop: close, close,
-      respondPermission() { throw new Error('工具授权由原终端处理，请在原窗口确认'); },
-      get currentId() { return active?.ownerId || inFlight[0]?.id || outbox[0]?.id || deferred[0]?.id || ''; },
-      get pendingCount() { const n = allQueued().length; return active ? n : Math.max(0, n - 1); },
-      get busy() { return !!active || !!inFlight.length || !!outbox.length || !!deferred.length; },
+      stop() { return fallbackSession ? fallbackSession.stop() : close(); },
+      close,
+      respondPermission(id, behavior) {
+        if (fallbackSession) return fallbackSession.respondPermission(id, behavior);
+        throw new Error('工具授权由原终端处理，请在原窗口确认');
+      },
+      get currentId() { return fallbackSession ? fallbackSession.currentId : (active?.ownerId || inFlight[0]?.id || outbox[0]?.id || deferred[0]?.id || ''); },
+      get pendingCount() { if (fallbackSession) return fallbackSession.pendingCount; const n = allQueued().length; return active ? n : Math.max(0, n - 1); },
+      get busy() { return fallbackSession ? fallbackSession.busy : (!!active || !!inFlight.length || !!outbox.length || !!deferred.length || fallingBack); },
     };
   }
   return { find, open };

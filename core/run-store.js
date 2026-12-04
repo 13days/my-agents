@@ -97,6 +97,7 @@ function createRunStore({ dir, now = Date.now }) {
       for (const { event, data } of entries) {
         if (event === 'input') pending.set(data.id, { id: data.id, prompt: data.prompt, imageCount: data.images?.length || 0 });
         if (event === 'turn' || event === 'done') pending.delete(data.messageId || data.id);
+        if (event === 'error' && data?.notDelivered) pending.delete(data.messageId || data.id);
       }
       missing = [...pending.values()];
       detachedCache.set(record.id, missing);

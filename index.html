@@ -4583,7 +4583,29 @@ function paintNativeQueue(v, run, messages) {
   const items = waiting.map(item => {
     const li = document.createElement('li');
     const status = item.active ? item.note || rt('等待原终端接收', 'Waiting for the terminal') : rt('同步已结束', 'Sync ended');
-    li.textContent = [item.prompt, item.imageCount ? rt(`${item.imageCount} 张图片`, `${item.imageCount} image(s)`) : '', status].filter(Boolean).join(' · ');
+    const text = document.createElement('span');
+    text.textContent = [item.prompt, item.imageCount ? rt(`${item.imageCount} 张图片`, `${item.imageCount} image(s)`) : '', status].filter(Boolean).join(' · ');
+    li.append(text);
+    if (!item.active && item.prompt) {
+      const resend = document.createElement('button');
+      resend.type = 'button';
+      resend.className = 'btn';
+      resend.style.marginLeft = '8px';
+      resend.textContent = rt('重新发送', 'Resend');
+      resend.onclick = async () => {
+        if (v.clearingQueue) return;
+        resend.disabled = true;
+        try {
+          const result = await api('POST', `chat/${encodeURIComponent(sessionId)}/clear-pending`, { ids: [item.id] });
+          v.detachedInputs = result.detachedInputs; v.revision = '';
+          if (chatView === v) {
+            paintNativeQueue(v, v.run?.nativeAttached && !v.run.stopped ? v.run : null, v.messages);
+            if ($('#chat-prompt')) { $('#chat-prompt').value = item.prompt; await sendChat(); }
+          }
+        } catch (err) { toast(err.message, false); resend.disabled = false; }
+      };
+      li.append(resend);
+    }
     return li;
   });
   queue.querySelector('ul').replaceChildren(...items);

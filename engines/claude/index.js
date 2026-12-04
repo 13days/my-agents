@@ -52,7 +52,12 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
       const options = { host, sessionId, resume, cwd, model, accountId, routeEnv, emit, onIdle, onClosed };
       if (resume && nativeSessions) {
         const record = nativeSessions.find(sessionId);
-        if (record) return nativeSessions.open({ record, sessionId, emit, onIdle, onClosed });
+        if (record) {
+          return nativeSessions.open({
+            record, sessionId, emit, onIdle, onClosed,
+            fallback: nativeOnly ? null : () => openActual(options),
+          });
+        }
       }
       if (nativeOnly) throw new Error('原终端会话已退出或切换，未另起执行进程');
       if (handovers.has(sessionId)) throw Object.assign(new Error('这条会话已在等待 IM 接续，请在原任务卡片查看进展'), { status: 409 });

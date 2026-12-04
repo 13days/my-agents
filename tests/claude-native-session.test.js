@@ -333,3 +333,51 @@ test('multiple in-flight messages match independent approval notices and cross-t
   assert.ok(events.some(e => e.data.kind === 'native_ambiguous' && e.data.messageId === 'feishu-msg'));
   assert.equal(events.some(e => e.event === 'text' && e.data.text.includes('merged sensitive reply')), false);
 });
+
+test('unsent outbox messages seamlessly fall back to background resume when native terminal exits before delivery', async t => {
+  const f = await fixture(t, { ignore: true }), events = [];
+  const forwarded = [];
+  const fallbackSession = {
+    routed: true,
+    submit(id, input) { forwarded.push({ id, prompt: input.prompt }); },
+    stop() {}, close() {}, respondPermission() {},
+    get currentId() { return forwarded[0]?.id || ''; },
+    get pendingCount() { return 0; },
+    get busy() { return forwarded.length > 0; },
+  };
+  const session = f.native.open({
+    record: f.row,
+    sessionId: f.row.sessionId,
+    emit: (event, data) => events.push({ event, data }),
+    onIdle() {},
+    onClosed() {},
+    fallback: async () => fallbackSession,
+  });
+  t.after(() => session.close());
+
+  // Remove the native registry file so poll() immediately detects the terminal exited before socket delivery.
+  fs.rmSync(path.join(f.home, 'sessions', `${process.pid}.json`), { force: true });
+  session.submit('unsent-msg-1', { prompt: 'must be delivered via fallback' });
+
+  await until(() => forwarded.length === 1);
+  assert.equal(forwarded[0].id, 'unsent-msg-1');
+  assert.equal(forwarded[0].prompt, 'must be delivered via fallback');
+  assert.equal(session.nativeAttached, false);
+  assert.equal(events.some(e => e.event === 'error'), false);
+  assert.ok(events.some(e => e.event === 'warning' && e.data.kind === 'native_handoff'));
+});
+
+test('run-store does not keep definitively notDelivered native errors stuck in detachedInputs', async t => {
+  const { createRunStore } = require('../core/run-store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-not-delivered-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createRunStore({ dir });
+  const sid = '33333333-3333-4333-8333-333333333333';
+  const row = store.begin({ sessionId: sid, engine: 'claude', node: 'local', jobMeta: { nativeAttached: true } }, { messageId: 'msg-nd-1', prompt: 'hello' });
+  const j = store.journal(row.id);
+  j.append('input', { id: 'msg-nd-1', prompt: 'hello' });
+  j.append('error', { messageId: 'msg-nd-1', error: '原终端会话已退出或切换', notDelivered: true });
+  j.append('end', {});
+  assert.deepEqual(store.detachedInputs(sid), []);
+});
+
