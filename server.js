@@ -3155,7 +3155,49 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Chat sessions run through the session manager, whatever the engine or node.
-    if (type === 'tasks' && req.method === 'GET') return sendJSON(res, 200, { items: manager.tasks(), preparing: manager.preparing() });
+    if (type === 'tasks' && req.method === 'GET') {
+      const selfId = machineId();
+      const annotate = (rows, panelId) => (rows || []).map(row => ({
+        ...row,
+        panelMachineId: row.panelMachineId || panelId,
+        machineId: row.machineId || row.jobMeta?.machineId || (row.node && row.node !== 'local' ? row.node : panelId),
+      }));
+      const localItems = annotate(manager.tasks(), selfId);
+      const localPreparing = annotate(manager.preparing(), selfId);
+      if (url.searchParams.get('localOnly') === '1' || !clusterConfig?.members?.length || !clusterNetwork) {
+        return sendJSON(res, 200, { items: localItems, preparing: localPreparing, unavailable: [] });
+      }
+      const peers = clusterConfig.members.filter(m => m.id !== selfId && !m.witness);
+      const unavailable = [];
+      const remoteResults = await Promise.all(peers.map(async member => {
+        if (!clusterNetwork.peer(member.id)) { unavailable.push(member.label || member.id); return null; }
+        try {
+          const snap = await clusterNetwork.call(member.id, 'panel.tasks', {}, { timeout: 5000 });
+          return { id: member.id, items: annotate(snap?.items, member.id), preparing: annotate(snap?.preparing, member.id) };
+        } catch {
+          unavailable.push(member.label || member.id);
+          return null;
+        }
+      }));
+      const itemMap = new Map();
+      for (const row of localItems) itemMap.set(row.id, row);
+      for (const resPeer of remoteResults) {
+        if (!resPeer) continue;
+        for (const row of resPeer.items) {
+          const prev = itemMap.get(row.id);
+          if (!prev || (row.updatedAt || row.createdAt || 0) > (prev.updatedAt || prev.createdAt || 0)) itemMap.set(row.id, row);
+        }
+      }
+      const prepMap = new Map();
+      for (const row of localPreparing) prepMap.set(row.id, row);
+      for (const resPeer of remoteResults) {
+        if (!resPeer) continue;
+        for (const row of resPeer.preparing) if (!prepMap.has(row.id)) prepMap.set(row.id, row);
+      }
+      const items = [...itemMap.values()].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+      const preparing = [...prepMap.values()];
+      return sendJSON(res, 200, { items, preparing, unavailable: [...new Set(unavailable)] });
+    }
     if (type === 'chat' && ['POST', 'GET'].includes(req.method)) {
       const id = parts[2] ? decodeURIComponent(parts[2]) : '';
       if (req.method === 'GET' && parts.length === 3 && id === 'status') return sendJSON(res, 200, { running: [...manager.running(), ...executionRuntime.running()] });
@@ -3869,6 +3911,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const { lanOrigin, loopback } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
     return { lanOrigin, loopback, machineId: machineId() };
   });
+  clusterNetwork.handle('panel.tasks', () => ({ items: manager.tasks(), preparing: manager.preparing(), machineId: machineId() }));
   clusterNetwork.handle('agentAccess.pair', (_, input) => {
     if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
     return agentPanel.access.issue(input);

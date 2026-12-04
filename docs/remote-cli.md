@@ -67,7 +67,7 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 提交后即返回 `jobId`。首次提交时未提供 `messageId`，CLI 会生成一个并先写到标准错误。网络中断后，带相同凭证、相同参数和原 `messageId` 再提交，可取回原任务。执行阶段遇到的错误保存在任务记录里。
 
-执行期间用 `my-agents remote jobs show JOB_ID` 查看任务。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、最近输出或待确认项。这样可以先回答“它在做什么”，需要详细记录时再读事件日志。
+执行期间用 `my-agents remote jobs show JOB_ID` 查看任务，或用 `my-agents remote jobs follow JOB_ID --format compact` 实时流式跟踪标准进度事件（`init` / `step_update` / `result`，支持 `--only phase,tool,permission,final`、`--after`、`--timeout`）。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、阻塞子任务数、最近输出或待确认项。跨集群查看全部机器的任务与准备中执行可用 `my-agents remote jobs list`（`?localOnly=1` 仅查当前入口面板）。
 
 ```sh
 my-agents remote wait JOB_ID --timeout 180
@@ -75,7 +75,13 @@ my-agents remote jobs result JOB_ID
 my-agents remote sessions artifacts SESSION_ID
 ```
 
-可在另一台电脑使用同一签发面板和同一项目授权查询该项目的远程任务。等待超时退出码为 2，服务端继续运行。完成退出码为 0，失败、已取消或结果未知为 1。指定 `jobs events JOB_ID --after 0 --limit 100` 按序读取包含工具调用的日志，下一页传上次返回的 `next`。结果文本超过 256 Ki 字符会标记 `truncated`，完整记录可分批读。向运行中的任务追加消息使用 `jobs input JOB_ID --prompt ... --message-id ...`，需要停止时用 `jobs stop JOB_ID`。
+可在另一台电脑使用同一签发面板和同一项目授权查询该项目的远程任务。等待或流式跟踪超时退出码为 2，服务端继续运行。完成退出码为 0，失败、已取消或结果未知为 1。指定 `jobs events JOB_ID --after 0 --limit 100 --format standard` 可按标准事件格式分页读取日志，下一页传上次返回的 `next`。结果文本超过 256 Ki 字符会标记 `truncated`，完整记录可分批读。向运行中的任务追加消息使用 `jobs input JOB_ID --prompt ... --message-id FOLLOWUP_ID [--mode insert|queue|steer]`，读取该后续轮次的答复须传 `jobs result JOB_ID --message-id FOLLOWUP_ID`，需要停止时用 `jobs stop JOB_ID`。
+
+## 安全策略、定时任务、Skill 校验与 ACP
+
+- **安全策略**：`my-agents remote policy get` 读取全局 `allow` / `ask` / `deny` 规则，`my-agents remote policy save` 保存并同步集群（命中 `ask` 在面板与飞书卡片弹出审批）。
+- **定时任务**：`my-agents remote schedules list|create|update|enable|disable|run|remove|history` 管理单主节点 Cron 定时任务（默认禁用，需显式启用）。
+- **Skill 校验与 ACP**：`my-agents skill validate [path] [--strict] [--json]` 校验 skill 元数据与工作区符号链接边界；`my-agents acp [--url <panel>]` 启动 stdio JSON-RPC 2.0 ACP 服务（通过 `MY_AGENTS_PANEL_URL` 和 `MY_AGENTS_TOKEN` 鉴权）。
 
 ## 按功能找命令
 

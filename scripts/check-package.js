@@ -41,6 +41,13 @@ async function freePort() {
           return response.json();
         };
         const clientEnv = { ...process.env, MY_AGENTS_PANEL_URL: base, MY_AGENTS_TOKEN: '', MY_AGENTS_CLIENT_DIR: path.join(temp, 'remote-client') };
+        const validated = JSON.parse(execFileSync(process.execPath, ['server.js','skill','validate','skills/my-agents','--strict','--json'], {cwd, env:clientEnv, encoding:'utf8'}));
+        if (!validated.valid || validated.errors.length || validated.warnings.length) throw Error('Packaged skill failed strict validation');
+        const skillInstallDir = path.join(temp, 'installed-skills');
+        execFileSync(process.execPath, ['server.js','skill','install','--dir',skillInstallDir], {cwd, env:clientEnv, encoding:'utf8'});
+        if (fs.readFileSync(path.join(skillInstallDir, 'my-agents', 'SKILL.md'), 'utf8') !== fs.readFileSync(path.join(cwd, 'skills/my-agents/SKILL.md'), 'utf8')) {
+          throw Error('Installed SKILL.md does not match packaged SKILL.md');
+        }
         const identity = JSON.parse(execFileSync(process.execPath, ['server.js','remote','whoami'], {cwd, env: clientEnv, encoding:'utf8'}));
         if (identity.protocol !== 1 || identity.panel !== base) throw Error('Packaged remote CLI could not connect to packaged panel');
         const work = JSON.parse(execFileSync(process.execPath, ['server.js','remote','reports','work','--days','7'], {cwd, env:clientEnv, encoding:'utf8'}));
