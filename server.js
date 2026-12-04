@@ -2549,6 +2549,9 @@ function subscribeChat(run, req, res, url) {
 const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgentPanel({
   dir: DATA_DIR, workspaces: workspaceStore, directory: sessionDirectory, tags: sessionTags,
   ownerOf: resolveSessionReference, manager, runs: runStore, machineId, readBody, sendJSON,
+  routes: () => require('./remote/routes').panelRoutes(clusterConfig, id => id === machineId()
+    ? require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin
+    : registry.node(id)?.info.lanOrigin),
   async connectionInfo(requested = 'auto') {
     const selfId = machineId(), clusterState = cluster?.status();
     const targetId = !requested || requested === 'auto' ? (clusterState?.enabled && clusterState.leader ? clusterState.leader : selfId) : requested;
@@ -2655,13 +2658,15 @@ const server = http.createServer(async (req, res) => {
 
     // Every API route shares one Host/Origin/token guard.
     try {
-      const redeem = req.method === 'POST' && url.pathname === '/api/agent-access/redeem';
+      const { pairingRoutes } = require('./remote/catalog');
+      const redeem = req.method === 'POST' && url.pathname === '/api/' + pairingRoutes.redeem;
+      const proof = req.method === 'POST' && url.pathname === '/api/' + pairingRoutes.proof;
       const grant = agentPanel.authenticate(req);
-      const denied = auth.check(req, { authenticated: !!grant || redeem });
+      const denied = auth.check(req, { authenticated: !!grant || redeem || proof });
       if (denied) return sendJSON(res, 403, { error: denied });
-      if (redeem) {
+      if (redeem || proof) {
         if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
-        return await agentPanel.redeem(req, res);
+        return await (redeem ? agentPanel.redeem : agentPanel.endpointProof)(req, res);
       }
       if (await agentPanel.handle(req, res, url, parts, grant)) return;
     } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }

@@ -68,6 +68,14 @@ function createAgentAccess(dir, now = Date.now) {
       });
       if (changed) save(next);
     },
+    proveEndpoint(input) {
+      const row = load().find(grant => grant.id === input.grantId && grant.pairedAt && grant.tokenHash);
+      if (!row || typeof input.challenge !== 'string' || !/^[a-f0-9]{64}$/.test(input.challenge) || input.challenge.length !== 64) throw fail(403, '入口验证失败');
+      const { proof } = require('./routes');
+      const expected = proof(row.tokenHash, input, 'client');
+      if (!crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(input.challenge))) throw fail(403, '入口验证失败');
+      return proof(row.tokenHash, input, 'panel');
+    },
     authenticate(token) {
       const hash = digest(token);
       const row = load().find(item => item.tokenHash === hash);

@@ -5,7 +5,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const portsUsed = new Set();
 async function port() { const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const value = server.address().port; await new Promise(resolve => server.close(resolve)); if (portsUsed.has(value)) return port(); portsUsed.add(value); return value; }
 test('three real isolated server processes expose build identity and connect their execution runtimes', { timeout: 30000 }, async t => {
- const errors = [];
+ const errors = [], envs = [];
  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluster-boot-')), children = [], ids = ['audit-a','audit-b','audit-c'], ports = await Promise.all(ids.map(port)), proxyPorts = await Promise.all(ids.map(port));
  t.after(async () => { await Promise.all(children.map(child => new Promise(resolve => { if (child.exitCode !== null || child.signalCode) return resolve(); const timer = setTimeout(() => child.kill('SIGKILL'), 5000); child.once('exit', () => { clearTimeout(timer); resolve(); }); child.kill('SIGTERM'); }))); fs.rmSync(dir, { recursive: true, force: true }); });
  for (let i = 0; i < ids.length; i++) {
@@ -23,7 +23,8 @@ test('three real isolated server processes expose build identity and connect the
     fs.writeFileSync(path.join(receipt, 'meta.json'), JSON.stringify({ id: 'legacy-receipt', state: 'completed', agentRequest: { principal: legacy.id }, node: ids[0] }));
   }
   fs.writeFileSync(path.join(home, 'panel-cluster.json'), JSON.stringify({ clusterId: 'isolated-boot-audit', nodeId: ids[i], token: 'isolated-test-only', members: ids.map((id, n) => ({ id, url: `http://127.0.0.1:${ports[n]}`, voter: true })) }));
-  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, MY_AGENTS_HOME: home, DSH_CLI: dsh, CLAUDE_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), MY_AGENTS_BIND: '127.0.0.1', MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '0', PORT: String(ports[i]), PROXY_PORT: String(proxyPorts[i]) }, stdio: ['ignore','ignore','pipe'] }); child.stderr.on('data', bytes => { const lines = bytes.toString().split('\n').filter(line => /集群执行连接|集群运行通道|ReferenceError|TypeError/.test(line)); errors.push(...lines); }); children.push(child);
+  const env = { ...process.env, MY_AGENTS_HOME: home, DSH_CLI: dsh, CLAUDE_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), MY_AGENTS_BIND: '127.0.0.1', MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '0', PORT: String(ports[i]), PROXY_PORT: String(proxyPorts[i]) }; envs.push(env);
+  const child = spawn(process.execPath,[path.join(__dirname,'..','server.js')],{env,stdio:['ignore','ignore','pipe']}); child.stderr.on('data', bytes => { const lines = bytes.toString().split('\n').filter(line => /集群执行连接|集群运行通道|ReferenceError|TypeError/.test(line)); errors.push(...lines); }); children.push(child);
  }
  let states;
  const deadline = Date.now() + 23000;
@@ -116,7 +117,9 @@ test('three real isolated server processes expose build identity and connect the
  const { code } = await issuedRes.json();
  const redeemed = await request(receiver, 'agent-access/redeem', { code });
  assert.equal(redeemed.status, 200);
- const { grant, token } = await redeemed.json();
+ const { grant, token, endpoints } = await redeemed.json();
+ assert.deepEqual(endpoints.members.map(m=>m.id).sort(),ids);
+ assert.equal(endpoints.grantId,grant.id);
  assert.deepEqual(grant.machineIds, [ids[receiver]]);
  assert.equal((await request(receiver,'toolbox/list',null,token)).status,403);
  assert.equal((await request(receiver, 'capabilities', null, token)).status, 200);
@@ -143,5 +146,30 @@ test('three real isolated server processes expose build identity and connect the
  } while (Date.now() < until);
  assert.deepEqual(rows.find(g => g.id === grant.id)?.machineIds?.sort(), [ids[receiver], ids[leader]].sort());
  assert.equal((await request(receiver, 'agent-access?fresh=1', null, token)).status, 403);
+
+ // A real CLI profile learns routes on pairing, survives loss of its receiving panel, then returns to it.
+ const script = path.join(__dirname,'..','server.js');
+ const clientEnv = { ...process.env, MY_AGENTS_CLIENT_DIR:path.join(dir,'client'), MY_AGENTS_TOKEN:'', MY_AGENTS_PANEL_URL:'', MY_AGENTS_PROFILE:'failover' };
+ const cli = async (args,input='') => {
+   const proc = spawn(process.execPath,[script,'remote',...args],{env:clientEnv,stdio:['pipe','pipe','pipe']});
+   let out='',err=''; proc.stdout.on('data',s=>out+=s);proc.stderr.on('data',s=>err+=s);
+   proc.stdin.end(input);
+   const [code] = await require('node:events').once(proc,'close');
+   assert.equal(code,0,err); return JSON.parse(out);
+ };
+ const primary = 'http://127.0.0.1:'+ports[receiver];
+ const newCode = await (await request(leader,'agent-access/pair',{name:'Failover client',role:'read'})).json();
+ const connected = await cli(['connect',primary,'--code-stdin'],newCode.code+'\n');
+ assert.equal(connected.connected,primary); assert.equal(connected.endpoints.length,3);
+ const preferred = await cli(['whoami']);assert.equal(preferred.panel,primary);
+ const exiting = require('node:events').once(children[receiver],'exit');
+ children[receiver].kill('SIGTERM'); await exiting;
+ const fallback = await cli(['whoami']);
+ assert.equal(fallback.preferredPanel,primary); assert.notEqual(fallback.panel,primary); assert.equal(fallback.role,'read');
+ assert.ok((await cli(['reports','machines'])).machines.length===3);
+ const restored = spawn(process.execPath,[script],{env:envs[receiver],stdio:'ignore'}); children.push(restored);
+ const readyBy=Date.now()+5000;
+ while(Date.now()<readyBy){try{if((await request(receiver,'health')).ok)break;}catch{} await sleep(100);}
+ assert.equal((await cli(['whoami'])).panel,primary);
 
 });

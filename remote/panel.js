@@ -9,7 +9,7 @@ const receipt = row => ({
   sessionId: row.sessionId || null, sessionPath: row.sessionId ? '/sessions/' + encodeURIComponent(row.sessionId) : null,
   updatedAt: row.updatedAt, error: row.error || row.reason || undefined,
 });
-function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, runs, machineId, readBody, sendJSON, connectionInfo, forwardAccess = null }) {
+function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, runs, machineId, readBody, sendJSON, connectionInfo, routes = () => null, forwardAccess = null }) {
   const access = createAgentAccess(dir);
   // Older snapshots only contain the grant. A local job receipt or authenticated request
   // identifies the panel that actually received it, independently of the job's execution node.
@@ -60,11 +60,24 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     const value = String(req.headers.authorization || '').match(/^Bearer\s+(ma_agent_\S*)$/i);
     return value ? access.authenticate(value[1]) : null;
   }
+  function discovery(grant) {
+    const topology = grant && routes();
+    return topology ? { endpoints: { ...topology, grantId:grant.id } } : {};
+  }
+  async function endpointProof(req, res) {
+    const input = await body(req,4096), topology = routes();
+    const self = topology?.members.find(m => m.id === topology.selfId);
+    if (!self || input.id !== self.id || input.clusterId !== topology.clusterId || !self.origins.includes(input.base)) throw fail(409,'入口地址与节点不匹配');
+    if (typeof input.nonce !== 'string' || !/^[a-f0-9]{48}$/.test(input.nonce)) throw fail(400,'入口验证格式无效');
+    const proof = access.proveEndpoint(input);
+    res.setHeader('Cache-Control','no-store');
+    sendJSON(res,200,{ proof });
+  }
   async function handle(req,res,url,parts,grant) {
     const route = parts.slice(1).join('/'), role = grant?.role || 'owner';
     const display = (code, data) => { res.setHeader('Cache-Control','no-store'); sendJSON(res,code,data); return true; };
     if (grant?.pairedAt && !grant.machineIds.includes(machineId())) recordConnections([grant.id]);
-    if (route === 'capabilities' && req.method === 'GET') return display(200,{ version:1, role, workspaceId:grant?.workspaceId || null, operations:operations.filter(op=>allowed(op,role)) });
+    if (route === 'capabilities' && req.method === 'GET') return display(200,{ version:1, role, workspaceId:grant?.workspaceId || null, ...discovery(grant), operations:operations.filter(op=>allowed(op,role)) });
     const op = match(req.method,route);
     if (grant && (!op || !allowed(op,role))) throw fail(403,'当前授权不包含此操作');
     if (!op) return false;
@@ -233,8 +246,8 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     const { token, proof } = prepareRedemption(code);
     const grant = await forwardAccess?.('redeem', proof) || access.redeemProof(proof, machineId());
     res.setHeader('Cache-Control', 'no-store');
-    sendJSON(res, 200, { grant, token });
+    sendJSON(res, 200, { grant, token, ...discovery(grant) });
   }
-  return { authenticate, handle, access, redeem, recordConnections };
+  return { authenticate, handle, access, redeem, endpointProof, recordConnections };
 }
 module.exports = { createAgentPanel };

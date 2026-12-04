@@ -50,6 +50,8 @@ npx skills add 13days/my-agents --skill my-agents -a codex claude-code
 
 在面板的 **电脑与 AI 账号 → 连接外部 Agent** 点「新增连接」，选好接入电脑。要让 Agent 在指定项目执行任务，选「单项目协作」。点「生成配对命令」，复制并在调用方终端执行。重新加载 skill 后，就可以在自己的 Agent 里说上面那句话。[配对、授权和命令示例](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
 
+集群配对后，Skill 会记住其他面板入口。首选地址离线时会自动切换，恢复后下次调用优先回到原地址。运行 `my-agents remote whoami` 可查看本次实际使用的面板。
+
 ## 日常使用
 
 ### 用聊天软件接手终端会话

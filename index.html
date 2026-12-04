@@ -5301,7 +5301,7 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
       const address = member.liveUrl || (local && data.panel?.lanOrigin);
       const build = [member.platform, member.version && 'v' + String(member.version).replace(/^v/, ''), member.build?.gitCommit?.slice(0, 8), member.onlyRuns && (member.ssh ? 'SSH' : 'WebSocket')].filter(Boolean).join(' · ');
       const agents = agentsByMachine.get(member.id) || [];
-      const agentSection = agents.length ? `<section class="machine-agents"><strong>${esc(rt('已接入的外部 Agent', 'Paired external agents'))}</strong>
+      const agentSection = agents.length ? `<section class="machine-agents"><strong>${esc(rt('曾通过本机接入的 Agent', 'Agents that used this panel'))}</strong>
         <ul>${agents.map(grant => {
           const project = grant.workspaceId && (spaces?.config.projects.find(p => p.id === grant.workspaceId)?.name || grant.workspaceId);
           return `<li><button type="button" data-machine-grant="${esc(grant.id)}">${esc(grant.name)}</button><small>${esc([roles[grant.role] || grant.role, project].filter(Boolean).join(' · '))}</small></li>`;

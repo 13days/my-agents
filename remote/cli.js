@@ -6,10 +6,13 @@ const { Readable, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { atomicWriteJson, atomicWriteFile } = require('../core/safe-fs');
 
+const { createClient, request, routeCacheFile, origin } = require('./client');
+const { pairingRoutes } = require('./catalog');
+
 const help = `my-agents remote — use a running panel
   [--profile <name>]                              use a named client profile (default: remote.json)
   connect <url> [--code-stdin | --token-stdin]     pair or sign in (secret is read on stdin)
-  whoami | logout                                inspect or forget this client
+  whoami | logout                                show active / preferred panel and backups, or forget this client
   catalog [group | --all] | describe <g.a>        discover the connected panel's commands (grouped by default)
   <group> <action> [id] [--field value ...]      invoke an operation (JSON output)
   api <method> <path>                            owner access to a native panel API
@@ -33,31 +36,6 @@ function profileFile(name = process.env.MY_AGENTS_PROFILE || '') {
   return path.join(baseDir(), `remote-${name}.json`);
 }
 const profile = name => { try { return JSON.parse(fs.readFileSync(profileFile(name),'utf8')); } catch(e) { if(e.code==='ENOENT') return {}; throw e; } };
-function origin(value) {
-  const url = new URL(value);
-  if (!['http:','https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname!=='/') throw Error('请提供面板根地址，例如 https://panel.example.com');
-  return url.origin;
-}
-async function request(base, token, endpoint, method='GET', data) {
-  const url = new URL('/api/'+endpoint, base);
-  if (url.origin!==base || !url.pathname.startsWith('/api/') || url.hash) throw Error('无效的面板接口');
-  const timeoutMs = Math.max(2000, Number(process.env.MY_AGENTS_REMOTE_TIMEOUT_MS) || 30000);
-  let response;
-  try {
-    response=await fetch(url,{method,redirect:'error',signal:AbortSignal.timeout(timeoutMs),headers:{...(token && {authorization:'Bearer '+token}),...(data!==undefined && {'content-type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data)});
-  } catch(error) { throw Error('面板连接失败：'+(error.name==='TimeoutError'?'请求超时':(error.cause?.code || error.message))); }
-  if (!response.ok) {
-    const error=await response.json().catch(()=>({}));
-    throw Error('HTTP '+response.status+' '+(error.error || response.statusText));
-  }
-  return response;
-}
-async function manifest(base,token) {
-  const response=await request(base,token,'capabilities');
-  const result=await response.json();
-  if(result.version!==1 || !Array.isArray(result.operations)) throw Error('面板不支持远程 CLI 协议 v1，请先更新面板');
-  return result;
-}
 async function stdin() {
   let text='';
   for await (const chunk of process.stdin) text+=chunk;
@@ -131,20 +109,27 @@ async function main(args) {
   if (args[0] === '--profile') { args.shift(); profileName = args.shift() || ''; if (!profileName) throw Error('缺少 --profile 名称'); }
   const command=args.shift();
   if(!command || ['help','--help','-h'].includes(command)){console.log(help);return;}
-  if(command==='logout'){fs.rmSync(profileFile(profileName),{force:true});emit({forgotten:true,...(profileName&&{profile:profileName})});return;}
+  const file = profileFile(profileName);
+  if(command==='logout'){const saved=profile(profileName);if(saved.token && saved.base)fs.rmSync(routeCacheFile(file,saved.base,saved.token),{force:true});fs.rmSync(file,{force:true});emit({forgotten:true,...(profileName&&{profile:profileName})});return;}
   if(command==='connect'){
     const [address,mode,...extra]=args;
     if(!address || extra.length || (mode&&!['--token-stdin','--code-stdin'].includes(mode)))throw Error('使用 connect <面板根地址> [--code-stdin | --token-stdin]');
     const base=origin(address), value=await secret();
     if(!value)throw Error('未提供配对码或凭证');
-    const token=mode==='--token-stdin'?value:(await (await request(base,'','agent-access/redeem','POST',{code:value})).json()).token;
-    const info=await manifest(base,token);atomicWriteJson(profileFile(profileName),{base,token},{fsync:true});emit({connected:base,role:info.role,workspaceId:info.workspaceId,...(profileName&&{profile:profileName})});return;
+    const redeemed = mode === '--token-stdin' ? { token:value } : await (await request(base,'',pairingRoutes.redeem,'POST',{code:value})).json();
+    const client = createClient({file,primary:base,token:redeemed.token,initial:redeemed.endpoints});
+    // Redeeming a single-use code already authenticated the new grant. Persist it even if
+    // the receiving panel goes offline immediately after sending that response.
+    const info = redeemed.grant?.id && redeemed.grant.role && redeemed.token ? redeemed.grant : await client.select();
+    atomicWriteJson(file,{base,token:redeemed.token},{fsync:true});
+    emit({connected:base,panel:client.active,endpoints:client.origins,role:info.role,workspaceId:info.workspaceId,...(profileName&&{profile:profileName})});return;
   }
   const config=profile(profileName);
   const base=origin(process.env.MY_AGENTS_PANEL_URL||config.base||('http://127.0.0.1:'+(process.env.PORT||4321)));
   const token=process.env.MY_AGENTS_TOKEN || (base===config.base?config.token:'');
-  const info=await manifest(base,token);
-  if(command==='whoami'){emit({panel:base,role:info.role,workspaceId:info.workspaceId,protocol:info.version,...(profileName&&{profile:profileName})});return;}
+  const client=createClient({file,primary:base,token});
+  const info=await client.select();
+  if(command==='whoami'){emit({panel:client.active,preferredPanel:base,endpoints:client.origins,role:info.role,workspaceId:info.workspaceId,protocol:info.version,...(profileName&&{profile:profileName})});return;}
   if(command==='catalog'){
     const target = args[0];
     if (target === '--all') { emit(info.operations); return; }
@@ -167,7 +152,7 @@ async function main(args) {
     if(extra.length || (flag && (flag!=='--timeout'||seconds===undefined)) || !Number.isFinite(timeout)||timeout<=0)throw Error('wait <jobId> [--timeout 秒]');
     const route='agent-jobs/'+safeSegment(id), deadline=Date.now()+timeout*1000;
     while(true){
-      const row=await (await request(base,token,route)).json();
+      const row=await (await client.call(route,'GET',undefined,'jobs.show')).json();
       if(['completed','failed','cancelled','unknown'].includes(row.state)){emit(row);if(row.state!=='completed')process.exitCode=1;return;}
       if(Date.now()>=deadline){emit(row);process.exitCode=2;return;}
       await new Promise(resolve=>setTimeout(resolve,Math.min(1500,Math.max(1,deadline-Date.now()))));
@@ -178,12 +163,12 @@ async function main(args) {
     const method=(args.shift()||'').toUpperCase(), raw=args.shift()||'';
     if(!['GET','POST','PUT','PATCH','DELETE'].includes(method) || !raw || raw.split('/').some(segment=>!segment||segment==='.'||segment==='..'||!/^[-\w.!:@]+$/u.test(segment))) throw Error('使用 remote api METHOD 相对路径 [--query key=value] [--data -]');
     const {route,data}=await inputFor({path:raw,method},args);
-    return output(await request(base,token,route,method,data));
+    return output(await client.call(route,method,data));
   }
   const name=command.includes('.')?command:command+'.'+(args.shift()||'');
   const op=info.operations.find(item=>item.name===name);if(!op)throw Error('未知或未授权的操作：'+name+'。运行 remote catalog 查看当前面板能力');
   const {route,data}=await inputFor(op,args);
-  const response=await request(base,token,route,op.method,data);
+  const response=await client.call(route,op.method,data,op.name);
   return output(response);
 }
 async function output(response) {
