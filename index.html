@@ -4304,7 +4304,7 @@ async function refreshChatLinks(v, force = false) {
   }
 }
 function bindChatComposerSize(view, prompt, grip) {
-  const shell = prompt.closest('.chat-shell');
+  const shell = prompt.closest('.chat-shell'), line = prompt.closest('.composer-line');
   const nativeAuto = CSS.supports('field-sizing','content');
   let previousValue, previousWidth, previousLine;
   let min, max, step;
@@ -4313,6 +4313,7 @@ function bindChatComposerSize(view, prompt, grip) {
     const style = getComputedStyle(prompt);
     step = parseFloat(style.lineHeight);
     min = Math.ceil(step + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
+    line.classList.toggle('composer-expanded', view.composerHeight > min || prompt.value.includes('\n') || (!nativeAuto && !!prompt.value));
     max = Math.max(min, Math.floor(shell.clientHeight * 0.42));
     prompt.style.maxHeight = max+'px';
     if (view.composerHeight != null) {
@@ -4450,10 +4451,17 @@ function renderChat(position = null) {
   };
   box.updateScrollControls = updateScrollControls;
   const prompt = $('#chat-prompt');
+  let layoutFrame = 0;
   box.syncLayout = () => {
-    prompt.fitDraft?.();
-    if (box.followingTail) box.scrollTop = box.scrollHeight;
-    updateScrollControls();
+    if (layoutFrame) return;
+    // Fitting the editor also resizes the observed message list.
+    layoutFrame = requestAnimationFrame(() => {
+      layoutFrame = 0;
+      if (!box.isConnected) return;
+      prompt.fitDraft?.();
+      if (box.followingTail) box.scrollTop = box.scrollHeight;
+      updateScrollControls();
+    });
   };
   box.addEventListener('scroll', updateScrollControls, { passive: true });
   box.addEventListener('toggle', updateScrollControls, true);

@@ -1941,23 +1941,24 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
 .composer-grip:focus-visible { outline:none; }
 .composer-grip:focus-visible::before { outline:2px solid var(--accent); outline-offset:2px; }
 .composer-line {
-  display:flex; align-items:end; gap:6px; padding:4px 5px 4px 10px;
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 6px; padding:4px 5px 4px 10px;
   border:1px solid var(--border-strong); border-radius:11px; background:var(--bg);
 }
 .composer-line:focus-within { border-color:color-mix(in srgb,var(--accent) 60%,var(--border-strong)); }
 .chat-compose.image-drop { outline:2px dashed var(--accent); outline-offset:-3px; }
 #render .chat-dock #chat-prompt {
-  box-sizing:border-box; flex:1 1 0; width:100%; min-width:0; min-height:0; margin:0;
+  grid-column:1 / -1; justify-self:stretch; flex:1 1 auto; box-sizing:border-box;
+  width:auto; max-width:100%; min-width:0; min-height:0; margin:0;
   align-self:center; padding:5px 2px; font:inherit; font-size:.875rem; line-height:1.5;
   field-sizing:content; resize:none; overflow-y:auto; color:var(--text);
   border:0; border-radius:0; background:transparent; box-shadow:none; outline:none;
 }
 .chat-dock #chat-status {
-  align-self:center; max-width:min(28%,22rem); color:var(--muted); font-size:.72rem; line-height:1.35;
+  grid-column:1; grid-row:2; min-width:0; color:var(--muted); font-size:.72rem; line-height:1.35;
   overflow-wrap:anywhere;
 }
 .chat-dock #chat-status:empty,.chat-dock #chat-status:has(.chat-keyboard-hint) { display:none; }
-.chat-dock .chat-compose-footer { flex:0 0 auto; align-items:center; flex-wrap:nowrap; gap:4px; margin:0; }
+.chat-dock .chat-compose-footer { grid-column:2; grid-row:2; min-width:0; align-items:center; flex-wrap:nowrap; gap:4px; margin:0; }
 .chat-dock .chat-compose-footer .btn {
   box-sizing:border-box; flex:none; min-height:32px; margin:0; padding:4px 9px; font-size:.78rem; white-space:nowrap;
 }
@@ -1970,11 +1971,13 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
 [data-skin="paper"] .composer-line { border-color:var(--paper-ink); border-radius:10px 8px 11px 8px; background:var(--panel); }
 [data-skin="paper"] .composer-line:focus-within { box-shadow:0 0 0 1px var(--paper-ink); }
 
-@container chat-dock (max-width:36rem) {
-  .composer-line { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 6px; }
-  .composer-line #chat-prompt { grid-column:1 / -1; }
-  .composer-line #chat-status { grid-column:1; grid-row:2; max-width:100%; }
-  .composer-line .chat-compose-footer { grid-column:2; grid-row:2; min-width:0; }
+/* An idle single line can share the row with Send. With field-sizing:content
+   its intrinsic width pushes the actions below as soon as the text wraps. */
+@container chat-dock (min-width:36rem) {
+  .composer-line:not(.composer-expanded):has(#chat-stop[hidden]):has(#chat-status:empty,.chat-keyboard-hint) {
+    display:flex; flex-wrap:wrap;
+  }
+  .composer-line .chat-compose-footer { margin-inline-start:auto; }
 }
 @container chat-dock (max-width:30rem) {
   .composer-line { grid-template-columns:minmax(0,1fr); padding-inline:6px; }
