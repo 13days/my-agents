@@ -215,4 +215,11 @@ test('three real isolated server processes expose build identity and connect the
  while(Date.now()<readyBy){try{if((await request(receiver,'health')).ok)break;}catch{} await sleep(100);}
  assert.equal((await cli(['whoami'])).panel,primary);
 
+ // Cluster-wide GET /api/tasks fans out across online peers and supports ?localOnly=1
+ const allTasks = await (await request(receiver, 'tasks')).json();
+ assert.ok(Array.isArray(allTasks.items) && Array.isArray(allTasks.preparing) && Array.isArray(allTasks.unavailable));
+ assert.equal(allTasks.unavailable.length, 0);
+ const localTasks = await (await request(receiver, 'tasks?localOnly=1')).json();
+ assert.ok(Array.isArray(localTasks.items) && Array.isArray(localTasks.unavailable));
+
 });
