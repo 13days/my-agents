@@ -119,7 +119,7 @@ applyFontScale(savedFontScale);
         <button type="button" id="fontSmaller" aria-label="缩小字号">−</button><output id="fontScaleValue" aria-live="polite">100%</output><button type="button" id="fontLarger" aria-label="放大字号">＋</button>
       </div></div>
       <div class="display-row"><label for="themeSelect">主题</label><select id="themeSelect"><option value="">跟随系统</option></select></div>
-      <div class="display-row"><span id="wallpaperLabel">背景图</span><div id="wallpaperControls" role="group" aria-labelledby="wallpaperLabel">
+      <div class="display-row" id="wallpaperRow" hidden><span id="wallpaperLabel">背景图</span><div id="wallpaperControls" role="group" aria-labelledby="wallpaperLabel">
         <button type="button" id="wallpaperChoose"><span class="wallpaper-swatch" aria-hidden="true"></span><span id="wallpaperAction">上传图片</span></button>
         <button type="button" id="wallpaperReset" hidden>恢复默认</button>
         <input type="file" id="wallpaperFile" accept="image/jpeg,image/png,image/webp,image/avif" hidden>
@@ -3466,7 +3466,7 @@ function statsHTML(d) {
 
 if (['today','tasks'].includes(localStorage.getItem('panel-section'))) localStorage.setItem('panel-section','sessions');
 // ---------- 语言切换 ----------
-const wallpaper = createPanelWallpaper(ui);
+const wallpaper = window.createPanelWallpaper?.(ui);
 function syncThemeControl() {
   const select = $('#themeSelect');
   select.setAttribute('aria-label', ui('外观主题','Appearance','テーマ'));
@@ -3585,7 +3585,7 @@ function applyLang() {
   conversationSearch.refreshTags();
   updateView.render();
   syncThemeControl();
-  wallpaper.render();
+  wallpaper?.render();
   syncFontControl();
   $('#split-open').title = $('#split-open').ariaLabel = rt('分屏查看对话', 'Split conversations', '会話を分割表示');
   $('#split-open span').textContent = rt('分屏', 'Split', '分割');

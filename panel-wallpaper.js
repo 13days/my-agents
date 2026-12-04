@@ -117,6 +117,7 @@ function createPanelWallpaper(ui) {
   if (channel) channel.onmessage = refresh;
   else window.addEventListener('storage', e => { if (e.key === 'panel-wallpaper-revision') refresh(); });
   window.addEventListener('pageshow', e => { if (e.persisted) refresh(); });
+  document.getElementById('wallpaperRow').hidden = false;
   refresh();
   return { render };
 }
