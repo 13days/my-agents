@@ -1,9 +1,10 @@
 // Reports run on the owner of the data. A standalone executor has transcripts but no panel capture store.
-function historyReports(worker, codexStats) {
+function historyReports(worker, codexStats, workRates) {
   return {
     stats: () => worker.read('stats'), 'codex/stats': () => codexStats.read(),
     wrapped: ({ days }) => worker.read('wrapped', days), voyage: () => worker.read('voyage'),
     live: ({ lang }) => worker.read('live', lang),
+    work: query => worker.read('work', query, { cache: false }), rate: input => workRates.save(input),
     activity: query => worker.read('activity', query),
   };
 }

@@ -41,8 +41,7 @@ applyFontScale(savedFontScale);
 <button type="button" class="tab" data-type="im" title="聊天软件"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H9l-5 4V4Z"/></svg><span class="nav-label">聊天软件</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="proxy" title="电脑与 AI 账号"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M12 10v4"/></svg><span class="nav-label">电脑与 AI 账号</span><span class="cnt"></span></button>
 <div class="nav-group-label" data-nav-group="更多">更多</div>
-<button type="button" class="tab" data-type="stats" title="使用统计"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6"/></svg><span class="nav-label">使用统计</span><span class="cnt"></span></button>
-<button type="button" class="tab" data-type="voyage" title="工作回顾"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 9 4 9-4M5 15l7-3 7 3M12 3v9M12 3l7 6h-7M5 15v3m14-3v3"/></svg><span class="nav-label">工作回顾</span><span class="cnt"></span></button>
+<button type="button" class="tab" data-type="stats" title="工作报告"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6"/></svg><span class="nav-label">工作报告</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="inspector" title="请求诊断"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="nav-label">请求诊断</span><span class="cnt"></span></button>
 <button type="button" class="tab product-hidden" data-type="config" title="配置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">配置</span><span class="cnt"></span></button>
 </nav><div id="navUtilities"><button type="button" class="tab" data-type="settings" title="设置"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6m8 4v6"/></svg><span class="nav-label">设置</span><span class="cnt"></span></button><button type="button" class="tab" data-type="guide" title="使用指南"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/></svg><span class="nav-label">帮助</span><span class="cnt"></span></button><button type="button" id="updates-open" aria-haspopup="dialog" aria-controls="updates-dialog" title="检查更新"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span class="nav-label">检查更新</span></button></div><div id="navFooter"><strong><span class="status-dot"></span><span id="localLabel">本地工作区</span></strong><p>PRIVATE BY DESIGN</p></div></div></aside>
@@ -1305,13 +1304,12 @@ function viewDescription(type) {
     connections:['统一管理消息来源和执行环境。','Manage messaging and execution connections.'],
     capabilities:['查看每台电脑上 Agent 的技能、命令与扩展。','Browse agent tools by computer.'],
     settings:['管理偏好与高级工具。','Manage preferences and advanced tools.'],
-    stats: ['按电脑和引擎查看 Token 用量与费用。', 'Two engines, one workspace. Keep your work and usage in view.'],
+    stats: ['按电脑和项目查看每条对话的用量与费用。', 'See usage and estimates for each conversation on a computer or project.'],
     im: ['连接飞书等聊天软件，接收通知、确认建议，并通过聊天发起和跟进任务。个人消息读取需单独授权。', 'Connect chat apps for notifications, approvals and task control. Reading personal messages requires separate authorization.'],
     guide: ['从第一次对话到多机器协作，按任务找到使用方法。', 'Find your way from a first chat to work across machines.'],
     proxy: ['管理执行任务的电脑，以及引擎使用的账号和模型。', 'Manage the computers that run your tasks and the accounts and models your engines use.', 'タスクを実行するコンピューターを接続し、プロジェクトフォルダーと AI ツールのアカウント、既定のモデルを設定します。'],
     inspector: ['还原每次模型调用，看清请求、上下文与响应。', 'Inspect every model request, context, and response.'],
     sessions: ['找回工作上下文，继续之前的对话。', 'Find your context and pick up where you left off.'],
-    voyage: ['按电脑、项目和时间找回最近的对话。', 'Browse conversations by computer and project.'],
     commands: ['把重复工作，整理成触手可及的命令。', 'Keep your everyday commands organized and close at hand.'],
     skills: ['浏览、维护和发现你的 Claude 技能。', 'Explore and maintain the skills in your workspace.'],
     agents: ['为不同的任务，准备合适的专属助手。', 'Purpose-built assistants for the way you work.'],
@@ -1381,8 +1379,8 @@ const LANGS = [
 const DEFAULT_LANG = 'zh';
 const I18N = {
   zh: {
-    tabs: { heartflow: '助理', settings: '设置', capabilities: '工具箱', connections: '连接', tasks: '任务', today: '今日', guide: '帮助', im: '聊天软件', proxy: '电脑与 AI 账号', commands: '快捷操作', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求诊断', sessions: '对话', voyage: '工作回顾', stats: '使用统计' },
-    typeLabel: { commands: '命令', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求', sessions: '对话', voyage: '工作回顾', stats: '使用统计' },
+    tabs: { heartflow: '助理', settings: '设置', capabilities: '工具箱', connections: '连接', tasks: '任务', today: '今日', guide: '帮助', im: '聊天软件', proxy: '电脑与 AI 账号', commands: '快捷操作', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求诊断', sessions: '对话', voyage: '工作回顾', stats: '工作报告' },
+    typeLabel: { commands: '命令', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求', sessions: '对话', voyage: '工作回顾', stats: '工作报告' },
     search: '搜索名称 / 描述…', mineOnly: '仅自建', all: '全部',
     newBtn: '＋ 新建', edit: '编辑', save: '保存', cancel: '取消', del: '删除', uninstall: '卸载', create: '创建',
     noSelection: '未选择', emptyHint: '← 从左侧选择一个资源，或点击「新建」',
@@ -1435,7 +1433,7 @@ const I18N = {
     },
   },
   en: {
-    tabs: { heartflow: 'Assistant', settings: 'Settings', capabilities: 'Toolbox', connections: 'Connections', tasks: 'Tasks', today: 'Today', guide: 'Help', im: 'Chat apps', proxy: 'Computers & AI accounts', commands: 'Quick actions', skills: 'Skills', agents: 'Agents', plugins: 'Plugins', config: 'Config', workflows: 'Workflows', inspector: 'Inspector', sessions: 'Sessions', voyage: 'Work history', stats: 'Usage' },
+    tabs: { heartflow: 'Assistant', settings: 'Settings', capabilities: 'Toolbox', connections: 'Connections', tasks: 'Tasks', today: 'Today', guide: 'Help', im: 'Chat apps', proxy: 'Computers & AI accounts', commands: 'Quick actions', skills: 'Skills', agents: 'Agents', plugins: 'Plugins', config: 'Config', workflows: 'Workflows', inspector: 'Inspector', sessions: 'Sessions', voyage: 'Work history', stats: 'Work report' },
     typeLabel: { commands: 'command', skills: 'skill', agents: 'agent', plugins: 'plugin', config: 'config', workflows: 'workflow', inspector: 'request', sessions: 'session', voyage: 'voyage', stats: 'stats' },
     search: 'Search name / description…', mineOnly: 'Mine', all: 'All',
     newBtn: '＋ New', edit: 'Edit', save: 'Save', cancel: 'Cancel', del: 'Delete', uninstall: 'Uninstall', create: 'Create',
@@ -1489,8 +1487,8 @@ const I18N = {
     },
   },
   ja: {
-    tabs: { heartflow: 'アシスタント', settings: '設定', capabilities: 'ツールボックス', connections: '接続', tasks: 'タスク', today: '今日', guide: '使い方ガイド', im: 'IM 接続', proxy: 'コンピューターと AI アカウント', commands: '/ コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'キャプチャ', sessions: 'セッション', voyage: '航海', stats: 'ワークスペース' },
-    typeLabel: { commands: 'コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'リクエスト', sessions: 'セッション', voyage: '航海', stats: 'ワークスペース' },
+    tabs: { heartflow: 'アシスタント', settings: '設定', capabilities: 'ツールボックス', connections: '接続', tasks: 'タスク', today: '今日', guide: '使い方ガイド', im: 'IM 接続', proxy: 'コンピューターと AI アカウント', commands: '/ コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'キャプチャ', sessions: 'セッション', voyage: '航海', stats: '作業レポート' },
+    typeLabel: { commands: 'コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'リクエスト', sessions: 'セッション', voyage: '航海', stats: '作業レポート' },
     search: '名前 / 説明を検索…', mineOnly: '自作のみ', all: 'すべて',
     newBtn: '＋ 新規', edit: '編集', save: '保存', cancel: 'キャンセル', del: '削除', uninstall: 'アンインストール', create: '作成',
     noSelection: '未選択', emptyHint: '← 左からアイテムを選択、または「新規」をクリック',
@@ -1563,7 +1561,6 @@ const CAPS = {
   im: { new: false, edit: false, del: false, filter: false, dashboard: true },
   inspector: { new: false, edit: false, del: false, filter: false, dashboard: true, report: true },
   sessions: { new: true, edit: false, del: false, filter: false },
-  voyage:   { new: false, edit: false, del: false, filter: false, dashboard: true, report: true },
   stats:    { new: false, edit: false, del: false, filter: false, dashboard: true, report: true },
 };
 // 支持项目作用域的专区
@@ -1632,6 +1629,7 @@ function readRoute() {
   if (!parts.length) return null;
   if (parts.length === 1 && ['toolbox','capabilities'].includes(parts[0])) return { type:'capabilities', toolbox:new URLSearchParams(location.search), key:null, scope:'', view:'' };
   if (['tasks','today'].includes(parts[0])) return { type:'sessions', key:null, scope:'', view:'', searchTasks:true };
+  if (parts[0] === 'voyage') parts[0] = 'stats';
   if (parts[0] === 'assistant') parts[0] = 'heartflow';
   if (parts[0] === 'feishu') parts[0] = 'im'; // Existing bookmarks keep working.
   if (!Object.hasOwn(CAPS, parts[0]) || parts.length > 2) throw new Error(ui('页面不存在', 'Page not found'));
@@ -1652,7 +1650,8 @@ async function restoreRoute() {
   if (state.editing && !confirm(t('unsaved'))) { history.replaceState({}, '', previous); return; }
   state.editing = false;
   try {
-    const target = readRoute() || { type: Object.hasOwn(CAPS, localStorage.getItem('panel-section')) ? localStorage.getItem('panel-section') : 'sessions', key: null, scope: '', view: '', engine: state.resourceEngine };
+    const savedSection = localStorage.getItem('panel-section');
+    const target = readRoute() || { type: savedSection === 'voyage' ? 'stats' : Object.hasOwn(CAPS, savedSection) ? savedSection : 'sessions', key: null, scope: '', view: '', engine: state.resourceEngine };
     if (isResourceType(target.type)) { state.resourceEngine = knownEngine(target.engine, defaultResourceEngine()); localStorage.setItem('panel-resource-engine', state.resourceEngine); }
     if (CAPS[target.type].report) state.reportMachine = target.machine || (target.key ? 'local' : '');
     if (target.type === 'capabilities') { toolboxParams = target.toolbox; toolbox?.restore(toolboxParams); }
@@ -1741,7 +1740,7 @@ async function renderProductPage(type) {
     if(type==='connections'){
       body=`<p class="product-muted">连接你的消息来源与执行环境。助理使用已授权的消息范围，任务使用可用的执行设备。</p><div class="product-grid">${tile('im','聊天软件','接入飞书 / Lark 或企业微信智能机器人。')}${tile('proxy',t('tabs').proxy,'连接电脑，设置项目文件夹和 AI 账号。')}${tile('heartflow','助理关注范围','选择助理关注的聊天，以及通知与确认方式。')}</div><p class="product-note">机器人连接与个人聊天读取授权是不同能力。飞书机器人已连接，不代表助理可以读取你的所有聊天。</p>`;
     }else{
-      body=`<div class="product-grid">${tile('config','偏好与指令','管理个人偏好及项目约定。')}${tile('connections','连接管理','聊天软件、电脑和 AI 账号。')}${tile('guide','帮助与使用指南','了解如何开始对话和协作。')}</div><section class="product-advanced"><h3>工具与记录</h3><p class="product-muted">需要排查问题或查看详细运行数据时使用。</p><div class="product-grid">${tile('inspector','请求诊断','查看模型请求、上下文和响应。')}${tile('stats','使用统计','查看用量、成本与运行情况。')}${tile('voyage','工作回顾','按电脑、项目和引擎找回最近的对话。')}</div></section>`;
+      body=`<div class="product-grid">${tile('config','偏好与指令','管理个人偏好及项目约定。')}${tile('connections','连接管理','聊天软件、电脑和 AI 账号。')}${tile('guide','帮助与使用指南','了解如何开始对话和协作。')}</div><section class="product-advanced"><h3>工具与记录</h3><p class="product-muted">需要排查问题或查看详细运行数据时使用。</p><div class="product-grid">${tile('inspector','请求诊断','查看模型请求、上下文和响应。')}${tile('stats','工作报告','查看每条对话的 Token 消耗与估算费用。')}</div></section>`;
     }
     if(state.type!==type)return;
     root.innerHTML=`<section class="product-page"><header><h1>${titles[type]}</h1>${type === 'settings' ? `<button type="button" class="btn" popovertarget="displayPanel">${esc(ui('字号与外观', 'Text size & appearance', '文字サイズと外観'))}</button>` : ''}</header>${body}</section>`;

@@ -216,7 +216,9 @@ function ensureProxyInstalled() {
 }
 
 const { historyReports, createMachineReports } = require('./core/machine-reports');
-const transcriptReports = historyReports(historyWorker, codexStats);
+const reportClaudeDir = (process.argv[2] === 'node' && process.env.CLAUDE_CONFIG_DIR) || process.env.CLAUDE_DIR || path.join(os.homedir(), '.claude');
+const workRates = require('./core/work-rates').createWorkRates(require('./core/data-dir').resolveDataDir({ claudeDir: reportClaudeDir }).dir);
+const transcriptReports = historyReports(historyWorker, codexStats, workRates);
 const CLI_CMD = process.argv[2];
 // `my-agents node …` runs only the remote node daemon, never the panel.
 if (CLI_CMD === 'node') {
@@ -931,7 +933,7 @@ function collectSessionRows(isBusy, proxyRuns) {
   }).sort((a, b) => b.last - a.last);
 }
 
-function activityReport({ since, project, engine, offset, limit }) {
+function localActivityRows() {
   const rows = collectSessionRows(() => false, new Set()).filter(s => s.native || s.machineId === machineId());
   const ids = new Set(rows.map(s => s.id)), metadata = sessionStore.read(), archived = new Map();
   for (const e of readHistory()) {
@@ -940,14 +942,78 @@ function activityReport({ since, project, engine, offset, limit }) {
     if (!prior || e.timestamp > prior.last) archived.set(e.sessionId, { id: e.sessionId, title: e.display || e.sessionId,
       project: e.project || '', last: e.timestamp, engine: 'claude', archived: true });
   }
-  const recent = rows.concat([...archived.values()]).filter(s => s.last >= since);
+  return rows.concat([...archived.values()]).map(s => ({
+    id: s.id, title: require('./conversation-state').titleText(s.title) || s.id, engine: s.engine,
+    project: s.project, last: s.last, archived: !!s.archived,
+  }));
+}
+function activityReport({ since, project, engine, offset, limit }) {
+  const recent = localActivityRows().filter(s => s.last >= since);
   const projects = [...new Set(recent.map(s => s.project).filter(Boolean))].sort();
   const engines = [...new Set(recent.map(s => s.engine))].sort();
   const filtered = recent.filter(s => (!project || s.project === project) && (!engine || s.engine === engine))
     .sort((a, b) => b.last - a.last || a.id.localeCompare(b.id));
-  return { projects, engines, total: filtered.length, items: filtered.slice(offset, offset + limit).map(s => ({
-    id: s.id, title: require('./conversation-state').titleText(s.title) || s.id, engine: s.engine, project: s.project, last: s.last, archived: !!s.archived,
-  })) };
+  return { projects, engines, total: filtered.length, items: filtered.slice(offset, offset + limit) };
+}
+
+function workReport(query) {
+  const rows = localActivityRows(), owners = new Map(rows.filter(s => s.engine === 'claude').map(s => [s.id, s]));
+  const { files, sessionFiles } = transcriptFiles();
+  pruneUsageCache(files);
+  const paths = new Map();
+  for (const fp of files) {
+    const main = sessionFiles.has(fp);
+    const parts = path.relative(path.join(CLAUDE_DIR, 'projects'), fp).split(path.sep);
+    if (!main && parts[2] !== 'subagents') continue;
+    const id = main ? path.basename(fp, '.jsonl') : parts[1];
+    const owner = owners.get(id);
+    if (!owner) continue;
+    if (!paths.has(id)) paths.set(id, []);
+    if (main) paths.get(id).unshift(fp);
+    else {
+      paths.get(id).push(fp);
+      try { owner.last = Math.max(owner.last, fs.statSync(fp).mtimeMs); } catch {}
+    }
+  }
+  const rates = workRates.read();
+  const report = require('./core/work-report').buildWorkReport(rows, query, (row, start, add) => {
+    if (row.engine === 'codex') {
+      for (const [day, models] of codexSessions.usageDays(row.id)) {
+        for (const d of models.values()) {
+          const rate = rates.get(d.key), cached = Math.min(d.input, d.cached);
+          const cost = rate ? ((d.input - cached) * rate.inputUsd + cached * rate.cachedUsd + d.output * rate.outputUsd) / 1e6 : null;
+          add(day === 'unknown' ? null : day, d.input + d.output, cost, d.key);
+        }
+      }
+      return;
+    }
+    const requests = new Map();
+    function addClaude(r) {
+      const rate = rates.get(r.model);
+      const cost = rate ? ((r.in + r.cc) * rate.inputUsd + r.cr * rate.cachedUsd + r.out * rate.outputUsd) / 1e6 : costOf(r.model, r);
+      add(r.ms ? new Date(r.ms).toISOString().slice(0, 10) : null, r.in + r.out + r.cr + r.cc, cost, r.model);
+    }
+    for (const fp of paths.get(row.id) || []) {
+      if (start) {
+        try { if (fs.statSync(fp).mtimeMs < start) continue; } catch { continue; }
+      }
+      for (const r of parsedFor(fp)?.records || []) {
+        // A resumed transcript can copy another conversation's requests.
+        if (sessionFiles.has(fp) && r.sessionId && r.sessionId !== row.id && owners.has(r.sessionId)) continue;
+        if (r.ms < start) continue;
+        if (r.key === '|') { addClaude(r); continue; }
+        const previous = requests.get(r.key);
+        if (!previous) requests.set(r.key, r);
+        else {
+          const merged = { ...previous };
+          for (const k of ['in','out','cr','cc','c1']) merged[k] = Math.max(r[k],previous[k]);
+          requests.set(r.key, merged);
+        }
+      }
+    }
+    for (const r of requests.values()) addClaude(r);
+  });
+  return { ...report, rates: [...rates.values()] };
 }
 
 // 按 session id 找 transcript 文件路径（history 无记录时兜底）
@@ -1030,7 +1096,7 @@ function localDay(ts) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-const PARSE_VERSION = 3; // 解析结构变更时 +1，旧缓存自动重建
+const PARSE_VERSION = 4; // 解析结构变更时 +1，旧缓存自动重建
 function parseTranscript(fp) {
   const out = { v: PARSE_VERSION, records: [], userMsgs: 0, userByDay: {}, hourCounts: {}, firstTs: null, toolUses: [] };
   // Stream in bounded chunks and detach retained timestamps so V8 SlicedStrings
@@ -1071,7 +1137,7 @@ function parseTranscript(fp) {
     // 缓存写分 5 分钟 / 1 小时两档（1 小时价格是 2 倍），算费用时要区分
     const c1 = (u.cache_creation && u.cache_creation.ephemeral_1h_input_tokens) || 0;
     out.records.push({
-      key: (m.id || '') + '|' + (d.requestId || ''),
+      key: (m.id || '') + '|' + (d.requestId || ''), sessionId: d.sessionId,
       model: m.model,
       day: ts ? localDay(ts) : null,
       hour: ts ? new Date(ts).getHours() : null,
@@ -2130,7 +2196,7 @@ if (HISTORY_WORKER) {
         },
         messages: ({ id, page }) => sessionHistoryPage(id, page),
         sessionLinks: input => linkArchive.sync(input),
-        toolbox: input => readToolbox(registry.adapter(input.engine), input), voyage: voyageData, activity: activityReport, stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
+        toolbox: input => readToolbox(registry.adapter(input.engine), input), voyage: voyageData, activity: activityReport, work: workReport, stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
       if (!Object.hasOwn(handlers, type)) throw new Error('Unknown history operation');
       parentPort.postMessage({ id, value: await handlers[type](input) });
     } catch (error) { parentPort.postMessage({ id, error: error.message, status: error.status }); }
@@ -2839,6 +2905,11 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(res,404,{error:'接口不存在'});
       }catch(e){return sendJSON(res,e.status||400,{error:e.message});}
     }
+    if (type === 'reports' && parts.length === 3 && parts[2] === 'rate' && req.method === 'PUT') {
+      let input;
+      try { input = JSON.parse(await readBody(req, 4096)); } catch { return sendJSON(res, 400, { error: '单价格式无效' }); }
+      return sendJSON(res, 200, await machineReports.run(url.searchParams.get('machineId'), 'rate', input));
+    }
     if (type === 'reports' && parts.length === 3 && parts[2] === 'budget' && req.method === 'PUT') {
       let body;
       try { body = JSON.parse(await readBody(req, 4096)); } catch { return sendJSON(res, 400, { error: '预算格式无效' }); }
@@ -2847,11 +2918,18 @@ const server = http.createServer(async (req, res) => {
     if (type === 'reports' && req.method === 'GET' && parts.length === 3) {
       if (parts[2] === 'machines') return sendJSON(res, 200, machineReports.inventory());
       if (parts[2] === 'live') return sendJSON(res, 200, await machineReports.run(url.searchParams.get('machineId'), 'live', { lang }));
-      if (parts[2] === 'activity') {
+      if (['work', 'activity'].includes(parts[2])) {
         const query = url.searchParams;
         const input = { since: Number(query.get('since')) || 0, project: query.get('project') || '', engine: query.get('engine') || '',
           offset: Math.max(0, Math.floor(Number(query.get('offset')) || 0)), limit: Math.max(1, Math.min(100, Math.floor(Number(query.get('limit')) || 50))) };
-        return sendJSON(res, 200, await machineReports.run(query.get('machineId'), 'activity', input));
+        if (parts[2] === 'work') {
+          input.days = Number(query.get('days') ?? 7);
+          input.sort = query.get('sort') || 'recent';
+          if (!['recent', 'tokens', 'cost'].includes(input.sort)) {
+            return sendJSON(res, 400, { error: 'sort 可选 recent、tokens 或 cost' });
+          }
+        }
+        return sendJSON(res, 200, await machineReports.run(query.get('machineId'), parts[2], input));
       }
       return sendJSON(res, 404, { error: '报告不存在' });
     }

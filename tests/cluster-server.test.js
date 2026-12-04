@@ -42,6 +42,21 @@ test('three real isolated server processes expose build identity and connect the
  const project = path.join(dir, ids[1], 'claude', 'projects', 'remote');
  fs.mkdirSync(project, { recursive: true });
  fs.writeFileSync(path.join(project, sid + '.jsonl'), JSON.stringify({ type: 'user', sessionId: sid, cwd: project, message: { role: 'user', content: 'Original question' } }) + '\n');
+ const timestamp = new Date().toISOString(), past = new Date(Date.now() - 14*86400000).toISOString();
+ const usage = (id,model,ts,input) => JSON.stringify({type:'assistant',sessionId:sid,timestamp:ts,message:{id,model,usage:{input_tokens:input,output_tokens:20}}});
+ const parent = usage('main','claude-sonnet-4',timestamp,100);
+ fs.appendFileSync(path.join(project,sid+'.jsonl'),[parent,usage('older','claude-sonnet-4',past,1000)].join('\n')+'\n');
+ fs.mkdirSync(path.join(project,sid,'subagents'),{recursive:true});
+ fs.writeFileSync(path.join(project,sid,'subagents','agent-x.jsonl'),[parent,usage('sub','custom-model',timestamp,5)].join('\n')+'\n');
+ const codexId = '57ac88fc-655b-4ccf-9111-c66c3edf5529';
+ const codexPath = path.join(envs[1].CODEX_HOME,'sessions');
+ fs.mkdirSync(codexPath,{recursive:true});
+ const event = (type,payload,ts=timestamp) => JSON.stringify({type,timestamp:ts,payload});
+ const countEvent = (input,cached,output,ts) => event('event_msg',{type:'token_count',info:{total_token_usage:{input_tokens:input,cached_input_tokens:cached,output_tokens:output,reasoning_output_tokens:5}}},ts);
+ fs.writeFileSync(path.join(codexPath,'rollout-test-'+codexId+'.jsonl'),[
+   event('session_meta',{id:codexId,cwd:project}),event('turn_context',{model:'custom-model'}),countEvent(90,50,50,past),
+   countEvent(100,52,55),countEvent(100,52,55),
+ ].join('\n')+'\n');
  const viewer = `http://127.0.0.1:${ports[0]}/api/sessions`;
  const renamed = await fetch(viewer + '/' + sid, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Remote title' }) });
  assert.equal(renamed.status, 200);
@@ -65,6 +80,14 @@ test('three real isolated server processes expose build identity and connect the
    const query = '?machineId=' + id;
    const activity = await (await request(0, 'reports/activity' + query)).json();
    assert.equal(activity.items.some(row => row.id === sid), i === 1);
+   const work = await (await request(0,'reports/work'+query+'&sort=tokens')).json();
+   assert.equal(work.items.some(row=>row.id===sid),i===1);
+   if (i===1) {
+     assert.equal(work.items.find(row=>row.id===sid).pricing,'partial');
+     assert.equal(work.items.find(row=>row.id===codexId).tokens,15);
+     assert.equal(work.totals.tokens,160);
+     assert.ok(Math.abs(work.totals.costUsd-.0006)<1e-12);
+   }
    const record = await (await request(0, 'inspector/1' + query)).json();
    assert.equal(record.model, 'test-' + id);
    const list = await (await request(0, 'inspector' + query)).json();
@@ -72,6 +95,17 @@ test('three real isolated server processes expose build identity and connect the
    const delta = await (await request(0, 'inspector' + query + '&since=' + list.revision)).json();
    assert.equal(delta.unchanged, true);
  }
+ const rateUrl = 'http://127.0.0.1:'+ports[0]+'/api/reports/rate?machineId='+ids[1];
+ const saveRate = body => fetch(rateUrl,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await saveRate({model:'custom-model',inputUsd:-1,outputUsd:1,cachedUsd:1})).status,400);
+ assert.equal((await saveRate({model:'custom-model',inputUsd:1,outputUsd:5,cachedUsd:.1})).status,200);
+ const priced = await (await request(0,'reports/work?machineId='+ids[1]+'&sort=cost&limit=1')).json();
+ assert.equal(priced.totals.pricedItems,2);
+ assert.equal(priced.items.length,1);
+ assert.ok(Math.abs(priced.totals.costUsd-.0007382)<1e-12);
+ assert.deepEqual((await (await request(0,'reports/work?machineId='+ids[0])).json()).rates,[]);
+ assert.equal((await saveRate({model:'custom-model',remove:true})).status,200);
+ assert.equal((await request(0,'reports/work?days=-1')).status,400);
  assert.equal((await request(0,'reports/activity?machineId=missing')).status,404);
  assert.equal((await request(0,'inspector/absent?machineId='+ids[1])).status,404);
  assert.equal((await (await request(0,'stats?machineId='+ids[1])).json()).totalSessions,1);

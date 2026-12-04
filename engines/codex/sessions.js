@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { updateJsonLines, forEachLine } = require('../../core/incremental-jsonl');
+const { updateJsonLines } = require('../../core/incremental-jsonl');
 const { reasoningText } = require('./runner');
 const { messageTimestamp, annotateMessageTimings } = require('../../message-timing');
 
@@ -84,14 +84,6 @@ const SKIP_SEARCH = codexSkipFor(
   { response_item: new Set(['message']) },
 );
 
-function forEachRecord(fp, consume, options) {
-  forEachLine(fp, line => {
-    let d; try { d = JSON.parse(line); } catch { return; }
-    const record = codexRecord(d);
-    if (record) consume(record);
-  }, undefined, options);
-}
-
 function updateRecords(fp, cached, initialize, consume, options) {
   return updateJsonLines(fp, cached, initialize, (state, row) => {
     const record = codexRecord(row);
@@ -114,6 +106,8 @@ function createCodexSessions({ home } = {}) {
       }
     };
     walk(root(), 0);
+    const live = new Set(map.values());
+    for (const fp of statsCache.keys()) if (!live.has(fp)) statsCache.delete(fp);
     fileCache = { at: Date.now(), files: map };
     return map;
   }
@@ -233,36 +227,36 @@ function createCodexSessions({ home } = {}) {
   // Token usage per day/model plus the most recent subscription quota snapshot.
   const statsCache = new Map();
   function fileStats(fp) {
-    const st = fs.statSync(fp), cached = statsCache.get(fp);
-    if (cached?.size === st.size && cached.mtime === st.mtimeMs) return cached.value;
-    const daily = new Map(), models = new Map();
-    let rateLimits = null, rateAt = 0;
-    {
-      let model = '', prev = null;
-      forEachRecord(fp, ({ ts, kind, p }) => {
-        if (kind === 'turn_context' && p.model) model = p.model;
-        if (kind === 'event_msg' && p.type === 'thread_settings_applied' && p.thread_settings?.model) model = p.thread_settings.model;
-        if (kind !== 'event_msg' || p.type !== 'token_count') return;
-        const at = Date.parse(ts) || 0;
-        if (p.rate_limits && at >= rateAt) { rateLimits = p.rate_limits; rateAt = at; }
-        const total = p.info?.total_token_usage;
-        if (!total) return;
-        const delta = {};
-        for (const key of ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens']) delta[key] = Math.max(0, (total[key] || 0) - (prev?.[key] || 0));
-        prev = total;
-        if (!Object.values(delta).some(Boolean)) return;
-        const day = at ? new Date(at).toISOString().slice(0, 10) : 'unknown';
-        const m = model || 'unknown';
-        for (const [map, key] of [[daily, day], [models, m]]) {
-          const row = map.get(key) || { key, input: 0, cached: 0, output: 0, reasoning: 0, turns: 0 };
-          row.input += delta.input_tokens; row.cached += delta.cached_input_tokens; row.output += delta.output_tokens; row.reasoning += delta.reasoning_output_tokens; row.turns++;
-          map.set(key, row);
-        }
-      }, { skip: SKIP_STATS });
-    }
-    const value = { daily: [...daily.values()], models: [...models.values()], rateLimits, rateAt };
-    statsCache.set(fp, { size: st.size, mtime: st.mtimeMs, value });
-    return value;
+    const state = updateRecords(fp, statsCache.get(fp), () => ({
+      daily: new Map(), models: new Map(), work: new Map(), model: '', previous: null, rateAt: 0, rateLimits: null,
+    }), (state, { ts, kind, p }) => {
+      if (kind === 'turn_context' && p.model) state.model = p.model;
+      if (kind === 'event_msg' && p.type === 'thread_settings_applied' && p.thread_settings?.model) state.model = p.thread_settings.model;
+      if (kind !== 'event_msg' || p.type !== 'token_count') return;
+      const at = Date.parse(ts) || 0;
+      if (p.rate_limits && at >= state.rateAt) { state.rateLimits = p.rate_limits; state.rateAt = at; }
+      const total = p.info?.total_token_usage;
+      if (!total) return;
+      const delta = {};
+      for (const key of ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens']) {
+        delta[key] = Math.max(0, (total[key] || 0) - (state.previous?.[key] || 0));
+      }
+      state.previous = total;
+      if (!Object.values(delta).some(Boolean)) return;
+      const day = at ? new Date(at).toISOString().slice(0, 10) : 'unknown';
+      const model = state.model || 'unknown';
+      let dayModels = state.work.get(day);
+      if (!dayModels) { dayModels = new Map(); state.work.set(day, dayModels); }
+      for (const [map, key] of [[state.daily, day], [state.models, model], [dayModels, model]]) {
+        const row = map.get(key) || { key, input: 0, cached: 0, output: 0, reasoning: 0, turns: 0 };
+        row.input += delta.input_tokens; row.cached += delta.cached_input_tokens;
+        row.output += delta.output_tokens; row.reasoning += delta.reasoning_output_tokens; row.turns++;
+        map.set(key, row);
+      }
+    }, { skip: SKIP_STATS });
+    if (state) statsCache.set(fp, state);
+    else statsCache.delete(fp);
+    return state;
   }
   function stats() {
     const daily = new Map(), models = new Map();
@@ -270,10 +264,11 @@ function createCodexSessions({ home } = {}) {
     const paths = new Set(files().values());
     for (const fp of statsCache.keys()) if (!paths.has(fp)) statsCache.delete(fp);
     for (const fp of paths) {
-      let value; try { value = fileStats(fp); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+      const value = fileStats(fp);
+      if (!value) continue;
       sessions++;
       if (value.rateAt >= rateAt) { rateAt = value.rateAt; rateLimits = value.rateLimits; }
-      for (const [map, rows] of [[daily, value.daily], [models, value.models]]) for (const row of rows) {
+      for (const [map, rows] of [[daily, value.daily.values()], [models, value.models.values()]]) for (const row of rows) {
         const merged = map.get(row.key) || { key: row.key, input: 0, cached: 0, output: 0, reasoning: 0, turns: 0 };
         for (const key of ['input', 'cached', 'output', 'reasoning', 'turns']) merged[key] += row[key];
         map.set(row.key, merged);
@@ -282,6 +277,10 @@ function createCodexSessions({ home } = {}) {
     const totals = [...models.values()].reduce((a, r) => ({ input: a.input + r.input, cached: a.cached + r.cached, output: a.output + r.output, reasoning: a.reasoning + r.reasoning, turns: a.turns + r.turns }), { input: 0, cached: 0, output: 0, reasoning: 0, turns: 0 });
     return { sessions, totals, daily: [...daily.values()].sort((a, b) => a.key.localeCompare(b.key)), models: [...models.values()].sort((a, b) => b.input + b.output - a.input - a.output), rateLimits, rateLimitsAt: rateAt || null };
   }
-  return { list, messages, pathFor, provider, stats, files };
+  function usageDays(id) {
+    const fp = pathFor(id);
+    return fp ? fileStats(fp)?.work || [] : [];
+  }
+  return { list, messages, pathFor, provider, stats, files, usageDays };
 }
 module.exports = { createCodexSessions, codexRecord, codexUserText, codexAssistantText, stripGatewayContext, SKIP_SEARCH, codexSkipFor };
