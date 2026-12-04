@@ -49,15 +49,21 @@ applyFontScale(savedFontScale);
 <aside id="sidebar"><div class="library-header"><span id="libraryTitle">资源</span><span id="libraryCount"></span><button type="button" id="libraryCollapse" class="panel-toggle" aria-label="收起列表" title="收起列表"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="projbar"><select id="projSel"><option value="">全局</option></select></div>
   <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button>
-    <div id="session-history" role="group">
-      <button type="button" data-library-nav="back"></button>
-      <button type="button" data-library-nav="forward"></button>
-    </div>
   </div>
   <button type="button" id="session-tag-clear" hidden></button>
   <button type="button" id="search-project-clear" hidden></button>
   <div id="session-engines" hidden></div>
-  <div id="session-library-tools" hidden></div>
+  <div id="session-library-tools" hidden>
+    <div class="library-modes" role="group">
+      <button type="button" data-library-mode="list"></button>
+      <button type="button" data-library-mode="tags"></button>
+    </div>
+    <div id="session-history" role="group">
+      <button type="button" data-library-nav="back"></button>
+      <button type="button" data-library-nav="forward"></button>
+    </div>
+    <button type="button" class="library-tool"></button>
+  </div>
   <div id="filterbar">
     <button type="button" class="fbtn active" data-origin="user" aria-pressed="true">仅自建</button>
     <button type="button" class="fbtn" data-origin="all" aria-pressed="false">全部</button>

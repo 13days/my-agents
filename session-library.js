@@ -43,25 +43,25 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
   function toolbar(host, visible) {
     host.hidden = !visible;
     if (!visible) return;
-    const modes = document.createElement('div');
-    modes.className = 'library-modes'; modes.setAttribute('role','group');
+    const modes = host.querySelector('.library-modes');
     modes.setAttribute('aria-label',rt('对话分组','Group conversations','会話の分類'));
-    for (const [value,label] of [['list',rt('列表','List','リスト')],['tags',rt('按标签','By tag','タグ別')]]) {
-      const b = button(label); b.dataset.libraryMode = value;
+    for (const b of modes.querySelectorAll('button')) {
+      const value = b.dataset.libraryMode;
+      b.textContent = value === 'list' ? rt('列表','List','リスト') : rt('按标签','By tag','タグ別');
       b.setAttribute('aria-pressed',String(value === mode));
       b.onclick = () => {
         if (mode === value) return;
         mode = value; localStorage.setItem('panel-session-grouping',mode);
-        toolbar(host,true); changed(); host.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+        toolbar(host,true); changed(); b.focus({preventScroll:true});
       };
-      modes.append(b);
     }
     const label = mode === 'list' ? rt('新建文件夹','New folder','フォルダーを作成') : rt('管理标签','Manage tags','タグを管理');
-    const action = button(label, mode === 'list' ? 'folderPlus' : 'tag');
+    const action = host.querySelector('.library-tool');
+    action.dataset.libraryAction = mode;
+    action.title = label; action.setAttribute('aria-label',label);
+    action.innerHTML = icon(mode === 'list' ? 'folderPlus' : 'tag');
     const text = document.createElement('span'); text.textContent = label; action.append(text);
-    action.className = 'library-tool'; action.dataset.libraryAction = mode;
     action.onclick = () => mode === 'list' ? folderDialog({}) : tags.open(null);
-    host.replaceChildren(modes, action);
   }
   function folderDialog({folder,item} = {}) {
     const d = document.createElement('dialog');
@@ -229,7 +229,7 @@ function createSessionVisitHistory(host, {icon, rt, current, title, open}) {
   const controls = [...host.querySelectorAll('button')].map(button => {
     const back = button.dataset.libraryNav === 'back';
     const target = () => back ? (current() ? cursor - 1 : cursor) : cursor + 1;
-    button.innerHTML = icon('arrow');
+    button.innerHTML = icon('disclosure');
     button.onclick = () => {
       const index = target();
       if (!visits[index]) return;
