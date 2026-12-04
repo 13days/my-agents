@@ -116,25 +116,29 @@ function createThreadContext({ client, appId: appIdOf = '', botName: botNameOf =
     const imageRefs = [];
     let used = 0, omitted = 0, latest = since;
     for (let i = items.length - 1; i >= 0; i--) {
-      const text = messageText(items[i]);
+      let text = messageText(items[i]);
       if (!text) continue;
-      const line = `[${clock(items[i].create_time)}] ${who(items[i])}：${text}`;
-      if (used + line.length > maxChars) { omitted = i + 1; break; }
-      lines.unshift(line); used += line.length;
-      latest = Math.max(latest, Number(items[i].create_time) || 0);
+      let attachedHere = false;
       if (imageRefs.length < 4 && items[i].message_id) {
         for (const fileKey of messageImageKeys(items[i])) {
           if (imageRefs.length >= 4) break;
           imageRefs.unshift({ messageId: items[i].message_id, fileKey });
+          attachedHere = true;
         }
       }
+      if (attachedHere) text = text.replace(/\[图片\]/g, '[图片（已随本轮消息附带，请直接查看）]');
+      const line = `[${clock(items[i].create_time)}] ${who(items[i])}：${text}`;
+      if (used + line.length > maxChars) { omitted = i + 1; break; }
+      lines.unshift(line); used += line.length;
+      latest = Math.max(latest, Number(items[i].create_time) || 0);
     }
     if (!lines.length) return { text: '', latest, imageRefs: [] };
     const scope = inThread ? '当前话题' : '当前群聊最近';
     const header = `[my-agents 飞书${scope}消息，由机器人只读获取，按时间先后排列]` +
       (since ? '\n更早的消息已在此前轮次提供。' : '') +
       (omitted ? `\n（更早的 ${omitted} 条因长度省略）` : '');
-    const footer = '用户提到“上面的消息”“这个话题”等时，指的就是以上内容。无需再用个人身份调用 bytedcli 或 lark-cli 读取飞书历史。\n[/my-agents 飞书话题消息]';
+    const imageNote = imageRefs.length ? '上述标注“已随本轮消息附带”的图片已作为本轮图片附件传入，请直接查看图片内容回答，不要误判为只有占位文本。\n' : '';
+    const footer = imageNote + '用户提到“上面的消息”“这个话题”等时，指的就是以上内容。无需再用个人身份调用 bytedcli 或 lark-cli 读取飞书历史。\n[/my-agents 飞书话题消息]';
     return { text: `${header}\n${lines.join('\n')}\n${footer}`, latest, imageRefs };
   }
   return { read };

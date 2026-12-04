@@ -54,5 +54,7 @@ test('thread context extracts imageRefs from prior image and post messages in or
     { messageId: 'm1', fileKey: 'img_v3_aaa' },
     { messageId: 'm2', fileKey: 'img_v3_bbb' },
   ]);
+  assert.match(out.text, /\[图片（已随本轮消息附带，请直接查看）\]/);
+  assert.match(out.text, /已作为本轮图片附件传入/);
 });
 
