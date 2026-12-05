@@ -167,3 +167,35 @@ test('a slow follower receives one snapshot transfer at a time instead of a new 
   await sleep(600);
   if (leader !== 'c') assert.ok(inflight.max <= 1, `concurrent snapshot pushes to slow follower: ${inflight.max}`);
 });
+
+test('codec-2 followers receive compressed deltas and recover with a full snapshot after local drift', async t => {
+  const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+  const pushes = [];
+  for (const id of ['a', 'b', 'c']) {
+    const original = f.networks[id].call.bind(f.networks[id]);
+    f.networks[id].call = async (other, method, params, options) => {
+      if (method === 'cluster.snapshot' && params.codec) {
+        const changed = JSON.parse(require('zlib').gunzipSync(Buffer.from(params.data, 'base64')).toString());
+        pushes.push({ to: other, changed: Object.keys(changed) });
+      }
+      return original(other, method, params, options);
+    };
+  }
+  t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
+  for (const dir of Object.values(f.dirs)) { fs.writeFileSync(path.join(dir, 'panel-feishu.json'), '{"enabled":true}'); fs.writeFileSync(path.join(dir, 'panel-feishu-state.json'), '{"n":0}'); }
+  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(220);
+  const leader = Object.keys(f.clusters).find(id => f.clusters[id].status().role === 'leader');
+  const follower = Object.keys(f.clusters).find(id => id !== leader);
+  fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), '{"n":1}'); await sleep(150);
+  pushes.length = 0;
+  fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), '{"n":2}'); await sleep(150);
+  const later = pushes.filter(p => p.to === follower);
+  assert.ok(later.length >= 1, 'a delta was pushed');
+  assert.deepEqual(later[0].changed, ['panel-feishu-state.json']);
+  assert.equal(fs.readFileSync(path.join(f.dirs[follower], 'panel-feishu-state.json'), 'utf8'), '{"n":2}');
+  // A follower file that drifted locally cannot be reconstructed; the leader falls back to sending every file.
+  fs.writeFileSync(path.join(f.dirs[follower], 'panel-feishu.json'), '{"enabled":false}');
+  fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), '{"n":3}'); await sleep(250);
+  assert.equal(fs.readFileSync(path.join(f.dirs[follower], 'panel-feishu-state.json'), 'utf8'), '{"n":3}');
+  assert.equal(fs.readFileSync(path.join(f.dirs[follower], 'panel-feishu.json'), 'utf8'), '{"enabled":true}');
+});

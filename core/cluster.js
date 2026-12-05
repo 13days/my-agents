@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { performance } = require('perf_hooks');
 const { atomicWriteFile, atomicWriteJson } = require('./safe-fs');
 
@@ -57,13 +58,43 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   // One snapshot transfer per follower at a time, with a timeout sized to the payload. On a slow link
   // (e.g. a laptop on VPN) a fixed 3s timeout re-sent the full snapshot every heartbeat, stacking
   // megabytes on the socket until keepalives starved and the connection dropped.
-  const snapshotPushes = new Map();
-  const pushSnapshot = (id, snapshot) => {
+  // Followers that support codec 2 receive only files changed since their last applied snapshot, gzip-compressed.
+  // Full snapshots still go to older members, which would otherwise treat a partial file set as deletions.
+  const snapshotPushes = new Map(), followerManifests = new Map();
+  const hashOf = text => crypto.createHash('sha256').update(text).digest('hex');
+  const encodeSnapshot = (id, snapshot) => {
+    const manifest = Object.fromEntries(Object.entries(snapshot.files || {}).map(([name, text]) => [name, hashOf(text)]));
+    const known = followerManifests.get(id) || {};
+    const changed = Object.fromEntries(Object.entries(snapshot.files || {}).filter(([name]) => known[name] !== manifest[name]));
+    const data = zlib.gzipSync(Buffer.from(JSON.stringify(changed))).toString('base64');
+    return { payload: { term: snapshot.term, index: snapshot.index, checksum: snapshot.checksum, codec: 'gzip-delta', manifest, data }, manifest };
+  };
+  const pushSnapshot = (id, snapshot, delta = false) => {
     if (snapshotPushes.has(id)) return;
-    const bytes = Buffer.byteLength(JSON.stringify(snapshot.files || {}));
+    const encoded = delta ? encodeSnapshot(id, snapshot) : null;
+    const body = encoded ? encoded.payload : snapshot;
+    const bytes = encoded ? body.data.length : Buffer.byteLength(JSON.stringify(snapshot.files || {}));
     const timeout = Math.min(120000, 5000 + Math.ceil(bytes / (64 * 1024)) * 1000);
-    const job = network.call(id, 'cluster.snapshot', snapshot, { timeout }).catch(() => {}).finally(() => snapshotPushes.delete(id));
+    const job = network.call(id, 'cluster.snapshot', body, { timeout })
+      .then(reply => { if (!encoded) return; if (reply?.applied || reply?.snapshotIndex >= snapshot.index) followerManifests.set(id, encoded.manifest); else if (reply?.needFull) followerManifests.delete(id); })
+      .catch(() => { followerManifests.delete(id); })
+      .finally(() => snapshotPushes.delete(id));
     snapshotPushes.set(id, job);
+  };
+  // Rebuild a full snapshot from a delta using this member's current files; any mismatch asks the leader for everything.
+  const decodeSnapshot = snapshot => {
+    if (snapshot?.codec !== 'gzip-delta') return snapshot;
+    if (!snapshot.manifest || typeof snapshot.manifest !== 'object' || typeof snapshot.data !== 'string') throw Object.assign(new Error('集群快照格式无效'), { needFull: true });
+    const changed = JSON.parse(zlib.gunzipSync(Buffer.from(snapshot.data, 'base64')).toString('utf8'));
+    const files = {};
+    for (const [name, hash] of Object.entries(snapshot.manifest)) {
+      if (!syncable(name)) throw Object.assign(new Error('集群快照文件无效'), { needFull: true });
+      let text = changed[name];
+      if (typeof text !== 'string') { try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { text = null; } }
+      if (typeof text !== 'string' || hashOf(text) !== hash) throw Object.assign(new Error('本地快照文件与主节点不一致'), { needFull: true });
+      files[name] = text;
+    }
+    return { term: snapshot.term, index: snapshot.index, checksum: snapshot.checksum, files };
   };
   const persist = () => { try { atomic(stateFile, saved); } catch (error) { log.warn?.('集群状态保存失败：' + error.message); } };
   const gatewayStop = async () => { if (role === 'leader') role = 'fenced'; leaseUntil = 0; clearTimeout(leaseTimer); await gateway.stop(); };
@@ -100,7 +131,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     if (await observeTerm(higher) || stopped || role !== 'leader' || saved.term !== roundTerm) return;
     let acks = 1;
     rounds.push({ at: now(), ms: Math.round(monotonicNow() - startedAt), results: results.map(r => r.status === 'fulfilled' ? `${r.value.id}:${r.value.value?.accepted === false ? 'rejected@' + r.value.value?.term : 'ok'}` : 'error:' + String(r.reason?.message || r.reason).slice(0, 60)) }); if (rounds.length > 12) rounds.shift();
-    for (const result of results) if (result.status === 'fulfilled' && result.value.value?.term === saved.term && result.value.value.accepted !== false && voters.some(v => v.id === result.value.id)) { acks++; peerReports.set(result.value.id, { gateway: result.value.value.gateway, at: now() }); if ((result.value.value.snapshotIndex || 0) < snapshot.index) pushSnapshot(result.value.id, snapshot); }
+    for (const result of results) if (result.status === 'fulfilled' && result.value.value?.term === saved.term && result.value.value.accepted !== false && voters.some(v => v.id === result.value.id)) { acks++; peerReports.set(result.value.id, { gateway: result.value.value.gateway, at: now() }); if ((result.value.value.snapshotIndex || 0) < snapshot.index) pushSnapshot(result.value.id, snapshot, result.value.value.snapshotCodec === 2); }
     if (acks >= quorum) {
       leaseUntil = startedAt + leaseMs;
       if (monotonicNow() >= leaseUntil) { stepDown('heartbeat_slower_than_lease'); await gatewayStop(); role = 'follower'; resetElection(); return; }
@@ -146,9 +177,15 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     if (request.term > saved.term || role === 'leader' && request.leaderId !== config.nodeId) { saved.term = request.term; saved.votedFor = ''; persist(); await gatewayStop(); }
     peerReports.set(request.leaderId, { gateway: request.gateway, at: now() });
     leaderId = request.leaderId; role = self.witness ? 'witness' : 'follower'; lastLeaderAt = monotonicNow(); resetElection();
-    return { term: saved.term, accepted: true, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase() };
+    return { term: saved.term, accepted: true, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase(), snapshotCodec: 2 };
   });
-  network.handle('cluster.snapshot', async (from, snapshot) => ({ term: saved.term, applied: from === leaderId && role !== 'leader' && snapshot.term === saved.term ? await applySnapshot(snapshot) : false, snapshotIndex: saved.snapshotIndex }));
+  network.handle('cluster.snapshot', async (from, snapshot) => {
+    if (!(from === leaderId && role !== 'leader' && snapshot.term === saved.term)) return { term: saved.term, applied: false, snapshotIndex: saved.snapshotIndex };
+    if (snapshot.index <= saved.snapshotIndex) return { term: saved.term, applied: false, snapshotIndex: saved.snapshotIndex };
+    let full;
+    try { full = decodeSnapshot(snapshot); } catch (error) { if (error.needFull) return { term: saved.term, applied: false, needFull: true, snapshotIndex: saved.snapshotIndex }; throw error; }
+    return { term: saved.term, applied: await applySnapshot(full), snapshotIndex: saved.snapshotIndex };
+  });
   network.handle('cluster.transfer', async (_, request) => {
     if (request.target !== config.nodeId || self.witness || (request.snapshotIndex || 0) > saved.snapshotIndex) return { accepted: false };
     if (request.term >= saved.term) { saved.term = request.term; saved.votedFor = ''; persist(); clearTimeout(timer); setTimeout(() => runCampaign({ handover: true }), 0); }
