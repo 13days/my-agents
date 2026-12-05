@@ -52,3 +52,12 @@ test('stopping a remote watch closes the subscription on the owning panel', asyn
   await new Promise(r => setTimeout(r, 10));
   assert.equal(host.size(), 0);
 });
+
+test('the replicated ownership table routes a follow-up without probing every panel', async () => {
+  const probed = [];
+  const call = async (peer, method) => { if (method === 'sessions.imLive') { probed.push(peer); return { busy: false }; } return { sessionId: 's', machineId: 'devbox' }; };
+  const turns = createRemoteIMTurns({ peers: () => ['a', 'b'], call, ownerOf: id => id === 's' ? 'b' : '' });
+  assert.deepEqual(await turns.submit({ sessionId: 's' }), { sessionId: 's', machineId: 'devbox' });
+  assert.equal(turns.owner('s'), 'b');
+  assert.deepEqual(probed, []);
+});

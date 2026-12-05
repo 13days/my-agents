@@ -7,7 +7,7 @@ const { atomicWriteFile, atomicWriteJson } = require('./safe-fs');
 
 const load = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 function atomic(file, value) { atomicWriteJson(file, value, { spaces: 2, trailingNewline: true, mode: 0o600, dirMode: 0o700 }); }
-function createCluster({ dir, config, network, gateway = { start: async () => {}, stop: async () => {} }, canTransfer = () => true, now = Date.now, monotonicNow = () => performance.now(), random = Math.random, heartbeatMs = 500, electionMinMs = 2500, leaseMs = 4000, log = console }) {
+function createCluster({ dir, config, network, gateway = { start: async () => {}, stop: async () => {} }, canTransfer = () => true, ownedSessions = () => [], now = Date.now, monotonicNow = () => performance.now(), random = Math.random, heartbeatMs = 500, electionMinMs = 2500, leaseMs = 4000, log = console }) {
   const stateFile = path.join(dir, 'panel-cluster-state.json');
   const members = config.members || [], self = members.find(item => item.id === config.nodeId);
   if (!self) throw new Error('本机不在集群成员列表中');
@@ -16,6 +16,17 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   let role = self.witness ? 'witness' : 'follower', leaderId = '', leaseUntil = 0, timer = null, heartbeat = null, leaseTimer = null, stopped = true, campaigning = false;
   let lastLeaderAt = monotonicNow(), preferred = config.preferred || '', snapshotChecksum = '', heartbeatBusy = false;
   const peerReports = new Map();
+  // Cluster-wide session ownership: which panel holds the live run of each session. Followers
+  // report their sessions in heartbeat replies; the leader merges them and broadcasts the table
+  // in the next heartbeat, so every entry point (IM, web, agents, schedules) asks the same table.
+  const ownedReports = new Map(); let owners = {};
+  const ownedNow = () => { try { return [...new Set(ownedSessions())].filter(id => typeof id === 'string' && id).slice(0, 500); } catch { return []; } };
+  const mergeOwners = () => {
+    const table = {}, fresh = now() - leaseMs * 3;
+    for (const [id, report] of ownedReports) { if (report.at < fresh) { ownedReports.delete(id); continue; } for (const sid of report.sessions) table[sid] = id; }
+    for (const sid of ownedNow()) table[sid] = config.nodeId;
+    return table;
+  };
   // Last election and step-down, kept for diagnosing why a node did or did not become leader.
   let lastCampaign = null, lastStepDown = null;
   // Recent heartbeat rounds and the worst event-loop stall: a blocked loop silently lets the lease lapse.
@@ -125,13 +136,14 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     const roundTerm = saved.term, startedAt = monotonicNow();
     try {
     const snapshot = localSnapshot();
-    const message = { term: saved.term, leaderId: config.nodeId, leaseMs, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase() };
+    owners = mergeOwners();
+    const message = { term: saved.term, leaderId: config.nodeId, leaseMs, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase(), owners };
     const results = await network.broadcast('cluster.heartbeat', message, { timeout: Math.min(Math.floor(leaseMs / 3), 2000) });
     const higher = Math.max(saved.term, ...results.filter(r => r.status === 'fulfilled').map(r => Number(r.value.value?.term) || 0));
     if (await observeTerm(higher) || stopped || role !== 'leader' || saved.term !== roundTerm) return;
     let acks = 1;
     rounds.push({ at: now(), ms: Math.round(monotonicNow() - startedAt), results: results.map(r => r.status === 'fulfilled' ? `${r.value.id}:${r.value.value?.accepted === false ? 'rejected@' + r.value.value?.term : 'ok'}` : 'error:' + String(r.reason?.message || r.reason).slice(0, 60)) }); if (rounds.length > 12) rounds.shift();
-    for (const result of results) if (result.status === 'fulfilled' && result.value.value?.term === saved.term && result.value.value.accepted !== false && voters.some(v => v.id === result.value.id)) { acks++; peerReports.set(result.value.id, { gateway: result.value.value.gateway, at: now() }); if ((result.value.value.snapshotIndex || 0) < snapshot.index) pushSnapshot(result.value.id, snapshot, result.value.value.snapshotCodec === 2); }
+    for (const result of results) if (result.status === 'fulfilled' && result.value.value?.term === saved.term && result.value.value.accepted !== false && voters.some(v => v.id === result.value.id)) { acks++; peerReports.set(result.value.id, { gateway: result.value.value.gateway, at: now() }); if (Array.isArray(result.value.value.owned)) ownedReports.set(result.value.id, { sessions: result.value.value.owned, at: now() }); if ((result.value.value.snapshotIndex || 0) < snapshot.index) pushSnapshot(result.value.id, snapshot, result.value.value.snapshotCodec === 2); }
     if (acks >= quorum) {
       leaseUntil = startedAt + leaseMs;
       if (monotonicNow() >= leaseUntil) { stepDown('heartbeat_slower_than_lease'); await gatewayStop(); role = 'follower'; resetElection(); return; }
@@ -177,7 +189,8 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     if (request.term > saved.term || role === 'leader' && request.leaderId !== config.nodeId) { saved.term = request.term; saved.votedFor = ''; persist(); await gatewayStop(); }
     peerReports.set(request.leaderId, { gateway: request.gateway, at: now() });
     leaderId = request.leaderId; role = self.witness ? 'witness' : 'follower'; lastLeaderAt = monotonicNow(); resetElection();
-    return { term: saved.term, accepted: true, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase(), snapshotCodec: 2 };
+    if (request.owners && typeof request.owners === 'object') owners = request.owners;
+    return { term: saved.term, accepted: true, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase(), snapshotCodec: 2, owned: ownedNow() };
   });
   network.handle('cluster.snapshot', async (from, snapshot) => {
     if (!(from === leaderId && role !== 'leader' && snapshot.term === saved.term)) return { term: saved.term, applied: false, snapshotIndex: saved.snapshotIndex };
@@ -230,7 +243,17 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   }
   async function start() { stopped = false; network.start(); await gateway.stop(); resetElection(); }
   async function stop() { stopped = true; clearTimeout(timer); clearTimeout(leaseTimer); clearInterval(heartbeat); network.stop(); await gateway.stop(); }
-  return { start, stop, status, transfer, campaign, canStart: validLeader };
+  // '' when no other panel is known to hold the session. Our own live runs always win over the
+  // replicated table, which can lag one heartbeat behind.
+  function ownerOf(sessionId) {
+    if (!sessionId) return '';
+    if (ownedNow().includes(sessionId)) return config.nodeId;
+    const hasLeader = validLeader() || !!leaderId && monotonicNow() - lastLeaderAt < leaseMs * 3;
+    if (!hasLeader) return '';
+    const owner = owners[sessionId] || '';
+    return owner && members.some(item => item.id === owner) ? owner : '';
+  }
+  return { start, stop, status, transfer, campaign, canStart: validLeader, ownerOf, owners: () => ({ ...owners }) };
 }
-function createStandalone(gateway) { return { start: () => gateway.start(), stop: () => gateway.stop(), status: () => ({ enabled: false, role: 'leader', leader: 'local', automaticFailover: false, members: [] }), transfer: async () => { throw new Error('未配置集群'); }, canStart: () => true }; }
+function createStandalone(gateway) { return { ownerOf: () => '', owners: () => ({}), start: () => gateway.start(), stop: () => gateway.stop(), status: () => ({ enabled: false, role: 'leader', leader: 'local', automaticFailover: false, members: [] }), transfer: async () => { throw new Error('未配置集群'); }, canStart: () => true }; }
 module.exports = { createCluster, createStandalone };

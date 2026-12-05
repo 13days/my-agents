@@ -11,7 +11,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 //
 // Every run publishes the same event vocabulary (see core/events.js) into a
 // replayable job so a reconnecting client resumes where it left off.
-function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, runStore = null, log = console }) {
+function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, runStore = null, remoteOwner = null, log = console }) {
   const runs = new Map(), resumingInputs = new Map();
   const aliases = new Map(), handoffAliases = new Set(), preparations = new Map();
   runStore?.recover();
@@ -80,6 +80,11 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation } = {}) {
     if (input.sessionId && [...preparations.values()].some(item => item.requestedId && resolveId(item.requestedId) === resolveId(input.sessionId))) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
     const turn = validateInput(input);
+    // Another panel holds this session's live run; the executor would refuse a second claim.
+    if (input.sessionId && remoteOwner && input.switchMachine !== true && !live(runs.get(resolveId(input.sessionId)))) {
+      const owner = await remoteOwner(resolveId(input.sessionId));
+      if (owner) throw Object.assign(httpError(409, `此会话正在「${owner.label || owner.id}」面板上运行，请在该面板继续，或等本轮结束`), { code: 'OWNED_ELSEWHERE', ownerPanel: owner.id });
+    }
     const conversationId = runStore?.find(input.sessionId)?.conversationId || (typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? input.sessionId : crypto.randomUUID());
     const record = runStore?.begin({
       ...(agentRequest && { agentRequest }),
@@ -350,6 +355,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     start, send, continueInput, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, get, current, busy, resolveId, sweepStalled,
     tasks: () => runStore?.list() || [...preparations.values()],
     preparing: () => [...preparations.values()].map(({ controller, ...row }) => row),
+    liveSessions: () => { const ids = new Set(); for (const run of runs.values()) if (live(run) && !run.stopped && run.session) { ids.add(run.id); if (run.requestedId) ids.add(run.requestedId); } for (const item of preparations.values()) { if (item.requestedId) ids.add(item.requestedId); } return [...ids]; },
     running: () => [...preparations.values()].map(item => item.conversationId).concat([...runs.values()].filter(run => live(run) && (run.session.currentId || run.session.pendingCount || run.session.busy)).map(run => run.id)),
     shutdown() { clearInterval(stallTimer); for (const item of preparations.values()) item.controller.abort(); for (const run of runs.values()) if (live(run)) { try { run.session.stop(); } catch (e) { log.warn?.(e.message); } } },
   };

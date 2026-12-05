@@ -35,9 +35,13 @@ function createWatchHost({ watch, isClosed, ttlMs = 60000, maxQueue = 5000 }) {
 }
 
 // IM side: find the panel running the session, forward the turn, mirror events.
-function createRemoteIMTurns({ peers, call, intervalMs = 1000, probeTimeout = 3000, sendTimeout = 15000, log = console }) {
+function createRemoteIMTurns({ peers, call, ownerOf = () => '', intervalMs = 1000, probeTimeout = 3000, sendTimeout = 15000, log = console }) {
   const owners = new Map();
+  // The replicated ownership table answers without a round trip; probing every panel covers the
+  // second or so before a newly started run appears in it.
   async function findOwner(sessionId) {
+    const known = ownerOf(sessionId);
+    if (known) return known;
     const results = await Promise.all(peers().map(id => call(id, 'sessions.imLive', { sessionId }, { timeout: probeTimeout }).then(r => r?.busy ? id : null, () => null)));
     return results.find(Boolean) || null;
   }

@@ -199,3 +199,23 @@ test('codec-2 followers receive compressed deltas and recover with a full snapsh
   assert.equal(fs.readFileSync(path.join(f.dirs[follower], 'panel-feishu-state.json'), 'utf8'), '{"n":3}');
   assert.equal(fs.readFileSync(path.join(f.dirs[follower], 'panel-feishu.json'), 'utf8'), '{"enabled":true}');
 });
+
+test('every member learns which panel holds a live session, and ownership follows the run', async t => {
+  const spec = [{ id: 'a' }, { id: 'b' }, { id: 'c' }], owned = { a: [], b: [], c: [] };
+  const ids = spec.map(x => x.id), networks = mesh(ids), clusters = {};
+  for (const member of spec) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `cluster-own-${member.id}-`));
+    clusters[member.id] = createCluster({ dir, config: { clusterId: 'c', nodeId: member.id, members: spec }, network: networks[member.id], gateway: { async start() {}, async stop() {} }, ownedSessions: () => owned[member.id], heartbeatMs: 30, electionMinMs: 60, leaseMs: 100, random: () => ids.indexOf(member.id) / 10 });
+  }
+  t.after(() => Promise.all(Object.values(clusters).map(c => c.stop())));
+  await Promise.all(Object.values(clusters).map(c => c.start())); await sleep(260);
+  const leader = ids.find(id => clusters[id].status().role === 'leader');
+  const follower = ids.find(id => id !== leader), other = ids.find(id => id !== leader && id !== follower);
+  owned[follower] = ['s1']; owned[leader] = ['s2'];
+  await sleep(150);
+  for (const id of ids) { assert.equal(clusters[id].ownerOf('s1'), follower, id); assert.equal(clusters[id].ownerOf('s2'), leader, id); }
+  assert.equal(clusters[other].ownerOf('nope'), '');
+  owned[follower] = []; owned[other] = ['s1'];
+  await sleep(150);
+  for (const id of ids) assert.equal(clusters[id].ownerOf('s1'), other, id);
+});

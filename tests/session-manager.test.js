@@ -404,3 +404,16 @@ test('stopping a pending reconnect by its original job and new message cancels o
   await assert.rejects(next, /已取消/);
   assert.equal(opened.length, 1);
 });
+
+test('a session held by another panel is refused before any engine is opened, naming that panel', async () => {
+  const opened = [];
+  const registry = createRegistry({ defaultEngine: 'assigned' });
+  registry.addNode({ id: 'local', host: createLocalHost() });
+  registry.register(fakeEngine('assigned', 'assigned', opened));
+  const manager = createSessionManager({ registry, remoteOwner: id => id === 'existing-thread' ? { id: 'mac', label: 'Mac' } : null, history: { ownerOf: () => null, messages: () => null, touch() {} } });
+  await assert.rejects(manager.start({ sessionId: 'existing-thread', prompt: '现在呢', cwd: os.tmpdir() }), error => error.status === 409 && error.code === 'OWNED_ELSEWHERE' && error.ownerPanel === 'mac' && /Mac/.test(error.message));
+  assert.equal(opened.length, 0);
+  const { run } = await manager.start({ sessionId: 'existing-thread', prompt: '换机', cwd: os.tmpdir(), switchMachine: true });
+  assert.ok(run);
+  assert.ok(manager.liveSessions().includes(run.id));
+});

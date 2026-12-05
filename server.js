@@ -2407,6 +2407,7 @@ runStore = HISTORY_WORKER ? null : require('./core/run-store').createRunStore({ 
 const manager = createSessionManager({
   runStore,
   registry,
+  remoteOwner: id => { const owner = cluster?.ownerOf?.(id); if (!owner || owner === clusterConfig?.nodeId) return null; const member = clusterConfig.members.find(m => m.id === owner); return member ? { id: member.id, label: member.label || member.id } : null; },
   ensureNode: id => waitForMachine(id, 90 * 1000),
   // A machine whose panel is reachable but whose execution link is still reconnecting (e.g. right
   // after a restart) is waited for instead of failed over or reported unavailable.
@@ -2508,6 +2509,7 @@ const macRuntime = require('./mac-runtime').createMacRuntime({ dir: DATA_DIR, cl
 const remoteIMTurns = require('./core/remote-im-turn').createRemoteIMTurns({
   peers: () => !clusterNetwork || !clusterConfig?.members?.length ? [] : clusterConfig.members.filter(m => m.id !== clusterConfig.nodeId && !m.witness && clusterNetwork.peer(m.id)).map(m => m.id),
   call: (...args) => clusterNetwork.call(...args), log: console,
+  ownerOf: id => { const owner = cluster?.ownerOf?.(id); return owner && owner !== clusterConfig?.nodeId && clusterNetwork?.peer(owner) ? owner : ''; },
 });
 const imWatchHost = require('./core/remote-im-turn').createWatchHost({
   watch: (id, listener) => manager.watch(id, listener),
@@ -2525,7 +2527,7 @@ async function submitIMTurn({ gatewayContext, ...input }) {
   const run = manager.get(input.sessionId), live = run && !run.stopped && !run.job.closed;
   // Another panel may be running this session; the executor refuses a second claim.
   if (!live && existingSession && !input.switchMachine) {
-    const forwarded = await remoteIMTurns.submit({ ...input, context: gatewayContext });
+    const forwarded = await remoteIMTurns.submit({ ...input, context: gatewayContext }).catch(error => { if (error.status === 410 || /原会话已结束/.test(error.message)) return null; throw error; });
     if (forwarded) return forwarded;
   }
   // The Claude adapter queues native handovers until the original turn is idle.
@@ -3953,7 +3955,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     require('./node/agent').serveNode({ peer, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
-  cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
+  cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, ownedSessions: () => manager.liveSessions(), canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
   clusterNetwork.handle('accounts.configureProxy', (_, input) => saveClaudeProxy(input));
   clusterNetwork.handle('accounts.observation', (_, { sessionId, window }) => proxyObservation.status(sessionId, null, window));
   clusterNetwork.handle('accounts.models', (_, {engine,sessionId,refresh}) => engine==='codex'?codexPoolModels({sessionId,refresh}):accountRouter.models({sessionId,refresh}));

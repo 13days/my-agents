@@ -35,10 +35,10 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
     claim(id, sid, meta) {
       const entry = owner(id);
       if (entry.records.has(sid)) return entry.records.get(sid);
-      if (meta.sessionId) for (const other of owners.values()) for (const record of other.records.values()) {
+      if (meta.sessionId) for (const [otherId, other] of owners) for (const record of other.records.values()) {
         if (record.engine !== meta.engine || record.sessionId !== meta.sessionId || record.closed) continue;
         const session = other.sessions.get(record.sid);
-        if (!session || session.busy) throw Object.assign(new Error('原会话正在执行或启动，请连接现有任务后继续'), { status: 409 });
+        if (!session || session.busy) throw Object.assign(new Error(`原会话正在「${otherId}」面板发起的任务中执行或启动，请在该面板继续，或等本轮结束`), { status: 409, code: 'OWNED_ELSEWHERE', ownerPanel: otherId });
         session.close();
       }
       for (const [key, record] of entry.records) { const session = entry.sessions.get(key); if (!record.closed && session && !session.busy && Date.now() - record.updatedAt > 300000) { session.close(); entry.records.delete(key); entry.sessions.delete(key); } }
