@@ -269,6 +269,13 @@ if (['help', '--help', '-h'].includes(CLI_CMD)) {
 const CLAUDE_DIR = process.env.CLAUDE_DIR || path.join(os.homedir(), '.claude');
 // The panel's own files; Claude's files (settings, transcripts) stay in CLAUDE_DIR.
 const DATA_DIR = require('./core/data-dir').resolveDataDir({ claudeDir: CLAUDE_DIR }).dir;
+// A new version that keeps crashing before it can confirm itself is rolled back here, before anything else loads.
+if (!HISTORY_WORKER && isMainThread) {
+  try { if (require('./core/self-heal/node-update').bootGuard({ dir: DATA_DIR, root: __dirname })?.justRolledBack) process.exit(1); }
+  catch (error) { console.warn('[自愈] 启动检查失败：' + error.message); }
+}
+let selfHeal = null;
+const reportIncident = input => { try { selfHeal?.report(input); } catch {} };
 const BIND_HOST = process.env.MY_AGENTS_BIND || '127.0.0.1';
 const auth = HISTORY_WORKER ? null : require('./http/auth').createAuth({ port: PORT, bindHost: BIND_HOST, dir: DATA_DIR, publicHosts: (process.env.MY_AGENTS_PUBLIC_HOSTS || '').split(',').filter(Boolean) });
 const sessionStore = createSessionStore(DATA_DIR);
@@ -2424,6 +2431,7 @@ const manager = createSessionManager({
     messages: id => conversationHistory(id),
     record(id, event, data) {
       conversations.record(id, event, data);
+      if (event === 'error' || event === 'done' && data?.isError && data.error) reportIncident({ source: 'turn', message: data?.error || data?.message || '', sessionId: id, detail: data?.messageId ? '轮次 ' + data.messageId : '' });
       if (['done', 'error', 'end'].includes(event)) {
         localSessionLinks(id).catch(error => console.warn('会话链接归档：' + error.message));
       }
@@ -2552,6 +2560,8 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
       remove: id => scheduler?.remove(id),
       trigger: id => scheduler?.trigger(id, { manual: true }),
     },
+    reportIncident,
+    selfhealReview: (value, sender) => { if (!selfHeal) throw new Error('自愈尚未启动'); return selfHeal.review(value, sender, feishuGateway.status().config.allowedUserIds?.[0]); },
     heartflowReview: async (value,sender) => {
       if(value.coordinator !== machineId()) return clusterNetwork.call(value.coordinator,'heartflow.review',{value,sender},{timeout:20000});
       if(heartflowStore.snapshot().config.notifyUserId!==sender)throw new Error('此建议不属于当前用户');
@@ -2923,6 +2933,17 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { provider: 'my-agents', protocol: 'Anthropic Messages', baseURL: env.ANTHROPIC_BASE_URL, key: env.ANTHROPIC_AUTH_TOKEN, model: env.ANTHROPIC_MODEL });
     }
     const type = parts[1];
+    if (type === 'selfheal' && selfHeal) {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        if (req.method === 'GET' && parts.length === 2) return sendJSON(res, 200, await selfHeal.status());
+        if (req.method === 'PUT' && parts.length === 2) return sendJSON(res, 200, selfHeal.saveConfig(JSON.parse(await readBody(req, 4096) || '{}')));
+        if (req.method === 'POST' && parts[2] === 'fix' && parts[3]) return sendJSON(res, 202, await selfHeal.fix(decodeURIComponent(parts[3])));
+        if (req.method === 'POST' && parts[2] === 'review') { const { id, decision } = JSON.parse(await readBody(req, 1024) || '{}'); return sendJSON(res, 200, await selfHeal.review({ id, decision }, null)); }
+        if (req.method === 'POST' && parts[2] === 'deploy') { const { target } = JSON.parse(await readBody(req, 1024) || '{}'); return sendJSON(res, 202, selfHeal.deploy({ target })); }
+        return sendJSON(res, 404, { error: '接口不存在' });
+      } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
+    }
     if (type === 'updates') {
       res.setHeader('Cache-Control', 'no-store');
       if (req.method === 'GET' && parts.length === 2) return sendJSON(res, 200, panelUpdates.status());
@@ -4049,6 +4070,42 @@ function restartBlockers(tasks = panelTaskCounts()) {
   return Object.keys(activity).filter(key => activity[key]);
 }
 const backgroundPanel = process.env.CCP_BACKGROUND_SERVICE === '1';
+// launchd and systemd restart the panel when it exits; a foreground panel replaces its own process.
+const supervisedPanel = backgroundPanel || !!process.env.INVOCATION_ID || !!process.env.XPC_SERVICE_NAME && process.env.XPC_SERVICE_NAME !== '0';
+if (!HISTORY_WORKER) {
+  selfHeal = require('./core/self-heal').createSelfHeal({
+    dir: DATA_DIR, root: __dirname, selfId: machineId(), runningCommit: require('./core/build-info').buildInfo.gitCommit,
+    isCoordinator: () => !cluster?.status?.().enabled || cluster.canStart(),
+    leader: () => cluster?.status?.().leader || '',
+    network: clusterNetwork,
+    members: () => clusterConfig?.members?.length ? clusterConfig.members.filter(m => !m.witness).map(m => ({ id: m.id, label: m.label || m.id, online: m.id === clusterConfig.nodeId || !!clusterNetwork?.connected().includes(m.id) })) : [{ id: machineId(), label: '本机', online: true }],
+    startTask: async ({ prompt, cwd, messageId, engine }) => { const { sessionId, run } = await manager.start({ prompt, cwd, messageId, engine, machineId: machineId(), kind: 'background', worktree: false }); return { sessionId, jobId: run.job.meta.jobId }; },
+    waitTask: (sessionId, messageId, timeoutMs = 90 * 60 * 1000) => new Promise(resolve => {
+      let text = '', finished = false, unsub = null;
+      const done = result => { if (finished) return; finished = true; clearTimeout(timer); try { unsub?.(); } catch {} resolve(result); };
+      const timer = setTimeout(() => { try { manager.stop(sessionId); } catch {} done({ ok: false, text, error: '修复任务超时' }); }, timeoutMs); timer.unref?.();
+      try {
+        unsub = manager.watch(sessionId, (event, data = {}) => {
+          if (data.messageId && data.messageId !== messageId) return;
+          if (event === 'text') text += data.text || '';
+          else if (event === 'done' || event === 'error') done({ ok: event === 'done' && !data.isError, text: data.finalText || text, error: data.error || '' });
+          else if (event === 'end' || event === 'stopped') done({ ok: false, text, error: '修复任务已结束' });
+        });
+        if (finished) unsub();
+      } catch (error) { done({ ok: false, error: error.message }); }
+    }),
+    notifyOwner: async ({ build, messageId }) => {
+      const owner = feishuGateway.status().config.allowedUserIds?.[0];
+      if (!owner) return null;
+      return sharedGateway('heartflowNotice', { owner, card: build(owner), messageId });
+    },
+    busy: () => restartBlockers(),
+    restart: () => supervisedPanel ? stopPanel(0) : typeof process.execve === 'function' && process.platform !== 'win32' ? stopPanel(0, true) : Promise.reject(new Error('面板不是由系统服务托管，无法自动重启')),
+    connected: () => !clusterConfig?.members?.length || (clusterNetwork?.connected().length || 0) > 0 && !!cluster?.status?.().leader,
+  });
+  selfHeal.register(clusterNetwork);
+  selfHeal.start();
+}
 const panelUpdates = HISTORY_WORKER ? null : require('./core/panel-updates').createPanelUpdates({
   dir: DATA_DIR,
   busy: () => restartBlockers().length > 0,
@@ -4160,6 +4217,7 @@ const stopPanel = async (code = 0, replaceProcess = false) => {
   try { server.close(); } catch {}
   try { proxyServer.close(); } catch {}
   panelUpdates?.stop();
+  selfHeal?.stop();
   scheduler?.stop?.();
   imWatchdog?.stop?.();
   clusterAlert?.stop?.();
@@ -4183,10 +4241,12 @@ process.once('SIGTERM', () => stopPanel(0));
 process.once('SIGINT', () => stopPanel(0));
 process.on('unhandledRejection', reason => {
   healthMonitor?.recordFault('unhandled_rejection', reason);
+  reportIncident({ source: 'crash', message: '未处理的异步异常：' + (reason?.message || String(reason)).slice(0, 500), stack: reason?.stack });
   console.error('未处理的异步异常：', reason?.stack || reason);
 });
 process.on('uncaughtException', error => {
   const recoverable = ['EPIPE', 'ECONNRESET', 'ECONNABORTED', 'ERR_STREAM_PREMATURE_CLOSE'].includes(error?.code);
   console.error(recoverable ? '可恢复流异常：' : '致命未捕获异常：', error?.stack || error);
+  if (!recoverable) { reportIncident({ source: 'crash', message: '致命未捕获异常：' + (error?.message || String(error)).slice(0, 500), stack: error?.stack }); try { selfHeal?.stop(); } catch {} }
   if (!recoverable) stopPanel(1);
 });

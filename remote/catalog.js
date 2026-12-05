@@ -215,6 +215,7 @@ group('assistant', [
     ['drafts','保存草稿','草稿对象'],['organize','合并或拆分建议','proposals, splitIds'],['reconcile','核对投递结果']].map(([n,s,b])=>[n,'POST','heartflow/'+n,s,b]),
   ...[['review','处理建议','action, sessionId?'],['feedback','记录核对反馈','反馈对象'],['learning','调整学习记录','enabled']].map(([n,s,b])=>[n,'POST','heartflow/'+n+'/:id',s,b]),
 ]);
+group('selfheal',[['status','GET','selfheal','自愈状态：故障、修复、上线进度和配置','','read'],['config','PUT','selfheal','调整自愈配置','enabled?, autoFix?, threshold?, maxPerDay?, engine?'],['fix','POST','selfheal/fix/:id','立即为某个故障起草修复'],['review','POST','selfheal/review','批准、驳回或暂缓修复','id, decision'],['deploy','POST','selfheal/deploy','把指定提交灰度上线到所有节点','target']]);
 group('updates',[['status','GET','updates','当前安装与更新状态','','read'],['check','POST','updates/check','检查 GitHub / npm'],['apply','POST','updates/apply','安排空闲时更新','target']]);
 group('usage', ['stats','usage','wrapped','voyage','statusline','live'].map(n=>[n,'GET',n,'读取 '+n+' 用量或回顾',n==='wrapped'?'?machineId, days':['stats','voyage'].includes(n)?'?machineId':'','read']));
 group('reports', [

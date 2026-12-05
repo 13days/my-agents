@@ -136,7 +136,8 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     atomic(stateFile, state);
   };
   const errorText = e => clip((errorMessage(e) || '飞书请求失败，请查看本机服务日志').split(config.appSecret || '\0').join('[secret]'), 600);
-  const rememberError = e => { lastError = errorText(e); };
+  const report = (e, extra = {}) => { try { panel.reportIncident?.({ source: 'feishu', message: errorText(e), stack: e?.stack, ...extra }); } catch {} };
+  const rememberError = e => { lastError = errorText(e); report(e); };
   const groupAllowed = msg => config.allowAllGroups || config.allowedChatIds.includes(msg.chatId) ||
     (config.pairedInGroups && config.allowedUserIds.includes(msg.senderId));
   const allowed = msg => !config.disabledUserIds.includes(msg.senderId) && (msg.chatType === 'p2p'
@@ -783,7 +784,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     };
     saveTask(progress());
     try { followUps.get(binding.id)?.(); await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) }, msg); markTopic(); }
-    catch (e) { turn.until ??= now(); view.phase = '失败'; view.text = errorText(e); view.done = true; saveTask(progress()); if (await updateTaskCard(transport, sent.messageId, progress(), true).then(() => true, () => false)) { delete state.taskCards[sent.messageId]; persist(); e.reported = true; } throw e; }
+    catch (e) { report(e, { sessionId: binding.id, detail: '飞书消息提交失败' }); turn.until ??= now(); view.phase = '失败'; view.text = errorText(e); view.done = true; saveTask(progress()); if (await updateTaskCard(transport, sent.messageId, progress(), true).then(() => true, () => false)) { delete state.taskCards[sent.messageId]; persist(); e.reported = true; } throw e; }
     view.accepted = true;
     let timer, heartbeat, unsub, updating, shuttingDown = false, dirty = false, busy = false, closed = false, updateFailures = 0;
     const finish = () => { if (closed) return; closed = true; if (waiting.get(binding.id)?.taskMessageId === id) waiting.delete(binding.id); clearTimeout(timer); clearInterval(heartbeat); unsub?.(); monitors.delete(shutdownMonitor); };
@@ -1071,6 +1072,10 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (value.action === 'heartflow_review') {
       try { if(!panel.heartflowReview)throw new Error('当前节点尚未支持助理，请同步升级');await panel.heartflowReview(value,msg.senderId);return send(msg,{text:'助理 check 已记录；执行进度可在助理页面查看。'}); }
       catch(error) { return send(msg,{text:'助理：'+error.message}); }
+    }
+    if (value.action === 'selfheal_review') {
+      try { if (!panel.selfhealReview) throw new Error('当前节点尚未支持自愈，请同步升级'); const fix = await panel.selfhealReview(value, msg.senderId); return send(msg, { text: { approve: '已批准，开始灰度上线：先更新一台，确认正常后再更新其余机器，进展会更新在卡片上。', reject: '已驳回，这个故障 7 天内不再自动修复。', defer: '已暂缓，明天再处理。' }[value.decision] + (fix?.status === 'conflict' ? '\n但修复与最新代码冲突，需要人工合并。' : '') }); }
+      catch (error) { return send(msg, { text: '自愈：' + error.message }); }
     }
     if (!detailed(msg) && value.action !== 'new_submit') return;
     if (value.key) {
