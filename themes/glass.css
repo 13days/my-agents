@@ -4,7 +4,7 @@
   --accent:#145cab; --accent2:#114883; --accent-ink:white; --accent-glow:#3678be36;
   --border:#34587733; --border-strong:#365c8361; --hover:#f8fdff66; --selected:#d6eafd9e;
   --wallpaper-tint:42%;
-  --glass-scene:url("./glass/light.webp");
+  --theme-wallpaper:url("./glass/light.webp");
   --glass-solid:#eaf2fc; --glass-frost:#f5fbff8a; --glass-ink:#203f6433;
   --glass-rim:#ffffffd9; --glass-flare:#ffffffa3; --glass-shade:#7d98bd4a;
   --glass-tint:#a9d9f38c; --glass-popup:#eff6ffeb;
@@ -12,7 +12,6 @@
   --glass-button:radial-gradient(100% 100% at 20% -45%, #d3fbff 0%, transparent 78%),
     linear-gradient(158deg, #3f85bc, #1c65ad 49%, #114d98);
   --panel:var(--glass-frost); --panel2:#e1edf9bf; --bg2:var(--panel); --code-bg:#e8f2fbd4;
-  --glass-canvas:var(--glass-scene) center / cover no-repeat var(--bg);
   --glass-sheen:linear-gradient(146deg, var(--glass-flare), transparent 34%, transparent 72%, var(--glass-shade));
   --glass-sheet:var(--glass-sheen), var(--glass-frost);
   --glass-lens:linear-gradient(165deg, var(--glass-rim) -16%, transparent 34%, transparent 66%, var(--glass-flare) 126%), var(--glass-frost);
@@ -28,7 +27,7 @@
   --bg:#243b55; --text:#f1f8ff; --muted:#cad9ed; --faint:#b7cbe0;
   --accent:#98cdff; --accent2:#c6e7ff; --accent-ink:#0b2542; --accent-glow:#74c5ff40;
   --border:#c7e5ff33; --border-strong:#b0d6f968; --hover:#b1daff29; --selected:#4a7395a8;
-  --glass-scene:url("./glass/dark.webp");
+  --theme-wallpaper:url("./glass/dark.webp");
   --glass-solid:#22344b; --glass-frost:#1a3049a3; --glass-ink:#07152388;
   --glass-rim:#d0efff84; --glass-flare:#cee7ff29; --glass-shade:#071b3f5c;
   --glass-tint:#305e87ab; --glass-popup:#203449ed;
@@ -36,7 +35,7 @@
     linear-gradient(155deg, #c5eaff, #93cafa 50%, #77ade9);
   --panel2:#2a415bcc; --code-bg:#172c43db;
 }
-[data-skin="glass"] body { background:var(--glass-canvas); }
+[data-skin="glass"] body { background:linear-gradient(var(--wallpaper-veil),var(--wallpaper-veil)), var(--theme-wallpaper) center / cover no-repeat var(--bg); }
 [data-skin="glass"] :is(#navrail, #sidebar, #toolbar) {
   border-color:var(--glass-rim); box-shadow:var(--glass-float);
 }
@@ -134,8 +133,9 @@
   }
 }
 @media (prefers-reduced-transparency:reduce) {
+  [data-skin="glass"] body { background:var(--bg); }
   :root[data-skin="glass"][data-theme] {
-    --glass-canvas:var(--bg); --glass-sheen:linear-gradient(transparent,transparent);
+    --glass-sheen:linear-gradient(transparent,transparent);
     --glass-sheet:var(--glass-solid); --glass-lens:var(--glass-solid); --glass-popup:var(--glass-solid);
     --glass-frost:var(--glass-solid); --surface-nav:var(--glass-solid); --surface-question:var(--bg);
     --glass-rim:var(--border-strong); --panel2:var(--glass-solid); --code-bg:var(--bg);

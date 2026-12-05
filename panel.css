@@ -1747,16 +1747,26 @@ body[data-section="sessions"] #conversation-search-open {
 #wallpaperStatus { margin:0; max-width:15rem; font-size:.75rem; color:var(--danger); }
 #wallpaperStatus.wallpaper-note { color:var(--muted); }
 #wallpaperStatus:empty { display:none; }
-/* A saved image works even when the browser does not recognize transparency preferences or color-mix. */
+.wallpaper-range { display:flex; align-items:center; gap:6px; min-height:32px; }
+.wallpaper-range input { flex:1; min-width:0; height:32px; margin:0; accent-color:var(--accent); cursor:pointer; }
+.wallpaper-range input:disabled { cursor:default; }
+.wallpaper-range output { min-width:4ch; text-align:end; font-variant-numeric:tabular-nums; }
+
+/* Keep the same alpha in browsers with and without color-mix. Only the wallpaper is tinted. */
+body {
+  --wallpaper-transparency:var(--user-wallpaper-transparency, var(--default-wallpaper-transparency, 0%));
+  --wallpaper-rgb:12,13,15;
+  --wallpaper-veil:rgba(var(--wallpaper-rgb), var(--wallpaper-transparency));
+}
+[data-theme="light"] body { --wallpaper-rgb:250,251,254; }
+@supports (color:color-mix(in srgb, black, transparent)) {
+  body { --wallpaper-veil:color-mix(in srgb, var(--bg) var(--wallpaper-transparency), transparent); }
+}
 :root[data-wallpaper] body {
-  --wallpaper-veil:rgba(12,13,15,.60);
+  --default-wallpaper-transparency:var(--wallpaper-tint, 68%);
   background:linear-gradient(var(--wallpaper-veil),var(--wallpaper-veil)), var(--user-wallpaper) center / cover no-repeat var(--bg);
 }
-:root[data-wallpaper][data-theme="light"] body { --wallpaper-veil:rgba(250,251,254,.60); }
 :root[data-wallpaper] #content { background:transparent; }
-@supports (color:color-mix(in srgb, black, transparent)) {
-  :root[data-wallpaper][data-theme] body { --wallpaper-veil:color-mix(in srgb, var(--bg) var(--wallpaper-tint, 68%), transparent); }
-}
 @media (prefers-reduced-transparency:reduce) {
   :root[data-wallpaper] body { background:var(--bg); }
 }

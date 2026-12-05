@@ -33,10 +33,36 @@ function createPanelWallpaper(ui) {
   const choose = document.getElementById('wallpaperChoose');
   const reset = document.getElementById('wallpaperReset');
   const status = document.getElementById('wallpaperStatus');
+  const slider = document.getElementById('wallpaperTransparency');
+  if (!slider) return null; // An open tab may still be loading the previous panel markup.
+  const percent = document.getElementById('wallpaperPercent');
+  const preferenceKey = 'panel-wallpaper-transparency';
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const reducedTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('panel-wallpaper') : null;
   let currentURL = '', busy = false, error = '', revision = 0;
+
+  function setTransparency(value) {
+    if (/^(?:100|[1-9]?[0-9])$/.test(value)) root.style.setProperty('--user-wallpaper-transparency', value + '%');
+    else root.style.removeProperty('--user-wallpaper-transparency');
+  }
+
+  function restoreTransparency() {
+    try { setTransparency(localStorage.getItem(preferenceKey)); } catch {}
+  }
+
+  function persistTransparency(value) {
+    setTransparency(value);
+    try {
+      if (value === null) localStorage.removeItem(preferenceKey);
+      else localStorage.setItem(preferenceKey, value);
+    } catch {}
+  }
+
+  function showPercent() {
+    percent.value = slider.value + '%';
+    slider.setAttribute('aria-valuetext', percent.value);
+  }
 
   function render() {
     document.getElementById('wallpaperLabel').textContent = ui('背景图', 'Wallpaper', '背景画像');
@@ -44,17 +70,26 @@ function createPanelWallpaper(ui) {
       : currentURL ? ui('更换', 'Change', '変更') : ui('上传图片', 'Upload image', '画像を追加');
     reset.textContent = ui('恢复默认', 'Reset', '既定に戻す');
     choose.disabled = reset.disabled = busy;
-    reset.hidden = !currentURL;
+    const style = getComputedStyle(document.body);
+    const hasImage = !!currentURL || !!style.getPropertyValue('--theme-wallpaper').trim();
+    const hasPreference = !!root.style.getPropertyValue('--user-wallpaper-transparency');
+    reset.hidden = !currentURL && !(hasImage && hasPreference);
+    document.getElementById('wallpaperTransparencyRow').hidden = !hasImage;
+    document.querySelector('label[for="wallpaperTransparency"]').textContent = ui('背景透明度', 'Transparency', '背景の透明度');
+    slider.title = ui('0% 显示原图，100% 显示纯色', '0% shows the image, 100% shows the background color', '0% は元の画像、100% は背景色');
+    slider.value = parseFloat(style.getPropertyValue('--wallpaper-transparency')) || 0;
+    slider.disabled = reducedTransparency.matches;
+    showPercent();
     const messages = {
       format: ui('请选择 GIF、PNG、WebP、AVIF 或 JPG 图片。', 'Choose a GIF, PNG, WebP, AVIF or JPG image.', 'GIF、PNG、WebP、AVIF、JPG 形式の画像を選んでください。'),
       size: ui('请选择 20 MB 以内的图片。', 'Choose an image up to 20 MB.', '20 MB 以下の画像を選んでください。'),
       decode: ui('无法读取这张图片，请换一张。', 'This image could not be opened. Try another.', '画像を読み込めません。別の画像をお試しください。'),
       storage: ui('无法保存，请检查浏览器存储空间和权限。', 'Could not save. Check browser storage and permissions.', '保存できません。ブラウザーの空き容量と権限を確認してください。'),
     };
-    const hiddenBySystem = currentURL && reducedTransparency.matches;
-    status.textContent = messages[error] || (hiddenBySystem ? ui('背景图已保存。系统开启了「减少透明度」，当前显示纯色背景。',
-      'Wallpaper saved. Reduce Transparency is on, so the background is solid.',
-      '背景画像は保存されています。「透明度を下げる」が有効なため、背景は単色で表示されます。') : '');
+    const hiddenBySystem = hasImage && reducedTransparency.matches;
+    status.textContent = messages[error] || (hiddenBySystem ? ui('系统开启了「减少透明度」，当前显示纯色背景。',
+      'Reduce Transparency is on, so the background is solid.',
+      '「透明度を下げる」が有効なため、背景は単色で表示されます。') : '');
     status.classList.toggle('wallpaper-note', !!hiddenBySystem && !error);
   }
 
@@ -139,6 +174,7 @@ function createPanelWallpaper(ui) {
       }
       failure = 'storage';
       await stored('readwrite', store => blob ? store.put(blob, 'wallpaper') : store.delete('wallpaper'));
+      if (!file) persistTransparency(null);
       if (channel) channel.postMessage('changed');
       else {
         try { localStorage.setItem('panel-wallpaper-revision', String(Math.random())); } catch {}
@@ -159,12 +195,31 @@ function createPanelWallpaper(ui) {
     input.value = '';
     if (file) save(file);
   };
-  reset.onclick = () => save(null);
+  reset.onclick = () => {
+    if (currentURL) return save(null);
+    persistTransparency(null);
+    render();
+  };
+  slider.oninput = () => {
+    setTransparency(slider.value);
+    showPercent();
+    reset.hidden = false;
+  };
+  slider.onchange = () => persistTransparency(slider.value);
+  restoreTransparency();
+  document.getElementById('skinStyles').addEventListener('load', render);
+  new MutationObserver(render).observe(root, { attributes:true, attributeFilter:['data-skin', 'data-theme'] });
+  window.addEventListener('storage', event => {
+    if (event.storageArea === localStorage && (event.key === preferenceKey || event.key === null)) {
+      restoreTransparency();
+      render();
+    }
+  });
   if (channel) channel.onmessage = refresh;
   else window.addEventListener('storage', e => { if (e.key === 'panel-wallpaper-revision') refresh(); });
   reducedMotion.addEventListener('change', refresh);
   reducedTransparency.addEventListener('change', render);
-  window.addEventListener('pageshow', e => { if (e.persisted) refresh(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) { restoreTransparency(); render(); refresh(); } });
   document.getElementById('wallpaperRow').hidden = false;
   refresh();
   return { render };

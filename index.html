@@ -124,6 +124,10 @@ applyFontScale(savedFontScale);
         <button type="button" id="wallpaperReset" hidden>恢复默认</button>
         <input type="file" id="wallpaperFile" accept="image/gif,image/png,image/apng,image/webp,image/avif,image/jpeg,.gif,.apng" hidden>
       </div></div>
+      <div class="display-row" id="wallpaperTransparencyRow" hidden>
+        <label for="wallpaperTransparency">背景透明度</label>
+        <div class="wallpaper-range"><input id="wallpaperTransparency" type="range" min="0" max="100" step="1"><output for="wallpaperTransparency" id="wallpaperPercent"></output></div>
+      </div>
       <p id="wallpaperStatus" role="status"></p>
       <div class="display-row"><label for="langSel">语言</label><select id="langSel"><option value="zh">中文</option></select></div>
     </div>
