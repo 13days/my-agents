@@ -383,3 +383,24 @@ test('a remote pre-accept refusal during shutdown resumes on that node and concu
   await until(() => second.job.events.filter(r => r.event === 'done').length === 2);
   assert.deepEqual(second.job.events.filter(r => r.event === 'input').map(r => r.data.id), ['second-message', 'third-message']);
 });
+
+test('a slow native-terminal probe is retried instead of failing the turn', async () => {
+  let probes = 0;
+  const peer = {
+    on() {}, onClose() {}, handle() {}, notify() {},
+    async call(method, params, options = {}) {
+      if (method === 'hello') return { id: 'slow', label: 'Slow', engines: [{ id: 'echo', meta: { label: 'Echo' }, capabilities: { sessionId: 'assigned' } }] };
+      if (method === 'engine.nativeSession') {
+        probes++;
+        assert.ok(options.timeout >= 8000);
+        if (probes < 3) throw new Error('节点响应超时：engine.nativeSession');
+        return true;
+      }
+      return null;
+    },
+  };
+  const registry = createRegistry(); registry.addNode({ id: 'local', host: createLocalHost() });
+  await attachRemoteNode({ peer, registry, transport: 'ws' });
+  assert.equal(await registry.adapter('echo', 'slow').nativeSessionAvailable('s1'), true);
+  assert.equal(probes, 3);
+});
