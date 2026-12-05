@@ -11,7 +11,7 @@
 [data-skin="paper"] #navrail { border-right:2px solid var(--paper-ink); }
 [data-skin="paper"] #sidebar { border-right:1px solid var(--paper-ink); }
 [data-skin="paper"] #toolbar { border-bottom:2px solid var(--paper-ink); }
-[data-skin="paper"] #content {
+[data-skin="paper"] body {
   background-color:var(--bg);
   background-image:radial-gradient(#a4896336 .8px,transparent .9px),radial-gradient(ellipse at 100% 0%,#eee2f2 0,transparent 34%),radial-gradient(ellipse at 0 100%,#dcece1 0,transparent 34%);
   background-size:9px 9px,100% 100%,100% 100%;

@@ -28,11 +28,13 @@ async function inspectWallpaper(blob) {
 // Wallpaper is a browser preference. Keep the image out of panel requests and session data.
 function createPanelWallpaper(ui) {
   const root = document.documentElement;
+  if (root.hasAttribute('data-split-pane')) return null;
   const input = document.getElementById('wallpaperFile');
   const choose = document.getElementById('wallpaperChoose');
   const reset = document.getElementById('wallpaperReset');
   const status = document.getElementById('wallpaperStatus');
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const reducedTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('panel-wallpaper') : null;
   let currentURL = '', busy = false, error = '', revision = 0;
 
@@ -49,7 +51,11 @@ function createPanelWallpaper(ui) {
       decode: ui('无法读取这张图片，请换一张。', 'This image could not be opened. Try another.', '画像を読み込めません。別の画像をお試しください。'),
       storage: ui('无法保存，请检查浏览器存储空间和权限。', 'Could not save. Check browser storage and permissions.', '保存できません。ブラウザーの空き容量と権限を確認してください。'),
     };
-    status.textContent = messages[error] || '';
+    const hiddenBySystem = currentURL && reducedTransparency.matches;
+    status.textContent = messages[error] || (hiddenBySystem ? ui('背景图已保存。系统开启了「减少透明度」，当前显示纯色背景。',
+      'Wallpaper saved. Reduce Transparency is on, so the background is solid.',
+      '背景画像は保存されています。「透明度を下げる」が有効なため、背景は単色で表示されます。') : '');
+    status.classList.toggle('wallpaper-note', !!hiddenBySystem && !error);
   }
 
   // Resolve writes only after the transaction commits, including quota errors on commit.
@@ -157,6 +163,7 @@ function createPanelWallpaper(ui) {
   if (channel) channel.onmessage = refresh;
   else window.addEventListener('storage', e => { if (e.key === 'panel-wallpaper-revision') refresh(); });
   reducedMotion.addEventListener('change', refresh);
+  reducedTransparency.addEventListener('change', render);
   window.addEventListener('pageshow', e => { if (e.persisted) refresh(); });
   document.getElementById('wallpaperRow').hidden = false;
   refresh();

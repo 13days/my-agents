@@ -36,7 +36,7 @@
     linear-gradient(155deg, #c5eaff, #93cafa 50%, #77ade9);
   --panel2:#2a415bcc; --code-bg:#172c43db;
 }
-[data-skin="glass"] body, [data-skin="glass"] .is-split #split-primary { background:var(--glass-canvas); }
+[data-skin="glass"] body { background:var(--glass-canvas); }
 [data-skin="glass"] :is(#navrail, #sidebar, #toolbar) {
   border-color:var(--glass-rim); box-shadow:var(--glass-float);
 }

@@ -97,3 +97,11 @@ test('wallpaper imports preserve frame containers and keep compressing ordinary 
   assert.equal(await inspect(new Blob(['not an image'], { type: 'image/gif' })), null);
   assert.match(html.match(/<input[^>]+id="wallpaperFile"[^>]*>/)[0], /image\/gif/);
 });
+
+test('split panes leave wallpaper storage, decoding and motion listeners to the host', () => {
+  const documentElement = { hasAttribute: name => name === 'data-split-pane' };
+  const createWallpaper = vm.runInNewContext(fs.readFileSync(path.join(root, 'panel-wallpaper.js'), 'utf8') + '\ncreatePanelWallpaper', {
+    document: { documentElement },
+  });
+  assert.equal(createWallpaper(), null);
+});

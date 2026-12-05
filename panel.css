@@ -1737,21 +1737,28 @@ body[data-section="sessions"] #conversation-search-open {
 .display-row { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:16px; font-size:.8125rem; }
 .display-row > :last-child { justify-self:end; width:9rem; }
 .display-row .panel-select-trigger { padding:4px 8px; min-height:30px; font-size:inherit; }
-#wallpaperControls { display:flex; align-items:center; gap:5px; }
-#wallpaperControls button { min-height:32px; padding:3px 7px; border-radius:7px; font:inherit; color:var(--text); }
+#wallpaperControls { display:flex; align-items:center; gap:5px; width:max-content; min-width:9rem; }
+#wallpaperControls button { white-space:nowrap; min-height:32px; padding:3px 7px; border-radius:7px; font:inherit; color:var(--text); }
 #wallpaperChoose { display:flex; align-items:center; justify-content:center; flex:1; gap:6px; background:var(--panel); border:1px solid var(--border-strong); }
 .wallpaper-swatch { display:none; }
 [data-wallpaper] .wallpaper-swatch { display:block; width:19px; height:19px; border-radius:4px; border:1px solid var(--border); background:var(--user-wallpaper) center / cover; }
 #wallpaperControls #wallpaperReset { border:0; background:transparent; color:var(--muted); }
 #wallpaperControls button:hover:enabled { background-color:var(--hover); }
 #wallpaperStatus { margin:0; max-width:15rem; font-size:.75rem; color:var(--danger); }
+#wallpaperStatus.wallpaper-note { color:var(--muted); }
 #wallpaperStatus:empty { display:none; }
-@media not all and (prefers-reduced-transparency:reduce) {
-  :root[data-wallpaper] body, :root[data-wallpaper] .is-split #split-primary {
-    --wallpaper-veil:color-mix(in srgb, var(--bg) var(--wallpaper-tint, 68%), transparent);
-    background:linear-gradient(var(--wallpaper-veil),var(--wallpaper-veil)), var(--user-wallpaper) center / cover no-repeat var(--bg);
-  }
-  :root[data-wallpaper] #content { background:transparent; }
+/* A saved image works even when the browser does not recognize transparency preferences or color-mix. */
+:root[data-wallpaper] body {
+  --wallpaper-veil:rgba(12,13,15,.60);
+  background:linear-gradient(var(--wallpaper-veil),var(--wallpaper-veil)), var(--user-wallpaper) center / cover no-repeat var(--bg);
+}
+:root[data-wallpaper][data-theme="light"] body { --wallpaper-veil:rgba(250,251,254,.60); }
+:root[data-wallpaper] #content { background:transparent; }
+@supports (color:color-mix(in srgb, black, transparent)) {
+  :root[data-wallpaper][data-theme] body { --wallpaper-veil:color-mix(in srgb, var(--bg) var(--wallpaper-tint, 68%), transparent); }
+}
+@media (prefers-reduced-transparency:reduce) {
+  :root[data-wallpaper] body { background:var(--bg); }
 }
 #fontScaleControls { display:flex; align-items:center; justify-content:space-between; gap:2px; padding:2px; border:1px solid var(--border); border-radius:7px; }
 #fontScaleControls button { min-width:28px; min-height:26px; border:0; border-radius:4px; background:transparent; color:var(--text); font-size:1rem; line-height:1; }
@@ -1876,10 +1883,11 @@ body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.cha
 #split-surface { position:relative; flex:1; min-height:0; min-width:0; }
 #split-primary { position:absolute; inset:0; display:flex; flex-direction:column; min-width:0; min-height:0; }
 #main:has(.is-split) { overflow:auto; }
-#split-surface.is-split { background:var(--border); }
-.is-split #split-primary { inset:auto; overflow:hidden; background:var(--bg); }
+.is-split #split-primary { inset:auto; overflow:hidden; }
 :is(.is-split, html[data-split-pane]) #split-primary { container:conversation-pane / inline-size; }
-.split-frame { position:absolute; display:block; border:0; background:var(--bg); }
+.split-frame { position:absolute; display:block; border:0; }
+/* Embedded transcripts look through to the host document’s workspace background. */
+:root[data-split-pane] :is(body, #content) { background:transparent; }
 #split-surface:not(.is-split) > :is(.split-frame,.split-divider) { display:none; }
 .is-split > iframe[data-pane-active] { outline:1px solid var(--accent); outline-offset:-1px; }
 .is-split #split-primary[data-pane-active]::after { content:''; position:absolute; inset:0; z-index:6; pointer-events:none; border:1px solid var(--accent); }
