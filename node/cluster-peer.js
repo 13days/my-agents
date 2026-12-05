@@ -2,7 +2,14 @@ const crypto = require('crypto');
 const { createPeer } = require('./rpc');
 const { wsTransport } = require('./transports');
 
-function createClusterNetwork({ token, selfId, members = [], WebSocket = require('ws'), log = console, retryMs = 2000, onPeer = () => {} }) {
+// The default reachability probe: any HTTP answer (even 401/403) proves the panel is listening there.
+async function probeOrigin(url, timeoutMs = 4000) {
+  try { await fetch(new URL('/api/health', url), { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' }); return true; }
+  catch { return false; }
+}
+
+function createClusterNetwork({ token, selfId, members = [], WebSocket = require('ws'), log = console, retryMs = 2000, onPeer = () => {},
+  advertise = () => [], probe = probeOrigin, onAddress = () => {}, advertiseMs = 30000 }) {
   const peers = new Map(), handlers = new Map(), timers = new Map();
   const reports = new Map(), initiators = new Map(), sockets = new Set();
   let wss = null, stopped = false;
@@ -18,7 +25,38 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
     let missed = 0; const timer = setInterval(() => { if (!alive && ++missed >= 3) return ws.terminate(); if (alive) missed = 0; alive = false; if (ws.readyState === WebSocket.OPEN) ws.ping(); }, 4000); timer.unref?.();
     ws.on('close', () => { clearInterval(timer); sockets.delete(ws); });
   };
-  const installHandlers = (id, peer) => { for (const [method, fn] of handlers) peer.handle(method, params => fn(id, params)); };
+  const installHandlers = (id, peer) => { for (const [method, fn] of [...Object.entries(internal), ...handlers]) peer.handle(method, params => fn(id, params)); };
+  // A member whose network changed (office LAN -> home Wi-Fi + VPN) tells its peers where it can be reached now.
+  // The receiver only switches to an address it can reach itself, keeps the scheme (no HTTPS downgrade), and never
+  // replaces a configured address that still works.
+  const sameEndpoint = (current, candidate) => {
+    try { return new URL(current).protocol === new URL(candidate).protocol; } catch { return false; }
+  };
+  let resolvingAddress = new Map();
+  async function adoptAddress(id, origins) {
+    const item = member(id);
+    if (!item || item.id === selfId || !Array.isArray(origins)) return { url: item?.url || '' };
+    const candidates = [...new Set(origins.filter(o => typeof o === 'string' && /^https?:\/\/[^/\s]+$/.test(o)))].filter(o => o !== item.url && sameEndpoint(item.url, o)).slice(0, 8);
+    if (!candidates.length || await probe(item.url)) return { url: item.url };
+    for (const url of candidates) {
+      if (!await probe(url)) continue;
+      const previous = item.url; item.url = url;
+      reports.set(id, { ...reports.get(id), address: url, addressChangedAt: Date.now() });
+      log.info?.(`集群节点 ${id} 地址已从 ${previous} 更新为 ${url}`);
+      try { onAddress(id, url, previous); } catch (error) { log.warn?.('保存集群地址失败：' + error.message); }
+      return { url, changed: true };
+    }
+    return { url: item.url };
+  }
+  const internal = { 'cluster.address': (id, params) => {
+    // Coalesce repeated announcements while a probe is running.
+    if (resolvingAddress.has(id)) return resolvingAddress.get(id);
+    const job = adoptAddress(id, params?.origins).finally(() => resolvingAddress.delete(id));
+    resolvingAddress.set(id, job); return job;
+  } };
+  let lastAdvertised = '';
+  const currentOrigins = () => { try { return [...new Set(advertise() || [])]; } catch { return []; } };
+  const announce = (peer, origins = currentOrigins()) => { if (origins.length) peer.call('cluster.address', { origins }, { timeout: 20000 }).catch(() => {}); };
   const wire = (id, peer, initiator) => {
     if (stopped) { peer.close(); return; }
     const old = peers.get(id);
@@ -26,8 +64,9 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
     peers.set(id, peer);
     initiators.set(id, initiator);
     if (old && old !== peer) old.close();
-    reports.set(id, { connectedAt: Date.now(), error: '' });
+    reports.set(id, { ...reports.get(id), connectedAt: Date.now(), error: '' });
     installHandlers(id, peer);
+    announce(peer);
     peer.onClose(() => { if (peers.get(id) === peer) peers.delete(id); });
     try { Promise.resolve(onPeer(id, peer)).catch(error => { reports.set(id, { error: error.message }); log.warn?.('集群运行通道：' + error.message); }); }
     catch (error) { reports.set(id, { error: error.message }); }
@@ -69,8 +108,19 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
   function schedule(item) { if (stopped || timers.has(item.id)) return; const timer = setTimeout(() => { timers.delete(item.id); connect(item); }, retryMs); timer.unref?.(); timers.set(item.id, timer); }
   return {
     upgrade,
-    start() { stopped = false; members.forEach(connect); },
-    stop() { stopped = true; timers.forEach(clearTimeout); timers.clear(); peers.forEach(peer => peer.close()); peers.clear(); sockets.forEach(ws => ws.close()); wss?.clients.forEach(ws => ws.close()); },
+    start() {
+      stopped = false; members.forEach(connect);
+      lastAdvertised = JSON.stringify(currentOrigins());
+      clearInterval(this._advertiseTimer);
+      this._advertiseTimer = setInterval(() => {
+        const origins = currentOrigins(), key = JSON.stringify(origins);
+        if (key === lastAdvertised) return;
+        lastAdvertised = key;
+        for (const peer of peers.values()) announce(peer, origins);
+      }, advertiseMs);
+      this._advertiseTimer.unref?.();
+    },
+    stop() { stopped = true; clearInterval(this._advertiseTimer); timers.forEach(clearTimeout); timers.clear(); peers.forEach(peer => peer.close()); peers.clear(); sockets.forEach(ws => ws.close()); wss?.clients.forEach(ws => ws.close()); },
     handle(method, fn) { handlers.set(method, fn); for (const [id, peer] of peers) peer.handle(method, params => fn(id, params)); },
     call(id, method, params = {}, options = {}) { const peer = peers.get(id); return peer ? peer.call(method, params, options) : Promise.reject(new Error(`集群节点离线：${id}`)); },
     async broadcast(method, params = {}, options = {}) { return Promise.allSettled(members.filter(item => item.id !== selfId).map(async item => ({ id: item.id, value: await this.call(item.id, method, params, options) }))); },
@@ -79,4 +129,4 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
     status: () => members.filter(item => item.id !== selfId).map(item => ({ id: item.id, connected: peers.has(item.id), ...reports.get(item.id), ...(peers.has(item.id) ? { error: '' } : {}) })),
   };
 }
-module.exports = { createClusterNetwork };
+module.exports = { probeOrigin, createClusterNetwork };

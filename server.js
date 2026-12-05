@@ -3911,7 +3911,22 @@ const usageTimer = HISTORY_WORKER ? null : setInterval(() => accountPool.refresh
 if (!HISTORY_WORKER) { setTimeout(() => accountPool.refreshCodexUsage().catch(() => {}), 10 * 1000).unref(); try { codexTerminal.sync(); } catch (error) { console.warn('终端 Codex 配置同步失败：' + error.message); } }
 
 if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token && Array.isArray(clusterConfig.members)) {
-  clusterNetwork = require('./node/cluster-peer').createClusterNetwork({ token: clusterConfig.token, selfId: clusterConfig.nodeId, members: clusterConfig.members, onPeer: async (id, peer) => {
+  // Every non-loopback IPv4 address of this panel (LAN, Wi-Fi, VPN). Peers probe them and keep the first they can reach.
+  const advertiseOrigins = () => {
+    if (['127.0.0.1', '::1', 'localhost'].includes(BIND_HOST)) return [];
+    const scheme = (() => { try { return new URL(clusterConfig.members.find(m => m.id === clusterConfig.nodeId)?.url || 'http://x').protocol; } catch { return 'http:'; } })();
+    const fixed = BIND_HOST !== '0.0.0.0' && BIND_HOST !== '::' ? [BIND_HOST] : Object.values(os.networkInterfaces()).flat().filter(row => row && !row.internal && row.family === 'IPv4').map(row => row.address);
+    return fixed.map(address => `${scheme}//${address}:${PORT}`);
+  };
+  const saveMemberAddress = (id, url) => {
+    const file = path.join(DATA_DIR, 'panel-cluster.json');
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const row = stored.members?.find(m => m.id === id);
+    if (!row || row.url === url) return;
+    row.url = url;
+    atomicWriteJson(file, stored, { mode: 0o600, fsync: true });
+  };
+  clusterNetwork = require('./node/cluster-peer').createClusterNetwork({ token: clusterConfig.token, selfId: clusterConfig.nodeId, members: clusterConfig.members, advertise: advertiseOrigins, onAddress: saveMemberAddress, onPeer: async (id, peer) => {
     const self = clusterConfig.members.find(item => item.id === clusterConfig.nodeId);
     if (self?.witness) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }

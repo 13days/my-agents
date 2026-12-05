@@ -84,3 +84,40 @@ test('the accepting peer can call control RPCs before the outgoing hello has ret
  assert.equal(outcome.error, undefined);
  assert.deepEqual(outcome.value, { from: 'b', input: { duringHello: true } });
 });
+
+test('a member that changed networks announces its new address and peers switch only to a reachable one', async t => {
+  const servers = [];
+  for (let i = 0; i < 2; i++) { const s = http.createServer((req, res) => { res.statusCode = 403; res.end(); }); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); }
+  const portOf = s => s.address().port;
+  // Each side has its own member list. "linux" still has mac's old office address (a closed port).
+  const dead = http.createServer(); await new Promise(r => dead.listen(0, '127.0.0.1', r)); const deadUrl = `http://127.0.0.1:${portOf(dead)}`; dead.close();
+  const macUrl = `http://127.0.0.1:${portOf(servers[0])}`, linuxUrl = `http://127.0.0.1:${portOf(servers[1])}`;
+  const saved = [];
+  const mac = createClusterNetwork({ token: 'tok', selfId: 'mac', members: [{ id: 'mac', url: macUrl }, { id: 'linux', url: linuxUrl }], retryMs: 20,
+    advertise: () => ['http://10.255.255.1:1', macUrl] });
+  const linuxMembers = [{ id: 'mac', url: deadUrl }, { id: 'linux', url: linuxUrl }];
+  const linux = createClusterNetwork({ token: 'tok', selfId: 'linux', members: linuxMembers, retryMs: 20,
+    probe: async url => url === macUrl || url === linuxUrl, onAddress: (id, url) => saved.push([id, url]) });
+  servers[0].on('upgrade', (req, socket, head) => mac.upgrade(req, socket, head));
+  servers[1].on('upgrade', (req, socket, head) => linux.upgrade(req, socket, head));
+  t.after(() => { mac.stop(); linux.stop(); servers.forEach(s => s.close()); });
+  mac.start(); linux.start();
+  await until(() => saved.length === 1);
+  assert.deepEqual(saved, [['mac', macUrl]]);
+  assert.equal(linuxMembers[0].url, macUrl);
+});
+
+test('a configured address that still answers is kept even if the member advertises others', async t => {
+  const servers = [];
+  for (let i = 0; i < 2; i++) { const s = http.createServer((req, res) => { res.statusCode = 403; res.end(); }); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); }
+  const [aUrl, bUrl] = servers.map(s => `http://127.0.0.1:${s.address().port}`), changes = [];
+  const a = createClusterNetwork({ token: 'tok', selfId: 'a', members: [{ id: 'a', url: aUrl }, { id: 'b', url: bUrl }], retryMs: 20, advertise: () => ['http://127.0.0.1:2'] });
+  const b = createClusterNetwork({ token: 'tok', selfId: 'b', members: [{ id: 'a', url: aUrl }, { id: 'b', url: bUrl }], retryMs: 20, probe: async () => true, onAddress: (...args) => changes.push(args) });
+  servers[0].on('upgrade', (req, socket, head) => a.upgrade(req, socket, head));
+  servers[1].on('upgrade', (req, socket, head) => b.upgrade(req, socket, head));
+  t.after(() => { a.stop(); b.stop(); servers.forEach(s => s.close()); });
+  a.start(); b.start();
+  await until(() => a.connected().length === 1 && b.connected().length === 1);
+  await new Promise(r => setTimeout(r, 100));
+  assert.deepEqual(changes, []);
+});
