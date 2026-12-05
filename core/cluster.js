@@ -54,6 +54,17 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     snapshotCache = null;
     saved.snapshotIndex = snapshot.index; snapshotChecksum = snapshot.checksum; persist(); await gateway.reload?.(); return true;
   };
+  // One snapshot transfer per follower at a time, with a timeout sized to the payload. On a slow link
+  // (e.g. a laptop on VPN) a fixed 3s timeout re-sent the full snapshot every heartbeat, stacking
+  // megabytes on the socket until keepalives starved and the connection dropped.
+  const snapshotPushes = new Map();
+  const pushSnapshot = (id, snapshot) => {
+    if (snapshotPushes.has(id)) return;
+    const bytes = Buffer.byteLength(JSON.stringify(snapshot.files || {}));
+    const timeout = Math.min(120000, 5000 + Math.ceil(bytes / (64 * 1024)) * 1000);
+    const job = network.call(id, 'cluster.snapshot', snapshot, { timeout }).catch(() => {}).finally(() => snapshotPushes.delete(id));
+    snapshotPushes.set(id, job);
+  };
   const persist = () => { try { atomic(stateFile, saved); } catch (error) { log.warn?.('集群状态保存失败：' + error.message); } };
   const gatewayStop = async () => { if (role === 'leader') role = 'fenced'; leaseUntil = 0; clearTimeout(leaseTimer); await gateway.stop(); };
   const runCampaign = opts => { campaign(opts).catch(error => { campaigning = false; log.warn?.('集群选主异常：' + error.message); }); };
@@ -89,7 +100,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     if (await observeTerm(higher) || stopped || role !== 'leader' || saved.term !== roundTerm) return;
     let acks = 1;
     rounds.push({ at: now(), ms: Math.round(monotonicNow() - startedAt), results: results.map(r => r.status === 'fulfilled' ? `${r.value.id}:${r.value.value?.accepted === false ? 'rejected@' + r.value.value?.term : 'ok'}` : 'error:' + String(r.reason?.message || r.reason).slice(0, 60)) }); if (rounds.length > 12) rounds.shift();
-    for (const result of results) if (result.status === 'fulfilled' && result.value.value?.term === saved.term && result.value.value.accepted !== false && voters.some(v => v.id === result.value.id)) { acks++; peerReports.set(result.value.id, { gateway: result.value.value.gateway, at: now() }); if ((result.value.value.snapshotIndex || 0) < snapshot.index) network.call(result.value.id, 'cluster.snapshot', snapshot, { timeout: 3000 }).catch(() => {}); }
+    for (const result of results) if (result.status === 'fulfilled' && result.value.value?.term === saved.term && result.value.value.accepted !== false && voters.some(v => v.id === result.value.id)) { acks++; peerReports.set(result.value.id, { gateway: result.value.value.gateway, at: now() }); if ((result.value.value.snapshotIndex || 0) < snapshot.index) pushSnapshot(result.value.id, snapshot); }
     if (acks >= quorum) {
       leaseUntil = startedAt + leaseMs;
       if (monotonicNow() >= leaseUntil) { stepDown('heartbeat_slower_than_lease'); await gatewayStop(); role = 'follower'; resetElection(); return; }

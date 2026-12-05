@@ -145,3 +145,25 @@ test('a leader on a slow link keeps its lease when one follower is down', async 
   await sleep(1200);
   assert.equal(f.clusters[leader].status().role, 'leader', JSON.stringify(f.clusters[leader].status().lastStepDown));
 });
+
+test('a slow follower receives one snapshot transfer at a time instead of a new copy every heartbeat', async t => {
+  const spec = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const { clusters, networks, dirs } = fixture(spec);
+  const inflight = { count: 0, max: 0 };
+  for (const id of ['a', 'b', 'c']) {
+    const original = networks[id].call.bind(networks[id]);
+    networks[id].call = async (other, method, params, options) => {
+      if (method !== 'cluster.snapshot' || other !== 'c') return original(other, method, params, options);
+      inflight.count++; inflight.max = Math.max(inflight.max, inflight.count);
+      try { await sleep(250); return await original(other, method, params, options); } finally { inflight.count--; }
+    };
+  }
+  t.after(async () => { for (const c of Object.values(clusters)) await c.stop(); for (const d of Object.values(dirs)) fs.rmSync(d, { recursive: true, force: true }); });
+  for (const c of Object.values(clusters)) await c.start();
+  await sleep(300);
+  const leader = Object.entries(clusters).find(([, c]) => c.status().role === 'leader')?.[0];
+  assert.ok(leader && leader !== 'c' || leader === 'c');
+  fs.writeFileSync(path.join(dirs[leader], 'panel-session-tags.json'), JSON.stringify({ tags: [{ id: 't', name: 'x', sessions: [] }] }));
+  await sleep(600);
+  if (leader !== 'c') assert.ok(inflight.max <= 1, `concurrent snapshot pushes to slow follower: ${inflight.max}`);
+});
