@@ -1,0 +1,54 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createWatchHost, createRemoteIMTurns } = require('../core/remote-im-turn');
+
+test('IM follow-up for a session running on another panel is forwarded and its events mirrored', async () => {
+  const listeners = new Set(); let closed = false; const sent = [];
+  const host = createWatchHost({
+    watch: (id, l) => { l('input', { id: 'old' }); listeners.add(l); return () => listeners.delete(l); },
+    isClosed: () => closed,
+  });
+  const handlers = {
+    mac: {
+      'sessions.imLive': ({ sessionId }) => ({ busy: sessionId === 's1' }),
+      'sessions.imSend': ({ input }) => { sent.push(input); return { sessionId: 's1', engine: 'claude', machineId: 'devbox' }; },
+      'sessions.watchOpen': ({ sessionId }) => host.open(sessionId),
+      'sessions.watchPoll': ({ id }) => host.poll(id),
+      'sessions.watchClose': ({ id }) => host.close(id),
+    },
+    devbox: { 'sessions.imLive': () => ({ busy: false }) },
+    offline: { 'sessions.imLive': () => { throw new Error('timeout'); } },
+  };
+  const call = async (peer, method, input) => handlers[peer][method](input);
+  const turns = createRemoteIMTurns({ peers: () => ['offline', 'devbox', 'mac'], call, intervalMs: 5, log: { warn() {} } });
+
+  assert.equal(await turns.submit({ sessionId: 'other', prompt: 'x' }), null);
+  const result = await turns.submit({ sessionId: 's1', prompt: '现在呢', messageId: 'm2', context: 'ctx' });
+  assert.deepEqual(result, { sessionId: 's1', engine: 'claude', machineId: 'devbox' });
+  assert.equal(sent[0].prompt, '现在呢');
+  assert.equal(turns.owner('s1'), 'mac');
+
+  const got = [];
+  turns.watch('s1', (event, data) => got.push([event, data.id || data.text]));
+  await new Promise(r => setTimeout(r, 30));
+  for (const l of listeners) { l('turn', { id: 'm2' }); l('text', { text: 'hi' }); }
+  await new Promise(r => setTimeout(r, 30));
+  closed = true;
+  await new Promise(r => setTimeout(r, 30));
+  assert.deepEqual(got, [['input', 'old'], ['turn', 'm2'], ['text', 'hi']]);
+  assert.equal(host.size(), 0);
+  assert.equal(turns.owner('s1'), null);
+});
+
+test('stopping a remote watch closes the subscription on the owning panel', async () => {
+  const host = createWatchHost({ watch: () => () => {}, isClosed: () => false });
+  const call = async (_, method, input) => ({ 'sessions.imLive': () => ({ busy: true }), 'sessions.imSend': () => ({ sessionId: 's' }), 'sessions.watchOpen': () => host.open(input.sessionId), 'sessions.watchPoll': () => host.poll(input.id), 'sessions.watchClose': () => host.close(input.id) })[method]();
+  const turns = createRemoteIMTurns({ peers: () => ['mac'], call, intervalMs: 5 });
+  await turns.submit({ sessionId: 's' });
+  const stop = turns.watch('s', () => {});
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(host.size(), 1);
+  stop();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(host.size(), 0);
+});

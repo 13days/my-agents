@@ -2505,12 +2505,32 @@ heartflow?.start();
 
 const clusterLeadership = { canStart: () => !cluster || cluster.canStart() };
 const macRuntime = require('./mac-runtime').createMacRuntime({ dir: DATA_DIR, claudeDir: CLAUDE_DIR, serverPath: path.join(__dirname, 'server.js'), port: PORT, proxyPort: PROXY_PORT, claudeInfo: HISTORY_WORKER ? undefined : resolveClaude() });
+const remoteIMTurns = require('./core/remote-im-turn').createRemoteIMTurns({
+  peers: () => !clusterNetwork || !clusterConfig?.members?.length ? [] : clusterConfig.members.filter(m => m.id !== clusterConfig.nodeId && !m.witness && clusterNetwork.peer(m.id)).map(m => m.id),
+  call: (...args) => clusterNetwork.call(...args), log: console,
+});
+const imWatchHost = require('./core/remote-im-turn').createWatchHost({
+  watch: (id, listener) => manager.watch(id, listener),
+  isClosed: id => { const run = manager.get(id); return !run || !!run.job.closed; },
+});
+const imWatch = (id, listener) => !manager.get(id) && remoteIMTurns.owner(id) ? remoteIMTurns.watch(id, listener) : manager.watch(id, listener);
+function sendLocalIMTurn(input, context) {
+  const run = manager.get(input.sessionId);
+  manager.send(input.sessionId, { ...input, context });
+  return { sessionId: run.id, engine: run.job.meta.engine, machineId: run.job.meta.machineId };
+}
 async function submitIMTurn({ gatewayContext, ...input }) {
+  const existingSession = !!input.sessionId;
   input.sessionId ||= crypto.randomUUID();
   const run = manager.get(input.sessionId), live = run && !run.stopped && !run.job.closed;
+  // Another panel may be running this session; the executor refuses a second claim.
+  if (!live && existingSession && !input.switchMachine) {
+    const forwarded = await remoteIMTurns.submit({ ...input, context: gatewayContext });
+    if (forwarded) return forwarded;
+  }
   // The Claude adapter queues native handovers until the original turn is idle.
   if (!live && input.engine !== 'claude' && accountRouter.sessions().items.some(item => item.id === input.sessionId && item.running)) throw new Error('此会话正在外部 CLI 中运行，请等本轮结束后续接；可先用 /history 查看记录');
-  if (live && executionMachines().find(item => item.id === run.job.meta.machineId)?.online !== false && (run.job.meta.requestedModel ?? run.job.meta.model ?? '') === (input.model || '')) { manager.send(input.sessionId, { ...input, context: gatewayContext }); return { sessionId: run.id, engine: run.job.meta.engine, machineId: run.job.meta.machineId }; }
+  if (live && executionMachines().find(item => item.id === run.job.meta.machineId)?.online !== false && (run.job.meta.requestedModel ?? run.job.meta.model ?? '') === (input.model || '')) return sendLocalIMTurn(input, gatewayContext);
   const { sessionId, run: started } = await manager.start({ ...input, context: gatewayContext });
   return { sessionId, engine: started.job.meta.engine, cwd: started.job.meta.cwd, machineId: started.job.meta.machineId, handoff: started.job.meta.handoff, workspaceId: started.job.meta.workspaceId, worktree: started.job.meta.worktree };
 }
@@ -2573,7 +2593,7 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     pinRoute: (id, accountId, engine) => engine === 'codex' ? accountPool.pinCodex(id, accountId) : accountRouter.setSessionRoute(id, accountId),
     codex: () => { const { version, authMode, capture } = codexStatus(); return { version, authMode, capture }; },
     setCodexCapture: capture => writePanelConfig({ ...readPanelConfig(), codexCapture: capture }),
-    watch: (id, listener) => manager.watch(id, listener),
+    watch: imWatch,
     permission: async (id, requestId, behavior) => manager.respondPermission(id, requestId, behavior),
     activeMessageId: id => manager.get(id)?.session.currentId || '',
     pendingPermissions: id => manager.pendingPermissions(id),
@@ -2606,7 +2626,7 @@ const wecom = require('./channels/wecom').createWecom({
       const model = run && !run.job.closed ? run.job.meta.requestedModel ?? run.job.meta.model : undefined;
       return submitIMTurn({ ...input, model: model ?? input.model });
     },
-    watch: (id, listener) => manager.watch(id, listener),
+    watch: imWatch,
     sessionCatalog: options => sessionDirectory.list(options),
     resolveSession: resolveSessionReference,
     sessionStatus(id) {
@@ -3983,6 +4003,15 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const { lanOrigin, loopback } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
     return { lanOrigin, loopback, machineId: machineId() };
   });
+  clusterNetwork.handle('sessions.imLive', (_, { sessionId }) => { const run = manager.get(sessionId); return { busy: !!run && !run.stopped && !run.job.closed && manager.busy(sessionId) }; });
+  clusterNetwork.handle('sessions.imSend', (_, { input }) => {
+    const run = manager.get(input?.sessionId);
+    if (!run || run.stopped || run.job.closed) throw Object.assign(new Error('原会话已结束，请重新发送'), { status: 410 });
+    const { context, ...rest } = input; return sendLocalIMTurn(rest, context);
+  });
+  clusterNetwork.handle('sessions.watchOpen', (_, { sessionId }) => imWatchHost.open(sessionId));
+  clusterNetwork.handle('sessions.watchPoll', (_, { id }) => imWatchHost.poll(id));
+  clusterNetwork.handle('sessions.watchClose', (_, { id }) => imWatchHost.close(id));
   clusterNetwork.handle('panel.tasks', () => ({ items: manager.tasks(), preparing: manager.preparing(), machineId: machineId() }));
   clusterNetwork.handle('agentAccess.pair', (_, input) => {
     if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
