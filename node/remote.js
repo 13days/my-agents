@@ -54,6 +54,20 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
   route('session.accepted', (proxy, { turnId }) => { const accept = proxy.accepts.get(turnId); proxy.accepts.delete(turnId); accept?.(); });
   route('session.closed', proxy => proxy.closed());
 
+  // A read-only probe: retry timeouts and dropped connections (the node may reconnect between attempts)
+  // so one slow reply on a busy executor does not fail the whole turn.
+  async function probeNative(engineId, sessionId) {
+    let lastError;
+    for (const [attempt, timeout] of [8000, 12000, 20000].entries()) {
+      try { return !!await connection.peer.call('engine.nativeSession', { engine: engineId, id: sessionId }, { timeout }); }
+      catch (error) {
+        lastError = error;
+        if (!/节点响应超时|节点连接已断开/.test(error.message)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+      }
+    }
+    throw new Error(`${info.label || id} 未及时确认原终端状态（已重试 3 次），消息尚未投递，可稍后重发：${lastError.message}`);
+  }
   for (const engine of info.engines || []) {
     // Engines with a routing hook use the hub's accounts through the relay; others keep the node's own login.
     const routeEnv = routing?.target && routing.engines?.[engine.id];
@@ -64,7 +78,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
       detect: () => engine.cli,
       validModel: model => MODEL.test(model),
       owns: sessionId => peer.call('engine.owns', { engine: engine.id, id: sessionId }).catch(() => false),
-      nativeSessionAvailable: sessionId => connection.peer.call('engine.nativeSession', { engine: engine.id, id: sessionId }, { timeout: 5000 }),
+      nativeSessionAvailable: sessionId => probeNative(engine.id, sessionId),
       async open(options) {
         const existing = options.resume && info.runtimeCapabilities?.sessionRecovery ? await connection.peer.call('session.find', { engine: engine.id, sessionId: options.sessionId }) : null;
         if (existing && (existing.model || '') !== (options.model || '')) throw new Error('执行器保留的任务使用其他模型，请先连接原任务并结束当前执行后再切换模型');
@@ -80,7 +94,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
         let opened;
         try {
           if (existing) { opened = await connection.peer.call('session.attach', { sid, after: 0 }); if (opened.sessionId) proxy.resolveReady(opened.sessionId); if (opened.state) Object.assign(proxy.state, opened.state); } else {
-          const nativeOnly = options.nativeOnly || (!!options.resume && !!options.sessionId && await connection.peer.call('engine.nativeSession', { engine: engine.id, id: options.sessionId }, { timeout: 5000 }));
+          const nativeOnly = options.nativeOnly || (!!options.resume && !!options.sessionId && await probeNative(engine.id, options.sessionId));
           const env = routeEnv && !nativeOnly ? await routeEnv(options) : null;
           opened = await peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, nativeOnly, ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
           }
