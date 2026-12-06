@@ -9,6 +9,7 @@ test('keep-awake is tied to the panel PID; login agent is scoped to this user an
     process.env.MY_AGENTS_BIND = '0.0.0.0'; process.env.MY_AGENTS_PUBLIC_HOSTS = 'panel.internal';
     const runtime = createMacRuntime({ dir, home: dir, serverPath: path.join(dir, 'A&B/server.js'), port: 4321, proxyPort: 4322, platform: 'darwin', launch: (cmd, args) => { const child = new EventEmitter(); child.kill = signal => calls.push({ signal }); calls.push({ cmd, args }); return child; } });
     runtime.keepAwake(true); assert.equal(runtime.status().keepAwake, true); assert.deepEqual(calls[0].args, ['-i', '-s', '-m', '-w', String(process.pid)]);
+    runtime.keepAwake(true); assert.equal(calls.length, 1, 'repeated enable keeps the running caffeinate');
     runtime.keepAwake(false); assert.equal(runtime.status().keepAwake, false); assert.equal(calls[1].signal, 'SIGTERM');
     runtime.setAutoStart(true); assert.equal(runtime.status().autoStart, true);
     const plist = fs.readFileSync(path.join(dir, 'Library/LaunchAgents/io.my-agents.gateway.plist'), 'utf8');

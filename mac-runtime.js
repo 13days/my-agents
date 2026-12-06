@@ -15,6 +15,8 @@ function createMacRuntime({ dir, claudeDir = dir, serverPath, port, proxyPort, p
     // re-launched if it ever exits while keep-awake is on. Lid-close sleep can only be
     // disabled system-wide with `sudo pmset -a disablesleep 1`; status() reports it.
     keepAwake(enabled) {
+      // Config reloads (e.g. every replicated cluster snapshot) call this repeatedly; keep the running caffeinate.
+      if (enabled && wanted && awake) return;
       wanted = !!enabled; clearTimeout(respawn);
       if (awake) { const old = awake; awake = null; old.kill('SIGTERM'); }
       if (!wanted || platform !== 'darwin') return;

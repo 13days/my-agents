@@ -121,3 +121,19 @@ test('a configured address that still answers is kept even if the member adverti
   await new Promise(r => setTimeout(r, 100));
   assert.deepEqual(changes, []);
 });
+
+test('a member records for itself the address its peers verified, replacing its own stale entry', async t => {
+  const servers = [];
+  for (let i = 0; i < 2; i++) { const s = http.createServer((req, res) => { res.statusCode = 403; res.end(); }); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); }
+  const [macUrl, linuxUrl] = servers.map(s => `http://127.0.0.1:${s.address().port}`), saved = [];
+  const macMembers = [{ id: 'mac', url: 'http://10.255.255.9:4321' }, { id: 'linux', url: linuxUrl }];
+  const mac = createClusterNetwork({ token: 'tok', selfId: 'mac', members: macMembers, retryMs: 20, advertise: () => [macUrl], onAddress: (id, url) => saved.push([id, url]) });
+  const linux = createClusterNetwork({ token: 'tok', selfId: 'linux', members: [{ id: 'mac', url: macUrl }, { id: 'linux', url: linuxUrl }], retryMs: 20, probe: async () => true });
+  servers[0].on('upgrade', (req, socket, head) => mac.upgrade(req, socket, head));
+  servers[1].on('upgrade', (req, socket, head) => linux.upgrade(req, socket, head));
+  t.after(() => { mac.stop(); linux.stop(); servers.forEach(s => s.close()); });
+  mac.start(); linux.start();
+  await until(() => saved.length === 1);
+  assert.deepEqual(saved, [['mac', macUrl]]);
+  assert.equal(macMembers[0].url, macUrl);
+});

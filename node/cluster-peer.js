@@ -56,7 +56,18 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
   } };
   let lastAdvertised = '';
   const currentOrigins = () => { try { return [...new Set(advertise() || [])]; } catch { return []; } };
-  const announce = (peer, origins = currentOrigins()) => { if (origins.length) peer.call('cluster.address', { origins }, { timeout: 20000 }).catch(() => {}); };
+  // When a peer verifies and adopts one of our addresses, record it for ourselves too, so this
+  // node's own member list (and the panel's display) does not keep an address it no longer has.
+  const announce = (peer, origins = currentOrigins()) => {
+    if (!origins.length) return;
+    peer.call('cluster.address', { origins }, { timeout: 20000 }).then(reply => {
+      const self = member(selfId);
+      if (!self || !reply?.url || reply.url === self.url || !origins.includes(reply.url)) return;
+      const previous = self.url; self.url = reply.url;
+      log.info?.(`本机集群地址已从 ${previous} 更新为 ${reply.url}`);
+      try { onAddress(selfId, reply.url, previous); } catch (error) { log.warn?.('保存集群地址失败：' + error.message); }
+    }).catch(() => {});
+  };
   const wire = (id, peer, initiator) => {
     if (stopped) { peer.close(); return; }
     const old = peers.get(id);
