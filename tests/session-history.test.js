@@ -11,11 +11,16 @@ test('history pages preserve all long text, cover every message, and reuse uncha
     rows.push({ type: 'assistant', message: { content: [{ type: 'text', text: i === 85 ? '长回复'.repeat(20000) : 'answer-' + i }] } });
   }
   rows.splice(42, 0, { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } });
+  for (const [id, model] of [['a','model-a'],['b','model-b'],['unknown','<synthetic>']]) {
+    rows[rows.length - 1].message.content.push({type:'tool_use', id, name:'Read', input:{}});
+    rows[rows.length - 1].message.model = model;
+    rows.push({type:'assistant',message:{content:[]}});
+  }
   fs.writeFileSync(file, rows.map(JSON.stringify).join('\n') + '\n');
   let reads = 0;
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const { forEachLine } = require('../core/incremental-jsonl');
-  const context = vm.createContext({ ...require('../message-timing'), ...require('../engines/claude/result'), forEachLine: (...args) => { reads++; return forEachLine(...args); }, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, path,
+  const context = vm.createContext({ ...require('../message-timing'), ...require('../core/tool-model'), ...require('../engines/claude/result'), forEachLine: (...args) => { reads++; return forEachLine(...args); }, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, path,
     readHistory: () => [], transcriptPathFor: () => file, transcriptHead: () => ({ cwd: dir }),
     transcriptUserText: text => text, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage, CLAUDE_DIR: dir,
   });
@@ -32,6 +37,7 @@ test('history pages preserve all long text, cover every message, and reuse uncha
   assert.equal(first.truncated, false);
   assert.equal(complete[0].text, 'question-0');
   assert.equal(complete.at(-1).text, 'answer-99');
+  assert.deepEqual(Array.from(complete.at(-1).tools, t=>[t.id,t.model,t.modelSource]), [['a','model-a','response'],['b','model-b','response'],['unknown',undefined,undefined]]);
   const page = context.sessionHistoryPage('session-id', {before:1,limit:1});
   assert.deepEqual(Array.from(page.messages, m=>m.text), ['question-0']);
   assert.equal(context.sessionHistoryPage('session-id',{since:page.revision}).unchanged,true);

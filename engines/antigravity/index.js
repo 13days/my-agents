@@ -2,6 +2,7 @@
 // Uses `agy -p --output-format stream-json --input-format stream-json` for headless execution,
 // maps init/step_update/result NDJSON events into my-agents events, and persists
 // sessionId <-> conversation_id mappings on the executing machine.
+const { toolModel } = require('../../core/tool-model');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -112,7 +113,7 @@ function createAntigravityEngine({ dir, env = process.env } = {}) {
             const sub = ev.subagent_info;
             if (tool) {
               const callId = String(tool.id || `step-${ev.step_index || 0}`);
-              if (ev.state === 'ACTIVE') emit('tool', { messageId: id, id: callId, name: tool.name || 'tool', input: tool.parameters || {} });
+              if (ev.state === 'ACTIVE') emit('tool', { messageId: id, id: callId, name: tool.name || 'tool', input: tool.parameters || {}, ...toolModel(model, 'settings') });
               else if (ev.state === 'DONE') emit('tool_result', { messageId: id, id: callId, output: tool.output ?? tool.error ?? '', isError: !!tool.error });
             } else if (sub) {
               const subId = String(sub.id || sub.conversation_id || `sub-${ev.step_index || 0}`);

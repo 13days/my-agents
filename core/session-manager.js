@@ -11,7 +11,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 //
 // Every run publishes the same event vocabulary (see core/events.js) into a
 // replayable job so a reconnecting client resumes where it left off.
-function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, runStore = null, remoteOwner = null, log = console }) {
+function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, resolveToolModel = null, runStore = null, remoteOwner = null, log = console }) {
   const runs = new Map(), resumingInputs = new Map();
   const aliases = new Map(), handoffAliases = new Set(), preparations = new Map();
   runStore?.recover();
@@ -167,6 +167,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       const payload = { timestamp: new Date().toISOString(), ...data, ...(session?.currentId && !data.messageId ? { messageId: session.currentId } : {}) };
       if (!run) return void buffered.push([event, payload]);
       if (run.job.closed || run.stopped) return;
+      if ((event === 'tool' || event === 'tool_result') && resolveToolModel) {
+        const observed = resolveToolModel(run.id, payload.callId || payload.id);
+        if (observed?.model && (observed.modelSource === 'response' || payload.modelSource !== 'response')) Object.assign(payload, observed);
+      }
       run.job.publish(event, payload);
       try { history.record?.(run.id, event, payload); } catch (error) { log.warn?.(error.message); }
     };
@@ -215,7 +219,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const job = createChatJob(jobMeta, { journal: record ? runStore.journal(record.id) : null });
     run = { id: realId, engine: engineId, node: host.id, job, session, closed, baseHistory, baseMessages: baseHistory?.messages || [], stopped: false, requestedId: requested };
     runs.set(realId, run);
-    for (const [event, data] of buffered.splice(0)) { job.publish(event, data); history.record?.(realId,event,data); }
+    for (const [event, data] of buffered.splice(0)) emit(event, data);
     if (sessionEnded) onClosed();
     return { sessionId: realId, run };
   }

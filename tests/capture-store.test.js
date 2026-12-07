@@ -108,3 +108,26 @@ test('large existing logs are archived in place, indexed once and excluded from 
   assert.equal(restored.get(1),null); assert.ok(restored.get(12));
   restored.clear(); assert.equal(restored.list().length,0);
 });
+
+test('tool model lookup uses the exact session, call and upstream hop after reloading', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'tool-captures-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const store = createCaptureStore(path.join(dir,'captures.jsonl'));
+  const add = (id, sessionId, call, model, extra = {}) => store.append({
+    id, path:'/v1/responses', sessionId, toolCallIds:[call], status:200, responseModel:model, ...extra,
+  });
+  add(1,'s','a','upstream',{observation:{sessionId:'s',hop:1}});
+  add(2,'s','a','bridge');
+  add(3,'s','b','',{routing:{actualModel:'routed'}});
+  add(4,'other','a','different');
+  add(5,'s','b','failed',{status:503});
+  store.append({id:6,sessionId:'s',path:'/v1/responses',status:200,responseModel:'historical',responseBody:'data: '+JSON.stringify({type:'response.output_item.done',item:{type:'function_call',call_id:'old'}})});
+
+  store.load();
+  assert.deepEqual(store.toolModel('s','a'),{model:'upstream',modelSource:'response'});
+  assert.deepEqual(store.toolModel('s','b'),{model:'routed',modelSource:'route'});
+  assert.deepEqual(store.toolModel('other','a'),{model:'different',modelSource:'response'});
+  assert.deepEqual(store.toolModel('s','old'),{model:'historical',modelSource:'response'});
+  assert.equal(store.toolModel('s','missing'),null);
+  store.clear(); assert.equal(store.toolModel('s','a'),null);
+});

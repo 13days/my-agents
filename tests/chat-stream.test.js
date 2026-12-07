@@ -337,3 +337,16 @@ test('a synchronous Agent tool can complete its turn without a background comple
   assert.equal(h.events().filter(e=>e.type==='done').length,1);
   h.child.emit('close',0);
 });
+
+test('tool snapshots retain the emitting response model across retries, nested streams and missing metadata', () => {
+  const h = streamHarness();
+  h.session.submit('turn', {prompt:'check'});
+  for (const [id, model] of [['a','first'],['b','second'],['c',undefined]]) {
+    h.partial({type:'message_start', message:{id,model}});
+    h.send({type:'stream_event',parent_tool_use_id:'parent',event:{type:'message_start',message:{id:'nested',model:'child'}}});
+    const block = {type:'tool_use',id:'tool-'+id,name:'Read',input:{}};
+    h.partial({type:'content_block_start',index:0,content_block:block});
+    h.send({type:'assistant',message:{id,content:[block]}});
+  }
+  assert.deepEqual(h.events().filter(e=>e.type==='tool').map(e=>e.data.model),['first','first','second','second',undefined,undefined]);
+});

@@ -107,6 +107,12 @@ function extractResponses(reqText, resText, isStream) {
   } catch {}
   try {
     let response = null;
+    const calls = new Set();
+    function rememberCall(item) {
+      if (!item || !(item.type || '').endsWith('_call')) return;
+      if (item.call_id) calls.add(item.call_id);
+      if (item.id) calls.add(item.id);
+    }
     if (isStream) {
       for (const line of resText.split('\n')) {
         if (!line.startsWith('data:')) continue;
@@ -114,15 +120,18 @@ function extractResponses(reqText, resText, isStream) {
         if (ev.type === 'response.output_text.delta') rec.outText += ev.delta || '';
         if (ev.type === 'response.reasoning_summary_text.delta') rec.thinking += ev.delta || '';
         if (ev.type === 'response.output_item.done' && ev.item && ev.item.type !== 'message' && ev.item.type !== 'reasoning') {
+          rememberCall(ev.item);
           const name = ev.item.name || ev.item.type;
           rec.outText += `${rec.outText ? '\n' : ''}[${name}]`;
         }
         if ((ev.type === 'response.completed' || ev.type === 'response.failed' || ev.type === 'response.incomplete') && ev.response) { response = ev.response; rec.finished = ev.type; }
-        if (ev.type === 'response.created' && ev.response) response = response || ev.response;
+        if (ev.type === 'response.created' && ev.response) { response = response || ev.response; rec.responseModel = ev.response.model || ''; }
       }
     } else response = JSON.parse(resText);
+    if (Array.isArray(response?.output)) response.output.forEach(rememberCall);
+    rec.toolCallIds = [...calls];
     if (response) {
-      rec.responseModel = response.model || '';
+      rec.responseModel = response.model || rec.responseModel || '';
       rec.usage = normalizeUsage(response.usage);
       rec.respMsgId = response.id || '';
       rec.model = rec.model || response.model || '';

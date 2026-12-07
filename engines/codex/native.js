@@ -1,3 +1,4 @@
+const { toolModel, codexCallId } = require('../../core/tool-model');
 const { deliveryMetadata } = require('../../conversation-state').links;
 const fs = require('fs');
 const path = require('path');
@@ -103,8 +104,8 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
             : item.type === 'mcpToolCall' ? { name: item.server + '.' + item.tool, input: item.arguments }
             : item.type === 'fileChange' ? { name: 'apply_patch', input: { changes: item.changes } }
             : item.type === 'dynamicToolCall' ? { name: item.tool, input: item.arguments } : null;
-          if (tool && !previous) publish(entry, 'tool', { id, ...tool });
-          if (tool && ['completed', 'failed', 'declined'].includes(item.status) && previous?.status !== item.status) publish(entry, 'tool_result', { id, output: item.aggregatedOutput || item.result?.content || item.error?.message || '', isError: item.status !== 'completed' });
+          if (tool && !previous) publish(entry, 'tool', { id, ...codexCallId(item.callId, item.id), ...toolModel(turn.model, 'settings'), ...tool });
+          if (tool && ['completed', 'failed', 'declined'].includes(item.status) && previous?.status !== item.status) publish(entry, 'tool_result', { id, ...codexCallId(item.callId, item.id), output: item.aggregatedOutput || item.result?.content || item.error?.message || '', isError: item.status !== 'completed' });
         }
         entry.items.set(item.id, item);
       }

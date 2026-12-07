@@ -1,3 +1,4 @@
+const { toolModel } = require('../../core/tool-model');
 const { deliveryMetadata } = require('../../conversation-state').links;
 const crypto = require('crypto');
 const fs = require('fs');
@@ -35,10 +36,11 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
   // Only agents launched by this foreground turn can delay its result.
   const agentTools = new Map(), activeAgents = new Set(), finishedAgents = new Set();
   const launches = new Map();
+  let responseModel = '';
   let waitingForSummary = false, modelMessage = '', interimResult = null;
   function clearAgents() {
     agentTools.clear(); activeAgents.clear(); finishedAgents.clear(); launches.clear();
-    waitingForSummary = false; modelMessage = ''; interimResult = null;
+    waitingForSummary = false; modelMessage = ''; responseModel = ''; interimResult = null;
   }
   function agentFinished(id) {
     if (!id || finishedAgents.has(id)) return;
@@ -215,7 +217,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
       const ev = msg.event;
       if (ev?.type === 'message_start') {
         if (activeAgents.size) syncToolResults();
-        waitingForSummary = false; modelMessage = ev.message?.id || '';
+        waitingForSummary = false; modelMessage = ev.message?.id || ''; responseModel = ev.message?.model || '';
         responseText = ''; streamingTools.clear();
       }
       if (ev?.type === 'content_block_start') {
@@ -226,7 +228,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
           const tool = { id: block.id, name: block.name, finalized: false };
           if (['Agent', 'Task'].includes(tool.name)) observeAgentTool(tool.id, tool.id, block.input?.run_in_background === true);
           streamingTools.set(ev.index, tool); pendingTools.set(block.id, { ...tool, messageId: outputId() });
-          send('tool', { id: block.id, name: block.name, input: block.input, partial: true });
+          send('tool', { id: block.id, name: block.name, input: block.input, ...toolModel(responseModel), partial: true });
         }
       }
       if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) { streamedText += ev.delta.text; sendText(ev.delta.text); }
@@ -236,10 +238,12 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
     } else if (msg.type === 'assistant' && Array.isArray(msg.message?.content)) {
       if (noResponseMarker(msg.message)) { sawNoResponseMarker = true; return; }
       syncToolResults();
+      const snapshotModel = toolModel(!msg.error && (msg.message.model || (msg.message.id && msg.message.id === modelMessage && responseModel)));
       if (msg.message.id && modelMessage !== msg.message.id) {
-        waitingForSummary = false; modelMessage = msg.message.id;
+        waitingForSummary = false; modelMessage = msg.message.id; responseModel = '';
       }
       if (!msg.error && typeof msg.message.model === 'string' && msg.message.model && msg.message.model !== '<synthetic>') {
+        responseModel = msg.message.model;
         send('status', { kind: 'response_model', model: msg.message.model });
       }
       for (const block of msg.message.content) {
@@ -259,7 +263,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
           if (tool) tool.finalized = true;
           toolAliases.set(block.id, id);
           if (!known || pendingTools.has(id)) pendingTools.set(id, { id, name: block.name, messageId: pendingTools.get(id)?.messageId || outputId() });
-          send('tool', { id, name: block.name, input: block.input });
+          send('tool', { id, name: block.name, input: block.input, ...snapshotModel });
         }
       }
     } else if (msg.type === 'user') {

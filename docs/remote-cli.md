@@ -135,6 +135,8 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 
 在「电脑与 AI 账号 → AI 账号」选择 Claude Code 或 Codex，打开「账号与模型」。独立终端配置在「本机终端」，本机代理请求统计在「账号用量」，对应 CLI 命令为 `remote accounts usage --engine claude` 或 `--engine codex`。共享账号列表按备用顺序排列，展开一行可检查连接、查看凭证状态或编辑账号。「调整备用顺序」中的每次移动会同步到已连接的电脑。每行的「首选模型」只保存到该账号。「新对话默认设置」中的模型供未设首选的账号使用。用 CLI 可通过 `remote accounts claude` 或 `remote accounts codex` 查看同一份列表。对应的 `claude-route` 和 `codex-route` 接受 `mode`、`selected` 和按账号 ID 排列的 `order`。只传 `order` 即可单独调整备用顺序。
 
+读取会话消息时，`messages[].tools[]` 的 `model` 和 `modelSource` 对应该次调用。`response` 表示模型响应中报告的名称，`route` 表示匹配该调用 ID 的上游请求模型，`settings` 表示该轮客户端请求的模型。来源无法确定时可以没有这两个字段。
+
 用 `my-agents remote proxy models --engine claude --accountId ACCOUNT_ID` 查看这个账号的模型，再用 `my-agents remote proxy account-model --engine claude --accountId ACCOUNT_ID --model MODEL_ID` 保存首选。Codex 使用 `--engine codex`。传 `--data '{"engine":"claude","accountId":"ACCOUNT_ID","model":""}'` 可清除该账号的首选模型。使用 `remote accounts claude` 或 `remote accounts codex` 检查返回的 `preferredModel`。
 
 Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine claude --accountId <accountId>` 设置首选代理（Harness 使用 `--engine deepseek`）。下一次模型请求优先走所选账号。使用 `remote proxy sessions` 查看实际请求账号与备用路由；切换时已经发出的请求会在原账号上结束。

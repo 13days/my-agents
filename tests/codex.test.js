@@ -43,6 +43,8 @@ test('rollout files become session summaries, readable history and token/quota s
   const history = sessions.messages(id);
   assert.deepEqual(history.messages.map(m => m.role), ['user', 'assistant']);
   assert.equal(history.messages[1].text, 'hi');
+  assert.equal(history.messages[1].tools[0].model, 'gpt-5.5');
+  assert.equal(history.messages[1].tools[0].modelSource, 'settings');
   assert.deepEqual(history.messages[1].tools.map(tool => [tool.name, tool.output, tool.state]), [['shell', 'hi\n', 'done']]);
   const stats = sessions.stats();
   assert.deepEqual(stats.totals, { input: 250, cached: 140, output: 30, reasoning: 2, turns: 2 });

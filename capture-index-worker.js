@@ -4,7 +4,7 @@ const { captureEntry, scanCaptureFile } = require('./capture-store');
 
 for (const [part, {fd, limit, cache}] of workerData.entries()) {
   const st = fs.fstatSync(fd);
-  const version = [1, st.ino, st.mtimeMs, limit].join(':');
+  const version = [2, st.ino, st.mtimeMs, limit].join(':');
   let cached;
   if (cache) {
     try {

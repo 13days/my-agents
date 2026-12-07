@@ -24,6 +24,7 @@ if (require.main === module && require('node:worker_threads').isMainThread && pr
   return;
 }
 // New names take precedence; legacy environment variables remain supported.
+const { toolModel } = require('./core/tool-model');
 require('./core/im-clis').addIMToolsPath();
 for (const suffix of ['NO_PROXY_SETUP', 'RC_FILE', 'CODEX_CAPTURE', 'CHAT_TIMEOUT_MS', 'BACKGROUND_SERVICE']) {
   const value = process.env['MY_AGENTS_' + suffix];
@@ -856,7 +857,7 @@ function sessionMessages(id, options = {}) {
         if (b.type === 'text' && b.text) add += (add ? '\n\n' : '') + b.text;
         else if (b.type === 'tool_use') {
           if (toolsById.has(b.id)) continue;
-          const tool = { id: b.id, name: b.name, input: clipToolInput(b.input), state: 'interrupted' };
+          const tool = { id: b.id, name: b.name, ...toolModel(!d.isApiErrorMessage && d.message.model), input: clipToolInput(b.input), state: 'interrupted' };
           tools.push(tool); toolsById.set(b.id, tool);
         }
       }
@@ -1897,10 +1898,12 @@ function persistCapture(rec) { captureStore.append(rec); proxyObservation.comple
 function sseExtract(raw) {
   // 从流式响应里抽取：输出文本、thinking、usage、响应消息 id（用于和 transcript 关联）
   let text = '', thinking = '', usage = null, model = '', msgId = '';
+  const toolCallIds = [];
   for (const line of raw.split('\n')) {
     if (!line.startsWith('data:')) continue;
     let ev;
     try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+    if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') toolCallIds.push(ev.content_block.id);
     if (ev.type === 'content_block_delta' && ev.delta) {
       if (ev.delta.type === 'text_delta') text += ev.delta.text || '';
       if (ev.delta.type === 'thinking_delta') thinking += ev.delta.thinking || '';
@@ -1912,7 +1915,7 @@ function sseExtract(raw) {
     }
     if (ev.type === 'message_delta' && ev.usage) usage = { ...usage, ...ev.usage };
   }
-  return { text, thinking, usage, model, msgId };
+  return { text, thinking, usage, model, msgId, toolCallIds };
 }
 
 // 从 user-agent 提取 Claude Code 版本，如 "claude-cli/2.1.3 (external, cli)" → "2.1.3"
@@ -2016,6 +2019,7 @@ function recordExchange(reqPath, status, durationMs, reqBody, resBody, isStream,
       rec.thinking = s.thinking;
       rec.usage = s.usage;
       rec.respMsgId = s.msgId;
+      rec.toolCallIds = s.toolCallIds;
       rec.responseModel = s.model || '';
       if (!rec.model) rec.model = s.model;
     } else {
@@ -2023,6 +2027,7 @@ function recordExchange(reqPath, status, durationMs, reqBody, resBody, isStream,
       rec.outText = extractText(r.content);
       rec.usage = r.usage || null;
       rec.respMsgId = r.id || '';
+      rec.toolCallIds = Array.isArray(r.content) ? r.content.filter(b => b?.type === 'tool_use').map(b => b.id) : [];
       rec.responseModel = r.model || '';
       if (!rec.model) rec.model = r.model || '';
     }
@@ -2425,11 +2430,18 @@ async function conversationDocument(id, kind, lang) {
     machineId:owner, project, engine, path:project, meta:{ 'ID':id, [T(lang,'sesMachine')]:label, ...(engine ? {Engine:engine} : {}) },
     content:T(lang,'sesSummary') };
 }
+function attachToolModels(id, history) {
+  for (const message of history?.messages || []) for (const tool of message.tools || []) {
+    const observed = captureStore.toolModel(id, tool.callId || tool.id);
+    if (observed?.model && (observed.modelSource === 'response' || tool.modelSource !== 'response')) Object.assign(tool, observed);
+  }
+  return history;
+}
 async function machineHistoryPage(id, page) {
   const native = await readHarnessHistory(id, page);
-  if (native) return native.unchanged ? native : pageSessionMessages(native, page);
+  if (native) return native.unchanged ? native : attachToolModels(id, pageSessionMessages(native, page));
   const saved = conversations.get(id);
-  if (saved?.engine !== 'deepseek' || !saved.messages?.length) return historyWorker.read('messages', { id, page }, { cache: false });
+  if (saved?.engine !== 'deepseek' || !saved.messages?.length) return attachToolModels(id, await historyWorker.read('messages', { id, page }, { cache: false }));
   return checkpointPage(saved, page);
 }
 function checkpointPage(saved, page) {
@@ -2449,7 +2461,10 @@ async function conversationHistory(id, sourceMachine, { cachedDirectory = false,
   }
   if (result?.unchanged) return result;
   // A remote CLI writes the transcript on its machine, while the sending panel owns the input journal.
-  if (result?.messages && source !== machineId() && source !== 'local') result.messages = restoreInterruptedInputs(id, result.messages);
+  if (result?.messages && source !== machineId() && source !== 'local') {
+    attachToolModels(id, result);
+    result.messages = restoreInterruptedInputs(id, result.messages);
+  }
   // An older remote panel may return only its launch prompt for a Harness session.
   if (saved?.engine === 'deepseek' && saved.messages?.length && !result?.engine && !result?.revision) return checkpointPage(saved, page);
   if (result && !result.checkpoint) { const item = directoryItem(); if (item?.machineId === source && item.project) result = { ...result, project: item.project }; }
@@ -2498,6 +2513,7 @@ const manager = createSessionManager({
     return workspaceStore.resolve(input, owner);
   },
   resolveModel: launchModel,
+  resolveToolModel: (session, call) => captureStore.toolModel(session, call),
   history: {
     isOriginal: id => !!codexSessions.pathFor(id) || sessionDirectory.hasCachedNative(id),
     ownerOf: id => resolveSessionReference(id),

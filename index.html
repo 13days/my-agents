@@ -5451,6 +5451,9 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (kind === 'tool' || kind === 'tool_input' || kind === 'tool_result') {
       let tool = answer.tools.find(item => item.id === payload.id);
       if (!tool) { tool = { id: payload.id, name: payload.name || 'Tool', input: {}, state: 'running' }; answer.tools.push(tool); }
+      if (payload.model && (payload.modelSource === 'response' || !tool.model || tool.modelSource !== 'response' && (payload.modelSource === 'route' || tool.modelSource !== 'route'))) {
+        tool.model = payload.model; tool.modelSource = payload.modelSource;
+      }
       if (kind === 'tool') { tool.name = payload.name; tool.input = payload.input; if (!payload.partial) delete tool.partialInput; }
       if (kind === 'tool_input') tool.partialInput = (tool.partialInput || '') + payload.text;
       if (kind === 'tool_result') { tool.output = payload.output; tool.state = payload.isError ? 'error' : 'done'; }
@@ -5570,20 +5573,39 @@ function paintChatReasoning(body, reasoning) {
   }
   detail.querySelector('pre').textContent = text;
 }
+function toolModelLabel(tool) {
+  if (!tool.model) return rt('模型未记录', 'Model not recorded', 'モデルの記録なし');
+  if (tool.modelSource === 'settings') return rt('请求', 'Requested', 'リクエスト') + ' · ' + tool.model;
+  if (tool.modelSource === 'route') return rt('路由', 'Routed', 'ルーティング') + ' · ' + tool.model;
+  return tool.model;
+}
 function localizeToolCount(trace) {
-  trace.firstElementChild.textContent = rt(`工具调用（${trace.tools.size}）`, `Tool calls (${trace.tools.size})`, `ツール呼び出し（${trace.tools.size}）`);
+  const summary = trace.firstElementChild, mixed = trace.models.size > 1;
+  trace.classList.toggle('chat-tool-mixed', mixed);
+  summary.firstChild.textContent = rt(`工具调用（${trace.tools.size}）`, `Tool calls (${trace.tools.size})`, `ツール呼び出し（${trace.tools.size}）`);
+  const badges = [];
+  for (const key of trace.models.keys()) {
+    const [modelSource, model] = JSON.parse(key);
+    badges.push(toolModelLabel({modelSource, model}));
+    if (badges.length === 2) break;
+  }
+  summary.lastChild.textContent = badges.join(' / ') + (trace.models.size > 2 ? ' +' + (trace.models.size - 2) : '');
 }
 function paintChatTool(body, tool) {
   const article = body.parentElement;
   let trace = article.querySelector('.chat-tool-trace');
   if (!trace) {
     trace = document.createElement('details'); trace.className = 'chat-tool-trace';
-    trace.append(document.createElement('summary')); trace.tools = new Map(); article.insertBefore(trace, body);
+    const summary = document.createElement('summary'), badge = document.createElement('span');
+    badge.className = 'chat-tool-model'; summary.append(document.createTextNode(''), badge);
+    trace.append(summary); trace.tools = new Map(); trace.models = new Map(); article.insertBefore(trace, body);
   }
   let detail = trace.tools.get(tool.id || tool);
   if (!detail) {
     detail = document.createElement('details'); detail.className = 'chat-tool'; detail.dataset.toolId = tool.id;
-    detail.append(document.createElement('summary'));
+    const summary = document.createElement('summary'), badge = document.createElement('span');
+    badge.className = 'chat-tool-model'; summary.append(document.createTextNode(''), badge);
+    detail.append(summary);
     detail.populateForSearch = () => {
       if (!detail.querySelector('.chat-tool-input')) {
         detail.insertAdjacentHTML('beforeend', `<div class="chat-tool-label" data-i18n="toolInput">${esc(ui(...panelCopy.toolInput))}</div><pre class="chat-tool-input"></pre><div class="chat-tool-label" data-i18n="toolOutput">${esc(ui(...panelCopy.toolOutput))}</div><pre class="chat-tool-output"></pre>`);
@@ -5597,12 +5619,21 @@ function paintChatTool(body, tool) {
     detail.ontoggle = () => { if (detail.open) detail.populateForSearch(); };
     trace.append(detail);
     trace.tools.set(tool.id || tool, detail);
-    localizeToolCount(trace);
   }
   detail.dataset.state = tool.state;
   const labels = { running: rt('执行中', 'Running', '実行中'), done: rt('已完成', 'Done', '完了'), error: rt('失败', 'Failed', '失敗'), interrupted: rt('未收到结果', 'No result received', '結果を受信できませんでした') };
-  detail.querySelector('summary').textContent = `🔧 ${tool.name} · ${labels[tool.state]}`;
+  const summary = detail.firstElementChild;
+  summary.firstChild.textContent = `🔧 ${tool.name} · ${labels[tool.state]}`;
+  summary.lastChild.textContent = toolModelLabel(tool);
   detail.tool = tool; detail.stateLabel = labels[tool.state] || '';
+  const modelKey = JSON.stringify([tool.modelSource, tool.model]);
+  if (modelKey !== detail.modelKey) {
+    const oldCount = trace.models.get(detail.modelKey);
+    if (oldCount === 1) trace.models.delete(detail.modelKey);
+    else if (oldCount) trace.models.set(detail.modelKey, oldCount - 1);
+    detail.modelKey = modelKey; trace.models.set(modelKey, (trace.models.get(modelKey) || 0) + 1);
+    localizeToolCount(trace);
+  }
   if (detail.open) detail.populateForSearch();
 }
 function paintChatTiming(body, message) {

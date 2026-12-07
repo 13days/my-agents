@@ -1,3 +1,4 @@
+const { toolModel } = require('../../core/tool-model');
 const fs = require('fs');
 const path = require('path');
 const { updateJsonLines } = require('../../core/incremental-jsonl');
@@ -73,7 +74,7 @@ const SKIP_SUMMARY = codexSkipFor(
 );
 const SKIP_MESSAGES = codexSkipFor(
   new Set(['session_meta', 'turn_context', 'event_msg', 'response_item']),
-  { event_msg: new Set(['task_complete', 'thread_settings_applied']) },
+  { event_msg: new Set(['task_started', 'task_complete', 'thread_settings_applied']) },
 );
 const SKIP_STATS = codexSkipFor(
   new Set(['turn_context', 'event_msg']),
@@ -170,6 +171,8 @@ function createCodexSessions({ home } = {}) {
       if (kind === 'session_meta' && !state.project) state.project = p.cwd || '';
       if (kind === 'turn_context' && !state.project) state.project = p.cwd || '';
       const model = kind === 'turn_context' ? p.model : kind === 'event_msg' && p.type === 'thread_settings_applied' ? p.thread_settings?.model : null;
+      if (kind === 'event_msg' && p.type === 'task_started') state.turnModel = '';
+      if (kind === 'turn_context') state.turnModel = p.model;
       if (typeof model === 'string' && model) state.transcriptModel = { model, at: messageTimestamp(ts), source: 'settings' };
       const timestamp = messageTimestamp(ts || p.timestamp);
       if (kind === 'event_msg' && p.type === 'task_complete') {
@@ -195,14 +198,14 @@ function createCodexSessions({ home } = {}) {
         const id = p.call_id || p.id;
         if (!id || tools.has(id)) return;
         const name = p.namespace && p.namespace !== 'functions' ? `${p.namespace}.${p.name}` : p.name || p.type;
-        const tool = { id, name, input: p.type === 'custom_tool_call' ? { input: p.input } : parseArgs(p.arguments ?? p.action), state: 'interrupted' };
+        const tool = { id, name, ...toolModel(state.turnModel, 'settings'), input: p.type === 'custom_tool_call' ? { input: p.input } : parseArgs(p.arguments ?? p.action), state: 'interrupted' };
         tools.set(id, tool); assistant().tools.push(tool);
       } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
         const tool = tools.get(p.call_id);
         if (tool) { tool.output = toolOutput(p.output); tool.state = 'done'; }
       } else if (p.type === 'web_search_call') {
         const id = p.id || `ws-${tools.size}`;
-        const tool = { id, name: 'web_search', input: p.action || {}, state: 'done' };
+        const tool = { id, ...toolModel(state.turnModel, 'settings'), name: 'web_search', input: p.action || {}, state: 'done' };
         tools.set(id, tool); assistant().tools.push(tool);
       }
     }, { skip: SKIP_MESSAGES });

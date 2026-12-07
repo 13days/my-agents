@@ -1,3 +1,4 @@
+const { toolModel } = require('./tool-model');
 const { deliveryMetadata } = require('../conversation-state').links;
 const fs = require('fs');
 const path = require('path');
@@ -269,7 +270,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
             }
           }
           if (block.type === 'tool_use' && !active.tools.has(block.id)) {
-            active.tools.add(block.id); emit('tool', { messageId: active.ownerId, id: block.id, name: block.name, input: block.input });
+            active.tools.add(block.id); emit('tool', { messageId: active.ownerId, id: block.id, name: block.name, input: block.input, ...toolModel(!row.isApiErrorMessage && message.model) });
           }
         }
         if (['end_turn', 'stop_sequence'].includes(message.stop_reason)) {

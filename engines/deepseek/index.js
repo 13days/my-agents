@@ -1,3 +1,4 @@
+const { toolModel } = require('../../core/tool-model');
 const { toolboxCapabilities } = require('../../core/toolbox');
 const { deliveryMetadata } = require('../../conversation-state').links;
 const fs = require('node:fs');
@@ -83,7 +84,7 @@ function createDeepseekEngine({ dir, env = process.env, route } = {}) {
           } else if (event.type === 'error') failure = event.message || 'DeepSeek Harness 运行失败';
           else if (event.type === 'final') final = event;
           else if (event.type === 'text' && event.text) { sawText = true; emit('text', { messageId: id, text: event.text }); }
-          else if (event.type === 'tool_call') emit('tool', { messageId: id, id: event.callId, name: event.tool, input: event.input });
+          else if (event.type === 'tool_call') emit('tool', { messageId: id, id: event.callId, name: event.tool, input: event.input, ...toolModel(selected, 'settings') });
           else if (event.type === 'tool_result') emit('tool_result', { messageId: id, id: event.callId, output: event.result, isError: event.status === 'error' });
         });
         proc.on('close', code => {

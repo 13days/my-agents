@@ -125,6 +125,7 @@ function projectStandardEvent(raw, ctx = {}) {
         id: data.id || null,
         name: data.name || 'tool',
         parameters: data.input || {},
+        ...(data.model && { model:data.model, modelSource:data.modelSource }),
       },
       timestamp,
     };
@@ -140,6 +141,7 @@ function projectStandardEvent(raw, ctx = {}) {
         type: 'tool',
         id: data.id || null,
         name: data.name || undefined,
+        ...(data.model && { model:data.model, modelSource:data.modelSource }),
         isError: !!data.isError,
         output: typeof data.output === 'string' ? data.output.slice(0, 1000) : data.output,
       },
@@ -178,6 +180,7 @@ function projectStandardEvent(raw, ctx = {}) {
         name: data.tool || 'tool',
         summary: data.description || '',
         parameters: data.input || {},
+        ...(data.model && { model:data.model, modelSource:data.modelSource }),
       },
       timestamp,
     };

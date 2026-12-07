@@ -1,3 +1,4 @@
+const { toolModel } = require('./core/tool-model');
 const fs = require('fs');
 const path = require('path');
 const { routeRecord, updateRoutes, withinTurn } = require('./core/proxy-observation');
@@ -31,12 +32,46 @@ function compareCaptures(a, b) {
   return (Date.parse(a.startedAt) || 0) - (Date.parse(b.startedAt) || 0) || Number(a.id) - Number(b.id) || String(a.id).localeCompare(String(b.id));
 }
 
+// Older archives already contain the wire response. Rebuild its call links
+// during the normal metadata scan without opening captures from the chat view.
+function legacyToolCallIds(raw) {
+  if (typeof raw !== 'string' || !/"(?:tool_use|[a-z_]+_call)"/.test(raw)) return [];
+  const calls = new Set();
+  function add(item) {
+    if (item?.type === 'tool_use' || item?.type?.endsWith('_call')) {
+      if (item.call_id) calls.add(item.call_id);
+      if (item.id) calls.add(item.id);
+    }
+  }
+  function response(value) {
+    if (Array.isArray(value?.content)) value.content.forEach(add);
+    if (Array.isArray(value?.output)) value.output.forEach(add);
+  }
+  if (raw.trimStart().startsWith('{')) {
+    try { response(JSON.parse(raw)); } catch {}
+  } else {
+    for (const line of raw.split('\n')) {
+      if (!line.startsWith('data:') || !/"(?:tool_use|[a-z_]+_call)"/.test(line)) continue;
+      try {
+        const event = JSON.parse(line.slice(5));
+        if (event.type === 'content_block_start') add(event.content_block);
+        if (event.type === 'response.output_item.done') add(event.item);
+        if (event.type === 'response.completed') response(event.response);
+      } catch {}
+    }
+  }
+  return [...calls];
+}
 function captureEntry(rec, offset, length) {
   const meta = {};
   for (const key of ['id', 'ts', 'path', 'status', 'durationMs', 'model', 'messagesCount', 'respMsgId', 'clientVersion', 'upstreamId', 'upstreamName', 'usage', 'requestOrder', 'routing', 'method', 'incomplete', 'engine', 'observation', 'responseModel', 'streamOutcome']) meta[key] = rec[key];
   Object.assign(meta, captureMetadata(rec));
   const start = Date.parse(rec.ts);
   meta.startedAt = rec.startedAt || (Number.isFinite(start) ? new Date(start - (Number(rec.durationMs) || 0)).toISOString() : '');
+  if (meta.purpose === 'model_request' && (meta.sessionId || rec.observation?.sessionId) && rec.status >= 200 && rec.status < 300) {
+    const ids = Array.isArray(rec.toolCallIds) ? rec.toolCallIds : legacyToolCallIds(rec.responseBody);
+    if (ids.length) meta.toolCallIds = [...new Set(ids.filter(id => typeof id === 'string' && id.length && id.length <= 256))];
+  }
   meta.hasThinking = !!rec.thinking;
   meta.toolCount = rec.tools?.length || 0;
   return {meta, offset, length};
@@ -71,10 +106,24 @@ function createCaptureStore(file, options) {
   const records = new Map(), messages = new Map(), proxyRoutes = new Map();
   let sequence = 0, needsNewline = false, revision = 0, loading = null, loadError = '', generation = 0;
   let pausedUntil = 0, pausedExternally = false, enospcStreak = 0, droppedCount = 0;
+  const toolCaptures = new Map();
+  const toolKey = (session, call) => JSON.stringify([session, call]);
+  function indexTools(meta) {
+    const session = meta.observation?.sessionId || meta.sessionId;
+    if (!session || !meta.toolCallIds?.length) return;
+    for (const call of meta.toolCallIds) {
+      const key = toolKey(session, call), previous = toolCaptures.get(key);
+      // A subscription bridge may also record the translated outer response.
+      // The upstream response belongs to the inner hop.
+      if (!previous || (meta.observation?.hop || 0) > (previous.observation?.hop || 0) ||
+          (meta.observation?.hop || 0) === (previous.observation?.hop || 0) && Number(meta.id) > Number(previous.id)) toolCaptures.set(key, meta);
+    }
+  }
   function accept(id, entry, segment) {
     if (segment.removed || records.has(id)) return;
     entry.segment = segment;
     records.set(id, entry);
+    indexTools(entry.meta);
     updateRoutes(proxyRoutes, routeRecord(entry.meta));
     const msg = entry.meta.respMsgId;
     if (msg && Number(messages.get(msg) || 0) < Number(id)) messages.set(msg, id);
@@ -91,7 +140,7 @@ function createCaptureStore(file, options) {
     return parts;
   }
   function load() {
-    records.clear(); messages.clear(); proxyRoutes.clear(); sequence = 0;
+    records.clear(); messages.clear(); proxyRoutes.clear(); toolCaptures.clear(); sequence = 0;
     for (const segment of snapshots()) {
       const fd = fs.openSync(segment.file, 'r');
       try { scanCaptureFile(fd, segment.bytes, (rec, offset, length) => accept(String(rec.id), captureEntry(rec, offset, length), segment)); }
@@ -128,8 +177,9 @@ function createCaptureStore(file, options) {
   function forget(segment) {
     segment.removed = true;
     for (const [id, entry] of records) if (entry.segment === segment) records.delete(id);
-    messages.clear(); proxyRoutes.clear();
+    messages.clear(); proxyRoutes.clear(); toolCaptures.clear();
     for (const [id, {meta}] of records) {
+      indexTools(meta);
       if (meta.respMsgId && Number(messages.get(meta.respMsgId) || 0) < Number(id)) messages.set(meta.respMsgId,id);
       updateRoutes(proxyRoutes, routeRecord(meta));
     }
@@ -191,6 +241,11 @@ function createCaptureStore(file, options) {
     status: () => ({ loading: !!loading, error: loadError, records: records.size, paused: pausedExternally || (pausedUntil > Date.now()), pausedUntil, dropped: droppedCount, storage:segments.status() }),
     setPaused(paused) { pausedExternally = !!paused; if (!paused) { pausedUntil = 0; enospcStreak = 0; } },
     enforceQuota(limitBytes, opts) { return segments.enforceQuota(limitBytes, forget, opts); },
+    toolModel(sessionId, callId) {
+      const rec = toolCaptures.get(toolKey(sessionId, callId));
+      if (!rec) return null;
+      return rec.responseModel ? toolModel(rec.responseModel) : toolModel(rec.routing?.actualModel || rec.model, 'route');
+    },
     metadata: id => records.get(String(id))?.meta || null,
     latestProxyRoute(sessionId, window) {
       const latest = proxyRoutes.get(sessionId);

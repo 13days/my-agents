@@ -66,13 +66,13 @@ function toResponses(body) {
 }
 function createOutput(body, res) {
   const id = 'msg_' + crypto.randomUUID().replaceAll('-', ''), blocks = [], toolIds = new Set();
-  let open = -1, started = false, terminal = false, bytes = 0;
+  let open = -1, started = false, terminal = false, bytes = 0, responseModel = body.model;
   const send = (type, value) => { if (!res.destroyed && !res.writableEnded) res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`); };
   function start() {
     if (started) return; started = true;
     if (body.stream) {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
-      send('message_start', { message: { id, type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } } });
+      send('message_start', { message: { id, type: 'message', role: 'assistant', model: responseModel, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } } });
     }
   }
   function close() { if (open >= 0) { if (body.stream) send('content_block_stop', { index: open }); open = -1; } }
@@ -95,6 +95,7 @@ function createOutput(body, res) {
   }
   function event(ev) {
     if (terminal) return;
+    if (typeof ev.response?.model === 'string' && ev.response.model) responseModel = ev.response.model;
     if (ev.type === 'response.output_text.delta') text(ev.delta);
     if (ev.type === 'response.output_item.done' && ev.item?.type === 'function_call') tool(ev.item);
     if (['error', 'response.failed', 'response.incomplete'].includes(ev.type)) throw new Error('Codex 上游未完成响应：' + (ev.response?.error?.message || ev.error?.message || ev.message || ev.response?.incomplete_details?.reason || ev.type));
@@ -109,7 +110,7 @@ function createOutput(body, res) {
       const usage = { input_tokens: Math.max(0, (u.input_tokens || 0) - cached), output_tokens: u.output_tokens || 0, cache_read_input_tokens: cached, cache_creation_input_tokens: 0 };
       const stop_reason = toolIds.size ? 'tool_use' : 'end_turn';
       if (body.stream) { send('message_delta', { delta: { stop_reason, stop_sequence: null }, usage }); send('message_stop', {}); res.end(); }
-      else { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ id, type: 'message', role: 'assistant', model: body.model, content: blocks, stop_reason, stop_sequence: null, usage })); }
+      else { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ id, type: 'message', role: 'assistant', model: responseModel, content: blocks, stop_reason, stop_sequence: null, usage })); }
     }
   }
   return { event, done: () => terminal, ping: () => { if (body.stream) { start(); send('ping', {}); } }, fail(error) { if (terminal || res.destroyed || res.writableEnded) return; terminal = true; const value = { type: 'error', error: { type: 'api_error', message: error.message } }; if (res.headersSent) { send('error', { error: value.error }); res.end(); } else { res.writeHead(error.status || 502, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); } } };

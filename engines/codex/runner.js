@@ -1,3 +1,4 @@
+const { toolModel, codexCallId } = require('../../core/tool-model');
 const { deliveryMetadata } = require('../../conversation-state').links;
 const fs = require('fs');
 const os = require('os');
@@ -99,8 +100,8 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
           if (!tool) return;
           entry.replyText = '';
           const id = prefix + item.id;
-          if (!tools.has(id)) { tools.add(id); emit('tool', { id, ...tool }); }
-          if (msg.type === 'item.completed') emit('tool_result', { id, ...toolResult(item) });
+          if (!tools.has(id)) { tools.add(id); emit('tool', { id, ...codexCallId(item.call_id, item.id), ...toolModel(model, 'settings'), ...tool }); }
+          if (msg.type === 'item.completed') emit('tool_result', { id, ...codexCallId(item.call_id, item.id), ...toolResult(item) });
         }
       } else if (msg.type === 'turn.completed') {
         completed = true; failed = ''; entry.usage = msg.usage || null;
