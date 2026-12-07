@@ -19,8 +19,14 @@ function blocks(content) {
 
 // Recognize envelopes at the start of a line, outside examples quoted as code.
 // Routing credentials are deliberately never copied out of the Feishu envelope.
-function replayInput(content) {
+function replayInput(content, textKind) {
   const body = [], contexts = [];
+  function flushInstruction() {
+    if (!textKind || !body.length) return;
+    const text = body.join('\n').trim();
+    body.length = 0;
+    if (text) contexts.push({ kind: textKind, text, source: 'transcript' });
+  }
   let images = 0;
   for (const b of blocks(content)) {
     if (b?.type === 'image' || b?.type === 'input_image') { images++; continue; }
@@ -47,10 +53,12 @@ function replayInput(content) {
       const end = part.indexOf(close);
       if (end < 0 && sr) { body.push(opening + [...collected, part].join('\n')); continue; }
       collected.push(end < 0 ? part : part.slice(0, end));
+      flushInstruction();
       contexts.push({ kind: sr ? 'sr' : gateway ? 'feishu' : 'topic', text: gateway ? '' : collected.join('\n').trim(), source: 'transcript' });
       if (end >= 0 && part.slice(end + close.length).trim()) lines.splice(i + 1, 0, part.slice(end + close.length));
     }
   }
+  flushInstruction();
   return { text: body.join('\n').trim(), contexts, images };
 }
 
@@ -72,9 +80,7 @@ function replayInstructions(engine, role, content) {
     for (const part of replayContextParts(engine, ctx)) {
       // Skill documentation can itself contain examples of system reminders.
       if (isReplayReminder(part)) { input.contexts.push(part); continue; }
-      const rest = replayInput(part.text);
-      input.contexts.push(...rest.contexts);
-      if (rest.text) input.contexts.push({ ...part, text: rest.text });
+      input.contexts.push(...replayInput(part.text, part.kind).contexts);
     }
   }
   return input;
@@ -84,11 +90,16 @@ function roundInfo(c) {
   return { id: c.id, model: c.responseModel || c.model || '', ts: c.ts, durationMs: c.durationMs,
     messagesCount: c.messagesCount, hasThinking: c.hasThinking, toolCount: c.toolCount };
 }
-function appendInput(turns, ts, input, meta = false) {
+function appendInput(turns, ts, input, meta = false, messageRole) {
   const { text, images, contexts } = input;
   if (text && meta) contexts.push({ kind: 'context', text, source: 'transcript' });
-  if ((!meta && text) || images) turns.push({ role: 'user', ts, text: meta ? '' : text, images, contexts, rounds: [] });
-  else if (contexts.length) turns.push({ role: 'context', ts, contexts });
+  if ((!meta && text) || (images && !messageRole)) turns.push({ role: 'user', ts, text: meta ? '' : text, images, contexts, rounds: [] });
+  else if (contexts.length || images) {
+    const turn = { role: 'context', ts, contexts };
+    if (messageRole) turn.messageRole = messageRole;
+    if (images) turn.images = images;
+    turns.push(turn);
+  }
 }
 function readRows(fp, visit, skip) {
   return forEachLine(fp, line => {
@@ -274,7 +285,7 @@ function codexReplay(fp, store, id) {
     if (p.type === 'message' && ['user', 'developer', 'system'].includes(p.role)) {
       const instruction = p.role !== 'user' || !codexUserText(blocks(p.content));
       const input = instruction ? replayInstructions('codex', p.role === 'user' ? 'context' : p.role, p.content) : replayInput(p.content);
-      appendInput(turns, ts, input, instruction || !codexUserText([{ type: 'text', text: input.text }]));
+      appendInput(turns, ts, input, instruction || !codexUserText([{ type: 'text', text: input.text }]), p.role !== 'user' ? p.role : undefined);
     } else if (p.type === 'message' && p.role === 'assistant') {
       const text = redactDelivery(codexAssistantText(p.content));
       if (text) turns.push({ role: 'assistant', ts, text, ...toolModel(model, 'settings') });

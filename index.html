@@ -2411,10 +2411,16 @@ function renderReplay(wrap, r) {
   const tools = new Map();
   let number = 0;
   const contextsOf = turn => (turn.contexts || []).flatMap(ctx => ConversationState.replayContextParts(r.engine, ctx));
+  function instructionRole(turn) {
+    if (r.engine !== 'codex' || turn.role !== 'context') return '';
+    if (turn.messageRole) return turn.messageRole;
+    // Older nodes preserve the message boundary but only label the individual sections.
+    return turn.contexts?.find(ctx => ctx.source === 'transcript' && ['developer', 'system'].includes(ctx.kind))?.kind;
+  }
   const rows = turns.map(turn => {
     if (turn.role === 'user') number++;
     for (const tool of turn.tools || []) if (tool.id) tools.set(tool.id, tool);
-    return { turn, number, contexts: contextsOf(turn) };
+    return { turn, number, contexts: contextsOf(turn), instructionRole: instructionRole(turn) };
   });
   for (const capture of r.captures || []) if (capture.contexts?.length) rows.push({ capture, contexts: contextsOf(capture) });
   const srRows = rows.flatMap(row => {
@@ -2501,7 +2507,33 @@ function renderReplay(wrap, r) {
     return [error, tool.name, compact(tool.result)].filter(Boolean).join(' · ');
   }
   const linkedCaptures = new Set(turns.flatMap(tr => tr.round ? [tr.round.id] : []));
-  function renderTurn(turn, contexts) {
+  const sectionNames = new Map([
+    ['permissions instructions', ui('权限设置', 'Permissions', '権限設定')],
+    ['collaboration_mode', ui('协作模式', 'Collaboration mode', 'コラボレーションモード')],
+    ['tools', ui('工具', 'Tools', 'ツール')],
+    ['multi_agent_role', ui('多智能体角色', 'Agent role', 'エージェントの役割')],
+    ['multi_agent_mode', ui('多智能体协作', 'Agent collaboration', 'エージェント連携')],
+  ]);
+  function renderInstructions(row, filtered) {
+    const role = row.instructionRole, sections = row.contexts;
+    const titles = sections.map(ctx => {
+      if (ctx.kind !== role) return labels[ctx.kind] || labels.context;
+      const tag = /^\s*<([\w.:-]+(?: [\w.:-]+)*)>/.exec(ctx.text)?.[1];
+      return sectionNames.get(tag) || tag || (sections.length > 1 ? ui('指令正文', 'Instructions', '指示本文') : compact(ctx.text));
+    });
+    const preview = [...new Set(titles)];
+    if (!filtered && row.turn.images) preview.push(ui('图片', 'Images', '画像') + ' × ' + row.turn.images);
+    event('context', labels[role], preview.join(' · '), labels.transcript, sections.length ? body => {
+      for (const [i, section] of sections.entries()) {
+        const show = host => host.append(createPromptView(section.text || '').element);
+        if (sections.length === 1) show(body);
+        else disclosure(body, titles[i], show);
+      }
+    } : null);
+  }
+  function renderTurn(row) {
+    const { turn, contexts } = row;
+    if (row.instructionRole) { renderInstructions(row, false); return; }
     const stamp = time(turn.ts);
     if (turn.role === 'user') {
       // Older peers may still include the delivery envelope in the prompt.
@@ -2557,8 +2589,9 @@ function renderReplay(wrap, r) {
         const n = row.number;
         if (n !== last) startGroup(n ? ui('第 ' + n + ' 轮', 'Turn ' + n, 'ターン ' + n) : '');
         last = n;
-        if (srOnly) row.contexts.forEach(context);
-        else renderTurn(row.turn, row.contexts);
+        if (!srOnly) renderTurn(row);
+        else if (row.instructionRole) renderInstructions(row, true);
+        else row.contexts.forEach(context);
       }
     }
   }

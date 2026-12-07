@@ -155,11 +155,15 @@ test('Codex separates archived skill instructions, preserving their original tex
   const { fp, store } = fixture(t, [message('developer', rules, example),
     message('system', '<skills_instructions>another list</skills_instructions>'),
     message('user', loaded), message('user', 'Sharing a skill example:\n' + example),
-    message('assistant', catalog), message('developer', '<skills_instructions>\nIncomplete')]);
+    message('assistant', catalog), message('developer', '<skills_instructions>\nIncomplete'),
+    message('developer', 'One\n' + sr('Reminder') + '\nTwo', catalog), message('developer', 'Next message')]);
   const { turns } = codexReplay(fp, store, 's');
+  assert.deepEqual(turns.map(turn => turn.messageRole), ['developer', 'system', undefined, undefined, undefined, 'developer', 'developer', 'developer']);
   assert.deepEqual(turns[0].contexts.map(c => [c.kind, c.text]), [['developer', 'Before'], ['skills', catalog], ['developer', 'After'], ['developer', example.replace(/\r\n/g, '\n')]]);
   assert.deepEqual(turns.flatMap(tr => tr.contexts || []).filter(isReplayReminder).map(c => [c.kind,c.text]),
-    [['skills', catalog], ['skills', '<skills_instructions>another list</skills_instructions>'], ['skill', loaded]]);
+    [['skills', catalog], ['skills', '<skills_instructions>another list</skills_instructions>'], ['skill', loaded], ['sr', 'Reminder'], ['skills', catalog]]);
+  assert.deepEqual(turns[6].contexts.map(c => [c.kind, c.text]), [['developer', 'One'], ['sr', 'Reminder'], ['developer', 'Two'], ['skills', catalog]]);
+  assert.equal(turns[7].contexts[0].text, 'Next message');
   assert.equal(turns[3].role, 'user');
   assert.equal(turns[4].role, 'assistant');
   const legacy = { kind: 'developer', source: 'transcript', text: rules };
