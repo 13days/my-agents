@@ -53,6 +53,7 @@ const { createCaptureStore } = require('./capture-store');
 const { TRACE_HEADER, createProxyObservation, findTurnObservation, streamOutcome } = require('./core/proxy-observation');
 const { resolveCodex } = require('./engines/codex/cli');
 const { resolveClaude } = require('./engines/claude/cli');
+const { codexReplay, claudeReplay } = require('./core/session-replay');
 const { createCodexSessions } = require('./engines/codex/sessions');
 const { createToolbox, readToolbox } = require('./core/toolbox');
 const { createRegistry } = require('./core/registry');
@@ -1095,15 +1096,6 @@ function codexSessionDetail(id, lang) {
   if (prompts.length) md += `\n## ${T(lang, 'sesPrompts')}（${prompts.length}）\n\n` + prompts.map(p => `- ${(p.text || '').replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') + '\n';
   return { name: title.slice(0, 60), path: s.path, meta: { engine: 'codex' }, content: md, origin: 'user', session: true, hasTranscript: true, project: s.project, engine: 'codex' };
 }
-function codexSessionReplay(id) {
-  const value = codexSessions.messages(id);
-  if (!value) return null;
-  const turns = value.messages.map(m => m.role === 'user' ? { role: 'user', ts: '', text: m.text || (m.images?.length ? '[image]' : '') }
-    : { role: 'assistant', ts: '', text: m.text, thinking: '', tools: (m.tools || []).map(t => ({ name: t.name, input: typeof t.input === 'string' ? t.input : JSON.stringify(t.input || {}, null, 2), result: typeof t.output === 'string' ? t.output : t.output === undefined ? '' : JSON.stringify(t.output) })), model: '', msgId: '' });
-  const caps = captureStore.list().filter(r => r.engine === 'codex' && r.sessionId === id && /\/responses/.test(r.path));
-  const cap = caps.map(r => captureStore.get(r.id)).find(r => r?.system) || {};
-  return { id, project: value.project, engine: 'codex', turns, truncated: false, systemPrompt: cap.system || '', toolDefs: cap.tools || [], clientVersion: cap.clientVersion || '', userAgent: cap.userAgent || '', captured: !!cap.system, proxyInstalled: true, totalRounds: caps.length };
-}
 function sessionDetail(id, lang) {
   if (isCodexSession(id)) return codexSessionDetail(id, lang);
   const prompts = readHistory().filter(e => e.sessionId === id);
@@ -1386,110 +1378,13 @@ const searchTranscripts = createTranscriptSearch({
 
 // ---------- 会话回放 ----------
 function sessionReplay(id) {
-  if (isCodexSession(id)) return codexSessionReplay(id);
-  const prompts = readHistory().filter(e => e.sessionId === id);
-  const project = (prompts[0] && prompts[0].project) || '';
-  let fp = project ? path.join(CLAUDE_DIR, 'projects', encodeProject(project), id + '.jsonl') : '';
-  if (!fp || !fs.existsSync(fp)) fp = transcriptPathFor(id); // 兜底：按 id 直接找
-  if (!fp || !fs.existsSync(fp)) return null;
-  // 第一遍：收集 tool_result（在后续 user 行里，按 tool_use_id 配对）
-  const toolResults = new Map();
-  forEachLine(fp, line => {
-    if (!line.includes('"tool_result"')) return;
-    let d;
-    try { d = JSON.parse(line); } catch { return; }
-    const content = d.message && d.message.content;
-    if (!Array.isArray(content)) return;
-    for (const b of content) {
-      if (!b || b.type !== 'tool_result' || !b.tool_use_id) continue;
-      const c = b.content;
-      const text = typeof c === 'string' ? c
-        : Array.isArray(c) ? c.map(x => (x && x.type === 'text') ? x.text : '').join('\n')
-        : JSON.stringify(c || '');
-      toolResults.set(b.tool_use_id, (b.is_error ? '⚠ ' : '') + text);
-    }
-  });
-  // 第二遍：构建对话轮次（含思考过程、工具输入/返回、每轮耗时）
-  const byMsgId = new Map(); // 流式重复行：同 message.id 保留最后一行
-  const turns = [];
-  forEachLine(fp, line => {
-    const isU = line.includes('"type":"user"');
-    const isA = !isU && line.includes('"type":"assistant"');
-    const isDur = !isU && !isA && line.includes('"turn_duration"');
-    if (!isU && !isA && !isDur) return;
-    let d;
-    try { d = JSON.parse(line); } catch { return; }
-    if (d.isSidechain) return;
-    if (isDur) {
-      if (d.durationMs) turns.push({ role: 'meta', ts: d.timestamp || '', durationMs: d.durationMs, messageCount: d.messageCount || 0 });
-      return;
-    }
-    const m = d.message;
-    if (!m) return;
-    if (isU) {
-      const text = extractText(m.content);
-      if (!text.trim()) return; // 纯 tool_result 消息已在第一遍消费
-      turns.push({ role: 'user', ts: d.timestamp || '', text: text });
-    } else {
-      const text = extractText(m.content);
-      const content = Array.isArray(m.content) ? m.content : [];
-      const thinking = content.filter(b => b && b.type === 'thinking' && b.thinking)
-        .map(b => b.thinking).join('\n\n');
-      const tools = content.filter(b => b && b.type === 'tool_use').map(b => ({
-        name: b.name,
-        input: JSON.stringify(b.input || {}, null, 2), // 缩进美化，完整参数
-        result: toolResults.get(b.id) || '',
-      }));
-      if (!text.trim() && !tools.length && !thinking) return;
-      const turn = { role: 'assistant', ts: d.timestamp || '', text: text, thinking, tools, model: m.model || '', msgId: m.id || '' };
-      if (m.id) {
-        const prev = byMsgId.get(m.id);
-        if (prev) {
-          // 流式分行写入：thinking/text/tool_use 可能各占一行，按字段取最长值合并
-          if (turn.text.length > prev.text.length) prev.text = turn.text;
-          if (turn.thinking.length > prev.thinking.length) prev.thinking = turn.thinking;
-          if (turn.tools.length > prev.tools.length) prev.tools = turn.tools;
-          return;
-        }
-        byMsgId.set(m.id, turn);
-      }
-      turns.push(turn);
-    }
-  });
-  // 关联 Inspector 抓包：响应 message.id 匹配到本会话的轮次，
-  // 就把真实系统提示词 / 思考过程 / 客户端版本回填进回放（这些 transcript 里没有）
-  let systemPrompt = '', clientVersion = '', userAgent = '', toolDefs = [];
-  const msgIds = new Set();
-  for (const turn of turns) {
-    if (turn.role !== 'assistant' || !turn.msgId) continue;
-    msgIds.add(turn.msgId);
-    const cap = captureStore.getByMessageId(turn.msgId);
-    if (!cap) continue;
-    if (!systemPrompt) systemPrompt = cap.system || '';
-    if (!toolDefs.length) toolDefs = cap.tools || [];
-    if (!clientVersion && cap.clientVersion) clientVersion = cap.clientVersion;
-    if (!userAgent && cap.userAgent) userAgent = cap.userAgent;
-    if (cap.thinking && !turn.thinking) { turn.thinking = cap.thinking; turn.thinkingLive = true; }
-  }
-  // 每个抓包（一次 API 往返）按响应 message.id 建索引
-  const roundByMsg = new Map();
-  for (const r of captureStore.list()) {
-    if (r.respMsgId && msgIds.has(r.respMsgId)) {
-      roundByMsg.set(r.respMsgId, { id: r.id, model: shortModel(r.model || '?'), ts: r.ts,
-        durationMs: r.durationMs, messagesCount: r.messagesCount, hasThinking: r.hasThinking, toolCount: r.toolCount });
-    }
-  }
-  // 把每轮归到它所属的用户提问下：一条 query 后、下一条 query 前的所有 assistant 轮次都属于它
-  let curUser = null, totalRounds = 0;
-  for (const turn of turns) {
-    if (turn.role === 'user') { curUser = turn; turn.rounds = []; }
-    else if (turn.role === 'assistant' && turn.msgId && curUser) {
-      const rd = roundByMsg.get(turn.msgId);
-      if (rd) { curUser.rounds.push(rd); totalRounds++; }
-    }
-  }
-  const truncated = false;
-  return { id, project, turns, truncated, systemPrompt, toolDefs, clientVersion, userAgent, captured: !!systemPrompt, proxyInstalled: isProxyHookInstalled(), totalRounds };
+  const codex = isCodexSession(id);
+  const fp = codex ? codexSessions.pathFor(id) : transcriptPathFor(id);
+  if (!fp) return null;
+  const trace = codex ? codexReplay(fp, captureStore, id) : claudeReplay(fp, captureStore, id);
+  if (!trace) return null;
+  return { id, traceVersion: 2, project: trace.project || transcriptHead(fp).cwd || '', truncated: false,
+    proxyInstalled: codex || isProxyHookInstalled(), ...trace };
 }
 
 // ---------- Live 快照 / 面板配置（预算） ----------

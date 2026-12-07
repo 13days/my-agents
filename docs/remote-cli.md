@@ -143,4 +143,4 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 `remote sessions list` 中的 `running` 表示集群目前观察到该会话在运行。管理这一轮的面板收到上游重试事件时，会附上 `upstreamWait`，知道状态码时可读 `upstreamWait.httpStatus`。网页在输入框旁显示同一状态。该轮继续输出或结束后，等待提示随下一次状态同步清除。
 
-`remote sessions get <id>` 从执行机器读取详情。执行机器离线或仅有目录记录时，返回目录摘要及 `hasTranscript: false`。有原始记录时可用 `remote sessions replay <id>` 读取回放。详情、回放受读取对话记录授权约束。
+`remote sessions get <id>` 从执行机器读取详情。执行机器离线或仅有目录记录时，返回目录摘要及 `hasTranscript: false`。有原始记录时可用 `remote sessions replay <id>` 查看执行轨迹。按顺序读取 `turns`，`contexts[].kind === "sr"` 表示记录中的系统提醒，`source` 标明来自会话消息（`transcript`）、CLI 原生请求（`native`）或 Inspector 抓包（`capture`）。工具调用和返回通过工具 ID 关联。系统提示词单列在 `systemPrompt`。旧节点返回的字段可能较少。详情、回放受读取对话记录授权约束。

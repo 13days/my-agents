@@ -1456,7 +1456,7 @@ const I18N = {
     bNight: '🦉 深夜码农', bBurner: '🔥 Token 燃烧机', bStreak: '⚡ 连肝选手', bShip: '🚀 稳定输出',
     searchSessionsPh: '搜索标题、提问和回答…', srNone: '没有找到匹配的会话内容',
         voyageHero: '🚢 你的方舟已航行 {days} 天,停靠 {projects} 个项目港,{active} 天在掌舵,留下 {sessions} 段航迹。', voyageRiver: '时间之河（每列一天,色块=会话,高度=对话轮数,点击进入）', voyageLegs: '航段 · 你的每一程连续作业', voyageLegMeta: '{s} 会话 / {d} 天', voyageSessUnit: '会话', voyageEmpty: '还没有航迹',
-    replayBtn: '▶ 完整回放 · 系统提示词 · 思考 · 工具轨迹', replayBack: '← 返回会话详情', replayTruncated: '（会话过长，仅显示前 400 轮）',
+    replayBtn: '查看执行轨迹', replayBack: '← 返回会话详情', replayTruncated: '（会话过长，仅显示前 400 轮）',
     replayThinking: '💭 思考过程', replayInput: '输入', replayResult: '返回结果', replayTurnMeta: '本轮耗时 {s} 秒 · {n} 条消息',
         replaySub: '一次生成的完整 trace：用户消息、思考过程、每次工具调用的输入与返回。若该会话经过 Inspector 代理，还会带上真实系统提示词和客户端版本。', replayCaptured: '本会话已被 Inspector 抓取 · Claude Code {v} · 下方为真实系统提示词与思考',
         replayNoCapTitle: '⚠ 本次会话没有经过 Inspector 代理，所以看不到系统提示词和真实思考——它们不在 Claude Code 的会话记录文件里，只能在请求发生的当时抓取。历史会话的提示词已无法找回。', replayNoCapHint: '运行上面这条命令接入代理，之后每次 claude 的会话都会在这里自动带上完整系统提示词、工具定义、思考过程和 Claude Code 版本。',
@@ -1510,7 +1510,7 @@ const I18N = {
     bNight: '🦉 Night Owl', bBurner: '🔥 Token Burner', bStreak: '⚡ On a Streak', bShip: '🚀 Steady Shipper',
     searchSessionsPh: 'Search titles and messages…', srNone: 'No matching session content',
         voyageHero: '🚢 Your ark has sailed {days} days across {projects} project ports, {active} days at the helm, leaving {sessions} tracks.', voyageRiver: 'River of time (one column per day, blocks = sessions, height = turns, click to open)', voyageLegs: 'Legs · each continuous stretch of work', voyageLegMeta: '{s} sessions / {d} days', voyageSessUnit: 'sessions', voyageEmpty: 'No voyage yet',
-    replayBtn: '▶ Full replay · system prompt · thinking · tools', replayBack: '← Back to session', replayTruncated: '(long session, first 400 turns shown)',
+    replayBtn: 'View execution trace', replayBack: '← Back to session', replayTruncated: '(long session, first 400 turns shown)',
     replayThinking: '💭 Thinking', replayInput: 'Input', replayResult: 'Result', replayTurnMeta: 'Turn took {s}s · {n} messages',
         replaySub: 'The full generation trace: user messages, thinking, and every tool call with its input and result. If this session went through the Inspector proxy, the real system prompt and client version are included too.', replayCaptured: 'Captured by Inspector · Claude Code {v} · real system prompt & thinking below',
         replayNoCapTitle: '⚠ This session did not go through the Inspector proxy, so the system prompt and real thinking are not available — they are not stored in Claude Code transcripts and can only be captured live. Past sessions cannot be recovered.', replayNoCapHint: 'Run the command above to enable the proxy; every future claude session will then show its full system prompt, tool definitions, thinking, and Claude Code version right here.',
@@ -1564,7 +1564,7 @@ const I18N = {
     bNight: '🦉 夜型エンジニア', bBurner: '🔥 トークンバーナー', bStreak: '⚡ 連続作業の達人', bShip: '🚀 安定稼働',
     searchSessionsPh: 'タイトル・質問・回答を検索…', srNone: '一致するセッション内容がありません',
         voyageHero: '🚢 あなたの方舟は {days} 日間航海し、{projects} のプロジェクト港に寄港、{active} 日操舵し、{sessions} の航跡を残しました。', voyageRiver: '時の川（1列=1日、ブロック=セッション、高さ=ターン数、クリックで開く）', voyageLegs: '航路区間 · 連続作業ごと', voyageLegMeta: '{s} セッション / {d} 日', voyageSessUnit: 'セッション', voyageEmpty: 'まだ航海がありません',
-    replayBtn: '▶ フル再生 · システムプロンプト · 思考 · ツール', replayBack: '← セッション詳細に戻る', replayTruncated: '（長いセッションのため先頭400ターンのみ表示）',
+    replayBtn: '実行トレースを表示', replayBack: '← セッション詳細に戻る', replayTruncated: '（長いセッションのため先頭400ターンのみ表示）',
     replayThinking: '💭 思考プロセス', replayInput: '入力', replayResult: '結果', replayTurnMeta: 'このターン {s} 秒 · {n} メッセージ',
         replaySub: '生成の完全トレース：ユーザーメッセージ、思考、各ツール呼び出しの入力と結果。Inspector プロキシ経由のセッションなら実際のシステムプロンプトとクライアントバージョンも含みます。', replayCaptured: 'Inspector が捕捉 · Claude Code {v} · 実際のシステムプロンプトと思考は下記',
         replayNoCapTitle: '⚠ このセッションは Inspector プロキシを経由していないため、システムプロンプトと実際の思考は表示できません——これらは Claude Code のトランスクリプトに保存されず、リクエスト時にのみ捕捉できます。過去のセッションは復元できません。', replayNoCapHint: '上記のコマンドでプロキシを有効にすると、以降の claude セッションは完全なシステムプロンプト、ツール定義、思考、Claude Code バージョンをここに表示します。',
@@ -2368,6 +2368,187 @@ $('#search').addEventListener('compositionend', e => {
 });
 
 // ---------- 会话回放 ----------
+function renderReplay(wrap, r) {
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+  const labels = {
+    user: ui('用户输入', 'User input', 'ユーザー入力'), model: ui('模型输出', 'Model output', 'モデル出力'),
+    sr: ui('系统提醒', 'System reminder', 'システムリマインダー'), system: ui('系统提示词', 'System prompt', 'システムプロンプト'),
+    developer: ui('开发者指令', 'Developer instructions', '開発者指示'), context: ui('运行上下文', 'Runtime context', '実行コンテキスト'),
+    feishu: ui('飞书投递上下文', 'Feishu delivery context', 'Feishu 配信コンテキスト'),
+    topic: ui('飞书话题消息', 'Feishu thread history', 'Feishu トピック履歴'),
+    tool: ui('工具调用', 'Tool call', 'ツール呼び出し'), result: ui('工具返回', 'Tool result', 'ツール結果'),
+    native: ui('CLI 请求记录', 'CLI request', 'CLI リクエスト記録'), snapshot: ui('CLI 快照', 'CLI snapshot', 'CLI スナップショット'),
+    skills: ui('技能清单', 'Skill list', 'スキル一覧'), transcript: ui('会话记录', 'Transcript', 'セッション記録'), capture: ui('请求抓包', 'Request capture', 'リクエスト記録'),
+  };
+  const time = ts => {
+    const d = ts && new Date(ts);
+    return d && Number.isFinite(d.getTime()) ? d.toLocaleTimeString(document.documentElement.lang, { hour12: false }) : '';
+  };
+  const seconds = ms => Number.isFinite(ms) ? Number((ms / 1000).toFixed(2)) + ' s' : '';
+  const code = text => el('pre', 'trace-body', text);
+  const compact = text => String(text || '').slice(0, 220).replace(/\s+/g, ' ').trim();
+  function disclosure(parent, title, populate) {
+    const d = el('details', 'trace-disclosure');
+    d.append(el('summary', '', title));
+    d.addEventListener('toggle', () => { if (d.open && d.childElementCount === 1) populate(d); });
+    parent.append(d);
+    return d;
+  }
+  function captureLink(rd) {
+    const a = el('a', 'trace-capture', [labels.capture, '#' + rd.id, rd.model, seconds(rd.durationMs)].filter(Boolean).join(' · '));
+    const query = new URLSearchParams();
+    if (r.machineId) query.set('machineId', r.machineId);
+    a.href = '/inspector/' + encodeURIComponent(rd.id) + (query.size ? '?' + query : '');
+    return a;
+  }
+  const turns = r.turns || [];
+  const srCount = [...turns, ...(r.captures || [])].reduce((n, tr) => n + (tr.contexts || []).filter(c => c.kind === 'sr').length, 0);
+  const head = el('header', 'trace-head'), title = el('div');
+  title.append(el('h2', '', ui('执行轨迹', 'Execution trace', '実行トレース')));
+  const count = turns.filter(tr => tr.role === 'user').length;
+  title.append(el('small', '', [engineLabel(r.engine || 'claude'), ui(count + ' 轮输入', count + ' user turns', count + ' ターン'), r.clientVersion].filter(Boolean).join(' · ')));
+  head.append(title); wrap.append(head);
+  const filter = el('button', 'btn trace-filter', ui('只看 SR', 'SR only', 'SR のみ') + ' · ' + srCount);
+  filter.type = 'button'; filter.setAttribute('aria-pressed', 'false'); head.append(filter);
+  if (!r.traceVersion) {
+    filter.disabled = true;
+    filter.textContent = ui('SR 未解析', 'SR unavailable', 'SR 未解析');
+    title.append(el('small', 'trace-legacy', ui('执行节点仍在使用旧版回放格式。更新该节点后可查看 SR。', 'The execution node uses the old replay format. Update it to see system reminders.', '実行ノードの記録形式が旧版です。更新後に SR を確認できます。')));
+  }
+  const setup = el('div', 'trace-setup'); wrap.append(setup);
+  if (r.systemPrompt) disclosure(setup, labels.system + ' · ' + labels[r.systemSource || (r.captured ? 'capture' : 'transcript')], d => d.append(code(r.systemPrompt)));
+  if (r.toolDefs?.length) disclosure(setup, ui('工具定义', 'Tool definitions', 'ツール定義') + ' · ' + r.toolDefs.length, d => {
+    for (const tool of r.toolDefs) disclosure(d, tool.name, box => box.append(code(JSON.stringify(tool, null, 2))));
+  });
+  if (r.captures?.length) disclosure(setup, labels.capture + ' · ' + r.captures.length, d => r.captures.forEach(rd => d.append(captureLink(rd))));
+  if (!r.captured) disclosure(setup, ui('未关联 Inspector 抓包', 'No linked Inspector capture', 'Inspector 記録なし'), d => {
+    if (r.engine === 'codex') { d.append(el('p', '', engineCopy('codex', 'replayNotCaptured'))); return; }
+    d.append(el('p', '', ui('显示此会话已保存的事件。开启 Inspector 后，还能查看后续请求的 HTTP 状态、路由和原文。', 'Showing saved session events. Enable Inspector to inspect HTTP status, routing and raw payloads for future requests.', '保存済みのイベントを表示しています。Inspector を有効にすると今後の HTTP 状態、経路、原文を確認できます。')));
+    if (!r.proxyInstalled) {
+      const cmd = 'npx @13days/my-agents install-proxy', copy = el('button', 'btn', t('insCopy'));
+      copy.type = 'button'; copy.onclick = async () => { try { await navigator.clipboard.writeText(cmd); toast('✓'); } catch (e) { toast(e.message, false); } };
+      d.append(code(cmd), copy);
+    }
+  });
+  const nav = el('nav', 'trace-pages'), previous = el('button', 'btn', ui('上一页', 'Previous', '前へ'));
+  const next = el('button', 'btn', ui('下一页', 'Next', '次へ')), pageLabel = el('small');
+  previous.type = next.type = 'button'; nav.append(previous, pageLabel, next);
+  const list = el('div', 'trace-list'); wrap.append(nav, list);
+  let group;
+  function startGroup(heading) {
+    group = el('section', 'trace-group');
+    if (heading) group.append(el('h3', '', heading));
+    list.append(group);
+  }
+  function event(kind, badge, preview, meta, populate) {
+    const node = el(populate ? 'details' : 'div', 'trace-event');
+    node.dataset.kind = kind;
+    const line = el(populate ? 'summary' : 'div', 'trace-line');
+    line.append(el('span', 'trace-kind', badge), el('span', 'trace-preview', preview));
+    if (meta) line.append(el('small', 'trace-meta', meta));
+    node.append(line); group.append(node);
+    if (populate) node.addEventListener('toggle', () => {
+      if (!node.open || node.childElementCount > 1) return;
+      const body = el('div', 'trace-content'); populate(body); node.append(body);
+    });
+  }
+  function context(ctx) {
+    const sr = ctx.kind === 'sr', name = labels[ctx.kind] || labels.context;
+    const text = ctx.text || '', preview = compact(text);
+    event(sr ? 'sr' : 'context', sr ? 'SR' : name, sr ? name + (preview ? ' · ' + preview : '') : preview,
+      [labels[ctx.source], ctx.captureId && '#' + ctx.captureId].filter(Boolean).join(' · '), text ? body => body.append(code(text)) : null);
+  }
+  const tools = new Map();
+  const modelLabel = item => item.modelSource === 'settings' && item.model
+    ? item.model + ui('（本轮配置）', ' (turn setting)', '（ターン設定）') : item.model;
+  function output(tool) {
+    const error = tool.state === 'error' ? ui('错误', 'Error', 'エラー') : '';
+    return [error, tool.name, compact(tool.result)].filter(Boolean).join(' · ');
+  }
+  const linkedCaptures = new Set(turns.flatMap(tr => tr.round ? [tr.round.id] : []));
+  let number = 0;
+  const rows = turns.map(turn => {
+    if (turn.role === 'user') number++;
+    for (const tool of turn.tools || []) if (tool.id) tools.set(tool.id, tool);
+    return { turn, number };
+  });
+  for (const capture of r.captures || []) if (capture.contexts?.length) rows.push({ capture, turn: capture });
+  const srRows = rows.filter(row => row.turn.contexts?.some(ctx => ctx.kind === 'sr'));
+  function renderTurn(turn) {
+    const stamp = time(turn.ts);
+    if (turn.role === 'user') {
+      // Older peers may still include the delivery envelope in the prompt.
+      const prompt = (turn.text || '').replace(/\[(?:my-agents|Claude Panel) 飞书发送上下文，本轮有效\][\s\S]*?(?:\[\/(?:my-agents|Claude Panel) 飞书发送上下文\]|$)/g, '').trim();
+      const attachment = turn.images ? ui('图片', 'Images', '画像') + ' × ' + turn.images : '';
+      event('user', labels.user, compact(prompt) || attachment, [stamp, prompt && attachment].filter(Boolean).join(' · '), prompt ? b => b.append(code(prompt)) : null);
+      for (const rd of turn.rounds || []) if (!linkedCaptures.has(rd.id)) event('request', labels.capture, rd.model || '#' + rd.id, seconds(rd.durationMs), b => b.append(captureLink(rd)));
+    }
+    if (turn.role === 'request') event('request', ui('模型请求', 'Model request', 'モデルリクエスト'), turn.model || '', [stamp, labels.native].filter(Boolean).join(' · '));
+    for (const ctx of turn.contexts || []) context(ctx);
+    if (turn.role === 'meta') {
+      event('duration', ui('耗时', 'Duration', '所要時間'), seconds(turn.durationMs), stamp);
+      return;
+    }
+    if (turn.role === 'result') {
+      const tool = tools.get(turn.toolId);
+      if (tool) event('result', labels.result, output(tool), stamp, tool.result ? b => b.append(code(tool.result)) : null);
+      return;
+    }
+    if (turn.role !== 'assistant') return;
+    const meta = [stamp, modelLabel(turn)].filter(Boolean).join(' · ');
+    if (turn.round) event('request', labels.capture, turn.round.model || '#' + turn.round.id, seconds(turn.round.durationMs), b => b.append(captureLink(turn.round)));
+    if (turn.thinking) event('reasoning', ui('推理记录', 'Reasoning', '推論記録'), compact(turn.thinking), meta, b => b.append(code(turn.thinking)));
+    if (turn.text) event('model', labels.model, compact(turn.text), meta, b => {
+      const text = el('div', 'mdbody'); text.innerHTML = md(turn.text); b.append(text);
+    });
+    for (const tool of turn.tools || []) {
+      const name = [tool.name, compact(tool.input)].filter(Boolean).join(' · ');
+      event('tool', labels.tool, name, [stamp, modelLabel(tool) || modelLabel(turn)].filter(Boolean).join(' · '), b => {
+        b.append(el('strong', '', t('replayInput')), code(tool.input));
+        if (tool.result) b.append(el('strong', '', t('replayResult')), code(tool.result));
+      });
+    }
+  }
+  const empty = el('p', 'trace-empty', rows.length ? ui('这段记录中没有 SR。', 'No system reminders in this trace.', 'この記録には SR がありません。') : ui('暂无执行事件。', 'No execution events recorded.', '実行イベントがありません。'));
+  wrap.append(empty);
+  const pageSize = 100;
+  let page = 0, srOnly = false, fullPage = 0;
+  function draw() {
+    const visible = srOnly ? srRows : rows, pages = Math.ceil(visible.length / pageSize);
+    list.replaceChildren(); empty.hidden = !!visible.length;
+    nav.hidden = pages < 2; previous.disabled = !page; next.disabled = page + 1 >= pages;
+    pageLabel.textContent = (page + 1) + ' / ' + pages;
+    let last;
+    for (const row of visible.slice(page * pageSize, (page + 1) * pageSize)) {
+      if (row.capture) {
+        startGroup(labels.capture + ' #' + row.capture.id + ' · ' + ui('未关联到具体轮次', 'Turn not identified', 'ターン未特定'));
+        for (const ctx of row.capture.contexts) context(ctx);
+        group.append(captureLink(row.capture));
+      } else {
+        const n = row.number;
+        if (n !== last) startGroup(n ? ui('第 ' + n + ' 轮', 'Turn ' + n, 'ターン ' + n) : '');
+        last = n;
+        if (srOnly) row.turn.contexts.filter(ctx => ctx.kind === 'sr').forEach(context);
+        else renderTurn(row.turn);
+      }
+    }
+  }
+  previous.onclick = () => { page--; draw(); };
+  next.onclick = () => { page++; draw(); };
+  filter.onclick = () => {
+    if (!srOnly) fullPage = page;
+    srOnly = !srOnly; page = srOnly ? 0 : fullPage;
+    filter.setAttribute('aria-pressed', String(srOnly)); setup.hidden = srOnly;
+    draw();
+  };
+  draw();
+}
+
 async function loadReplay(id) {
   closeExpandedWindow();
   const revision = ++detailRevision;
@@ -2383,158 +2564,7 @@ async function loadReplay(id) {
     back.textContent = t('replayBack');
     back.onclick = () => { state.sessionDetail = true; openItem(id); };
     wrap.appendChild(back);
-    // 抓包关联：系统提示词 + 客户端版本（transcript 没有，来自 Inspector 代理）
-    if (r.captured) {
-      const banner = document.createElement('div');
-      banner.style.cssText = 'margin-bottom:14px;padding:10px 14px;border:1px solid rgba(144,133,233,.4);border-radius:10px;background:rgba(144,133,233,.08);font-size:0.75rem;color:var(--accent2)';
-      banner.textContent = engineCopy(r.engine, 'replayCaptured') || '🕵️ ' + fmt(t('replayCaptured'), { v: r.clientVersion || '?' });
-      wrap.appendChild(banner);
-    } else {
-      const note = document.createElement('div');
-      note.style.cssText = 'margin-bottom:14px;padding:12px 16px;border:1px dashed var(--border);border-radius:10px;background:var(--panel);font-size:0.78125rem;color:var(--muted);line-height:1.6';
-      if (engineCopy(r.engine, 'replayNotCaptured')) {
-        note.textContent = engineCopy(r.engine, 'replayNotCaptured');
-        wrap.appendChild(note);
-      } else if (r.proxyInstalled) {
-        // 代理已装：历史会话补不回，新会话自动抓——不再叫用户装
-        note.innerHTML = `${esc(t('replayHistTitle'))}<br><br>${esc(t('replayHistHint'))}`;
-        wrap.appendChild(note);
-      } else {
-        // 真没装：给开启方法
-        const cmd = `npx @13days/my-agents install-proxy`;
-        note.innerHTML = `${esc(t('replayNoCapTitle'))}<br><br><code style="background:var(--code-bg);border:1px solid var(--border);padding:2px 8px;border-radius:6px;font-family:ui-monospace,monospace;color:var(--accent2)">${esc(cmd)}</code> <button class="btn" id="ncCopy" style="padding:3px 10px;font-size:0.71875rem;margin-left:6px">${esc(t('insCopy'))}</button><br><br>${esc(t('replayNoCapHint'))}`;
-        wrap.appendChild(note);
-        setTimeout(() => { const b = $('#ncCopy'); if (b) b.onclick = () => { navigator.clipboard.writeText(cmd); toast('✓'); }; }, 0);
-      }
-    }
-    if (r.systemPrompt) {
-      const det = document.createElement('details');
-      det.style.marginBottom = '14px';
-      const sum = document.createElement('summary');
-      sum.textContent = t('insSystem') + ' (' + (r.systemPrompt.length/1000).toFixed(1) + 'k chars)';
-      sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:0.875rem;color:var(--accent2);padding:6px 0';
-      const pre = document.createElement('pre');
-      pre.style.cssText = 'background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:0.75rem;white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow:auto;margin-top:8px';
-      pre.textContent = r.systemPrompt;
-      det.append(sum, pre);
-      wrap.appendChild(det);
-    }
-    // 🧰 抓包到的工具定义（含完整描述）
-    if (r.toolDefs && r.toolDefs.length) {
-      const det = document.createElement('details');
-      det.style.marginBottom = '14px';
-      const sum = document.createElement('summary');
-      sum.textContent = t('insTools') + ' (' + r.toolDefs.length + ')';
-      sum.style.cssText = 'cursor:pointer;font-weight:700;font-size:0.875rem;color:var(--accent2);padding:6px 0';
-      det.appendChild(sum);
-      const box = document.createElement('div');
-      box.style.cssText = 'margin-top:8px;display:flex;flex-direction:column;gap:6px';
-      for (const td of r.toolDefs) {
-        const item = document.createElement('details');
-        item.style.cssText = 'background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px';
-        const s2 = document.createElement('summary');
-        s2.style.cssText = 'cursor:pointer;font-family:ui-monospace,monospace;font-size:0.78125rem;color:var(--text)';
-        s2.textContent = td.name;
-        const d2 = document.createElement('div');
-        d2.style.cssText = 'font-size:0.75rem;color:var(--muted);margin-top:6px;white-space:pre-wrap;line-height:1.5';
-        d2.textContent = td.description || ui('无描述', 'No description', '説明なし');
-        item.append(s2, d2);
-        box.appendChild(item);
-      }
-      det.appendChild(box);
-      wrap.appendChild(det);
-    }
-    for (const turn of r.turns) {
-      if (turn.role === 'meta') {
-        const meta = document.createElement('div');
-        meta.className = 'turn-meta';
-        meta.textContent = `⏱ ${fmt(t('replayTurnMeta'), { s: Math.round(turn.durationMs / 1000), n: turn.messageCount })}`;
-        wrap.appendChild(meta);
-        continue;
-      }
-      const b = document.createElement('div');
-      b.className = 'bubble ' + turn.role;
-      const ts = document.createElement('div'); ts.className = 'bts';
-      ts.textContent = (turn.ts || '').replace('T', ' ').slice(0, 16) + (turn.model ? ' · ' + turn.model : '');
-      b.appendChild(ts);
-      // 💭 思考过程：回复是怎么想出来的
-      if (turn.thinking) {
-        const det = document.createElement('details');
-        det.className = 'thinking';
-        const sum = document.createElement('summary'); sum.textContent = t('replayThinking') + (turn.thinkingLive ? ' 🕵️' : '');
-        const pre = document.createElement('pre'); pre.textContent = turn.thinking;
-        det.append(sum, pre);
-        b.appendChild(det);
-      }
-      if (turn.text) {
-        // 助手回复按 markdown 渲染；用户消息保留原文（纯文本）
-        if (turn.role === 'assistant') {
-          const mb = document.createElement('div'); mb.className = 'mdbody';
-          mb.innerHTML = md(turn.text);
-          b.appendChild(mb);
-        } else {
-          b.appendChild(document.createTextNode(turn.text));
-        }
-      }
-      // 🔁 这条 query 触发的所有 LLM 调用（点开看每轮输入/输出）
-      if (turn.role === 'user' && turn.rounds && turn.rounds.length) {
-        const outer = document.createElement('details');
-        outer.style.cssText = 'margin-top:8px;border-top:1px solid rgba(217,123,79,.3);padding-top:6px';
-        const osum = document.createElement('summary');
-        osum.style.cssText = 'cursor:pointer;font-size:0.75rem;color:var(--accent2);font-weight:600';
-        osum.textContent = fmt(t('queryRounds'), { n: turn.rounds.length });
-        outer.appendChild(osum);
-        turn.rounds.forEach((rd, i) => {
-          const det = document.createElement('details');
-          det.style.cssText = 'margin:6px 0 0 8px;border-left:2px solid var(--border);padding-left:10px';
-          const sum = document.createElement('summary');
-          sum.style.cssText = 'cursor:pointer;font-size:0.71875rem;font-family:ui-monospace,monospace;color:var(--text)';
-          sum.textContent = `#${i + 1} · ${rd.model} · ${rd.messagesCount} msgs · ${Math.round(rd.durationMs / 1000)}s · ${rd.toolCount} tools${rd.hasThinking ? ' · 💭' : ''}`;
-          det.appendChild(sum);
-          const body = document.createElement('div');
-          body.style.cssText = 'padding:6px 0;font-size:0.71875rem;color:var(--muted)';
-          body.textContent = t('roundsLoading');
-          det.appendChild(body);
-          let loaded = false;
-          det.addEventListener('toggle', async () => {
-            if (!det.open || loaded) return;
-            loaded = true;
-            try {
-              const d = await api('GET', 'inspector/' + rd.id + (r.machineId ? '?machineId=' + encodeURIComponent(r.machineId) : ''));
-              body.innerHTML = '';
-              renderCaptureDetail(body, d); // 完整详情：上下文/系统提示词/工具/思考/输出/用量
-            } catch (e) { body.textContent = t('loadFail') + e.message; }
-          });
-          outer.appendChild(det);
-        });
-        b.appendChild(outer);
-      }
-      // 🔧 工具轨迹：摘要行带内容预览，展开看完整输入 + 返回
-      for (const tool of (turn.tools || [])) {
-        const det = document.createElement('details');
-        // 默认折叠，摘要行已带内容预览；需要细看再展开
-        const sum = document.createElement('summary');
-        // 从 input 提取一句预览（command / file_path / pattern 等常见字段）
-        let preview = '';
-        try {
-          const inp = JSON.parse(tool.input);
-          preview = inp.command || inp.file_path || inp.path || inp.pattern || inp.description || inp.url || inp.prompt || '';
-        } catch {}
-        preview = String(preview).replace(/\s+/g, ' ').slice(0, 80);
-        sum.innerHTML = `🔧 <b>${esc(tool.name)}</b>${preview ? ' <span style="color:var(--muted);font-weight:400">' + esc(preview) + '</span>' : ''}`;
-        det.appendChild(sum);
-        const lin = document.createElement('div'); lin.className = 'tlabel'; lin.textContent = t('replayInput');
-        const pin = document.createElement('pre'); pin.textContent = tool.input;
-        det.append(lin, pin);
-        if (tool.result) {
-          const lout = document.createElement('div'); lout.className = 'tlabel'; lout.textContent = t('replayResult');
-          const pout = document.createElement('pre'); pout.textContent = tool.result;
-          det.append(lout, pout);
-        }
-        b.appendChild(det);
-      }
-      wrap.appendChild(b);
-    }
+    renderReplay(wrap, r);
     if (r.truncated) {
       const n = document.createElement('div');
       n.style.cssText = 'color:var(--muted);font-size:0.75rem;margin:10px 0';
@@ -2544,6 +2574,8 @@ async function loadReplay(id) {
     $('#metabar').style.display = 'none';
     $('#render').innerHTML = '';
     $('#render').classList.add('wide');
+    $('#empty').style.display = 'none';
+    $('#render').style.display = 'block';
     $('#render').appendChild(wrap);
   } catch (e) { if (revision === detailRevision) toast(t('loadFail') + e.message, false); }
 }
@@ -3879,7 +3911,7 @@ async function loadChatModels(force = false) {
     if (select.isConnected && select.modelsRequest === request) hint.textContent = rt('模型列表加载失败，可刷新或手动输入', 'Unable to load models. Refresh or enter a model ID.', '一覧の読み込みに失敗しました。再読み込みするか、手動で入力してください');
   }
 }
-function replayLabel(engine) { const name = engineLabel(engine, true); return rt(`查看 ${name} 提示词`, `View ${name} prompts`, `${name} のプロンプトを表示`); }
+function replayLabel() { return rt('查看执行轨迹', 'View execution trace', '実行トレースを表示'); }
 let chatScrollObserver = null;
 function captureChatPosition(box, follow = chatFollowsTail(box)) {
   const top = box.scrollTop;
@@ -4603,7 +4635,7 @@ function refreshChatLanguage(v, position = null) {
   const panel = $('#chat-settings-panel');
   $('#chat-settings-toggle span').textContent = panel.hidden ? rt('设置', 'Settings', '設定') : rt('收起', 'Collapse', '閉じる');
   if ($('#chat-detail')) $('#chat-detail').textContent = ui(...panelCopy.details);
-  if ($('#chat-replay')) $('#chat-replay').textContent = replayLabel(v.engine);
+  if ($('#chat-replay')) $('#chat-replay').textContent = replayLabel();
   if ($('#chat-older')) $('#chat-older').textContent = rt('加载更早的消息', 'Load earlier messages', '以前のメッセージを読み込む');
   box.refreshExecutionLabels?.();
   paintChatTrail(v);
@@ -4651,7 +4683,7 @@ function renderChat(position = null) {
   const routeLabel = v.engine === 'codex' ? 'proxyAccount' : 'preferredProxy';
   const routeHint = v.engine === 'codex' ? 'sessionProxy' : 'preferredProxyHint';
   const detail = existing ? `<button type="button" class="btn" id="chat-detail" data-i18n="details"></button>` : '';
-  const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel(v.engine))}</button>` : '';
+  const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel())}</button>` : '';
   const chatStatus = `${launch ? '' : '<span id="chat-observed" role="status" hidden></span>'}<span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2 data-i18n="launch"></h2></div>` : ''}
@@ -5374,7 +5406,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (picker) { picker.disabled = false; picker.value = v.engine; syncChatPicker(picker); }
       if (!$('#chat-detail')) {
         const actions = $('.chat-top-actions'), settings = $('#chat-settings-toggle');
-        for (const [id, text, action] of [['chat-detail', rt('详情', 'Details', '詳細'), () => { state.sessionDetail = true; openItem(v.sessionId); }], ['chat-replay', replayLabel(v.engine), () => loadReplay(v.sessionId)]]) {
+        for (const [id, text, action] of [['chat-detail', rt('详情', 'Details', '詳細'), () => { state.sessionDetail = true; openItem(v.sessionId); }], ['chat-replay', replayLabel(), () => loadReplay(v.sessionId)]]) {
           const button = document.createElement('button'); button.type = 'button'; button.className = 'btn'; button.id = id; button.textContent = text; button.onclick = action;
           if (id === 'chat-detail') actions.insertBefore(button, settings); else $('.chat-settings-extra').append(button);
         }

@@ -1,6 +1,7 @@
 const { toolModel } = require('./core/tool-model');
 const fs = require('fs');
 const path = require('path');
+const { recentCaptureInputs } = require('./core/capture-inputs');
 const { routeRecord, updateRoutes, withinTurn } = require('./core/proxy-observation');
 const { isDiskFullError } = require('./core/safe-fs');
 
@@ -71,6 +72,12 @@ function captureEntry(rec, offset, length) {
   if (meta.purpose === 'model_request' && (meta.sessionId || rec.observation?.sessionId) && rec.status >= 200 && rec.status < 300) {
     const ids = Array.isArray(rec.toolCallIds) ? rec.toolCallIds : legacyToolCallIds(rec.responseBody);
     if (ids.length) meta.toolCallIds = [...new Set(ids.filter(id => typeof id === 'string' && id.length && id.length <= 256))];
+  }
+  if (rec.engine === 'codex') {
+    meta.hasSystemPrompt = !!rec.system;
+    for (const part of recentCaptureInputs(rec)) {
+      if (typeof part.text === 'string' && part.text.includes('<system-reminder>')) { meta.hasSystemReminder = true; break; }
+    }
   }
   meta.hasThinking = !!rec.thinking;
   meta.toolCount = rec.tools?.length || 0;

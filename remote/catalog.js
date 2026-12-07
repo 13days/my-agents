@@ -128,7 +128,7 @@ group('sessions', [
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要','','read'],
   ['messages','GET','sessions/:id/messages','读取对话消息及各次工具调用的模型和来源','?source=transcript, before, since, limit','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
-  ['replay','GET','sessions/:id/replay','从执行机器读取含工具调用的原始回放'],
+  ['replay','GET','sessions/:id/replay','从执行机器读取逐轮执行轨迹、系统提醒（SR）、模型输出、工具调用和返回'],
   ['rename','PATCH','sessions/:id','重命名','title'], ['delete','DELETE','sessions/:id','删除会话'],
   ['pin','PUT','sessions/:id/pin','置顶或取消','pinned:boolean'], ['favorite','PUT','sessions/:id/favorite','移入或移出默认收藏文件夹','favorite:boolean'],
 ]);
