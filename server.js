@@ -746,6 +746,42 @@ function latestTranscriptPrompt(fp) {
 }
 
 const sessionMessageCache = new Map();
+const MAX_TOOL_OUTPUT_CHARS = 12000;
+const MAX_TOOL_INPUT_CHARS = 4000;
+function clipString(text, max) {
+  if (typeof text !== 'string' || text.length <= max) return text;
+  return `${text.slice(0, max)}\n…（已省略 ${text.length - max} 字符，完整内容共 ${text.length} 字符）`;
+}
+function clipToolOutput(content) {
+  if (typeof content === 'string') return clipString(content, MAX_TOOL_OUTPUT_CHARS);
+  if (Array.isArray(content)) {
+    let remaining = MAX_TOOL_OUTPUT_CHARS;
+    return content.map(block => {
+      if (!block || typeof block !== 'object') return block;
+      if (block.type === 'text' && typeof block.text === 'string') {
+        if (remaining <= 0) return { ...block, text: '…（已省略后续输出）' };
+        const clipped = clipString(block.text, remaining);
+        remaining = Math.max(0, remaining - block.text.length);
+        return clipped === block.text ? block : { ...block, text: clipped };
+      }
+      if (block.type === 'image' && block.source?.data && block.source.data.length > 4096) {
+        return { type: 'text', text: '[工具返回的图片已省略]' };
+      }
+      return block;
+    });
+  }
+  return content;
+}
+function clipToolInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+  let changed = false;
+  const out = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (typeof v === 'string' && v.length > MAX_TOOL_INPUT_CHARS) { out[k] = clipString(v, MAX_TOOL_INPUT_CHARS); changed = true; }
+    else out[k] = v;
+  }
+  return changed ? out : input;
+}
 function pageSessionMessages(value, { before, limit = 80 } = {}) {
   const total = value.messages.length;
   const end = before === undefined ? total : Math.max(0, Math.min(total, Number(before) || 0));
@@ -791,7 +827,7 @@ function sessionMessages(id, options = {}) {
     if (d.type === 'user') {
       for (const block of Array.isArray(d.message.content) ? d.message.content : []) {
         const tool = block.type === 'tool_result' && toolsById.get(block.tool_use_id);
-        if (tool) { tool.output = block.content; tool.state = block.is_error ? 'error' : 'done'; }
+        if (tool) { tool.output = clipToolOutput(block.content); tool.state = block.is_error ? 'error' : 'done'; }
       }
       const t = relay?.text || transcriptUserText(d.message.content);
       const images = (Array.isArray(d.message.content) ? d.message.content : []).filter(b => b?.type === 'image' && b.source?.type === 'base64' && ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(b.source.media_type)).map(b => ({ mimeType: b.source.media_type, data: b.source.data }));
@@ -820,7 +856,7 @@ function sessionMessages(id, options = {}) {
         if (b.type === 'text' && b.text) add += (add ? '\n\n' : '') + b.text;
         else if (b.type === 'tool_use') {
           if (toolsById.has(b.id)) continue;
-          const tool = { id: b.id, name: b.name, input: b.input, state: 'interrupted' };
+          const tool = { id: b.id, name: b.name, input: clipToolInput(b.input), state: 'interrupted' };
           tools.push(tool); toolsById.set(b.id, tool);
         }
       }
@@ -3719,7 +3755,15 @@ const server = http.createServer(async (req, res) => {
         const id = decodeURIComponent(parts[2]), following = url.searchParams.get('source') === 'transcript', running = following ? null : manager.current(id);
         // Passive CLI followers read the current transcript, even while an idle
         // panel connection retains its launch-time baseHistory for SSE replay.
-        if (running && !running.stopped && !running.job.closed && Array.isArray(running.baseMessages) && !url.searchParams.has('before')) return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, messages: running.baseMessages, detachedInputs: runStore.detachedInputs(id), liveReplay: true, machineId: running.job.meta.machineId || running.node, modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
+        if (running && !running.stopped && !running.job.closed && Array.isArray(running.baseMessages) && !url.searchParams.has('before')) {
+          const reqLimit = Math.max(1, Number(url.searchParams.get('limit')) || 80);
+          const baseTotal = running.baseHistory?.messageCount ?? running.baseMessages.length;
+          const baseStart = running.baseHistory?.historyBefore ?? Math.max(0, baseTotal - running.baseMessages.length);
+          const sliceOffset = Math.max(0, running.baseMessages.length - reqLimit);
+          const pagedMessages = sliceOffset > 0 ? running.baseMessages.slice(sliceOffset) : running.baseMessages;
+          const historyBefore = baseStart + sliceOffset;
+          return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), liveReplay: true, machineId: running.job.meta.machineId || running.node, modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
+        }
         let directoryItem = sessionDirectory.findCached(id);
         const metadata = sessionStore.read()[id];
         const saved = conversations.get(id);
