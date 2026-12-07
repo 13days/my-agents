@@ -51,3 +51,12 @@ test('recovered jobs terminate the stream even if their journal or resumed curso
     assert.match(response.frames.at(-1), /event: end/);
   }
 });
+
+test('closing a job marks queued inputs that never started as not started, so they can be delivered again', () => {
+  const job = createChatJob({ jobId: 'j' }), seen = [];
+  job.listen((event, data) => { if (event === 'error') seen.push([data.messageId, !!data.notStarted]); });
+  job.publish('input', { id: 'm1' }); job.publish('turn', { id: 'm1' });
+  job.publish('input', { id: 'm2' }); job.publish('input', { id: 'm3' });
+  job.close();
+  assert.deepEqual(seen, [['m1', false], ['m2', true], ['m3', true]]);
+});

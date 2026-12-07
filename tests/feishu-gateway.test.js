@@ -1646,3 +1646,30 @@ test('a group message gets its reply in a new topic and follow-ups in that topic
   await f.gateway.receive(f.msg('别的新话题', { ...group, threadId: 'omt_unrelated', rootId: 'om_someone_else' }));
   assert.notEqual(f.calls.at(-1).sessionId, mainId);
 });
+
+test('a queued message abandoned before starting is redelivered once instead of failing', async t => {
+  const f = await fixture(t); await f.pair();
+  const origSubmit = f.panel.submit, origWatch = f.panel.watch;
+  let attempt = 0, lastInput;
+  f.panel.submit = async input => {
+    attempt++; lastInput = input; f.calls.push(input);
+    return { sessionId: input.sessionId };
+  };
+  f.panel.watch = (_id, listener) => {
+    if (attempt === 1) {
+      listener('error', { messageId: lastInput.messageId, error: '未执行', abandoned: true, notStarted: true });
+      return () => {};
+    }
+    listener('turn', { id: lastInput.messageId, messageId: lastInput.messageId });
+    listener('text', { messageId: lastInput.messageId, text: 'Recovered answer' });
+    listener('done', { messageId: lastInput.messageId });
+    return () => {};
+  };
+  await f.gateway.receive(f.msg('继续'));
+  for (let i = 0; i < 40 && f.calls.length < 2; i++) await new Promise(r => setTimeout(r, 100));
+  assert.equal(f.calls.length, 2);
+  assert.notEqual(f.calls[0].messageId, f.calls[1].messageId);
+  assert.match(f.calls[1].gatewayContext, /核对上一轮已经完成的操作/);
+  assert.ok(f.updated.some(u => JSON.stringify(u.card).includes('重新投递')));
+  f.panel.submit = origSubmit; f.panel.watch = origWatch;
+});

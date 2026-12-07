@@ -60,7 +60,9 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
     activeBlockingTasks: () => subtasks.list(),
     canComplete: () => !subtasks.hasBlocking && pendingPermissions.size === 0,
     // Ends every open turn with an error; used when the run can no longer finish them.
-    abandon(reason) { for (const messageId of [...open.keys()]) this.publish('error', { messageId, error: reason, abandoned: true }); },
+    // Queued inputs that never reached the engine are reported separately: they did not run, so
+    // the IM side can safely deliver them again instead of showing a failure.
+    abandon(reason) { for (const messageId of [...open.keys()]) this.publish('error', started.has(messageId) ? { messageId, error: reason, abandoned: true } : { messageId, error: '这条消息排在上一轮之后，还没开始执行连接就中断了，未执行', abandoned: true, notStarted: true }); },
     publish(event, data) {
       if (closed) return;
       data = { ...data, timestamp: data.timestamp || new Date().toISOString() };

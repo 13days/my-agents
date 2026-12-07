@@ -721,7 +721,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       }
     }
     const markTopic = () => { if (topic.latest) { topicMarks.delete(topicKey); topicMarks.set(topicKey, topic.latest); while (topicMarks.size > 500) topicMarks.delete(topicMarks.keys().next().value); } };
-    const context = turn => deliveryContext(msg, turn) + (topic.text ? '\n' + topic.text : '');
+    const context = turn => deliveryContext(msg, turn) + (topic.text ? '\n' + topic.text : '') + (msg.redelivered ? '\n[my-agents] 这条消息原本排在上一轮之后，上一轮因连接中断没有正常结束，现在重新投递。先查看已有对话、工具结果和工作区现状，核对上一轮已经完成的操作，不要重复执行已经成功的修改或外部操作。' : '');
     const id = msg.turnId || messageUUID(msg.messageId), view ={ text: '', tools: new Map(), reasoning: new Map(), permissions: new Map(), phase: mode === 'queue' ? '已排队' : '正在处理', done: false, accepted: false };
     const startedAt = now();
     const turn = { sessionId: binding.id, node: nodeOf(binding), engine: engineOf(binding), requestedModel: selectedModel(binding), since: mode === 'queue' ? null : startedAt };
@@ -858,6 +858,14 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (event === 'stopped') { view.phase = '已停止'; view.done = true; schedule(true); return; }
       if (event === 'end' && !view.done) { view.phase = data.state === 'unknown' || view.phase === '结果待核对' ? '结果待核对' : '连接已结束'; view.done = true; if (!view.text) view.text = '本轮未完成，可用 /history 查看已保存内容后继续发送。'; schedule(true); return; }
       if (data.messageId !== id) return;
+      // Never ran: deliver it again once, in order, after the interrupted turn instead of failing it.
+      if (event === 'error' && data.notStarted && !msg.redelivered) {
+        view.phase = '重新投递'; view.done = true; view.text = '上一轮因连接中断没有正常结束，这条消息还没开始执行，已自动重新投递，进展见下一张卡片。';
+        saveTask(progress()); schedule(true);
+        const again = { ...msg, turnId: crypto.randomUUID(), redelivered: true };
+        setTimeout(() => withLock(contextKey(again), () => processMessage(again)).catch(error => { rememberError(error); send(msg, { text: '重新投递失败：' + errorText(error) }).catch(rememberError); }), 1500).unref?.();
+        return;
+      }
       conversationState.apply(view, event, data);
       if (view.done) {
         saveTask(progress());
