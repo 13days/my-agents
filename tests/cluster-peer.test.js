@@ -137,3 +137,25 @@ test('a member records for itself the address its peers verified, replacing its 
   assert.deepEqual(saved, [['mac', macUrl]]);
   assert.equal(macMembers[0].url, macUrl);
 });
+
+test('the side that accepted a connection redials after it drops instead of waiting for the initiator', async t => {
+  const servers = [];
+  for (let i = 0; i < 2; i++) { const s = http.createServer((req, res) => { res.statusCode = 403; res.end(); }); await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s); }
+  const [aUrl, zUrl] = servers.map(s => `http://127.0.0.1:${s.address().port}`);
+  // "a" initiates (smaller id); "z" accepts. Afterwards "a" can no longer dial out (stale address on its side).
+  const aMembers = [{ id: 'a', url: aUrl }, { id: 'z', url: zUrl }];
+  const a = createClusterNetwork({ token: 'tok', selfId: 'a', members: aMembers, retryMs: 20 });
+  // At first only "a" can dial; "z" holds a dead address for "a" and just accepts.
+  const zMembers = [{ id: 'a', url: 'http://127.0.0.1:1' }, { id: 'z', url: zUrl }];
+  const z = createClusterNetwork({ token: 'tok', selfId: 'z', members: zMembers, retryMs: 20 });
+  servers[0].on('upgrade', (req, socket, head) => a.upgrade(req, socket, head));
+  servers[1].on('upgrade', (req, socket, head) => z.upgrade(req, socket, head));
+  t.after(() => { a.stop(); z.stop(); servers.forEach(s => s.close()); });
+  a.start(); z.start();
+  await until(() => a.connected().length === 1 && z.connected().length === 1);
+  await new Promise(r => setTimeout(r, 100)); // let z's own failed dial settle
+  zMembers[0].url = aUrl; aMembers[1].url = 'http://127.0.0.1:1';
+  a.peer('z').close();
+  await until(() => z.connected().length === 0);
+  await until(() => a.connected().length === 1 && z.connected().length === 1);
+});

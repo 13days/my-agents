@@ -78,7 +78,9 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
     reports.set(id, { ...reports.get(id), connectedAt: Date.now(), error: '' });
     installHandlers(id, peer);
     announce(peer);
-    peer.onClose(() => { if (peers.get(id) === peer) peers.delete(id); });
+    // Whoever initiated the lost link, both ends redial: a member whose address changed may not be able
+    // to reach us at our old address, so waiting for it to call back can leave the pair split forever.
+    peer.onClose(() => { if (peers.get(id) !== peer) return; peers.delete(id); const item = member(id); if (item) schedule(item); });
     try { Promise.resolve(onPeer(id, peer)).catch(error => { reports.set(id, { error: error.message }); log.warn?.('集群运行通道：' + error.message); }); }
     catch (error) { reports.set(id, { error: error.message }); }
     return peer;
