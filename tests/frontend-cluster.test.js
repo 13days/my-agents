@@ -13,7 +13,7 @@ test('the connections page loads cluster state as an optional capability', () =>
   assert.match(clusterSource, /role="alert"/);
   assert.match(clusterSource, /data\.enabled === false/);
   assert.match(clusterSource, /workspaces/);
-  assert.ok(html.indexOf('id="cluster-panel"') < html.indexOf('class="account-tool-picker"'));
+  assert.ok(html.indexOf('id="cluster-panel"') < html.indexOf('class="connection-workspace"'));
 });
 
 test('cluster controls transfer leadership and expose the join command', () => {
@@ -131,4 +131,18 @@ test('concurrent and repeated SSH setup reserves the panel id and connects a hos
   assert.equal(first.node.id,'mac-2'); assert.equal(second.node, first.node);
   assert.equal((await addMachine('dev@mac','')).existing,true);
   assert.equal(installs,1); assert.equal(rows.length,1);
+});
+
+test('each registered engine opens just its first supported connection view', () => {
+  const enabled = new Set(['claude','codex','deepseek']);
+  const context = vm.createContext({rt: (_zh,en) => en, esc: String, engineEmblem: () => '', hasEngine: id => enabled.has(id), can: id => enabled.has(id)});
+  vm.runInContext(html.slice(html.indexOf('const POOL_ENGINES'), html.indexOf('// Cluster control plane')), context);
+  const views = id => [...context.engineConnectionPanel({id,label:id}).matchAll(/data-connection-content="(\w+)"( hidden)?>/g)].map(match => [match[1], !match[2]]);
+  for (const engine of ['claude','codex']) assert.deepEqual(views(engine), [['accounts',true],['terminal',false],['usage',false]]);
+  assert.deepEqual(views('deepseek'), [['shared',true],['provider',false]]);
+  assert.deepEqual(views('native-cli'), [['native',true]]);
+  assert.match(context.cliStatus({cli:{path:'/bin/example'},nodes:[{label:'Linux',remote:true}]}), /Installed on Linux/);
+  enabled.delete('claude');
+  assert.doesNotMatch(context.engineConnectionPanel({id:'deepseek', label:'Harness'}), /data-shared-accounts/);
+  assert.deepEqual(views('claude'), [['native',true]]);
 });

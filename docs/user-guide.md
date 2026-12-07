@@ -106,9 +106,11 @@ MY_AGENTS_HOME="$HOME/.my-agents" MY_AGENTS_BIND=0.0.0.0 node server.js
 
 ![网页新对话，可直接输入任务或更换机器、目录、引擎和模型](new-chat-preview.png)
 
-「电脑与 AI 账号 → AI 账号」中，Claude Code 与 Codex 各自有独立账号池。每个池都支持订阅账号和代理 / API 账号，页面使用同一套状态检查、命名、启停、移除和路由操作；切换引擎不会混入另一个引擎的账号。
+在「电脑与 AI 账号 → AI 账号」先选择要使用的工具。Claude Code 和 Codex 默认打开「账号与模型」。点「添加账号」连接订阅或代理，已有账号可展开查看状态并编辑。「新对话默认设置」决定新会话如何选择账号和模型。
 
-**订阅账号完成官方登录后自动入池，不需要再点击导入。** 新增第二个账号时，点击对应引擎池的「新增订阅账号」，复制生成的独立目录登录命令，到任一已接入且运行中的机器执行。不要先退出默认账号，也不要在正在使用的默认登录目录直接换号。
+「本机终端」用于配置在这台电脑上独立启动的 CLI。「账号用量」按账号列出经过本机代理的请求和费用，点开一行可看输入、输出和缓存用量。使用原生 CLI 登录的工具会显示安装状态及登录位置。
+
+**订阅账号完成官方登录后自动入池，不需要再点击导入。** 新增第二个账号时，点「添加账号 → 登录订阅账号」，按弹窗提示完成官方登录。需要在另一台电脑完成登录时，展开「在其他机器上登录」，将独立目录的登录命令复制到那台电脑执行。不要先退出默认账号，也不要在正在使用的默认登录目录直接换号。
 
 例如，新增一个 Codex 账号：
 
@@ -134,7 +136,7 @@ Codex CLI 与扩展会共用登录缓存；在同一目录退出或换号，可�
 
 Claude 原生凭证从 macOS 钥匙串或对应配置目录的 `.credentials.json` 发现；Codex 从 `CODEX_HOME/auth.json` 发现。自定义 Claude 登录目录应与面板 / 节点的 `CLAUDE_CONFIG_DIR` 一致。原生登录方法见 [Claude Code 官方认证说明](https://code.claude.com/docs/en/authentication)。
 
-使用自定义网关时，在「电脑与 AI 账号 → AI 账号 → Claude Code」点「添加账号 → 自定义代理 / API」。网关需要支持 Anthropic Messages API。粘贴 Claude Code 的 env 配置，或填写网关地址和 Token，保存后展开这一行账号，点「选择模型」查看网关提供的模型。若希望独立启动的终端 Claude Code 也用这个账号，在同一页的「终端 Claude 接入与抓包」点击「一键配置」，再重新启动 Claude Code。
+使用自定义网关时，在「电脑与 AI 账号 → AI 账号 → Claude Code」点「添加账号 → 自定义代理 / API」。网关需要支持 Anthropic Messages API。粘贴 Claude Code 的 env 配置，或填写网关地址和 Token，保存后展开这一行账号，点「选择模型」查看网关提供的模型。若希望独立启动的终端 Claude Code 也用这个账号，切到「本机终端」，点「连接本机终端」，再重新启动 Claude Code。
 
 Codex 自定义网关从「Codex → 添加账号 → 自定义代理 / API」接入，地址应为兼容 OpenAI Responses API 的端点，通常以 `/v1` 结尾。
 
@@ -146,7 +148,7 @@ Codex 自定义网关从「Codex → 添加账号 → 自定义代理 / API」�
 
 模型下拉框取决于当前引擎与账号。Codex 的默认模型从账号实时可见模型目录中选择；手填模型 ID 优先，但上游可能拒绝。账号池汇集已有权限，不增加模型权限或订阅配额。不要将过时模型名写死在所有机器配置中。
 
-DeepSeek Harness 对话可共用 Claude Code 账号池。独立 Harness 网页可在「AI 账号 → DeepSeek Harness」取得 Provider ID、代理地址、协议和模型。 [DeepSeek Harness 接入](deepseek-harness.md)
+DeepSeek Harness 对话可共用 Claude Code 账号池。独立 Harness 网页可在「AI 账号 → DeepSeek Harness → 独立 Harness」取得 Provider ID、代理地址、协议和模型。 [DeepSeek Harness 接入](deepseek-harness.md)
 
 ### Claude 代理账号的模型列表
 

@@ -8,7 +8,7 @@
 
 ## 将已有代理接入独立 Harness 网页
 
-在 my-agents 打开「电脑与 AI 账号 → AI 账号 → DeepSeek Harness → 连接独立运行的 DeepSeek Harness」。在同一台机器上的 Harness 打开「设置 → 模型 → 自定义模型 API」，按下表填写。
+在 my-agents 打开「电脑与 AI 账号 → AI 账号 → DeepSeek Harness → 独立 Harness」。在同一台机器上的 Harness 打开「设置 → 模型 → 自定义模型 API」，按下表填写。
 
 | 字段 | 填写内容 |
 | --- | --- |

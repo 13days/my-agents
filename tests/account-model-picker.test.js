@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const pickerSource = html.slice(html.indexOf('function chatModelOptions('), html.indexOf('async function loadChatModels('));
 const envSource = html.slice(html.indexOf('    function readEnv('), html.indexOf("    $('#route-env').addEventListener('input'"));
-const submitSource = html.slice(html.indexOf("    $('#route-form').onsubmit = async e => {"), html.indexOf("    $('#account-usage-refresh').onclick"));
+const submitSource = html.slice(html.indexOf("    $('#route-form').onsubmit = async e => {"), html.indexOf('    async function loadCodex()'));
 const plain = value => JSON.parse(JSON.stringify(value));
 const account = (id = 'saved', modelMap = { '*': 'fixed-old', sonnet: 'family-model', 'claude-exact': 'exact-model' }) => ({ id, name: 'Gateway', enabled: true, modelMap });
 

@@ -112,7 +112,7 @@ group('panel', [
   ['health','GET','health','运行版本、集群与任务状态','','read'],
   ['clean','POST','health/clean','执行磁盘清理'],
   ['settings','GET','panel-config','读取面板偏好'], ['configure','PUT','panel-config','更新面板偏好','JSON 配置对象'],
-  ['views','GET','agent-views','网页工作区和交互视图链接（含支持中文、英文、日文即时切换并保留草稿、运行状态及阅读位置的对话视图、按浏览器保存的外观主题和自选背景图（在显示菜单上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
+  ['views','GET','agent-views','网页工作区和交互视图链接（含按工具区分账号、终端和用量的接入页、支持中文、英文、日文即时切换并保留草稿、运行状态及阅读位置的对话视图、按浏览器保存的外观主题和自选背景图（在显示菜单上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
   ['themes','GET','themes','列出当前面板可选的主题、名称和明暗模式','','read'],
   ['login-link','POST','panel-access-link','生成一次性浏览器登录链接','','owner'],
   ['export','GET','export','导出配置包','?scope','owner'], ['import','POST','import','导入配置包','完整的配置包','owner'],
@@ -180,7 +180,7 @@ group('accounts', [
   ]),
   ['signin','POST','signin','开始、完成或取消订阅登录','engine | id, code | id, cancel'],
   ['signin-status','GET','signin/:id','查询订阅登录进度'],
-  ['usage','GET','account-usage','按账号统计用量','?engine, limit'],
+  ['usage','GET','account-usage','查看所选引擎经本机代理的请求、Token 明细与费用','?engine'],
 ]);
 group('proxy', [
   ['status','GET','proxy','账号代理状态'], ['save','PUT','proxy','保存代理设置','mode, accounts, selected?'],
@@ -189,7 +189,7 @@ group('proxy', [
   ['defaults','GET','proxy/default-models','各引擎默认模型'], ['default','PUT','proxy/default-models','设置默认模型','engine, model'],
   ['statusline','GET','proxy/statusline','当前路由与模型','?sessionId, clientModel'],
   ['import','POST','proxy/import','导入已有终端代理配置'], ['setup','POST','proxy/setup','安装代理集成'], ['reset','POST','proxy/reset','复位代理配置'],
-  ['codex-bridge','GET','codex-bridge','读取订阅代理接入信息','','owner'], ['deepseek','GET','deepseek-provider','读取 Harness 代理接入信息','','owner'],
+  ['codex-bridge','GET','codex-bridge','读取订阅代理接入信息','','owner'], ['deepseek','GET','deepseek-provider','读取独立 Harness 在本机使用的 Provider、模型和代理凭证','','owner'],
 ]);
 group('codex', [
   ['configure','PUT','codex','更新 Codex 面板设置','capture'], ['profile','POST','codex/profile','配置 Codex profile','JSON 配置'],

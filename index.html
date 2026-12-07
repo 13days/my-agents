@@ -3648,7 +3648,10 @@ async function setLang(code, persist = true) {
     return;
   }
   if (state.type === 'im') { await renderIMAccess(); return; }
-  if (state.type === 'proxy') { await renderProxyTab(); return; }
+  if (state.type === 'proxy') {
+    const current = document.querySelector('[data-connection-panel]:not([hidden]) [data-connection-content]:not([hidden])');
+    await renderProxyTab(current?.dataset.connectionContent); return;
+  }
   if (state.type === 'sessions') {
     renderList();
     if (box) refreshChatLanguage(chatView, position);
@@ -5638,18 +5641,65 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
 }
 
 // ---------- Runtime account routing ----------
-// Claude (account routing) and Codex (login + capture) have dedicated panels; any other engine gets its CLI status.
-const DEDICATED_CONNECTION_PANELS = ['claude', 'codex'];
-function genericConnectionPanel(engine) {
-  const cli = engine.cli;
-  if (engine.id === 'deepseek') return `<section class="chart" data-connection-panel="deepseek" hidden>
-    <div class="route-heading"><div><h3>DeepSeek Harness</h3><p class="route-muted">${esc(rt('面板中的 Harness 对话可以直接选择 Claude Code 的代理账号和模型。', 'Harness conversations can use the same proxy accounts and models as Claude Code.', 'パネルの Harness 会話では Claude Code と同じプロキシアカウントとモデルを選べます。'))}</p></div></div>
-    <p>${cli?.path ? esc(cli.path)+' · '+esc(cli.version) : esc(rt('本机尚未检测到 dsh。请在执行机器安装 DeepSeek Harness。', 'Install DeepSeek Harness on the execution machine.', 'このマシンに dsh が見つかりません。実行マシンに DeepSeek Harness をインストールしてください。'))}</p>
-    <details data-dsh-provider><summary>${esc(rt('连接独立运行的 DeepSeek Harness', 'Connect a standalone DeepSeek Harness', '単独で起動した DeepSeek Harness を接続'))}</summary>
-      <p>${esc(rt('在 Harness 的「设置 → 模型 → 自定义模型 API」填写以下配置，保存后在新对话中选择模型。API 地址适用于与面板同一台电脑上的 Harness。','In Harness, open Settings → Models → Custom model API. Enter these values, save, and select the model in a new conversation. This endpoint is for Harness on the same computer as the panel.', 'Harness の「設定 → モデル → カスタムモデル API」に以下を入力して保存し、新しい会話でモデルを選択してください。この API アドレスはパネルと同じマシンの Harness 用です。'))}</p>
-      <dl data-provider-fields></dl></details></section>`;
-  return `<section class="chart" data-connection-panel="${esc(engine.id)}" hidden><div class="route-heading"><div><h3>${esc(engine.label)}</h3><p class="route-muted">${esc(rt(`${engine.label} 使用本机 CLI 自己的登录，面板不保存它的凭证。`, `${engine.label} uses the local CLI's own login. The panel never stores its credentials.`, `${engine.label} はローカル CLI 自身のログインを使用します。パネルは資格情報を保存しません。`))}</p></div></div>
-    ${cli ? `<p>${esc(rt('CLI 路径', 'CLI path', 'CLI のパス'))}：<code>${esc(cli.path || '—')}</code>${cli.version ? ` · ${esc(cli.version)}` : ''}</p>` : `<p class="route-muted">${esc(rt('未在本机找到这个引擎的 CLI，安装后刷新页面。', 'This engine\'s CLI was not found on this machine. Install it and reload.', 'このエンジンの CLI が見つかりません。インストール後に再読み込みしてください。'))}</p>`}</section>`;
+const POOL_ENGINES = ['claude', 'codex'];
+function cliStatus(engine) {
+  const installed = !!engine.cli?.path;
+  const source = engine.nodes?.find(node => !node.remote) || engine.nodes?.[0];
+  const computer = source?.remote ? source.label || source.id : rt('本机','this computer','このマシン');
+  return `<div class="connection-cli"><span class="account-health" data-tone="${installed ? 'ready' : 'warn'}">${esc(installed ? rt(`${computer}已安装`,`Installed on ${computer}`,`${computer}にインストール済み`) : rt(`${computer}未检测到 CLI`,`CLI not found on ${computer}`,`${computer}に CLI が見つかりません`))}</span>
+    ${installed ? `<code>${esc([engine.cli.path, engine.cli.version].filter(Boolean).join(' · '))}</code>` : ''}</div>`;
+}
+
+function connectionReadFailure(box, error, retry) {
+  const message = document.createElement('p'), button = document.createElement('button');
+  message.setAttribute('role','alert'); message.textContent = error.message;
+  button.type = 'button'; button.className = 'btn'; button.textContent = rt('重试','Retry','再試行');
+  button.onclick = () => { button.disabled = true; retry(); };
+  box.replaceChildren(message, button);
+}
+
+function engineConnectionPanel(engine) {
+  const pool = POOL_ENGINES.includes(engine.id) && can(engine.id, 'accounts');
+  const harness = engine.id === 'deepseek' && can(engine.id, 'accounts');
+  const views = [];
+  const loading = esc(rt('正在读取…','Loading…','読み込み中…'));
+  const refresh = esc(rt('刷新','Refresh','更新'));
+  let intro;
+  if (pool) {
+    intro = rt('连接订阅或模型代理，供面板和聊天软件中的对话使用。','Connect a subscription or model proxy for conversations in the panel and your chat apps.','契約またはモデルプロキシを接続して、パネルやチャットアプリの会話で使用します。');
+    views.push(['accounts', rt('账号与模型','Accounts & models','アカウントとモデル'),
+      `<section class="engine-account-pool" id="${engine.id}-account-pool"><p role="status">${loading}</p></section>`]);
+    const terminal = engine.id === 'codex'
+      ? `<div class="connection-section-head"><h3>${esc(rt('终端连接','Terminal connection','端末の接続'))}</h3><button type="button" class="btn" id="codex-refresh">${refresh}</button></div>
+        <div id="codex-body"><p role="status">${loading}</p></div>`
+      : `<div id="route-connect"><p role="status">${loading}</p></div><div id="route-notice" role="status"></div>`;
+    views.push(['terminal', rt('本机终端','Local terminal','ローカル端末'), terminal]);
+    views.push(['usage', rt('账号用量','Account usage','アカウント使用量'),
+      `<div class="connection-section-head"><p>${esc(rt('统计经过本机代理的请求。展开账号可查看 Token 明细。','Requests through this computer’s proxy. Expand an account for token details.','このマシンのプロキシ経由のリクエストを集計します。アカウントを開くとトークンの内訳を確認できます。'))}</p><button type="button" class="btn" data-usage-refresh>${refresh}</button></div>
+       <div data-usage-list><p role="status">${loading}</p></div>`]);
+  } else if (harness) {
+    intro = rt('在面板中沿用 Claude Code 的代理账号，或将独立运行的 Harness 接入面板。','Use Claude Code proxy accounts in the panel or connect a standalone Harness.','パネルで Claude Code のプロキシアカウントを使うか、単独で起動した Harness を接続します。');
+    views.push(['shared',rt('面板对话','Panel chats','パネルでの会話'),
+      `<div class="connection-guide"><h3>${esc(rt('使用共享账号','Use shared accounts','共有アカウントを使う'))}</h3>
+        <p>${esc(rt('新建对话时选择 DeepSeek Harness，再选择要使用的代理账号和模型。','Start a DeepSeek Harness conversation and choose a proxy account and model.','新しい会話で DeepSeek Harness を選び、プロキシアカウントとモデルを指定します。'))}</p>
+        ${hasEngine('claude') && can('claude','accounts') ? `<button type="button" class="btn" data-shared-accounts>${esc(rt('管理 Claude Code 账号','Manage Claude Code accounts','Claude Code アカウントを管理'))}</button>` : ''}
+        ${cliStatus(engine)}</div>`]);
+    views.push(['provider',rt('独立 Harness','Standalone Harness','単独の Harness'),
+      `<div class="connection-guide"><h3>${esc(rt('连接同一台电脑上的 Harness','Connect Harness on this computer','同じマシンの Harness を接続'))}</h3>
+        <p>${esc(rt('在 Harness 打开「设置 → 模型 → 自定义模型 API」，填入下方配置。保存后即可在新对话中选择模型。','In Harness, open Settings → Models → Custom model API and enter these values. Save, then choose the model in a new chat.','Harness の「設定 → モデル → カスタムモデル API」に下の値を入力し、保存後に新しい会話でモデルを選択してください。'))}</p>
+        <div data-provider-fields></div></div>`]);
+  } else {
+    intro = rt('使用执行电脑上已登录的 CLI 运行对话。','Run conversations with the CLI signed in on the execution computer.','実行マシンにログイン済みの CLI を使って会話を実行します。');
+    views.push(['native',rt('终端登录','CLI sign-in','端末でログイン'),
+      `<div class="connection-guide"><h3>${esc(rt('在执行电脑上登录','Sign in on the execution computer','実行マシンでログイン'))}</h3>
+       <p>${esc(rt(`在要运行任务的电脑上安装并打开 ${engine.label}，按该工具的提示登录。然后在新对话中选择这台电脑和工具。`,`Install and open ${engine.label} on the computer that will run your tasks. Follow its sign-in instructions, then select that computer and tool in a new chat.`,`タスクを実行するマシンで ${engine.label} をインストールして起動し、案内に従ってログインします。新しい会話でそのマシンとツールを選択してください。`))}</p>
+       ${cliStatus(engine)}</div>`]);
+  }
+  return `<section class="connection-detail" data-connection-panel="${esc(engine.id)}" hidden>
+    <header class="connection-title">${engineEmblem(engine.id)}<div><h2>${esc(engine.label)}</h2><p>${esc(intro)}</p></div></header>
+    ${views.length > 1 ? `<div class="connection-nav" role="group" aria-label="${esc(engine.label)}">${views.map(([key,label],index) => `<button type="button" data-connection-view="${key}" aria-controls="connection-${esc(engine.id)}-${key}" aria-pressed="${index === 0}">${esc(label)}</button>`).join('')}</div>` : ''}
+    ${views.map(([key,,body],index) => `<div id="connection-${esc(engine.id)}-${key}" class="connection-content" data-connection-content="${key}"${index ? ' hidden' : ''}>${body}</div>`).join('')}
+  </section>`;
 }
 
 // Cluster control plane: optional on standalone installations (the endpoint returns 404 there).
@@ -5682,7 +5732,7 @@ function clusterEngineSummary(member) {
   }).join(' · ');
 }
 let infrastructureTimer = null;
-function setupInfrastructure() {
+function setupInfrastructure(onAccounts) {
   clearInterval(infrastructureTimer);
   const root = $('#render'), cluster = $('#cluster-panel');
   const overview = document.createElement('section'); overview.dataset.infraPanel = 'machines';
@@ -5693,12 +5743,13 @@ function setupInfrastructure() {
   const tabs = document.createElement('div'); tabs.className = 'infrastructure-tabs'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', t('tabs').proxy);
   tabs.innerHTML = [['machines', rt('连接电脑', 'Computers', 'コンピューター')], ['accounts', rt('AI 账号', 'AI accounts', 'AI アカウント')]].map(([id, name]) => `<button type="button" data-infra-tab="${id}" role="tab">${esc(name)}</button>`).join('');
   root.append(tabs, overview, accounts);
-  const select = id => { if (!['machines','accounts'].includes(id)) id = 'machines'; root.querySelectorAll('[data-infra-panel]').forEach(panel => { panel.hidden = panel.dataset.infraPanel !== id; }); tabs.querySelectorAll('button').forEach(button => button.setAttribute('aria-selected', String(button.dataset.infraTab === id))); localStorage.setItem('panel-infra-tab', id); };
+  const select = id => { if (!['machines','accounts'].includes(id)) id = 'machines'; root.querySelectorAll('[data-infra-panel]').forEach(panel => { panel.hidden = panel.dataset.infraPanel !== id; }); tabs.querySelectorAll('button').forEach(button => button.setAttribute('aria-selected', String(button.dataset.infraTab === id))); localStorage.setItem('panel-infra-tab', id); if (id === 'accounts') onAccounts(); };
   tabs.querySelectorAll('button').forEach(button => button.onclick = () => select(button.dataset.infraTab));
   select(localStorage.getItem('panel-infra-tab') || 'machines');
   infrastructureTimer = setInterval(() => { if (state.type !== 'proxy' || !overview.isConnected) { clearInterval(infrastructureTimer); return; } if (!document.hidden && !overview.hidden && !document.querySelector('dialog[open], .panel-select-menu:popover-open') && !cluster.contains(document.activeElement) && !cluster.pendingSave) renderClusterPanel();
     if (!document.hidden && !accounts.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !['SELECT','INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) {
-      const engine=knownEngine(localStorage.getItem('panel-connection-engine'));if(['claude','codex'].includes(engine))renderEngineAccountPool(engine,{quiet:true});
+      const pool = accounts.querySelector('[data-connection-panel]:not([hidden]) [data-connection-content="accounts"]:not([hidden])');
+      if (pool) renderEngineAccountPool(pool.parentElement.dataset.connectionPanel, {quiet:true});
     } }, 5000);
 }
 async function renderClusterPanel(savedConfig, freshAccess = false) {
@@ -5984,7 +6035,6 @@ async function renderNodesPanel(editing = false) {
   $('#nodes-refresh').onclick = refresh;
   await load();
 }
-let routeData;
 const accountPoolEditors = {};
 function poolAccountName(account) {
   return account.email || account.name || account.id;
@@ -6069,21 +6119,21 @@ function accountPoolMarkup(engine, data, prefix) {
   preferredOptions += preferred.map(a => option(a.id, poolAccountName(a), data.selected, !canPreferPoolAccount(a))).join('');
   const models = [...new Set([data.defaultModel, ...data.modelOptions].filter(Boolean))];
   const modelOptions = option('',modelDefault,data.defaultModel) + models.map(id => option(id,id,data.defaultModel)).join('');
-  return `<header class="account-workspace-head">
-    <div>${engineEmblem(engine)}<div><h2>${esc(engineLabel(engine))} ${esc(rt('账号','accounts','アカウント'))}</h2><small>${esc(rt('已连接的电脑共享这些账号','These accounts are shared across connected computers','接続済みのコンピューターで共有'))}</small></div></div>
-    <div class="account-head-actions"><button type="button" class="btn account-refresh" id="${prefix}refresh" aria-label="${esc(refresh)}" title="${esc(refresh)}">${icon('refresh')}</button><button type="button" class="btn primary" id="${prefix}add" aria-haspopup="dialog">${icon('plus')}${esc(rt('添加账号','Add account','アカウントを追加'))}</button></div>
-  </header><p id="${prefix}notice" class="account-notice" role="status"></p>
+  const addButton = `<button type="button" class="btn primary" id="${prefix}add" aria-haspopup="dialog">${icon('plus')}${esc(rt('添加账号','Add account','アカウントを追加'))}</button>`;
+  return `<p id="${prefix}notice" class="account-notice" role="status"></p>
   <div class="account-columns"><section class="account-list-panel" aria-labelledby="${prefix}list">
-    <header class="account-panel-head"><h3 id="${prefix}list">${esc(rt('账号列表','Account list','アカウント一覧'))} <small>${accounts.length}</small></h3>
-    ${accounts.length > 1 ? `<button type="button" class="account-sort" data-order-toggle aria-pressed="false">${icon('sort')}<span></span></button>` : ''}</header>
+    <header class="account-panel-head"><h3 id="${prefix}list">${esc(rt('共享账号','Shared accounts','共有アカウント'))} <small>${accounts.length}</small></h3>
+      <div class="account-head-actions">${accounts.length > 1 ? `<button type="button" class="account-sort" data-order-toggle aria-pressed="false">${icon('sort')}<span></span></button>` : ''}
+        <button type="button" class="btn account-refresh" id="${prefix}refresh" aria-label="${esc(refresh)}" title="${esc(refresh)}">${icon('refresh')}</button>${accounts.length ? addButton : ''}</div></header>
     <p class="account-order-hint">${esc(rt('故障切换按从上到下的顺序尝试备用账号。每次移动都会自动保存。','Fallback accounts are tried from top to bottom. Each move is saved automatically.','予備のアカウントは上から順に試されます。移動するたびに自動保存されます。'))}</p>
-    ${accounts.length ? `<ol class="account-entries">${accounts.map((account, i) => poolAccountRow(account, i, data, engine)).join('')}</ol>` : `<div class="account-empty">${icon('proxy')}<strong>${esc(empty)}</strong><span>${esc(rt('从「添加账号」连接订阅或模型代理。','Use Add account to connect a subscription or model proxy.','「アカウントを追加」から契約またはプロキシを接続します。'))}</span></div>`}
-  </section><aside class="account-defaults" aria-labelledby="${prefix}defaults">
+    ${accounts.length ? `<ol class="account-entries">${accounts.map((account, i) => poolAccountRow(account, i, data, engine)).join('')}</ol>` : `<div class="account-empty">${icon('proxy')}<strong>${esc(empty)}</strong><span>${esc(rt('连接第一个账号后，已连接的电脑就能共享使用。','Connect your first account to share it across your connected computers.','最初のアカウントを接続すると、接続済みのコンピューターで共有できます。'))}</span>${addButton}</div>`}
+  </section><aside class="account-defaults" aria-labelledby="${prefix}defaults"${accounts.length ? '' : ' hidden'}>
     <header class="account-panel-head"><h3 id="${prefix}defaults">${icon('config')}${esc(rt('新对话默认设置','New chat defaults','新規チャットの既定設定'))}</h3></header>
     <div class="account-fields">
       ${field('mode',rt('账号选择方式','Account selection','選択方法'),Object.entries(modes).map(([id,label]) => option(id,label,data.mode,id==='manual'&&!usable.length)).join(''))}
       ${data.mode !== 'round-robin' ? field('preferred',rt('首选账号','Preferred account','優先アカウント'),preferredOptions,!usable.length) : ''}
       ${data.defaultModelsReady ? field('default-model',rt('默认模型','Default model','既定モデル'),modelOptions) : ''}
+    ${engine === 'codex' && hasEngine('claude') && can('claude','accounts') ? `<button type="button" class="connection-text-action" data-account-bridge>${icon('link')}${esc(rt('在 Claude Code 使用 Codex 订阅','Use a subscription in Claude Code','Claude Code でサブスクリプションを使用'))}</button>` : ''}
     </div></aside></div>
     <input type="file" accept=".json,application/json" id="${prefix}file-input" hidden>`;
 }
@@ -6095,7 +6145,7 @@ function openPoolAddDialog(engine, { login, proxy, file }) {
   const choices = [
     ['login','agents', rt('登录订阅账号','Sign in to a subscription','サブスクリプションでログイン'), rt('通过官方登录连接账号','Connect through the official sign-in','公式ログインから接続'),login],
     ['proxy','proxy',rt('自定义代理 / API','Custom proxy / API','カスタムプロキシ / API'),rt('使用网关地址和 API 密钥','Connect with a gateway URL and API key','ゲートウェイの URL と API キーで接続'), proxy],
-    ...(engine === 'claude' && hasEngine('codex') ? [['bridge','link',rt('Codex 订阅代理','Codex subscription proxy','Codex サブスクリプションプロキシ'),rt('在 Claude Code 中使用 ChatGPT 订阅的 GPT 模型','Use GPT in Claude Code with a ChatGPT subscription','ChatGPT の契約で Claude Code から GPT を利用'),openCodexSubscriptionProxy]] : []),
+    ...(engine === 'claude' && can('codex','accounts') ? [['bridge','link',rt('Codex 订阅代理','Codex subscription proxy','Codex サブスクリプションプロキシ'),rt('在 Claude Code 中使用 ChatGPT 订阅的 GPT 模型','Use GPT in Claude Code with a ChatGPT subscription','ChatGPT の契約で Claude Code から GPT を利用'),openCodexSubscriptionProxy]] : []),
     ['file','folder',rt('导入登录文件','Import a login file','ログインファイルをインポート'),rt('从已有的 JSON 凭证导入','Import an existing JSON credential file','既存の JSON 認証ファイルから追加'),file],
   ];
   dialog.innerHTML = `<header><h2 id="account-add-title">${esc(rt('添加账号','Add account','アカウントを追加'))} <small>${esc(engineLabel(engine))}</small></h2><form method="dialog"><button class="btn" aria-label="${esc(rt('关闭','Close','閉じる'))}">×</button></form></header>
@@ -6107,15 +6157,23 @@ function openPoolAddDialog(engine, { login, proxy, file }) {
 
 
 async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = {}) {
-  const parent = document.querySelector(`[data-connection-panel="${engine}"]`);
-  if (!parent || state.type !== 'proxy') return;
-  let section = document.getElementById(engine + '-account-pool');
-  if (!section) { section=document.createElement('section'); section.id=engine+'-account-pool'; section.className='engine-account-pool'; section.textContent=rt('正在读取账号…','Loading accounts…','アカウントを読み込み中…'); parent.prepend(section); }
+  const section = document.getElementById(engine + '-account-pool');
+  if (!section || state.type !== 'proxy') return;
   const interacting = () => section.dataset.saving === 'true' || section.querySelector('.panel-select-menu:popover-open');
-  if (quiet && interacting()) return;
-  const revision=(section._poolRevision || 0)+1;section._poolRevision=revision;
+  if (quiet && (section._poolLoading || interacting())) return;
+  const revision = section._poolRevision = (section._poolRevision || 0) + 1;
+  section._poolLoading = true;
   let data;
-  try { data=await api('GET','accounts/'+engine+(refresh?'?refresh=1':'')); } catch(error) { if (!section.isConnected || section._poolRevision !== revision) return;
+  try {
+    data = await api('GET','accounts/'+engine+(refresh?'?refresh=1':''));
+    const [defaults, catalog] = data.accounts.length ? await Promise.all([
+      api('GET','proxy/default-models').catch(() => null),
+      api('GET','proxy/models?engine='+engine).catch(() => null),
+    ]) : [];
+    data = {...data, defaultModel:defaults?.[engine] || '', defaultModelsReady:!!defaults, modelOptions:(catalog?.models || []).map(model => model.id).filter(id => typeof id === 'string')};
+  } catch (error) {
+    if (!section.isConnected || section._poolRevision !== revision) return;
+    delete section._poolSignature;
     const notice = section.querySelector('.account-notice');
     if (notice) notice.textContent = error.message;
     else {
@@ -6124,10 +6182,10 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
       const retry = section.lastElementChild; retry.textContent = rt('重新读取账号','Retry loading accounts','アカウントを再読み込み');
       retry.onclick = () => renderEngineAccountPool(engine, {refresh:true});
     }
-    return; }
-  if (engine==='codex') data={...data,terminal:await api('GET','codex/terminal').catch(()=>null)};
-  const [defaults,catalog]=await Promise.all([api('GET','proxy/default-models').catch(()=>null),api('GET','proxy/models?engine='+engine).catch(()=>null)]);
-  data={...data,defaultModel:defaults?.[engine]||'',defaultModelsReady:!!defaults,modelOptions:(catalog?.models||[]).map(m=>m.id).filter(id=>typeof id==='string')};
+    return;
+  } finally {
+    if (section._poolRevision === revision) section._poolLoading = false;
+  }
   if (!section.isConnected || state.type!=='proxy' || section._poolRevision!==revision) return;
   if (quiet && interacting()) return;
   const signature=JSON.stringify(data);if(quiet&&section._poolSignature===signature)return;section._poolSignature=signature;
@@ -6144,7 +6202,8 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
     if (!sort) { delete section.dataset.ordering; return; }
     const active = section.dataset.ordering === 'true';
     sort.setAttribute('aria-pressed', String(active));
-    sort.querySelector('span').textContent = active ? rt('完成排序','Finish reordering','並べ替えを終了') : rt('调整备用顺序','Reorder fallback','予備の順序を変更');
+    const label = active ? rt('完成排序','Finish reordering','並べ替えを終了') : rt('调整备用顺序','Reorder fallback','予備の順序を変更');
+    sort.querySelector('span').textContent = label; sort.title = label; sort.setAttribute('aria-label',label);
   };
   paintOrder();
   if (sort) sort.onclick = () => { section.dataset.ordering = String(section.dataset.ordering !== 'true'); paintOrder(); };
@@ -6175,20 +6234,8 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
     proxy: () => engine==='claude' && accountPoolEditors.claude ? accountPoolEditors.claude() : openPoolProxyForm(engine),
     file: () => document.getElementById(prefix+'file-input').click(),
   });
-  if (engine === 'codex') {
-    const terminal = parent.querySelector('[data-terminal-routing]');
-    terminal.hidden = !data.terminal;
-    terminal.textContent = data.terminal?.enabled ? rt('终端账号来源 · 共享账号池','Terminal accounts · shared pool','端末のアカウント · 共有プール') : rt('终端账号来源 · 本机登录','Terminal accounts · local login','端末のアカウント · ローカル認証');
-    terminal.setAttribute('aria-pressed',String(!!data.terminal?.enabled));
-  }
-  const bridgeButton=document.getElementById(prefix+'bridge');
-  if(bridgeButton)bridgeButton.onclick=openCodexSubscriptionProxy;
-  if(engine==='codex'&&data.terminal)document.getElementById('codex-pool-terminal').onclick=()=>run(async()=>{
-    const enable=!data.terminal.enabled;
-    if(enable&&!confirm(rt('修改本机 ~/.codex/config.toml：终端里启动的 codex 将按面板设置选择账号。\n注意：面板未运行时终端 codex 将无法连接；直连期间创建的旧会话若续聊异常，可先切回直连。\n可随时再点一次恢复。','Edit ~/.codex/config.toml so terminal codex uses the panel pool. Terminal codex cannot connect while the panel is stopped. Click again to restore.', 'このマシンの ~/.codex/config.toml を変更し、端末の codex がパネルの設定に従ってアカウントを選ぶようにします。パネル停止中は接続できません。直接接続で作成した会話を再開できない場合は直接接続に戻してください。再度クリックすると元に戻せます。')))return;
-    const result=await api('PUT','codex/terminal',{enabled:enable});
-    toast(result.enabled?rt('已开启：新启动的终端 codex 走账号池','Enabled for newly started terminal codex', '新しく起動する端末の codex はアカウントプールを使用します'):rt('已恢复终端 codex 直连本机登录','Terminal codex uses its native login again', '端末の codex をローカル認証の直接接続に戻しました'));
-  });
+  const bridgeButton = section.querySelector('[data-account-bridge]');
+  if (bridgeButton) bridgeButton.onclick = openCodexSubscriptionProxy;
   document.getElementById(prefix+'file-input').onchange=event=>run(async()=>{const file=event.target.files[0];if(!file)return;if(file.size>100000)throw Error(rt('登录文件过大','Login file is too large', 'ログインファイルが大きすぎます'));let auth;try{auth=JSON.parse(await file.text());}catch{throw Error(rt('请选择有效的登录 JSON 文件','Choose a valid login JSON file', '有効なログイン JSON ファイルを選択してください'));}await api('POST',endpoint,{auth});});
   const defaultSelect=document.getElementById(prefix+'default-model');
   if(defaultSelect)defaultSelect.onchange=event=>run(async()=>{await api('PUT','proxy/default-models',{engine,model:event.target.value});toast(event.target.value?rt('已设为全局默认：','Default set: ', '全体の既定に設定：')+event.target.value:rt('已清除全局默认模型','Default model cleared', '全体の既定モデルを解除しました'));});
@@ -6321,9 +6368,8 @@ function openPoolProxyForm(engine, account) {
   dialog.querySelector('form').onsubmit=async event=>{event.preventDefault();const form=event.target,submit=form.querySelector('[type="submit"]');submit.disabled=true;try{const value=Object.fromEntries(new FormData(form));await api(account?'PUT':'POST','accounts/'+engine+'/'+(account?encodeURIComponent(account.id):'proxy'),value);dialog.close();dialog.remove();await renderEngineAccountPool(engine);}catch(error){dialog.querySelector('[data-error]').textContent=error.message;}finally{submit.disabled=false;}};
   dialog.showModal();
 }
-async function renderProxyTab() {
+async function renderProxyTab(initialView) {
   try {
-    routeData = await api('GET', 'proxy');
     if (state.type !== 'proxy') return;
     updateWorkspaceChrome();
     state.items = [];
@@ -6350,52 +6396,77 @@ async function renderProxyTab() {
           </form></dialog>
         </div></div>`)}
       <section id="cluster-panel" class="cluster-panel" aria-labelledby="computers-title" hidden></section>
-      <div class="account-tool-picker" role="group" aria-labelledby="account-tool-label"${ENGINES.length < 2 ? ' hidden' : ''}>
-        <span id="account-tool-label">${esc(rt('选择 AI 工具', 'AI tool', 'AI ツール'))}</span>
-        ${ENGINES.map(engine => `<button type="button" class="btn" data-connection-engine="${esc(engine.id)}" aria-pressed="false">${engineEmblem(engine.id)}${esc(engine.label)}</button>`).join('')}
-      </div>
-      <section id="claude-connection" data-connection-panel="claude">
-      <div class="chart route-connect" id="route-connect"></div>
-      <div id="route-notice" role="status"></div>
-      <section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量', 'Account usage', 'アカウント使用量'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计；历史请求只从代理启用后开始记录。', 'Based on recent requests captured by the local proxy. Tracking starts when the proxy is enabled.', 'ローカルプロキシを経由した最近のリクエストの集計です。プロキシ有効化後のリクエストが対象です。'))}</p></div><button class="btn" id="account-usage-refresh">${esc(rt('刷新', 'Refresh', '更新'))}</button></div><div id="account-usage-list"><p class="route-muted">${esc(rt('正在读取用量…', 'Loading usage…', '使用量を読み込み中…'))}</p></div></section>
-      </section><section class="codex-panel" id="codex-panel" data-connection-panel="codex"><section class="chart account-terminal"><header class="route-heading"><h3>${esc(rt('本机 Codex 终端','Local Codex terminal','ローカルの Codex 端末'))}</h3><button class="btn" id="codex-refresh">${esc(rt('刷新','Refresh','更新'))}</button></header><div id="codex-body"><p class="route-muted">${esc(rt('正在读取…','Loading…','読み込み中…'))}</p></div><div class="account-terminal-actions"><button type="button" class="btn" id="codex-pool-terminal" data-terminal-routing hidden></button>${hasEngine('claude')?`<button type="button" class="btn" id="codex-pool-bridge">${esc(rt('在 Claude Code 使用 Codex 订阅','Use a Codex subscription in Claude Code','Claude Code で Codex の契約を利用'))}</button>`:''}</div></section><section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量','Account usage', 'アカウント使用量'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计。','Based on recent requests captured by the local proxy.', 'ローカルプロキシを経由した最近のリクエストの集計です。'))}</p></div><button class="btn" id="codex-usage-refresh">${esc(rt('刷新','Refresh', '更新'))}</button></div><div id="codex-account-usage-list"></div></section></section>${ENGINES.filter(engine => !DEDICATED_CONNECTION_PANELS.includes(engine.id)).map(genericConnectionPanel).join('')}`;
+      <div class="connection-workspace">
+        <div class="connection-tools" role="group" aria-labelledby="account-tool-label"${ENGINES.length < 2 ? ' hidden' : ''}>
+          <h2 id="account-tool-label">${esc(rt('AI 工具','AI tools','AI ツール'))}</h2>
+          ${ENGINES.map(engine => `<button type="button" data-connection-engine="${esc(engine.id)}" aria-pressed="false">${engineEmblem(engine.id)}<span>${esc(engine.label)}</span></button>`).join('')}
+        </div>
+        ${ENGINES.map(engineConnectionPanel).join('')}
+      </div>`;
     $('[data-agent-access]').onclick = () => window.openAgentAccess({api,rt,onClose:() => renderClusterPanel(null, true),machineId:()=> $('[data-panel-link-machine]')?.value || localStorage.getItem('panel-link-machine') || 'auto'});
     $('[data-panel-link-settings]').onclick = () => $('#panel-link-options').showModal();
     const copyLink = $('[data-copy-panel-link]');
     copyLink.onclick = () => copyPanelAccessLink(copyLink);
     const linkMachineSelect = $('[data-panel-link-machine]');
     if (linkMachineSelect) linkMachineSelect.onchange = () => localStorage.setItem('panel-link-machine', linkMachineSelect.value);
-    setupInfrastructure(); renderClusterPanel();
-    const selectConnection = engine => {
+    const workspace = $('.connection-workspace');
+    const panels = [...workspace.querySelectorAll('[data-connection-panel]')];
+    const engineButtons = [...workspace.querySelectorAll('[data-connection-engine]')];
+    let activeEngine = knownEngine(localStorage.getItem('panel-connection-engine')), activeView = initialView;
+    function selectConnection(engine, view) {
+      activeEngine = engine;
       localStorage.setItem('panel-connection-engine', engine);
-      document.querySelectorAll('[data-connection-panel]').forEach(panel => { panel.hidden = panel.dataset.connectionPanel !== engine; });
-      document.querySelectorAll('[data-connection-engine]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.connectionEngine === engine)));
+      for (const item of panels) item.hidden = item.dataset.connectionPanel !== engine;
+      for (const button of engineButtons) button.setAttribute('aria-pressed', String(button.dataset.connectionEngine === engine));
+      const panel = panels.find(item => !item.hidden);
+      if (!panel) return;
+      const sections = [...panel.querySelectorAll('[data-connection-content]')];
+      const selected = sections.find(item => item.dataset.connectionContent === view) || sections[0];
+      const key = activeView = selected.dataset.connectionContent;
+      const provider = workspace.querySelector('[data-provider-fields]');
+      if (key !== 'provider' && provider) provider.replaceChildren();
+      for (const section of sections) section.hidden = section !== selected;
+      for (const button of panel.querySelectorAll('[data-connection-view]')) button.setAttribute('aria-pressed', String(button.dataset.connectionView === key));
+      if (key === 'accounts') renderEngineAccountPool(engine);
+      if (key === 'usage') loadAccountUsage(panel);
+      if (key === 'terminal') engine === 'codex' ? loadCodex() : loadClaudeTerminal();
+      if (key === 'provider') loadProvider(selected);
+    }
+    for (const button of engineButtons) button.onclick = () => selectConnection(button.dataset.connectionEngine);
+    for (const panel of panels) {
+      for (const button of panel.querySelectorAll('[data-connection-view]')) button.onclick = () => selectConnection(panel.dataset.connectionPanel, button.dataset.connectionView);
+      const refresh = panel.querySelector('[data-usage-refresh]');
+      if (refresh) refresh.onclick = () => loadAccountUsage(panel);
+    }
+    const sharedAccounts = workspace.querySelector('[data-shared-accounts]');
+    if (sharedAccounts) sharedAccounts.onclick = () => {
+      selectConnection('claude');
+      engineButtons.find(button => button.dataset.connectionEngine === 'claude')?.focus();
     };
-    document.querySelectorAll('[data-connection-engine]').forEach(button => button.onclick = () => selectConnection(button.dataset.connectionEngine));
-    const dshPanel = document.querySelector('[data-dsh-provider]');
-    if (dshPanel) dshPanel.ontoggle = async () => {
-      if (!dshPanel.open) return;
-      const fields = dshPanel.querySelector('[data-provider-fields]');
-      fields.textContent = rt('正在读取代理配置…','Loading proxy configuration…', 'プロキシ設定を読み込み中…');
+    async function loadProvider(section) {
+      const fields = section.querySelector('[data-provider-fields]');
+      const revision = fields.revision = (fields.revision || 0) + 1;
+      fields.textContent = rt('正在读取代理配置…','Loading proxy configuration…','プロキシ設定を読み込み中…');
       try {
         const info = await api('GET','deepseek-provider');
-        if (!fields.isConnected || !dshPanel.open) return;
-        fields.replaceChildren();
+        if (!fields.isConnected || fields.revision !== revision || section.hidden || section.parentElement.hidden) return;
+        const values = document.createElement('dl');
+        fields.replaceChildren(values);
         for (const [label, value, secret] of [['Provider ID',info.provider], [rt('显示名称','Display name', '表示名'),'my-agents'], [rt('API 地址','API URL', 'API アドレス'),info.baseURL],
           [rt('API 协议','API protocol', 'API プロトコル'),info.protocol], [rt('API 密钥','API key', 'API キー'),info.key,true], [rt('模型 ID','Model ID', 'モデル ID'),info.model]]) {
           const term = document.createElement('dt'), detail = document.createElement('dd');
           term.textContent = label;
           if (secret) {
             const copy = document.createElement('button'); copy.className='btn'; copy.textContent=rt('复制代理密钥','Copy proxy key', 'プロキシキーをコピー');
-            copy.onclick = async () => { try { await navigator.clipboard.writeText(value); toast(rt('已复制代理密钥','Proxy key copied', 'プロキシキーをコピーしました')); }
+            copy.onclick = async () => { try { await copyText(value, copy); toast(rt('已复制代理密钥','Proxy key copied', 'プロキシキーをコピーしました')); }
               catch { const input=document.createElement('input');input.readOnly=true;input.value=value;detail.replaceChildren(input);input.select(); } };
             detail.append(copy);
           } else detail.textContent = value || '—';
-          fields.append(term,detail);
+          values.append(term,detail);
         }
-      } catch (error) { fields.textContent = error.message; }
-    };
-    selectConnection(knownEngine(localStorage.getItem('panel-connection-engine')));
+      } catch (error) { if (fields.revision === revision && !section.hidden) connectionReadFailure(fields, error, () => loadProvider(section)); }
+    }
+    let routeData;
     const dialog = document.createElement('dialog'); dialog.id = 'route-dialog';
     const envExample = { env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8790', ANTHROPIC_AUTH_TOKEN: 'ferry', ANTHROPIC_API_KEY: '', CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1', CLAUDE_CODE_AUTO_MODE_SERVER: '0' } };
     dialog.innerHTML = `<form id="route-form"><div class="route-heading"><h2 id="route-form-title">${esc(rt('添加账号', 'Add account', 'アカウントを追加'))}</h2><button class="btn" type="button" id="route-cancel" aria-label="${esc(rt('关闭', 'Close', '閉じる'))}">✕</button></div>
@@ -6423,34 +6494,82 @@ async function renderProxyTab() {
       if (routeData.restartRequired) { $('#route-notice').textContent = rt('账号配置已保存，额外环境变量已写入 Claude 配置。请重开 Claude 使这些变量生效。', 'Saved. Additional environment variables were applied to Claude settings. Restart Claude to load them.', '保存し、追加の環境変数を Claude の設定に書き込みました。Claude を再起動してください。'); }
       toast(routeData.restartRequired ? rt('已保存，请重开 Claude 加载环境变量', 'Saved. Restart Claude to load env changes.', '保存しました。Claude を再起動して環境変数を読み込んでください') : rt('已保存', 'Saved', '保存しました'));
     };
+    async function loadClaudeTerminal() {
+      const box = $('#route-connect');
+      const revision = box.revision = (box.revision || 0) + 1;
+      try {
+        const config = await api('GET','proxy');
+        if (!box.isConnected || box.revision !== revision) return;
+        drawTerminal(config);
+      } catch (error) { if (box.revision === revision) connectionReadFailure(box, error, loadClaudeTerminal); }
+    }
     function draw() {
-      const c = routeData.connection;
-      renderEngineAccountPool('claude'); renderEngineAccountPool('codex');
-      $('#route-connect').innerHTML = c.connected
-        ? `<div><h3>${esc(rt('本机 Claude Code 终端','Local Claude Code terminal','ローカルの Claude Code 端末'))}</h3><span class="route-badge">● ${esc(rt('已接入本地代理', 'Connected', 'ローカルプロキシに接続済み'))}</span><p class="route-muted">${esc(rt('终端通过本机面板使用共享账号。', 'This terminal uses shared accounts through the local panel.', 'この端末はローカルパネル経由で共有アカウントを使用します。'))}</p></div>`
-        : `<div><h3>${esc(rt('终端 Claude 接入与抓包', 'Terminal Claude integration & capture', '端末の Claude の接続と通信記録'))}</h3><p>${esc(c.canImport ? rt('已检测到当前配置：', 'Current configuration found: ', '検出した設定：') + c.currentHost : rt('面板与 IM 会话自动使用上方账号池；终端 Claude 可选择接入同一账号池与抓包。', 'Panel and IM sessions use the pool above automatically. Terminal Claude can optionally use the same pool and capture.', 'パネルと IM の会話では上のアカウントプールを使用します。端末の Claude でも同じプールと通信記録を利用できます。'))}</p><p class="route-muted">${esc(rt('自动保存当前账号、备份原配置，并完成代理接入。', 'Saves your current account, backs up settings, and connects the proxy automatically.', '現在のアカウントを自動保存し、元の設定をバックアップしてプロキシに接続します。'))}</p></div><button class="btn primary" id="route-setup" ${!c.canImport && !routeData.accounts.some(a => a.enabled && a.authType !== 'passthrough') ? 'disabled' : ''}>${esc(rt('一键配置', 'Set up in one click', '自動設定'))}</button>`;
+      if (!workspace.isConnected) return;
+      renderEngineAccountPool('claude');
+      drawTerminal(routeData);
+    }
+    function drawTerminal(config) {
+      const c = config.connection;
+      const box = workspace.querySelector('#route-connect');
+      if (!box) return;
+      const canConnect = c.canImport || config.accounts.some(a => a.enabled && a.authType !== 'passthrough');
+      box.innerHTML = `<div class="connection-guide"><div class="connection-section-head"><h3>${esc(rt('终端账号来源','Terminal account source','端末のアカウント接続元'))}</h3>
+        <span class="account-health" data-tone="${c.connected ? 'ready' : ''}">${esc(c.connected ? rt('已接入本地代理','Local proxy connected','ローカルプロキシ接続済み') : rt('使用终端原配置','Using terminal settings','端末の設定を使用中'))}</span></div>
+        <p>${esc(c.connected ? rt('在这台电脑的终端启动 Claude Code 时，将使用面板的共享账号。','Claude Code started in this terminal uses the panel’s shared accounts.','このマシンの端末から起動する Claude Code はパネルの共有アカウントを使用します。')
+          : rt('将本机终端接到共享账号后，可以在面板中切换账号和查看请求。连接时会备份现有配置。','Connect this terminal to switch accounts and inspect requests in the panel. Your existing settings will be backed up.','この端末を接続するとパネルでアカウントの切り替えやリクエストの確認ができます。既存の設定はバックアップされます。'))}</p>
+        ${!c.connected && c.canImport ? `<p>${esc(rt('检测到的代理','Detected proxy','検出したプロキシ'))} · ${esc(c.currentHost)}</p>` : ''}
+        ${!c.connected ? (canConnect ? `<button type="button" class="btn primary" id="route-setup">${esc(rt('连接本机终端','Connect this terminal','この端末を接続'))}</button>` : `<button type="button" class="btn" data-choose-accounts>${esc(rt('先连接账号','Connect an account first','先にアカウントを接続'))}</button>`) : ''}</div>`;
+      const choose = box.querySelector('[data-choose-accounts]');
+      if (choose) choose.onclick = () => selectConnection('claude','accounts');
       const setupButton = $('#route-setup');
       if (setupButton) setupButton.onclick = () => run(async () => {
         setupButton.disabled = true; setupButton.textContent = rt('正在配置…', 'Setting up…', '設定中…');
         try {
           const result = await api('POST', 'proxy/setup', {});
-          routeData = await api('GET', 'proxy'); draw();
+          const config = await api('GET', 'proxy');
+          if (!box.isConnected) return;
+          drawTerminal(config);
           const notice = $('#route-notice'); notice.replaceChildren();
           const message = document.createElement('p'); message.textContent = rt('配置完成！重开一次 Claude 即可使用，之后切换账号无需重启。', 'All set! Restart Claude once. Future account switches need no restart.', '設定しました。Claude を一度再起動してください。その後のアカウント切り替えに再起動は不要です。'); notice.append(message);
           if (result.backup) { const details = document.createElement('details'); const summary = document.createElement('summary'); summary.textContent = rt('查看配置备份与接入说明', 'Backup and connection details', '設定のバックアップと接続手順を見る'); details.append(summary); const p = document.createElement('p'); p.textContent = rt('原配置备份：', 'Settings backup: ', '元の設定のバックアップ：') + result.backup; details.append(p); const hint = document.createElement('p'); hint.textContent = rt('如果终端或项目配置单独设置了 ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY，请移除这些覆盖项。', 'Remove shell or project overrides for ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY.', '端末やプロジェクトで ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY を個別に設定している場合は、それらの上書きを解除してください。'); details.append(hint); notice.append(details); }
-        } finally { if (setupButton.isConnected) { setupButton.disabled = false; setupButton.textContent = rt('一键配置', 'Set up in one click', '自動設定'); } }
+        } finally { if (setupButton.isConnected) { setupButton.disabled = false; setupButton.textContent = rt('连接本机终端','Connect this terminal','この端末を接続'); } }
       });
-      loadAccountUsage();
     }
-    async function loadAccountUsage(engine='claude') {
-      const box = document.getElementById(engine==='codex'?'codex-account-usage-list':'account-usage-list'); if (!box) return;
+    async function loadAccountUsage(panel) {
+      const box = panel.querySelector('[data-usage-list]');
+      const refresh = panel.querySelector('[data-usage-refresh]');
+      const revision = box.revision = (box.revision || 0) + 1;
+      refresh.disabled = true;
+      box.setAttribute('aria-busy', 'true');
       try {
-        const data = await api('GET', 'account-usage?engine='+engine); if (state.type !== 'proxy' || !box.isConnected) return;
-        const f = n => Number(n || 0).toLocaleString(document.documentElement.lang);
-        box.innerHTML = data.accounts.length ? data.accounts.map(a => `<article class="account-usage-row"><div class="account-usage-name"><strong>${esc(a.name)}</strong><span>${f(a.requests)} ${esc(rt('次请求', 'requests', ' 件のリクエスト'))}</span></div><div class="account-usage-metrics"><span><b>${f(a.inputTokens)}</b>${esc(rt('输入', 'in', '入力'))}</span><span><b>${f(a.outputTokens)}</b>${esc(rt('输出', 'out', '出力'))}</span><span><b>${f(a.cacheReadTokens)}</b>${esc(rt('缓存读取', 'cache read', 'キャッシュ読み取り'))}</span><span><b>${f(a.cacheWriteTokens)}</b>${esc(rt('缓存写入', 'cache write', 'キャッシュ書き込み'))}</span><span><b>${a.costKnown ? '$' + a.cost.toFixed(2) : '≈ $' + a.cost.toFixed(2) + '*'}</b>${esc(rt('估算费用', 'est. cost', '推定費用'))}</span></div><small>${esc(a.lastUsedAt ? new Date(a.lastUsedAt).toLocaleString(document.documentElement.lang) : '')}</small></article>`).join('') : `<div class="route-empty"><p>${esc(rt('暂无用量记录。通过本机代理发起请求后，可在这里按账号查看。', 'No usage yet. Requests through this proxy will appear here by account.', '利用記録はまだありません。このプロキシ経由のリクエストがアカウント別に表示されます。'))}</p></div>`;
-      } catch (e) { box.innerHTML = `<p class="route-muted">${esc(e.message)}</p>`; }
+        const data = await api('GET', 'account-usage?engine=' + encodeURIComponent(panel.dataset.connectionPanel));
+        if (!box.isConnected || box.revision !== revision) return;
+        const expanded = new Set([...box.querySelectorAll('details[open]')].map(row => row.dataset.usageAccount));
+        const format = value => Number(value || 0).toLocaleString(document.documentElement.lang);
+        box.innerHTML = data.accounts.map(account => {
+          const metrics = [
+            [rt('输入','Input','入力'), account.inputTokens], [rt('输出','Output','出力'), account.outputTokens],
+            [rt('缓存读取','Cache read','キャッシュ読み取り'), account.cacheReadTokens], [rt('缓存写入','Cache write','キャッシュ書き込み'), account.cacheWriteTokens]
+          ];
+          const cost = '≈ $' + Number(account.cost || 0).toFixed(2);
+          return `<details class="connection-usage" data-usage-account="${esc(account.id)}"${expanded.has(account.id) ? ' open' : ''}>
+            <summary><span>${icon('chevron')}<strong>${esc(account.name)}</strong></span><span>${format(account.requests)} ${esc(rt('次请求','requests','件のリクエスト'))}</span><span>${esc(account.costKnown ? cost : rt('部分计价','Partial cost','一部のみ計上') + ' · ' + cost)}</span></summary>
+            <dl>${metrics.map(([label,value]) => `<div><dt>${esc(label)}</dt><dd>${format(value)}</dd></div>`).join('')}
+            ${account.lastUsedAt ? `<div><dt>${esc(rt('最近使用','Last used','最終使用'))}</dt><dd>${esc(new Date(account.lastUsedAt).toLocaleString(document.documentElement.lang))}</dd></div>` : ''}</dl>
+          </details>`;
+        }).join('') || `<p class="connection-empty">${esc(rt('暂无用量记录。经过本机代理的请求会按账号出现在这里。','No usage yet. Requests through this proxy will appear here by account.','利用記録はまだありません。このプロキシ経由のリクエストがアカウント別に表示されます。'))}</p>`;
+      } catch (error) {
+        if (box.revision === revision) box.textContent = error.message;
+      } finally {
+        if (box.revision === revision) { refresh.disabled = false; box.removeAttribute('aria-busy'); }
+      }
     }
-    function openForm(account, { models: focusModel = false, env, name } = {}) {
+    async function openForm(account, { models: focusModel = false, env, name } = {}) {
+      try {
+        const config = await api('GET','proxy');
+        if (!dialog.isConnected || dialog.open || !workspace.querySelector('[data-connection-panel="claude"]:not([hidden])')) return;
+        routeData = config;
+      } catch (error) { toast(error.message, false); return; }
       $('#route-form').reset(); $('#route-models').value = '{}'; $('#route-form-error').textContent = '';
       $('#route-manual').open = !!account; $('#route-example').open = $('#route-advanced').open = false;
       parsedEnv = parsedEnvText = undefined; clearTimeout(parseTimer); $('#route-preview').hidden = true;
@@ -6536,36 +6655,50 @@ async function renderProxyTab() {
       } catch (e) { $('#route-form-error').textContent = e.message; }
       finally { busy = false; $('#route-submit').disabled = false; }
     };
-    $('#account-usage-refresh').onclick = ()=>loadAccountUsage('claude');
-    $('#codex-usage-refresh').onclick = ()=>loadAccountUsage('codex');
-    loadAccountUsage('codex');
     async function loadCodex() {
-      const box = $('#codex-body'); if (!box) return;
+      const box = workspace.querySelector('#codex-body'); if (!box || !box.isConnected) return;
+      const revision = box.revision = (box.revision || 0) + 1;
+      const refresh = workspace.querySelector('#codex-refresh');
+      refresh.disabled = true;
       try {
-        const [info, stats] = await Promise.all([api('GET', 'codex'), api('GET', 'codex/stats').catch(() => null)]);
-        if (state.type !== 'proxy' || !$('#codex-body')) return;
+        const [info, stats, terminal] = await Promise.all([api('GET','codex'), api('GET','codex/stats').catch(() => null), api('GET','codex/terminal')]);
+        if (!box.isConnected || box.revision !== revision) return;
         const others = info.candidates.filter(c => c.path !== info.cli);
         const auth = info.authMode === 'apikey' ? 'API Key' : info.authMode ? rt('ChatGPT 订阅', 'ChatGPT subscription', 'ChatGPT サブスクリプション') : rt('未登录（终端运行 codex login）', 'Not signed in (run codex login)', '未ログイン（端末で codex login を実行）');
         const limits = stats?.rateLimits, windows = limits ? [limits.primary, limits.secondary].filter(Boolean) : [];
         const windowName = m => m >= 10080 ? rt('每周', 'Weekly', '毎週') : m >= 1440 ? rt('每天', 'Daily', '毎日') : m >= 60 ? rt(`${Math.round(m / 60)} 小时`, `${Math.round(m / 60)}h`, `${Math.round(m / 60)} 時間`) : `${m}m`;
         const quota = windows.map(w => `<div class="codex-quota"><span>${esc(windowName(w.window_minutes))} · ${esc(rt('已用', 'used', '使用済み'))} <b>${Math.round(w.used_percent)}%</b></span><div class="codex-bar"><i style="width:${Math.min(100, Math.max(0, w.used_percent))}%"></i></div><small>${w.resets_at ? esc(rt('重置于 ', 'Resets ', 'リセット日時：') + new Date(w.resets_at * 1000).toLocaleString(document.documentElement.lang)) : ''}</small></div>`).join('');
         const t = stats?.totals;
-        box.innerHTML = `<div class="codex-grid">
+        const detailsOpen = box.querySelector('.terminal-diagnostics')?.open;
+        box.innerHTML = `<div class="codex-profile"><span><b>${esc(rt('终端账号来源','Terminal account source','端末のアカウント接続元'))}</b><small>${esc(terminal.enabled ? rt('已使用面板的共享账号','Using the panel’s shared accounts','パネルの共有アカウントを使用中') : rt('使用这台电脑上的 Codex 登录','Using this computer’s Codex login','このマシンの Codex ログインを使用中'))}</small></span>
+          <button type="button" class="btn" id="codex-pool-terminal">${esc(terminal.enabled ? rt('恢复本机登录','Restore local login','ローカル認証に戻す') : rt('连接共享账号','Connect shared accounts','共有アカウントに接続'))}</button></div><details class="terminal-diagnostics"${detailsOpen ? ' open' : ''}><summary>${esc(rt('CLI、用量与请求记录','CLI, usage and request capture','CLI、使用量とリクエストの記録'))}</summary><div class="codex-grid">
           <div><span class="route-muted">${esc(rt('CLI 版本', 'CLI', 'CLI バージョン'))}</span><strong>${info.cli ? 'v' + esc(info.version || '?') : esc(rt('未找到 codex', 'codex not found', 'codex が見つかりません'))}</strong><small title="${esc(info.cli || '')}">${esc(info.cli || rt('安装：npm i -g @openai/codex', 'Install: npm i -g @openai/codex', 'インストール：npm i -g @openai/codex'))}</small>${others.length ? `<small class="codex-warn">${esc(rt('另有旧版本未使用：', 'Other installs ignored: ', '未使用の旧バージョン：'))}${others.map(c => esc(`v${c.version || '?'} ${c.path}`)).join('，')}</small>` : ''}</div>
           <div><span class="route-muted">${esc(rt('登录方式', 'Login', 'ログイン方法'))}</span><strong>${esc(auth)}</strong>${limits?.plan_type ? `<small>${esc(limits.plan_type)}</small>` : ''}</div>
           <div><span class="route-muted">${esc(rt('累计用量', 'Total usage', '累計使用量'))}</span><strong>${t ? fmtNum(t.input + t.output) : '—'}</strong><small>${t ? esc(rt(`${stats.sessions} 个会话 · ${t.turns} 轮 · 输入 ${fmtNum(t.input)}（缓存 ${fmtNum(t.cached)}）· 输出 ${fmtNum(t.output)}`, `${stats.sessions} sessions · ${t.turns} turns · in ${fmtNum(t.input)} (cached ${fmtNum(t.cached)}) · out ${fmtNum(t.output)}`, `${stats.sessions} 件の会話 · ${t.turns} ターン · 入力 ${fmtNum(t.input)}（キャッシュ ${fmtNum(t.cached)}）· 出力 ${fmtNum(t.output)}`)) : ''}</small></div>
         </div>
         ${quota ? `<div class="codex-quotas">${quota}${stats.rateLimitsAt ? `<small class="route-muted">${esc(rt('额度快照来自 ', 'Snapshot from ', '利用枠の記録元：'))}${esc(new Date(stats.rateLimitsAt).toLocaleString(document.documentElement.lang))}</small>` : ''}</div>` : ''}
         <label class="codex-toggle"><input type="checkbox" id="codex-capture" ${info.capture ? 'checked' : ''}> <span><b>${esc(rt('面板发起的 Codex 会话经本地代理抓包', 'Capture panel-started Codex sessions through the local proxy', 'パネルからの Codex 会話をローカルプロキシで記録'))}</b><small class="route-muted">${esc(rt('关闭后直连 OpenAI；代理异常时可临时关闭。飞书里也可以发 /route codex direct。', 'Turn off to connect directly; useful if the proxy misbehaves. In Feishu: /route codex direct.', '無効にすると OpenAI に直接接続します。プロキシに問題がある場合は一時的に無効にできます。Feishu から /route codex direct でも変更できます。'))}</small></span></label>
-        <div class="codex-profile"><span><b>${esc(rt('终端抓包配置', 'Terminal capture profile', '端末の通信記録設定'))}</b><small class="route-muted">${info.profile.installed ? esc(rt('已生成，终端用 codex -p my-agents 启动即可抓包', 'Installed. Run codex -p my-agents to capture', '設定済み。端末で codex -p my-agents を起動すると通信を記録します')) : esc(rt('直接运行 codex 不经过面板；生成后用 codex -p my-agents 启动可抓包', 'Plain codex bypasses the panel. Install, then run codex -p my-agents', '通常の codex はパネルを経由しません。設定生成後、codex -p my-agents で起動すると通信を記録します'))}</small></span><button class="btn" id="codex-profile">${esc(info.profile.installed ? rt('移除配置', 'Remove profile', '設定を削除') : rt('生成配置', 'Install profile', '設定を生成'))}</button></div>`;
+        <div class="codex-profile"><span><b>${esc(rt('终端抓包配置', 'Terminal capture profile', '端末の通信記録設定'))}</b><small class="route-muted">${info.profile.installed ? esc(rt('已生成，终端用 codex -p my-agents 启动即可抓包', 'Installed. Run codex -p my-agents to capture', '設定済み。端末で codex -p my-agents を起動すると通信を記録します')) : esc(rt('直接运行 codex 不经过面板；生成后用 codex -p my-agents 启动可抓包', 'Plain codex bypasses the panel. Install, then run codex -p my-agents', '通常の codex はパネルを経由しません。設定生成後、codex -p my-agents で起動すると通信を記録します'))}</small></span><button class="btn" id="codex-profile">${esc(info.profile.installed ? rt('移除配置', 'Remove profile', '設定を削除') : rt('生成配置', 'Install profile', '設定を生成'))}</button></div></details>`;
+        const terminalButton = box.querySelector('#codex-pool-terminal');
+        terminalButton.onclick = () => run(async () => {
+          const enabled = !terminal.enabled;
+          if (enabled && !confirm(rt('将修改本机 Codex 配置。新启动的终端 Codex 会通过面板使用共享账号，面板需保持运行。你可以随时恢复本机登录。','This changes the local Codex configuration. Newly started terminals will use the shared accounts while the panel is running. You can restore local login at any time.','このマシンの Codex 設定を変更します。新しく起動する端末はパネル経由で共有アカウントを使うため、パネルを起動したままにしてください。いつでもローカル認証に戻せます。'))) return;
+          terminalButton.disabled = true;
+          try { await api('PUT','codex/terminal',{enabled}); await loadCodex(); } finally { terminalButton.disabled = false; }
+        });
         $('#codex-capture').onchange = e => run(async () => { const next = await api('PUT', 'codex', { capture: e.target.checked }); toast(next.capture ? rt('Codex 已改为抓包，下一轮生效', 'Codex capture on for the next turn', 'Codex の通信記録を有効にしました。次のターンから適用されます') : rt('Codex 已改为直连，下一轮生效', 'Codex now connects directly from the next turn', 'Codex を直接接続に変更しました。次のターンから適用されます')); loadCodex(); });
         $('#codex-profile').onclick = () => run(async () => { await api('POST', 'codex/profile', info.profile.installed ? { remove: true } : {}); loadCodex(); });
-      } catch (e) { box.innerHTML = `<p class="route-muted">${esc(e.message)}</p>`; }
+      } catch (error) {
+        if (box.revision === revision) box.textContent = error.message;
+      } finally {
+        if (box.revision === revision) refresh.disabled = false;
+      }
     }
-    $('#codex-refresh').onclick = loadCodex;
-    if (hasEngine('codex')) loadCodex(); // the panel only exists for a registered Codex engine
+    const codexRefresh = workspace.querySelector('#codex-refresh');
+    if (codexRefresh) codexRefresh.onclick = loadCodex;
+    setupInfrastructure(() => selectConnection(activeEngine, activeView));
+    renderClusterPanel();
     renderNodesPanel();
-    draw();
   } catch (e) { toast(e.message, false); }
 }
 
@@ -6641,7 +6774,7 @@ function addInlineExpansion(parent, content) {
   button.onclick = () => content.setExpanded(!content.classList.contains('show-full-content'));
   parent.append(button); update();
 }
-const expandableSelector = '.mermaid-canvas, pre, .chart, .bubble, .chat-message, .capture-context, .chat-messages, .route-account, .card, .leg-sessions, .chat-tool, .route-empty, .account-usage-row, #river, #editor';
+const expandableSelector = '.mermaid-canvas, pre, .chart, .bubble, .chat-message, .capture-context, .chat-messages, .route-account, .card, .leg-sessions, .chat-tool, .route-empty, #river, #editor';
 function installWindowControls(root) {
   const candidates = root.querySelectorAll(expandableSelector);
   for (const node of root.matches(expandableSelector) ? [root, ...candidates] : candidates) {
