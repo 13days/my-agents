@@ -258,5 +258,62 @@
     return '';
   }
 
-  return { sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  // Capture IDs are assigned by each proxy. A transcript may live on another
+  // computer, and a subscription bridge may use a second request protocol.
+  async function linkReplayCaptures(replay, inventory, read) {
+    const owner = replay.machineId, records = new Map(), responses = new Map(), calls = new Map();
+    const key = (machine, id) => JSON.stringify([machine, String(id)]);
+    const located = new Set();
+    const remember = (capture, matched = false) => {
+      if (!capture || capture.id == null) return;
+      const machine = capture.machineId || owner;
+      const k = key(machine, capture.id);
+      if (!records.has(k)) records.set(k, { ...capture, machineId: machine });
+      if (matched) located.add(k);
+    };
+    for (const c of replay.captures || []) remember(c);
+    for (const turn of replay.turns || []) {
+      if (turn.msgId && !responses.has(turn.msgId)) responses.set(turn.msgId, turn);
+      for (const tool of turn.tools || []) if (tool.id) calls.set(tool.id, turn);
+      remember(turn.round, true);
+      for (const c of turn.rounds || []) remember(c, true);
+      for (const c of turn.relatedCaptures || []) remember(c, true);
+    }
+    const incomplete = [];
+    const reports = await Promise.all(inventory.machines.map(async machine => {
+      if (!machine.online) { incomplete.push(machine.label); return; }
+      if (!machine.operations.includes('requests')) return;
+      try {
+        const report = await read(machine.id, replay.id);
+        if (report.indexing || report.indexError || report.linking) incomplete.push(machine.label);
+        return { machine, items: report.items || [] };
+      } catch { incomplete.push(machine.label); }
+    }));
+    for (const report of reports) {
+      if (!report) continue;
+      const { machine, items } = report;
+      for (const item of items) {
+        // Older peers ignore the session filter. Enforce it also on the reader.
+        if (item.sessionId !== replay.id || item.key == null) continue;
+        const k = key(machine.id, item.key);
+        const existing = records.get(k);
+        const capture = { ...existing, id: existing?.id ?? item.key, machineId: machine.id, machineLabel: machine.label,
+          model: item.responseModel || existing?.model || item.model, ts: item.ts || existing?.ts,
+          durationMs: existing?.durationMs ?? item.durationMs, status: item.status, purpose: item.purpose };
+        records.set(k, capture);
+        if (located.has(k)) continue;
+        const turn = responses.get(item.respMsgId) || (item.toolCallIds || []).map(id => calls.get(id)).find(Boolean);
+        if (turn) {
+          (turn.relatedCaptures ||= []).push(capture);
+          located.add(k);
+        }
+      }
+    }
+    replay.captures = [...records.values()].sort((a,b) => String(a.ts || '').localeCompare(String(b.ts || '')));
+    replay.captured = !!replay.captures.length || replay.captured;
+    replay.captureLookup = { incomplete };
+    return replay;
+  }
+
+  return { linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

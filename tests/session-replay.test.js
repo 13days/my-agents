@@ -105,3 +105,26 @@ test('Claude native request tail resolves wire-only SR without Inspector, includ
   assert.deepEqual(trace.turns.filter(tr => tr.role === 'request').map(tr => tr.contexts.map(c => [c.text, c.source])),
     [[['skill one', 'native']], [], [['second reminder', 'native']]]);
 });
+
+test('cross-node replay resolves exact response IDs and handles legacy indexes and offline machines', async () => {
+  const { linkReplayCaptures } = require('../conversation-state');
+  const replay = { id: 's', machineId: 'host', turns: [{ role: 'assistant', msgId: 'a' }] };
+  const inventory = { machines: ['host','proxy','old','offline'].map(id => ({ id, label:id, online:id !== 'offline', operations:['requests'] })) };
+  await linkReplayCaptures(replay, inventory, async id => ({items: {
+    host: [{ key: '1', sessionId:'another' }],
+    proxy: [{ key: '1', sessionId:'s', respMsgId:'a' }],
+    old: [{ key:'1', sessionId:'s' }, { key:'2', sessionId:'another' }],
+  }[id]}));
+  assert.deepEqual(replay.captures.map(c => [c.id,c.machineId]), [['1','proxy'],['1','old']]);
+  assert.deepEqual(replay.turns[0].relatedCaptures.map(c => c.machineId), ['proxy']);
+  assert.deepEqual(replay.captureLookup.incomplete, ['offline']);
+});
+
+test('a copied Claude response never imports a capture explicitly owned by another session', t => {
+  const { fp, store } = fixture(t, [user('question'), reply([text('answer')])]);
+  store.append({id: 1, sessionId:'original', respMsgId:'same-response', system:'original system'});
+  const trace = claudeReplay(fp, store, 'copy');
+  assert.equal(trace.captured, false);
+  assert.equal(trace.systemPrompt, '');
+  assert.equal(trace.turns[0].rounds.length, 0);
+});

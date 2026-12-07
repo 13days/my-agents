@@ -212,7 +212,9 @@ function claudeReplay(fp, store, sessionId) {
     }
     if (!turn.text && !turn.thinking && !turn.tools.length) return;
     const cap = msg.id && store.getByMessageId(msg.id);
-    if (cap) {
+    const meta = cap && store.metadata(cap.id);
+    const owner = meta?.observation?.sessionId || meta?.sessionId;
+    if (cap && (!owner || owner === sessionId)) {
       trace.captured = true;
       trace.totalRounds++;
       if (!trace.systemPrompt && cap.system) { trace.systemPrompt = redactDelivery(cap.system); trace.systemSource = 'capture'; }
@@ -220,7 +222,7 @@ function claudeReplay(fp, store, sessionId) {
       trace.userAgent ||= cap.userAgent || '';
       if (!trace.toolDefs.length) trace.toolDefs = cap.tools || [];
       if (cap.thinking && !turn.thinking) { turn.thinking = redactDelivery(cap.thinking); turn.thinkingLive = true; }
-      turn.round = roundInfo(store.metadata(cap.id) || cap);
+      turn.round = roundInfo(meta || cap);
       if (currentUser) currentUser.rounds.push(turn.round);
       const known = new Set();
       for (let i = turns.length - 1; i >= 0 && turns[i].role !== 'assistant'; i--) {

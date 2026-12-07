@@ -8,12 +8,13 @@ test('three real isolated server processes expose build identity and connect the
  const errors = [], envs = [];
  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluster-boot-')), children = [], ids = ['audit-a','audit-b','audit-c'], ports = await Promise.all(ids.map(port)), proxyPorts = await Promise.all(ids.map(port));
  t.after(async () => { await Promise.all(children.map(child => new Promise(resolve => { if (child.exitCode !== null || child.signalCode) return resolve(); const timer = setTimeout(() => child.kill('SIGKILL'), 5000); child.once('exit', () => { clearTimeout(timer); resolve(); }); child.kill('SIGTERM'); }))); fs.rmSync(dir, { recursive: true, force: true }); });
+ const sid = '149381dc-232d-477d-82c6-160fac1a8b3d';
  for (let i = 0; i < ids.length; i++) {
   const home = path.join(dir, ids[i]); fs.mkdirSync(home, { recursive: true });
   const dsh = path.join(home,'dsh');
   fs.writeFileSync(dsh, "#!/bin/sh\ncase \"$1\" in\n--version) echo 1.0.0;;\nheadless) test \"$2\" = --dump-config || exit 1; printf '%s\\n' '- id: local-tools' '  name: test/tools' '  config:' '    secret: private-setting';;\n*) exit 1;;\nesac\n", {mode:0o755});
   fs.writeFileSync(path.join(home, 'panel-captures.jsonl'), JSON.stringify({
-    id: 1, model: 'test-' + ids[i], ts: new Date().toISOString(), path: '/v1/messages', status: i ? 503 : 200,
+    id: 1, sessionId: i === 1 ? 'other-session' : sid, model: 'test-' + ids[i], ts: new Date().toISOString(), path: '/v1/messages', status: i ? 503 : 200,
   }) + '\n');
   const legacy = { id: 'legacy-agent', name: 'old grant', role: 'read', pairedAt: 1 };
   fs.writeFileSync(path.join(home, 'panel-external-agents.json'), JSON.stringify([legacy]));
@@ -38,7 +39,6 @@ test('three real isolated server processes expose build identity and connect the
  }
  assert.ok(states?.every(s => s.quorum?.online === 3 && s.hasQuorum && s.members.every(m => m.runtimeConnected && m.build?.protocolVersion === 2)), 'real cluster runtimes did not finish connecting: ' + JSON.stringify({ states: states?.map(s => ({node:s.nodeId,leader:s.leader,quorum:s.quorum,members:s.members?.map(m=>({id:m.id,runtime:m.runtimeConnected,build:m.build}))})),errors }));
  for (const port of ports) { const response = await fetch(`http://127.0.0.1:${port}/api/health`), health = await response.json(); assert.equal(health.ready, true); assert.ok(Array.isArray(health.restartBlockers)); assert.equal(health.build.protocolVersion, 2); }
- const sid = '149381dc-232d-477d-82c6-160fac1a8b3d';
  const project = path.join(dir, ids[1], 'claude', 'projects', 'remote');
  fs.mkdirSync(project, { recursive: true });
  fs.writeFileSync(path.join(project, sid + '.jsonl'), JSON.stringify({ type: 'user', sessionId: sid, cwd: project, message: { role: 'user', content: 'Original question' } }) + '\n');
@@ -73,6 +73,10 @@ test('three real isolated server processes expose build identity and connect the
  assert.equal(detail.name, 'Remote title');
  const replay = await (await fetch(viewer + '/' + sid + '/replay')).json();
  assert.equal(replay.machineId, ids[1]);
+ assert.equal(replay.captured, true);
+ assert.deepEqual(replay.captures.map(c => [c.machineId, String(c.id), c.status]).sort(), [[ids[0], '1', 200], [ids[2], '1', 503]].sort());
+ const scoped = await (await fetch('http://127.0.0.1:'+ports[0]+'/api/inspector?machineId='+ids[1]+'&sessionId='+sid)).json();
+ assert.deepEqual(scoped.items, []);
  assert.ok(replay.turns.some(turn=>turn.text==='Original question'));
  assert.equal((await fetch(viewer + '/unknown-session')).status,404);
  assert.equal(new Set(states.map(s => s.leader)).size, 1); assert.ok(states.every(s => s.lease.clock === 'monotonic'));

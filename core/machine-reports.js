@@ -24,7 +24,7 @@ function createMachineReports({ registry, machines, selfId, handlers }) {
         return { id, label, online: !!node, operations: operations(node) };
       }) };
     },
-    async run(machineId, operation, input = {}) {
+    async run(machineId, operation, input = {}, { timeout = 60000 } = {}) {
       const id = machineId || selfId();
       const node = nodeFor(id);
       if (!node) {
@@ -33,7 +33,7 @@ function createMachineReports({ registry, machines, selfId, handlers }) {
       }
       if (!operations(node).includes(operation)) throw Object.assign(new Error('这台电脑未提供此项数据。请检查节点版本与运行方式。'), { status: 409 });
       const request = { operation, input };
-      return node.remote ? node.peer.call('reports.run', request, { timeout: 60000 }) : callReport(handlers, request);
+      return node.remote ? node.peer.call('reports.run', request, { timeout }) : callReport(handlers, request);
     },
   };
 }

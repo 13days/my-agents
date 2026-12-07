@@ -2400,9 +2400,9 @@ function renderReplay(wrap, r) {
     return d;
   }
   function captureLink(rd) {
-    const a = el('a', 'trace-capture', [labels.capture, '#' + rd.id, rd.model, seconds(rd.durationMs)].filter(Boolean).join(' · '));
+    const a = el('a', 'trace-capture', [rd.machineLabel || labels.capture, '#' + rd.id, time(rd.ts), rd.model, rd.status && 'HTTP ' + rd.status, seconds(rd.durationMs)].filter(Boolean).join(' · '));
     const query = new URLSearchParams();
-    if (r.machineId) query.set('machineId', r.machineId);
+    if (rd.machineId || r.machineId) query.set('machineId', rd.machineId || r.machineId);
     a.href = '/inspector/' + encodeURIComponent(rd.id) + (query.size ? '?' + query : '');
     return a;
   }
@@ -2425,8 +2425,19 @@ function renderReplay(wrap, r) {
   if (r.toolDefs?.length) disclosure(setup, ui('工具定义', 'Tool definitions', 'ツール定義') + ' · ' + r.toolDefs.length, d => {
     for (const tool of r.toolDefs) disclosure(d, tool.name, box => box.append(code(JSON.stringify(tool, null, 2))));
   });
-  if (r.captures?.length) disclosure(setup, labels.capture + ' · ' + r.captures.length, d => r.captures.forEach(rd => d.append(captureLink(rd))));
-  if (!r.captured) disclosure(setup, ui('未关联 Inspector 抓包', 'No linked Inspector capture', 'Inspector 記録なし'), d => {
+  if (r.captures?.length) {
+    const machines = [...new Set(r.captures.map(rd => rd.machineLabel || rd.machineId).filter(Boolean))];
+    disclosure(setup, ['Inspector', labels.capture, r.captures.length, ...machines].join(' · '), d => {
+      const links = el('div', 'trace-capture-list');
+      for (const rd of r.captures.slice().reverse()) links.append(captureLink(rd));
+      d.append(links);
+    });
+  }
+  const incomplete = r.captureLookup?.incomplete || [];
+  if (incomplete.length || r.captureLookup?.unavailable) {
+    setup.append(el('p', '', [ui('部分抓包索引尚未就绪', 'Some capture indexes are unavailable', '一部の記録インデックスを確認できません'), ...incomplete].join(' · ')));
+  }
+  if (!r.captured && !incomplete.length && !r.captureLookup?.unavailable && !r.captureLookup?.restricted) disclosure(setup, ui('当前保留的 Inspector 抓包中没有这段会话', 'No retained Inspector captures for this session', '保存中の Inspector 記録にこのセッションはありません'), d => {
     if (r.engine === 'codex') { d.append(el('p', '', engineCopy('codex', 'replayNotCaptured'))); return; }
     d.append(el('p', '', ui('显示此会话已保存的事件。开启 Inspector 后，还能查看后续请求的 HTTP 状态、路由和原文。', 'Showing saved session events. Enable Inspector to inspect HTTP status, routing and raw payloads for future requests.', '保存済みのイベントを表示しています。Inspector を有効にすると今後の HTTP 状態、経路、原文を確認できます。')));
     if (!r.proxyInstalled) {
@@ -2501,7 +2512,9 @@ function renderReplay(wrap, r) {
     }
     if (turn.role !== 'assistant') return;
     const meta = [stamp, modelLabel(turn)].filter(Boolean).join(' · ');
-    if (turn.round) event('request', labels.capture, turn.round.model || '#' + turn.round.id, seconds(turn.round.durationMs), b => b.append(captureLink(turn.round)));
+    for (const rd of [turn.round, ...(turn.relatedCaptures || [])].filter(Boolean)) {
+      event('request', labels.capture, [rd.machineLabel, rd.model || '#' + rd.id].filter(Boolean).join(' · '), seconds(rd.durationMs), b => b.append(captureLink(rd)));
+    }
     if (turn.thinking) event('reasoning', ui('推理记录', 'Reasoning', '推論記録'), compact(turn.thinking), meta, b => b.append(code(turn.thinking)));
     if (turn.text) event('model', labels.model, compact(turn.text), meta, b => {
       const text = el('div', 'mdbody'); text.innerHTML = md(turn.text); b.append(text);
@@ -2555,6 +2568,16 @@ async function loadReplay(id) {
   try {
     const r = await api('GET', `sessions/${encodeURIComponent(id)}/replay`);
     if (state.type !== 'sessions' || revision !== detailRevision) return;
+    // The static panel may update before an active controller can restart.
+    if (!r.captureLookup) {
+      try {
+        const signal = AbortSignal.timeout(8000);
+        const inventory = await api('GET', 'reports/machines', undefined, { signal });
+        await ConversationState.linkReplayCaptures(r, inventory, (machineId, sessionId) =>
+          api('GET', 'inspector?' + new URLSearchParams({ machineId, sessionId }), undefined, { signal }));
+      } catch { r.captureLookup = { unavailable: true }; }
+      if (state.type !== 'sessions' || revision !== detailRevision) return;
+    }
     rememberChatPage(); chatAbort?.abort();
     state.current = id; routeView = 'replay'; writeRoute();
     const wrap = document.createElement('div');

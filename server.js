@@ -1762,7 +1762,7 @@ async function captureNavigationFor(id) {
   const session = navigation.sessionId ? (await listPanelSessions()).find(item => item.id === navigation.sessionId) : null;
   return { ...navigation, sessionTitle: session?.title || '' };
 }
-function requestReport({ since }) {
+function requestReport({ since, sessionId }) {
   linkCaptureSessions().catch(error => console.warn('历史抓包关联：' + error.message));
   if (since === String(captureStore.revision)) return { unchanged: true, revision: captureStore.revision };
   const captureIndex = captureStore.status();
@@ -1771,8 +1771,9 @@ function requestReport({ since }) {
     linking: !!captureLinkPromise,
     indexing: captureIndex.loading, indexError: captureIndex.error, storage: captureIndex.storage,
     revision: captureStore.revision,
-    items: captureStore.list().map(r => ({
-      key: String(r.id), engine: r.engine || 'claude', sessionId: r.sessionId, startedAt: r.startedAt, status: r.status, ts: r.ts, durationMs: r.durationMs, model: r.model, upstreamName: r.upstreamName, purpose: r.purpose, purposeInferred: r.purposeInferred,
+    items: captureStore.list().filter(r => !sessionId || (r.observation?.sessionId || r.sessionId) === sessionId).map(r => ({
+      ...(sessionId && { responseModel: r.responseModel, respMsgId: r.respMsgId, toolCallIds: r.toolCallIds }),
+      key: String(r.id), engine: r.engine || 'claude', sessionId: r.observation?.sessionId || r.sessionId, startedAt: r.startedAt, status: r.status, ts: r.ts, durationMs: r.durationMs, model: r.model, upstreamName: r.upstreamName, purpose: r.purpose, purposeInferred: r.purposeInferred,
       name: `${shortModel(r.model || '?')} · ${r.status} · ${({ compaction: '压缩/摘要（推测）', title: '标题生成（推测）', count_tokens: 'Token 计数', models: '模型列表', oauth: '认证', other: '其他接口' })[r.purpose] || '模型请求'}`,
       description: `${r.upstreamName ? r.upstreamName + ' · ' : ''}${r.ts.slice(11, 19)}${r.clientVersion ? ' · cli ' + r.clientVersion : ''} · ${r.messagesCount} msgs · ${Math.round(r.durationMs / 1000)}s${r.hasThinking ? ' · 💭' : ''}`,
       origin: 'user',
@@ -2868,11 +2869,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Every API route shares one Host/Origin/token guard.
+    let grant;
     try {
       const { pairingRoutes } = require('./remote/catalog');
       const redeem = req.method === 'POST' && url.pathname === '/api/' + pairingRoutes.redeem;
       const proof = req.method === 'POST' && url.pathname === '/api/' + pairingRoutes.proof;
-      const grant = agentPanel.authenticate(req);
+      grant = agentPanel.authenticate(req);
       const denied = auth.check(req, { authenticated: !!grant || redeem || proof });
       if (denied) return sendJSON(res, 403, { error: denied });
       if (redeem || proof) {
@@ -3589,7 +3591,13 @@ const server = http.createServer(async (req, res) => {
 
     if (type === 'inspector') {
       const id = decodeURIComponent(parts[2] || ''), target = url.searchParams.get('machineId');
-      if (req.method === 'GET' && parts.length === 2) return sendJSON(res, 200, await machineReports.run(target, 'requests', { since: url.searchParams.get('since') }));
+      if (req.method === 'GET' && parts.length === 2) {
+        const sessionId = url.searchParams.get('sessionId');
+        if (sessionId && !validLinkSession(sessionId)) return sendJSON(res, 400, { error: '无效的会话 ID' });
+        const data = await machineReports.run(target, 'requests', { since: url.searchParams.get('since'), sessionId });
+        if (sessionId && data.items) data.items = data.items.filter(item => item.sessionId === sessionId);
+        return sendJSON(res, 200, data);
+      }
       if (req.method === 'GET' && parts.length === 3) return sendJSON(res, 200, await machineReports.run(target, 'request', { id, lang }));
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'navigation') return sendJSON(res, 200, await machineReports.run(target, 'navigation', { id, lang }));
       if (req.method === 'DELETE' && (parts.length === 2 || parts.length === 3 && id === 'archive')) {
@@ -3735,6 +3743,15 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'replay') {
         const r = await conversationDocument(decodeURIComponent(parts[2]), 'replay', lang);
+        if (r) {
+          const { allowed, match } = require('./remote/catalog');
+          if (!grant || allowed(match('GET', 'inspector'), grant.role, grant)) {
+            const inventory = machineReports.inventory();
+            if (grant?.allowedMachines?.length) inventory.machines = inventory.machines.filter(m => grant.allowedMachines.includes(m.id));
+            await require('./conversation-state').linkReplayCaptures(r, inventory, (node, sessionId) =>
+              machineReports.run(node, 'requests', { sessionId }, { timeout: 4000 }));
+          } else r.captureLookup = { restricted: true, incomplete: [] };
+        }
         return r ? sendJSON(res, 200, r) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
       }
       if (req.method === 'GET' && parts.length === 3) {
