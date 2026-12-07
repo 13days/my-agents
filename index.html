@@ -4067,8 +4067,10 @@ async function refreshOpenChat() {
   const v = chatView;
   if (state.type !== 'sessions' || !v.sessionId || v.run || openChatRefreshes.has(v) || !$('#chat-messages')) return;
   openChatRefreshes.add(v);
+  refreshOpenChat.abort?.abort();
+  const controller = refreshOpenChat.abort = typeof AbortController === 'function' ? new AbortController() : null;
   try {
-    const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?limit=${Math.max(30, v.messages.length)}${v.revision ? '&since=' + encodeURIComponent(v.revision) : ''}`);
+    const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?limit=${Math.max(30, v.messages.length)}${v.revision ? '&since=' + encodeURIComponent(v.revision) : ''}`, null, controller ? { signal: controller.signal } : undefined);
     if (chatView !== v || state.type !== 'sessions' || v.run || !$('#chat-messages')) return;
     if (d.transcriptModel) v.transcriptModel = d.transcriptModel;
     if (d.unchanged) {
@@ -4095,7 +4097,7 @@ async function refreshOpenChat() {
     };
     if (d.liveReplay) streamChat(v, { reconnect: true, paintHistory });
     else paintHistory();
-  } catch(error) { if(chatView===v&&state.type==='sessions'&&$('#chat-status'))$('#chat-status').textContent=rt('同步暂时失败，将自动重试：','Sync failed; retrying: ', '同期に失敗しました。自動で再試行します：')+error.message; } finally { openChatRefreshes.delete(v); }
+  } catch(error) { if(error?.name==='AbortError') return; if(chatView===v&&state.type==='sessions'&&$('#chat-status'))$('#chat-status').textContent=rt('同步暂时失败，将自动重试：','Sync failed; retrying: ', '同期に失敗しました。自動で再試行します：')+error.message; } finally { if(refreshOpenChat.abort===controller) refreshOpenChat.abort=null; openChatRefreshes.delete(v); }
 }
 async function refreshRoutes() {
   if (routeWrites) return;
@@ -4381,6 +4383,8 @@ function selectSessionInList(id) {
 async function openSessionChat(id, { fresh=false } = {}) {
   rememberChatPage();
   chatAbort?.abort();
+  openSessionChat.abort?.abort();
+  refreshOpenChat.abort?.abort();
   closeExpandedWindow();
   const revision = ++detailRevision;
   state.current = id; routeView = ''; writeRoute();
@@ -4388,10 +4392,11 @@ async function openSessionChat(id, { fresh=false } = {}) {
   sessionVisitHistory.sync();
   selectSessionInList(id);
   if(!fresh&&restoreChatPage(id))return;
+  const controller = openSessionChat.abort = typeof AbortController === 'function' ? new AbortController() : null;
   chatChrome(state.items.find(item => item.key === id)?.name || t('tabs').sessions, '');
   $('#render').innerHTML = `<p class="route-muted">${esc(rt('正在读取会话…', 'Loading session…', '会話を読み込み中…'))}</p>`;
   try {
-    const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages?limit=30`), initialEngineLoad]);
+    const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages?limit=30`, null, controller ? { signal: controller.signal } : undefined), initialEngineLoad]);
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
     if (!Array.isArray(d.messages)) throw new Error(rt('会话数据暂未就绪，请稍后重试', 'Session data is not ready. Please try again.', '会話データを準備中です。しばらくしてから再試行してください'));
     chatView = { sessionId: id, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
@@ -4400,6 +4405,7 @@ async function openSessionChat(id, { fresh=false } = {}) {
     renderChat();
     if (d.liveReplay) streamChat(chatView, { reconnect: true });
   } catch (e) {
+    if (e?.name === 'AbortError') return;
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
     $('#render').innerHTML = `<div role="alert" class="session-load-error"><p>${esc(t('loadFail') + e.message)}</p><button class="btn" type="button">${esc(rt('重新读取', 'Retry', '再読み込み'))}</button></div>`;
     $('#render .session-load-error button').onclick = () => openSessionChat(id, { fresh: true });
