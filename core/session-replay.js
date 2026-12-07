@@ -3,6 +3,7 @@ const { claudeRelayMessage } = require('./claude-relay-message');
 const { toolModel } = require('./tool-model');
 const { codexRecord, codexUserText, codexAssistantText, toolOutput, SKIP_MESSAGES } = require('../engines/codex/sessions');
 const { recentCaptureInputs } = require('./capture-inputs');
+const { replayContextParts, isReplayReminder } = require('../conversation-state');
 const { reasoningText } = require('../engines/codex/runner');
 
 // The delivery header may also be quoted inside a reminder or command input.
@@ -61,6 +62,24 @@ function capturedReminders(cap) {
   }
   return reminders;
 }
+
+function replayInstructions(engine, role, content) {
+  const input = { text: '', contexts: [], images: 0 };
+  for (const block of blocks(content)) {
+    if (block?.type === 'image' || block?.type === 'input_image') input.images++;
+    if (!['text', 'input_text'].includes(block?.type) || typeof block.text !== 'string') continue;
+    const ctx = { kind: role, text: redactDelivery(block.text), source: 'transcript' };
+    for (const part of replayContextParts(engine, ctx)) {
+      // Skill documentation can itself contain examples of system reminders.
+      if (isReplayReminder(part)) { input.contexts.push(part); continue; }
+      const rest = replayInput(part.text);
+      input.contexts.push(...rest.contexts);
+      if (rest.text) input.contexts.push({ ...part, text: rest.text });
+    }
+  }
+  return input;
+}
+
 function roundInfo(c) {
   return { id: c.id, model: c.responseModel || c.model || '', ts: c.ts, durationMs: c.durationMs,
     messagesCount: c.messagesCount, hasThinking: c.hasThinking, toolCount: c.toolCount };
@@ -126,8 +145,7 @@ function nativeClaudeRequests(trace) {
       for (let i = trace.turns.length - 1; reminders.size && i >= 0; i--) {
         const tr = trace.turns[i];
         if (tr.role === 'assistant' || tr.role === 'request') break;
-        for (const ctx of tr.contexts || []) if (ctx.kind === 'sr') reminders.delete(ctx.text);
-        if (tr.role === 'user') break;
+        for (const ctx of tr.contexts || []) if (isReplayReminder(ctx)) reminders.delete(ctx.text);
       }
       trace.turns.push({ role: 'request', ts, ...toolModel(row.params?.model, 'request'),
         contexts: [...reminders].map(text => ({ kind: 'sr', text, source: 'native' })) });
@@ -174,7 +192,7 @@ function claudeReplay(fp, store, sessionId) {
         tool.state = b.is_error ? 'error' : 'done';
         turns.push({ role: 'result', ts, toolId: tool.id, contexts: output.contexts });
       }
-      const input = replayInput(relay ? relay.text : msg?.content);
+      const input = row.isMeta && !relay ? replayInstructions('claude', 'context', msg?.content) : replayInput(relay ? relay.text : msg?.content);
       if (relay?.source === 'feishu') input.contexts.unshift({ kind: 'feishu', text: '', source: 'transcript' });
       const before = turns.length;
       appendInput(turns, ts, input, row.isMeta && !relay);
@@ -226,7 +244,7 @@ function claudeReplay(fp, store, sessionId) {
       if (currentUser) currentUser.rounds.push(turn.round);
       const known = new Set();
       for (let i = turns.length - 1; i >= 0 && turns[i].role !== 'assistant'; i--) {
-        for (const ctx of turns[i].contexts || []) if (ctx.kind === 'sr') known.add(ctx.text);
+        for (const ctx of turns[i].contexts || []) if (isReplayReminder(ctx)) known.add(ctx.text);
       }
       turn.contexts = capturedReminders(cap).filter(ctx => !known.has(ctx.text) && known.add(ctx.text));
     }
@@ -254,12 +272,9 @@ function codexReplay(fp, store, id) {
     if (kind === 'event_msg' && p.type === 'task_complete' && Number.isFinite(p.duration_ms)) turns.push({ role: 'meta', ts, durationMs: p.duration_ms });
     if (kind !== 'response_item') return;
     if (p.type === 'message' && ['user', 'developer', 'system'].includes(p.role)) {
-      const input = replayInput(p.content);
-      const meta = p.role !== 'user' || !codexUserText([{ type: 'text', text: input.text }]);
-      if (p.role !== 'user' && input.text) {
-        input.contexts.push({ kind: p.role, text: input.text, source: 'transcript' }); input.text = '';
-      }
-      appendInput(turns, ts, input, meta);
+      const instruction = p.role !== 'user' || !codexUserText(blocks(p.content));
+      const input = instruction ? replayInstructions('codex', p.role === 'user' ? 'context' : p.role, p.content) : replayInput(p.content);
+      appendInput(turns, ts, input, instruction || !codexUserText([{ type: 'text', text: input.text }]));
     } else if (p.type === 'message' && p.role === 'assistant') {
       const text = redactDelivery(codexAssistantText(p.content));
       if (text) turns.push({ role: 'assistant', ts, text, ...toolModel(model, 'settings') });
@@ -295,7 +310,7 @@ function codexReplay(fp, store, id) {
   let seen = new Set();
   for (const turn of turns) {
     if (turn.role === 'user') seen = new Set();
-    for (const c of turn.contexts || []) if (c.kind === 'sr') seen.add(c.text);
+    for (const c of turn.contexts || []) if (isReplayReminder(c)) seen.add(c.text);
     if (turn.tools) inputReminders.set(turn, new Set(seen));
   }
   for (const [index, meta] of caps.entries()) {

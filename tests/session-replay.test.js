@@ -128,3 +128,41 @@ test('a copied Claude response never imports a capture explicitly owned by anoth
   assert.equal(trace.systemPrompt, '');
   assert.equal(trace.turns[0].rounds.length, 0);
 });
+
+test('Claude skill lists and loaded instructions are visible as reminders once per injection', t => {
+  const { isReplayReminder } = require('../conversation-state');
+  const listing = '- guide: project guide', body = 'Base directory for this skill: /skills/guide\n' + sr('example in documentation');
+  const attachment = { type: 'attachment', attachment: { type: 'skill_listing', content: listing } };
+  const blob = { type: 'api-request-blob', hash: 'h', message: { role: 'user', content: [text(sr(listing))] } };
+  const request = { type: 'api-request', keep: 0, tail: ['h'] };
+  const { fp, store } = fixture(t, [attachment, user('Question?'), blob, request, reply([text('answer')]),
+    { ...user([text(body)]), isMeta: true, sourceToolUseID: 'skill-call' }, user('Base directory for this skill: /quoted'),
+    attachment, request]);
+  store.append({ id: 1, respMsgId: 'same-response', messages: [{ role: 'user', parts: [{ kind: 'text', text: sr(listing) }] }] });
+  const { turns } = claudeReplay(fp, store, 's');
+  assert.deepEqual(turns.flatMap(tr => tr.contexts || []).filter(isReplayReminder).map(c => [c.kind, c.text]),
+    [['skills', listing], ['skill', body], ['skills', listing]]);
+  assert.deepEqual(turns.filter(tr => tr.role === 'user').map(tr => tr.text), ['Question?', 'Base directory for this skill: /quoted']);
+});
+
+test('Codex separates archived skill instructions, preserving their original text and surrounding roles', t => {
+  const { isReplayReminder, replayContextParts } = require('../conversation-state');
+  const message = (role, ...parts) => ({ type: 'message', role, content: parts.map(text) });
+  const catalog = '<skills_instructions>\r\n### Available skills\r\n- guide\r\n' + sr('documentation') + '\r\n</skills_instructions>';
+  const example = '~~~~xml\n' + catalog + '\n~~~~';
+  const loaded = '<skill>\n<name>guide</name>\n<path>/guide/SKILL.md</path>\nGuide\n</skill>';
+  const rules = 'Before\r\n' + catalog + '\r\nAfter';
+  const { fp, store } = fixture(t, [message('developer', rules, example),
+    message('system', '<skills_instructions>another list</skills_instructions>'),
+    message('user', loaded), message('user', 'Sharing a skill example:\n' + example),
+    message('assistant', catalog), message('developer', '<skills_instructions>\nIncomplete')]);
+  const { turns } = codexReplay(fp, store, 's');
+  assert.deepEqual(turns[0].contexts.map(c => [c.kind, c.text]), [['developer', 'Before'], ['skills', catalog], ['developer', 'After'], ['developer', example.replace(/\r\n/g, '\n')]]);
+  assert.deepEqual(turns.flatMap(tr => tr.contexts || []).filter(isReplayReminder).map(c => [c.kind,c.text]),
+    [['skills', catalog], ['skills', '<skills_instructions>another list</skills_instructions>'], ['skill', loaded]]);
+  assert.equal(turns[3].role, 'user');
+  assert.equal(turns[4].role, 'assistant');
+  const legacy = { kind: 'developer', source: 'transcript', text: rules };
+  assert.deepEqual(replayContextParts('codex', legacy).map(c => c.text), ['Before', catalog, 'After']);
+  assert.deepEqual(replayContextParts('claude', legacy), [legacy]);
+});

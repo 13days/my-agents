@@ -2383,7 +2383,8 @@ function renderReplay(wrap, r) {
     topic: ui('飞书话题消息', 'Feishu thread history', 'Feishu トピック履歴'),
     tool: ui('工具调用', 'Tool call', 'ツール呼び出し'), result: ui('工具返回', 'Tool result', 'ツール結果'),
     native: ui('CLI 请求记录', 'CLI request', 'CLI リクエスト記録'), snapshot: ui('CLI 快照', 'CLI snapshot', 'CLI スナップショット'),
-    skills: ui('技能清单', 'Skill list', 'スキル一覧'), transcript: ui('会话记录', 'Transcript', 'セッション記録'), capture: ui('请求抓包', 'Request capture', 'リクエスト記録'),
+    skills: ui('技能清单', 'Skill list', 'スキル一覧'), skill: ui('技能正文', 'Skill instructions', 'スキル本文'),
+    transcript: ui('会话记录', 'Transcript', 'セッション記録'), capture: ui('请求抓包', 'Request capture', 'リクエスト記録'),
   };
   const time = ts => {
     const d = ts && new Date(ts);
@@ -2407,13 +2408,27 @@ function renderReplay(wrap, r) {
     return a;
   }
   const turns = r.turns || [];
-  const srCount = [...turns, ...(r.captures || [])].reduce((n, tr) => n + (tr.contexts || []).filter(c => c.kind === 'sr').length, 0);
+  const tools = new Map();
+  let number = 0;
+  const contextsOf = turn => (turn.contexts || []).flatMap(ctx => ConversationState.replayContextParts(r.engine, ctx));
+  const rows = turns.map(turn => {
+    if (turn.role === 'user') number++;
+    for (const tool of turn.tools || []) if (tool.id) tools.set(tool.id, tool);
+    return { turn, number, contexts: contextsOf(turn) };
+  });
+  for (const capture of r.captures || []) if (capture.contexts?.length) rows.push({ capture, contexts: contextsOf(capture) });
+  const srRows = rows.flatMap(row => {
+    const contexts = row.contexts.filter(ConversationState.isReplayReminder);
+    return contexts.length ? [{ ...row, contexts }] : [];
+  });
+  const srCount = srRows.reduce((n, row) => n + row.contexts.length, 0);
   const head = el('header', 'trace-head'), title = el('div');
   title.append(el('h2', '', ui('执行轨迹', 'Execution trace', '実行トレース')));
   const count = turns.filter(tr => tr.role === 'user').length;
   title.append(el('small', '', [engineLabel(r.engine || 'claude'), ui(count + ' 轮输入', count + ' user turns', count + ' ターン'), r.clientVersion].filter(Boolean).join(' · ')));
   head.append(title); wrap.append(head);
   const filter = el('button', 'btn trace-filter', ui('只看 SR', 'SR only', 'SR のみ') + ' · ' + srCount);
+  filter.title = ui('显示系统提醒、技能清单和技能正文', 'Show system reminders, skill lists and skill instructions', 'システムリマインダー、スキル一覧、スキル本文を表示');
   filter.type = 'button'; filter.setAttribute('aria-pressed', 'false'); head.append(filter);
   if (!r.traceVersion) {
     filter.disabled = true;
@@ -2469,12 +2484,16 @@ function renderReplay(wrap, r) {
     });
   }
   function context(ctx) {
-    const sr = ctx.kind === 'sr', name = labels[ctx.kind] || labels.context;
-    const text = ctx.text || '', preview = compact(text);
+    const sr = ConversationState.isReplayReminder(ctx), name = labels[ctx.kind] || labels.context;
+    const text = ctx.text || '';
+    let preview = compact(text);
+    if (ctx.kind === 'skill') {
+      const directory = /^Base directory for this skill:[ \t]+([^\r\n]+)/.exec(text)?.[1];
+      preview = directory?.trim().split(/[\\/]/).filter(Boolean).at(-1) || /^\s*<skill>\s*<name>([^<]+)<\/name>/.exec(text)?.[1] || preview;
+    }
     event(sr ? 'sr' : 'context', sr ? 'SR' : name, sr ? name + (preview ? ' · ' + preview : '') : preview,
       [labels[ctx.source], ctx.captureId && '#' + ctx.captureId].filter(Boolean).join(' · '), text ? body => body.append(ctx.kind === 'topic' ? code(text) : createPromptView(text).element) : null);
   }
-  const tools = new Map();
   const modelLabel = item => item.modelSource === 'settings' && item.model
     ? item.model + ui('（本轮配置）', ' (turn setting)', '（ターン設定）') : item.model;
   function output(tool) {
@@ -2482,15 +2501,7 @@ function renderReplay(wrap, r) {
     return [error, tool.name, compact(tool.result)].filter(Boolean).join(' · ');
   }
   const linkedCaptures = new Set(turns.flatMap(tr => tr.round ? [tr.round.id] : []));
-  let number = 0;
-  const rows = turns.map(turn => {
-    if (turn.role === 'user') number++;
-    for (const tool of turn.tools || []) if (tool.id) tools.set(tool.id, tool);
-    return { turn, number };
-  });
-  for (const capture of r.captures || []) if (capture.contexts?.length) rows.push({ capture, turn: capture });
-  const srRows = rows.filter(row => row.turn.contexts?.some(ctx => ctx.kind === 'sr'));
-  function renderTurn(turn) {
+  function renderTurn(turn, contexts) {
     const stamp = time(turn.ts);
     if (turn.role === 'user') {
       // Older peers may still include the delivery envelope in the prompt.
@@ -2500,7 +2511,7 @@ function renderReplay(wrap, r) {
       for (const rd of turn.rounds || []) if (!linkedCaptures.has(rd.id)) event('request', labels.capture, rd.model || '#' + rd.id, seconds(rd.durationMs), b => b.append(captureLink(rd)));
     }
     if (turn.role === 'request') event('request', ui('模型请求', 'Model request', 'モデルリクエスト'), turn.model || '', [stamp, labels.native].filter(Boolean).join(' · '));
-    for (const ctx of turn.contexts || []) context(ctx);
+    for (const ctx of contexts) context(ctx);
     if (turn.role === 'meta') {
       event('duration', ui('耗时', 'Duration', '所要時間'), seconds(turn.durationMs), stamp);
       return;
@@ -2540,14 +2551,14 @@ function renderReplay(wrap, r) {
     for (const row of visible.slice(page * pageSize, (page + 1) * pageSize)) {
       if (row.capture) {
         startGroup(labels.capture + ' #' + row.capture.id + ' · ' + ui('未关联到具体轮次', 'Turn not identified', 'ターン未特定'));
-        for (const ctx of row.capture.contexts) context(ctx);
+        row.contexts.forEach(context);
         group.append(captureLink(row.capture));
       } else {
         const n = row.number;
         if (n !== last) startGroup(n ? ui('第 ' + n + ' 轮', 'Turn ' + n, 'ターン ' + n) : '');
         last = n;
-        if (srOnly) row.turn.contexts.filter(ctx => ctx.kind === 'sr').forEach(context);
-        else renderTurn(row.turn);
+        if (srOnly) row.contexts.forEach(context);
+        else renderTurn(row.turn, row.contexts);
       }
     }
   }

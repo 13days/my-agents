@@ -258,6 +258,50 @@
     return '';
   }
 
+  function isReplayReminder(ctx) {
+    return ctx.kind === 'sr' || ctx.kind === 'skills' || ctx.kind === 'skill';
+  }
+
+  // Older nodes return CLI skill injections inside generic transcript contexts.
+  // Use the same envelope rules when reading a native record and when displaying those replays.
+  function replayContextParts(engine, ctx) {
+    const text = ctx.text;
+    if (ctx.source !== 'transcript' || !text) return [ctx];
+    if (ctx.kind === 'context') {
+      const skill = engine === 'claude' ? /^Base directory for this skill:[ \t]+\S/.test(text)
+        : engine === 'codex' && /^<skill>\s*<name>[^<]+<\/name>\s*<path>[^<]+<\/path>[\s\S]*<\/skill>$/.test(text.trim());
+      return [skill ? { ...ctx, kind: 'skill' } : ctx];
+    }
+    if (engine !== 'codex' || !['developer', 'system'].includes(ctx.kind) ||
+        !text.includes('<skills_instructions>') || !text.includes('</skills_instructions>')) return [ctx];
+
+    const parts = [];
+    let fence = '', start = -1, last = 0;
+    for (const match of text.matchAll(/[^\r\n]+/g)) {
+      const line = match[0], token = line.trim();
+      const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (fence) {
+        if (mark?.startsWith(fence) && token === mark) fence = '';
+        continue;
+      }
+      if (mark) { fence = mark; continue; }
+      if (start < 0) {
+        if (token === '<skills_instructions>') { start = match.index; continue; }
+        if (!/^<skills_instructions>.*<\/skills_instructions>$/.test(token)) continue;
+        start = match.index;
+      } else if (token !== '</skills_instructions>') continue;
+      const before = text.slice(last, start);
+      if (before.trim()) parts.push({ ...ctx, text: before.replace(/(?:\r\n|[\r\n])$/, '') });
+      last = match.index + line.length;
+      parts.push({ ...ctx, kind: 'skills', text: text.slice(start, last) });
+      start = -1;
+    }
+    if (!parts.length) return [ctx];
+    const rest = text.slice(last).replace(/^(?:\r\n|[\r\n])/, '');
+    if (rest.trim()) parts.push({ ...ctx, text: rest });
+    return parts;
+  }
+
   // Capture IDs are assigned by each proxy. A transcript may live on another
   // computer, and a subscription bridge may use a second request protocol.
   async function linkReplayCaptures(replay, inventory, read) {
@@ -315,5 +359,5 @@
     return replay;
   }
 
-  return { linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { isReplayReminder, replayContextParts, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });
