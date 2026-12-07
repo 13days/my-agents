@@ -320,7 +320,17 @@ test('invalid advanced JSON is reported and never reaches save', async () => {
 
 test('account cards offer a visible model action for every Claude proxy and reuse the original dialog', () => {
   const pool = html.slice(html.indexOf('async function renderEngineAccountPool('), html.indexOf('function poolSubscriptionCommand('));
-  assert.match(pool, /!subscription\?`\$\{engine==='claude'\?`<button class="btn" data-engine-action="models">/);
+  const context = vm.createContext({ rt: zh => zh, esc: String, icon: () => '' });
+  vm.runInContext(html.slice(html.indexOf('function poolAccountName('), html.indexOf('function accountPoolMarkup(')), context);
+  const render = (engine, mode) => context.poolAccountRow({id:'one',name:'Example',enabled:true,mode}, 0, { accounts:[] }, engine);
+  assert.match(render('claude','proxy'), /data-engine-action="models"/);
+  assert.match(render('claude','proxy'), /已启用/);
+  const failed = context.poolAccountRow({id:'one', name:'Gateway', enabled:true, lastStatus:502}, 0, {accounts:[]}, 'claude');
+  assert.match(failed, /最近请求失败/);
+  assert.match(failed, /HTTP 502/);
+  assert.doesNotMatch(render('codex','api-key'), /data-engine-action="models"/);
+  assert.match(render('claude','subscription'), /data-engine-action="login"/);
+  assert.doesNotMatch(render('claude','subscription'), /data-engine-action="models"/);
   assert.match(pool, /if\(action==='models'\)return accountPoolEditors\.claude\(account,\{models:true\}\)/);
   assert.match(pool, /if\(action==='edit'\)\{if\(engine==='claude'\)return accountPoolEditors\.claude\(account\)/);
   assert.doesNotMatch(pickerSource, /Ferry|claude-gpt-6-1-sol-max/);

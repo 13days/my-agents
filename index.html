@@ -1224,6 +1224,8 @@ ICONS.pin = '<path d="m15 3 6 6-3 1-4 4v3l-2 2-7-7 2-2h3l4-4 1-3ZM9 15l-6 6"/>';
 ICONS.more = '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g>';
 ICONS.link = '<path d="m10 14 4-4m-6 3-1 1a3.5 3.5 0 0 0 5 5l3-3a3.5 3.5 0 0 0 0-5m1 0 1-1a3.5 3.5 0 0 0-5-5L9 8a3.5 3.5 0 0 0 0 5"/>';
 ICONS.chevron = '<path d="m6 9 6 6 6-6"/>';
+ICONS.refresh = '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 8A7 7 0 0 1 18 7l2 3M4 14l2 3a7 7 0 0 0 11.9-1"/>';
+ICONS.sort = '<path d="M5 5h14M5 11h9M5 17h5m7-4v7m-3-3 3 3 3-3"/>';
 ICONS.plus = '<path d="M12 5v14M5 12h14"/>';
 ICONS.guide = '<path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/>';
 function icon(type) { return `<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[type] || ICONS.folder}</svg>`; }
@@ -5984,46 +5986,201 @@ async function renderNodesPanel(editing = false) {
 }
 let routeData;
 const accountPoolEditors = {};
+function poolAccountName(account) {
+  return account.email || account.name || account.id;
+}
+
+function canPreferPoolAccount(account) {
+  return account.enabled && ![401,403].includes(account.lastStatus) && !account.usage?.revoked;
+}
+function poolAccountRow(account, index, data, engine) {
+  const subscription = ['subscription', 'chatgpt'].includes(account.mode);
+  const usage = subscription && account.usage;
+  const authFailed = [401, 403].includes(account.lastStatus) || usage?.revoked;
+  const preferred = data.mode !== 'round-robin' && data.selected === account.id;
+  let tone = 'ready', status = rt('可用', 'Ready', '利用可能');
+  if (account.unavailableReason) { tone = 'warn'; status = rt('暂不可用', 'Unavailable', '利用不可'); }
+  else if (!account.enabled) { tone = 'off'; status = rt('已停用', 'Disabled', '無効'); }
+  else if (authFailed) { tone = 'error'; status = rt('认证失败', 'Auth failed', '認証エラー'); }
+  else if (usage?.limitReached) { tone = 'warn'; status = rt('额度已用完', 'Limit reached', '利用上限'); }
+  else if (account.cooldownUntil > Date.now()) { tone = 'warn'; status = rt('冷却中', 'Cooling down', 'クールダウン中'); }
+  else if (account.available === false) {
+    tone = 'warn';
+    status = account.renewable ? rt('可自动刷新', 'Refreshable', '自動更新可能') : rt('需重新授权', 'Sign-in needed', '再認証が必要');
+  }
+  if (tone === 'ready' && !subscription && account.available !== true) {
+    if (account.lastStatus >= 400) { tone = 'warn'; status = rt('最近请求失败','Last request failed','直近のリクエストに失敗'); }
+    else if (!(account.lastStatus >= 200 && account.lastStatus < 300)) {
+      tone = 'off'; status = rt('已启用','Enabled','有効');
+    }
+  }
+  const name = poolAccountName(account);
+  const type = subscription ? rt('订阅账号', 'Subscription', 'サブスクリプション') : rt('代理 / API', 'Proxy / API', 'プロキシ / API');
+  const origin = account.origin || account.sourceNode;
+  const meta = [type, origin || (!subscription && account.url)].filter(Boolean).join(' · ');
+  const formatTime = value => new Date(value).toLocaleString(document.documentElement.lang);
+  const facts = [
+    [rt('服务地址', 'Endpoint', '接続先'), !subscription && account.url],
+    [rt('最近请求', 'Last request', '直近のリクエスト'), account.lastStatus > 0 && 'HTTP ' + account.lastStatus],
+    [rt('账号别名', 'Account alias', 'アカウントの別名'), account.email && account.name !== name && account.name],
+    [rt('来源电脑', 'Source computer', '接続元'), origin],
+    [rt('凭证有效期', 'Credential expiry', '認証情報の有効期限'), account.expiresAt && formatTime(account.expiresAt)],
+    [rt('本周用量', 'Weekly usage', '今週の利用量'), usage && !usage.error && !usage.revoked && Number.isFinite(usage.usedPercent) && Math.round(usage.usedPercent) + '%'],
+    [rt('额度重置', 'Quota reset', '利用枠のリセット'), usage?.resetAt && formatTime(usage.resetAt)],
+  ].filter(([, value]) => value !== false && value != null && value !== '');
+  const notes = [account.unavailableReason, authFailed && (subscription ? rt('重新授权后可以继续使用。','Sign in again to use this account.','このアカウントを使うには再認証してください。') : rt('请检查 Token 和访问权限。','Check the token and access permissions.','トークンとアクセス権限を確認してください。')),
+    usage?.workspace && data.accounts.some(other => other.id !== account.id && other.usage?.workspace === usage.workspace) && rt('与其他账号共享工作区额度。','Shares workspace credits with another account.','他のアカウントとワークスペースの利用枠を共有しています。')].filter(Boolean);
+  const action = (key, label, disabled = false) => `<button type="button" class="btn" data-engine-action="${key}"${disabled ? ' disabled' : ''}>${esc(label)}</button>`;
+  const move = (direction, label, disabled) => `<button type="button" class="btn account-move" data-engine-action="${direction}" aria-label="${esc(label + ' · ' + name)}" title="${esc(label)}"${disabled ? ' disabled' : ''}>${icon('chevron')}</button>`;
+  return `<li class="account-entry" data-engine-account="${esc(account.id)}">
+    <details class="account-record"><summary>
+      <span class="account-rank" aria-label="${esc(rt('备用顺序','Fallback order','予備の順序'))} ${index + 1}">${index + 1}</span>
+      <span class="account-identity"><span class="account-name"><strong>${esc(name)}</strong>${preferred ? `<span class="account-preferred">${esc(rt('首选','Preferred','優先'))}</span>` : ''}</span><small title="${esc(meta)}">${esc(meta)}</small></span>
+      <span class="account-health" data-tone="${tone}">${esc(status)}</span><span class="account-disclose">${icon('chevron')}</span>
+    </summary><div class="account-detail">
+      ${facts.length ? `<dl>${facts.map(([key,value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
+      ${notes.map(text => `<p>${esc(text)}</p>`).join('')}
+      <div class="account-tools">
+        ${canPreferPoolAccount(account) && !preferred ? action('use', data.mode === 'round-robin' ? rt('指定使用此账号','Use this account manually','このアカウントを指定') : rt('设为首选','Make preferred','優先に設定')) : ''}
+        ${action('check', rt('检查连接','Check connection','接続を確認'), !account.enabled)}
+        ${subscription ? action('login', rt('重新授权','Sign in again','再認証')) : (engine === 'claude' ? action('models', rt('选择模型','Choose model','モデルを選択')) : '') + action('edit', rt('编辑代理','Edit proxy','プロキシを編集'))}
+        ${action('rename', rt('改名','Rename','名前を変更'))}
+        ${action('toggle', account.enabled ? rt('停用','Disable','無効化') : rt('启用','Enable','有効化'))}
+        ${action('remove', rt('移除','Remove','削除'))}
+      </div></div></details>
+    ${data.accounts.length > 1 ? `<div class="account-moves">${move('up', rt('上移','Move up','上に移動'), index === 0)}${move('down', rt('下移','Move down','下に移動'), index === data.accounts.length - 1)}</div>` : ''}
+  </li>`;
+}
+
+function accountPoolMarkup(engine, data, prefix) {
+  const option = (value, label, current, disabled = false) => `<option value="${esc(value)}"${current === value ? ' selected' : ''}${disabled ? ' disabled' : ''}>${esc(label)}</option>`;
+  const field = (id, label, options, disabled = false) => `<label class="account-field"><span>${esc(label)}</span><select id="${prefix}${id}"${disabled ? ' disabled' : ''}>${options}</select></label>`;
+  const modes = {manual:rt('手动指定','Manual selection','手動で指定'),failover:rt('故障切换','Failover','フェイルオーバー'),'round-robin':rt('轮流使用','Round robin','順番に使用')};
+  const accounts = data.accounts;
+  const usable = accounts.filter(canPreferPoolAccount);
+  const preferred = accounts.filter(account => canPreferPoolAccount(account) || account.id === data.selected);
+  const automatic = rt('按备用顺序','Follow fallback order','予備の順序に従う');
+  const modelDefault = engine === 'codex' ? rt('跟随账号推荐','Use account recommendation','アカウントの推奨設定') : rt('跟随网关或 CLI','Use gateway or CLI default','ゲートウェイまたは CLI の設定');
+  const empty = rt('尚未添加账号','No accounts yet','アカウントがありません');
+  const refresh = rt('刷新账号状态','Refresh account status','アカウントの状態を更新');
+  let preferredOptions = '';
+  if (data.mode === 'failover') preferredOptions = option('', automatic, data.selected || '');
+  else if (!data.selected) preferredOptions = option('', rt('选择账号','Choose an account','アカウントを選択'), '');
+  preferredOptions += preferred.map(a => option(a.id, poolAccountName(a), data.selected, !canPreferPoolAccount(a))).join('');
+  const models = [...new Set([data.defaultModel, ...data.modelOptions].filter(Boolean))];
+  const modelOptions = option('',modelDefault,data.defaultModel) + models.map(id => option(id,id,data.defaultModel)).join('');
+  return `<header class="account-workspace-head">
+    <div>${engineEmblem(engine)}<div><h2>${esc(engineLabel(engine))} ${esc(rt('账号','accounts','アカウント'))}</h2><small>${esc(rt('已连接的电脑共享这些账号','These accounts are shared across connected computers','接続済みのコンピューターで共有'))}</small></div></div>
+    <div class="account-head-actions"><button type="button" class="btn account-refresh" id="${prefix}refresh" aria-label="${esc(refresh)}" title="${esc(refresh)}">${icon('refresh')}</button><button type="button" class="btn primary" id="${prefix}add" aria-haspopup="dialog">${icon('plus')}${esc(rt('添加账号','Add account','アカウントを追加'))}</button></div>
+  </header><p id="${prefix}notice" class="account-notice" role="status"></p>
+  <div class="account-columns"><section class="account-list-panel" aria-labelledby="${prefix}list">
+    <header class="account-panel-head"><h3 id="${prefix}list">${esc(rt('账号列表','Account list','アカウント一覧'))} <small>${accounts.length}</small></h3>
+    ${accounts.length > 1 ? `<button type="button" class="account-sort" data-order-toggle aria-pressed="false">${icon('sort')}<span></span></button>` : ''}</header>
+    <p class="account-order-hint">${esc(rt('故障切换按从上到下的顺序尝试备用账号。每次移动都会自动保存。','Fallback accounts are tried from top to bottom. Each move is saved automatically.','予備のアカウントは上から順に試されます。移動するたびに自動保存されます。'))}</p>
+    ${accounts.length ? `<ol class="account-entries">${accounts.map((account, i) => poolAccountRow(account, i, data, engine)).join('')}</ol>` : `<div class="account-empty">${icon('proxy')}<strong>${esc(empty)}</strong><span>${esc(rt('从「添加账号」连接订阅或模型代理。','Use Add account to connect a subscription or model proxy.','「アカウントを追加」から契約またはプロキシを接続します。'))}</span></div>`}
+  </section><aside class="account-defaults" aria-labelledby="${prefix}defaults">
+    <header class="account-panel-head"><h3 id="${prefix}defaults">${icon('config')}${esc(rt('新对话默认设置','New chat defaults','新規チャットの既定設定'))}</h3></header>
+    <div class="account-fields">
+      ${field('mode',rt('账号选择方式','Account selection','選択方法'),Object.entries(modes).map(([id,label]) => option(id,label,data.mode,id==='manual'&&!usable.length)).join(''))}
+      ${data.mode !== 'round-robin' ? field('preferred',rt('首选账号','Preferred account','優先アカウント'),preferredOptions,!usable.length) : ''}
+      ${data.defaultModelsReady ? field('default-model',rt('默认模型','Default model','既定モデル'),modelOptions) : ''}
+    </div></aside></div>
+    <input type="file" accept=".json,application/json" id="${prefix}file-input" hidden>`;
+}
+
+function openPoolAddDialog(engine, { login, proxy, file }) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'session-dialog account-add-dialog';
+  dialog.setAttribute('aria-labelledby','account-add-title');
+  const choices = [
+    ['login','agents', rt('登录订阅账号','Sign in to a subscription','サブスクリプションでログイン'), rt('通过官方登录连接账号','Connect through the official sign-in','公式ログインから接続'),login],
+    ['proxy','proxy',rt('自定义代理 / API','Custom proxy / API','カスタムプロキシ / API'),rt('使用网关地址和 API 密钥','Connect with a gateway URL and API key','ゲートウェイの URL と API キーで接続'), proxy],
+    ...(engine === 'claude' && hasEngine('codex') ? [['bridge','link',rt('Codex 订阅代理','Codex subscription proxy','Codex サブスクリプションプロキシ'),rt('在 Claude Code 中使用 ChatGPT 订阅的 GPT 模型','Use GPT in Claude Code with a ChatGPT subscription','ChatGPT の契約で Claude Code から GPT を利用'),openCodexSubscriptionProxy]] : []),
+    ['file','folder',rt('导入登录文件','Import a login file','ログインファイルをインポート'),rt('从已有的 JSON 凭证导入','Import an existing JSON credential file','既存の JSON 認証ファイルから追加'),file],
+  ];
+  dialog.innerHTML = `<header><h2 id="account-add-title">${esc(rt('添加账号','Add account','アカウントを追加'))} <small>${esc(engineLabel(engine))}</small></h2><form method="dialog"><button class="btn" aria-label="${esc(rt('关闭','Close','閉じる'))}">×</button></form></header>
+    ${choices.map(([key,glyph,label,note])=>`<button type="button" class="account-source" data-source="${key}"><span>${icon(glyph)}</span><span><strong>${esc(label)}</strong><small>${esc(note)}</small></span>${icon('disclosure')}</button>`).join('')}`;
+  for (const [key,,,,apply] of choices) dialog.querySelector(`[data-source="${key}"]`).onclick = () => { dialog.close(); apply(); };
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog); dialog.showModal();
+}
+
+
 async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = {}) {
   const parent = document.querySelector(`[data-connection-panel="${engine}"]`);
   if (!parent || state.type !== 'proxy') return;
   let section = document.getElementById(engine + '-account-pool');
-  if (!section) { section=document.createElement('section'); section.id=engine+'-account-pool'; section.className='engine-account-pool chart'; parent.prepend(section); }
+  if (!section) { section=document.createElement('section'); section.id=engine+'-account-pool'; section.className='engine-account-pool'; section.textContent=rt('正在读取账号…','Loading accounts…','アカウントを読み込み中…'); parent.prepend(section); }
+  const interacting = () => section.dataset.saving === 'true' || section.querySelector('.panel-select-menu:popover-open');
+  if (quiet && interacting()) return;
   const revision=(section._poolRevision || 0)+1;section._poolRevision=revision;
   let data;
-  try { data=await api('GET','accounts/'+engine+(refresh?'?refresh=1':'')); } catch(error) { if(section.isConnected)section.textContent=error.message;return; }
+  try { data=await api('GET','accounts/'+engine+(refresh?'?refresh=1':'')); } catch(error) { if (!section.isConnected || section._poolRevision !== revision) return;
+    const notice = section.querySelector('.account-notice');
+    if (notice) notice.textContent = error.message;
+    else {
+      section.innerHTML = '<p class="account-notice" role="alert"></p><button type="button" class="btn"></button>';
+      section.firstElementChild.textContent = error.message;
+      const retry = section.lastElementChild; retry.textContent = rt('重新读取账号','Retry loading accounts','アカウントを再読み込み');
+      retry.onclick = () => renderEngineAccountPool(engine, {refresh:true});
+    }
+    return; }
   if (engine==='codex') data={...data,terminal:await api('GET','codex/terminal').catch(()=>null)};
   const [defaults,catalog]=await Promise.all([api('GET','proxy/default-models').catch(()=>null),api('GET','proxy/models?engine='+engine).catch(()=>null)]);
   data={...data,defaultModel:defaults?.[engine]||'',defaultModelsReady:!!defaults,modelOptions:(catalog?.models||[]).map(m=>m.id).filter(id=>typeof id==='string')};
   if (!section.isConnected || state.type!=='proxy' || section._poolRevision!==revision) return;
+  if (quiet && interacting()) return;
   const signature=JSON.stringify(data);if(quiet&&section._poolSignature===signature)return;section._poolSignature=signature;
-  const title=engineLabel(engine), prefix=engine+'-pool-', endpoint='accounts/'+engine;
-  const labels={manual:rt('手动指定账号','Choose manually','手動で選択'),failover:rt('不可用时切换账号','Switch if unavailable','使用できないときに切り替え'),'round-robin':rt('轮流使用账号','Use accounts in turn','順番に使用')};
-  const bridgeLabel=rt('使用 Codex 订阅代理','Use Codex subscription proxy','Codex サブスクリプションプロキシを使う');
-  const modelSources=engine==='claude' ? `
-    <section class="claude-model-sources" aria-labelledby="claude-source-title">
-      <h4 id="claude-source-title">${esc(rt('没有 Claude 模型？也能用 Claude Code','Use Claude Code without a Claude model','Claude モデルがなくても Claude Code を使えます'))}</h4>
-      <div class="model-source-options">
-        <button type="button" class="btn" data-custom-proxy><strong>${esc(rt('连接自定义代理','Connect a custom proxy','カスタムプロキシに接続'))}</strong><small>${esc(rt('使用兼容 Anthropic Messages API 的网关模型','Use a model from an Anthropic Messages-compatible gateway','Anthropic Messages API 対応のモデルを利用'))}</small></button>
-        ${hasEngine('codex')?`<button type="button" class="btn" id="${prefix}bridge"><strong>${esc(bridgeLabel)}</strong><small>${esc(rt('用带 Codex 权限的 ChatGPT 订阅调用 GPT','Use GPT with a ChatGPT subscription that includes Codex','Codex を利用できる ChatGPT 契約で GPT を使用'))}</small></button>`:''}
-      </div>
-    </section>` : '';
-  section.innerHTML=`<div class="route-heading"><div><h3>${esc(title)} ${esc(rt('账号','accounts','アカウント'))} <small>(${data.accounts.length})</small></h3><p class="route-muted">${esc(rt('可以登录订阅账号，也可以添加代理或 API 账号。已连接的电脑共用这个工具的账号设置。','Sign in with a subscription or add a proxy or API account. Connected computers share the account settings for this tool.', 'サブスクリプションでログインするか、プロキシまたは API アカウントを追加できます。このツールの設定は接続済みのコンピューターで共有されます。'))}</p></div><button class="btn" id="${prefix}refresh">${esc(rt('刷新','Refresh', '更新'))}</button></div><div class="codex-pool-controls"><label>${esc(rt('新对话如何选择账号','Account selection for new chats','新規チャットのアカウント選択'))}<select id="${prefix}mode">${Object.entries(labels).map(([id,label])=>`<option value="${id}"${data.mode===id?' selected':''}>${esc(label)}</option>`).join('')}</select></label>${data.defaultModelsReady?`<label>${esc(rt('新对话默认模型','Default model for new chats','新規チャットの既定モデル'))}<select id="${prefix}default-model"><option value="">${esc(engine==='codex'?rt('未设置 · 账号实时推荐','Unset · account recommendation', '未設定 · アカウントの推奨値'):rt('未设置 · 跟随网关 / CLI 配置','Unset · gateway / CLI default', '未設定 · ゲートウェイ / CLI の設定に従う'))}</option>${[...new Set([...(data.defaultModel?[data.defaultModel]:[]),...data.modelOptions])].map(id=>`<option value="${esc(id)}"${id===data.defaultModel?' selected':''}>${esc(id)}</option>`).join('')}</select></label>`:''}<details class="pool-add"><summary class="btn primary">＋ ${esc(rt('添加账号','Add account', 'アカウントを追加'))}</summary><div class="pool-add-menu"><button class="btn" id="${prefix}login"><strong>${esc(rt('登录订阅账号','Sign in with a subscription', 'サブスクリプションでログイン'))}</strong><small>${esc(rt('官方登录，完成后自动加入','Official sign-in, joins automatically', '公式ログイン完了後に自動追加'))}</small></button><button class="btn" id="${prefix}proxy"><strong>${esc(rt('代理 / API 账号','Proxy / API account', 'プロキシ / API アカウント'))}</strong><small>${esc(rt('填地址和 Token','Enter URL and token', 'アドレスとトークンを入力'))}</small></button><button class="btn" id="${prefix}file"><strong>${esc(rt('导入登录文件','Import a login file', 'ログインファイルをインポート'))}</strong><small>auth.json</small></button></div></details><input type="file" accept=".json,application/json" id="${prefix}file-input" hidden></div>${modelSources}${engine==='codex'?`<div class="pool-more-body"><button type="button" class="btn" id="${prefix}bridge">${esc(rt('在 Claude Code 使用 Codex 订阅代理','Use a Codex subscription in Claude Code','Claude Code で Codex サブスクリプションを使う'))}</button>${data.terminal?`<button class="btn" id="codex-pool-terminal" title="${esc(data.terminal.file)}">${esc(data.terminal.enabled?rt('终端 Codex：走账号池（点击关闭）','Terminal Codex: via pool (click to turn off)', '端末の Codex：アカウントプール経由（クリックで解除）'):rt('终端 Codex：直连本机登录（点击改走账号池）','Terminal Codex: native login (click to use pool)', '端末の Codex：ローカル認証で直接接続（クリックでプール経由に変更）'))}</button>`:''}</div>`:''}<p id="${prefix}notice" class="route-muted" role="status"></p><p class="route-muted" style="margin-top:4px">${esc(rt('列表顺序即故障切换的备用优先级，点 ↑ ↓ 可调整并同步到所有电脑。','List order is the failover priority; use ↑ ↓ to reorder across all machines.','リストの順序がフェイルオーバー優先度です。↑ ↓ で全マシンに同期して変更できます。'))}</p><div class="codex-pool-list">${data.accounts.map((account, idx)=>{
-    const subscription=account.mode==='subscription'||account.mode==='chatgpt', cooling=account.cooldownUntil>Date.now();
-    const usage=subscription?account.usage:null, revoked=!!usage?.revoked, exhausted=!!usage&&!revoked&&usage.limitReached;
-    const authFailed=[401,403].includes(account.lastStatus)||revoked;
-    const sharedWorkspace=usage?.workspace&&data.accounts.some(other=>other.id!==account.id&&other.usage?.workspace===usage.workspace);
-    const resetText=usage?.resetAt?new Date(usage.resetAt).toLocaleString(document.documentElement.lang):'';
-    const quota=!usage||revoked||usage.error?'':exhausted?rt('本周额度已用完','Weekly limit reached', '今週の利用枠を使い切りました')+(resetText?rt(' · 重置于 ',' · resets ', ' · リセット：')+resetText:''):rt('本周已用 ','Weekly usage ', '今週の使用量 ')+Math.round(usage.usedPercent)+'%'+(resetText?rt(' · 重置于 ',' · resets ', ' · リセット：')+resetText:'');
-    const quotaNote=[quota,sharedWorkspace?rt('与池中其他账号同一 workspace，共享 workspace credits','Same workspace as another pool account; workspace credits are shared', 'プール内の他のアカウントと同じワークスペースのクレジットを共有'):''].filter(Boolean).join(' · ');
-    const status=!account.enabled?rt('已停用','Disabled', '無効'):authFailed?(subscription?rt('认证失败，需重新授权','Authentication failed; sign in again', '認証に失敗しました。再認可が必要です'):rt('认证失败，请检查 Token 或访问权限','Authentication failed; check token or permissions', '認証に失敗しました。トークンまたは権限を確認してください')):exhausted?rt('额度已用完','Limit reached', '利用枠を使い切りました'):cooling?rt('冷却中','Cooling down', 'クールダウン中'):account.available===false?(account.renewable?rt('可自动刷新','Refreshable', '自動更新可能'):rt('需重新登录','Sign in needed', '再ログインが必要')):rt('可用','Ready', '利用可能');
-    const origin=account.origin||account.sourceNode;
-    return `<article class="codex-pool-account" data-engine-account="${esc(account.id)}"><div><h4><small class="route-muted">#${idx+1}</small> ${esc(subscription&&account.email?account.email:account.name)} ${data.selected===account.id?`<small>${esc(rt('首选','Preferred', '優先'))}</small>`:''}</h4>${subscription&&account.email&&account.name!==account.email?`<small class="route-muted">${esc(account.name)}</small>`:''}<p class="route-muted"><span class="route-badge">${esc(subscription?rt('订阅','Subscription', 'サブスクリプション'):rt('代理 / API','Proxy / API', 'プロキシ / API'))}</span> · ${esc(status)}${origin?' · '+esc(rt('来源 ','Source ', '取得元 ')+origin):''}</p>${!subscription&&account.url?`<small class="route-muted">${esc(account.url)}</small>`:''}${subscription&&account.expiresAt?`<small class="route-muted">${esc(rt('凭证有效期至 ','Credential expires ', '認証情報の有効期限 ')+new Date(account.expiresAt).toLocaleString(document.documentElement.lang))}</small>`:''}${quotaNote?`<small class="route-muted">${esc(quotaNote)}</small>`:''}${account.unavailableReason?`<p class="route-muted">${esc(account.unavailableReason)}</p>`:''}</div><div class="node-actions pool-row-actions">${data.accounts.length>1?`<button class="btn" data-engine-action="up" title="${esc(rt('提高优先级','Move up','優先度を上げる'))}" ${idx===0?'disabled':''}>↑</button><button class="btn" data-engine-action="down" title="${esc(rt('降低优先级','Move down','優先度を下げる'))}" ${idx===data.accounts.length-1?'disabled':''}>↓</button>`:''}${subscription&&authFailed?`<button class="btn primary" data-engine-action="login">${esc(rt('重新授权','Sign in again', '再認可'))}</button>`:''}${account.enabled&&data.selected!==account.id&&!authFailed?`<button class="btn" data-engine-action="use">${esc(rt('设为首选','Make preferred', '優先に設定'))}</button>`:''}${!account.enabled?`<button class="btn" data-engine-action="toggle">${esc(rt('启用','Enable', '有効化'))}</button>`:''}<details class="pool-row-more"><summary class="btn" aria-label="${esc(rt('更多操作','More actions', 'その他の操作'))}">⋯</summary><div class="pool-add-menu pool-row-menu"><button class="btn" data-engine-action="check" ${account.enabled?'':'disabled'}>${esc(rt('检查连接','Check connection', '接続を確認'))}</button>${subscription&&!authFailed?`<button class="btn" data-engine-action="login">${esc(rt('重新授权','Sign in again', '再認可'))}</button>`:''}${!subscription?`${engine==='claude'?`<button class="btn" data-engine-action="models">${esc(rt('选择模型','Choose model', 'モデルを選択'))}</button>`:''}<button class="btn" data-engine-action="edit">${esc(rt('编辑','Edit', '編集'))}</button>`:''}<button class="btn" data-engine-action="rename">${esc(rt('改名','Rename', '名前を変更'))}</button>${account.enabled?`<button class="btn" data-engine-action="toggle">${esc(rt('停用','Disable', '無効化'))}</button>`:''}<button class="btn" data-engine-action="remove">${esc(rt('移除','Remove', '削除'))}</button></div></details></div></article>`;
-  }).join('')||`<p class="route-muted">${esc(rt('暂无账号。完成上方订阅登录，或添加一个代理账号。','No accounts yet. Sign in with a subscription or add a proxy account.', 'アカウントがありません。上でサブスクリプションにログインするか、プロキシアカウントを追加してください。'))}</p>`}</div>`;
-  const run=async fn=>{try{await fn();await renderEngineAccountPool(engine);}catch(error){const notice=document.getElementById(prefix+'notice');if(notice)notice.textContent=error.message;}};
-  document.getElementById(prefix+'refresh').onclick=()=>renderEngineAccountPool(engine,{refresh:true});
-  document.getElementById(prefix+'login').onclick=()=>openPoolSubscriptionLogin(engine);
-  section.querySelectorAll('.pool-add-menu button, .pool-row-menu button').forEach(button=>button.addEventListener('click',()=>button.closest('details').open=false));
+  const prefix = engine+'-pool-', endpoint = 'accounts/'+engine;
+  const opened = new Set([...section.querySelectorAll('.account-record[open]')].map(el => el.parentElement.dataset.engineAccount));
+  const focused = section.contains(document.activeElement) ? document.activeElement : null;
+  const focusRow = focused?.closest('[data-engine-account]')?.dataset.engineAccount;
+  const focusSelect = focused?.closest('.panel-select')?.querySelector('select')?.id;
+  section.innerHTML = accountPoolMarkup(engine, data, prefix);
+  const rows = [...section.querySelectorAll('[data-engine-account]')];
+  for (const row of rows) row.querySelector('details').open = opened.has(row.dataset.engineAccount);
+  const sort = section.querySelector('[data-order-toggle]');
+  const paintOrder = () => {
+    if (!sort) { delete section.dataset.ordering; return; }
+    const active = section.dataset.ordering === 'true';
+    sort.setAttribute('aria-pressed', String(active));
+    sort.querySelector('span').textContent = active ? rt('完成排序','Finish reordering','並べ替えを終了') : rt('调整备用顺序','Reorder fallback','予備の順序を変更');
+  };
+  paintOrder();
+  if (sort) sort.onclick = () => { section.dataset.ordering = String(section.dataset.ordering !== 'true'); paintOrder(); };
+  if (focused) {
+    const row = rows.find(el => el.dataset.engineAccount === focusRow);
+    const target = (focusSelect ? document.getElementById(focusSelect) : null) || (focused.id && document.getElementById(focused.id)) ||
+      (focused.hasAttribute('data-order-toggle') && sort) || (row && ([...row.querySelectorAll('[data-engine-action]:not(:disabled)')].find(el => el.dataset.engineAction === focused.dataset.engineAction) || row.querySelector('summary')));
+    if (target?.tagName === 'SELECT') { enhancePanelSelect(target); target.parentElement.querySelector('.panel-select-trigger').focus({preventScroll:true}); }
+    else target?.focus({preventScroll:true});
+  }
+  const run = async fn => {
+    if (section.dataset.saving === 'true') return;
+    section.dataset.saving = 'true'; section.setAttribute('aria-busy','true');
+    let failure;
+    try { await fn(); } catch (error) { failure = error; }
+    try {
+      await renderEngineAccountPool(engine);
+      if (failure && section.isConnected) section.querySelector('.account-notice').textContent = failure.message;
+    } finally { delete section.dataset.saving; section.removeAttribute('aria-busy'); }
+  };
+  const refreshButton = section.querySelector('.account-refresh');
+  refreshButton.onclick = async () => {
+    refreshButton.disabled = true;
+    try { await renderEngineAccountPool(engine,{refresh:true}); } finally { refreshButton.disabled = false; }
+  };
+  section.querySelector('#'+prefix+'add').onclick = () => openPoolAddDialog(engine, {
+    login: () => openPoolSubscriptionLogin(engine),
+    proxy: () => engine==='claude' && accountPoolEditors.claude ? accountPoolEditors.claude() : openPoolProxyForm(engine),
+    file: () => document.getElementById(prefix+'file-input').click(),
+  });
+  if (engine === 'codex') {
+    const terminal = parent.querySelector('[data-terminal-routing]');
+    terminal.hidden = !data.terminal;
+    terminal.textContent = data.terminal?.enabled ? rt('终端账号来源 · 共享账号池','Terminal accounts · shared pool','端末のアカウント · 共有プール') : rt('终端账号来源 · 本机登录','Terminal accounts · local login','端末のアカウント · ローカル認証');
+    terminal.setAttribute('aria-pressed',String(!!data.terminal?.enabled));
+  }
   const bridgeButton=document.getElementById(prefix+'bridge');
   if(bridgeButton)bridgeButton.onclick=openCodexSubscriptionProxy;
   if(engine==='codex'&&data.terminal)document.getElementById('codex-pool-terminal').onclick=()=>run(async()=>{
@@ -6032,14 +6189,17 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
     const result=await api('PUT','codex/terminal',{enabled:enable});
     toast(result.enabled?rt('已开启：新启动的终端 codex 走账号池','Enabled for newly started terminal codex', '新しく起動する端末の codex はアカウントプールを使用します'):rt('已恢复终端 codex 直连本机登录','Terminal codex uses its native login again', '端末の codex をローカル認証の直接接続に戻しました'));
   });
-  const addProxy=()=>engine==='claude'&&accountPoolEditors.claude?accountPoolEditors.claude():openPoolProxyForm(engine);
-  document.getElementById(prefix+'proxy').onclick=addProxy;
-  if(engine==='claude')section.querySelector('[data-custom-proxy]').onclick=addProxy;
-  document.getElementById(prefix+'file').onclick=()=>document.getElementById(prefix+'file-input').click();
   document.getElementById(prefix+'file-input').onchange=event=>run(async()=>{const file=event.target.files[0];if(!file)return;if(file.size>100000)throw Error(rt('登录文件过大','Login file is too large', 'ログインファイルが大きすぎます'));let auth;try{auth=JSON.parse(await file.text());}catch{throw Error(rt('请选择有效的登录 JSON 文件','Choose a valid login JSON file', '有効なログイン JSON ファイルを選択してください'));}await api('POST',endpoint,{auth});});
   const defaultSelect=document.getElementById(prefix+'default-model');
   if(defaultSelect)defaultSelect.onchange=event=>run(async()=>{await api('PUT','proxy/default-models',{engine,model:event.target.value});toast(event.target.value?rt('已设为全局默认：','Default set: ', '全体の既定に設定：')+event.target.value:rt('已清除全局默认模型','Default model cleared', '全体の既定モデルを解除しました'));});
-  document.getElementById(prefix+'mode').onchange=event=>run(()=>api('PUT',endpoint+'/routing',{mode:event.target.value,selected:data.selected||data.accounts.find(a=>a.enabled)?.id||''}));
+  document.getElementById(prefix+'mode').onchange = event => {
+    const mode = event.target.value;
+    const eligible = data.accounts.filter(canPreferPoolAccount);
+    const selected = eligible.find(a => a.id === data.selected)?.id || (mode === 'manual' ? eligible[0]?.id : '') || '';
+    run(() => api('PUT',endpoint+'/routing',{mode,selected}));
+  };
+  const preferredSelect = document.getElementById(prefix+'preferred');
+  if (preferredSelect) preferredSelect.onchange = event => run(() => api('PUT',endpoint+'/routing',{selected:event.target.value}));
   section.querySelectorAll('[data-engine-action]').forEach(button=>button.onclick=()=>run(async()=>{
     const id=button.closest('[data-engine-account]').dataset.engineAccount,account=data.accounts.find(a=>a.id===id),action=button.dataset.engineAction;
     if(action==='login')return openPoolSubscriptionLogin(engine,account);
@@ -6049,7 +6209,7 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
       if(i>=0&&j>=0&&j<ids.length){ [ids[i],ids[j]]=[ids[j],ids[i]]; await api('PUT',endpoint+'/routing',{order:ids}); toast(rt('已更新备用优先级','Priority order updated','優先度を更新しました')); }
       return;
     }
-    if(action==='use')await api('PUT',endpoint+'/routing',{mode:'manual',selected:id});
+    if(action==='use')await api('PUT',endpoint+'/routing',data.mode==='round-robin'?{mode:'manual',selected:id}:{selected:id});
     if(action==='models')return accountPoolEditors.claude(account,{models:true});
     if(action==='edit'){if(engine==='claude')return accountPoolEditors.claude(account);return openPoolProxyForm(engine,account);}
     if(action==='toggle')await api('PUT',endpoint+'/'+encodeURIComponent(id),{enabled:!account.enabled});
@@ -6107,7 +6267,7 @@ async function openCodexSubscriptionProxy() {
     catch { body.querySelector('details').open=true;toast(rt('请选中配置手动复制','Select and copy the configuration','設定を選択してコピーしてください'),false); }
   };
 }
-function poolSubscriptionCommand(engine, id=crypto.randomUUID()) {
+function poolSubscriptionCommand(engine, id=ConversationState.createChatId()) {
   const root=engine==='codex'?'${CODEX_HOME:-$HOME/.codex}':'${CLAUDE_CONFIG_DIR:-$HOME/.claude}';
   const login=engine==='codex' ? `CODEX_HOME="$my_agents_login_dir" codex -c 'cli_auth_credentials_store="file"' login` : 'CLAUDE_CONFIG_DIR="$my_agents_login_dir" claude auth login';
   return 'my_agents_login_dir="'+root+'/my-agents-logins/'+id+'"\nmkdir -p -m 700 "$my_agents_login_dir"\n'+login;
@@ -6194,11 +6354,11 @@ async function renderProxyTab() {
         <span id="account-tool-label">${esc(rt('选择 AI 工具', 'AI tool', 'AI ツール'))}</span>
         ${ENGINES.map(engine => `<button type="button" class="btn" data-connection-engine="${esc(engine.id)}" aria-pressed="false">${engineEmblem(engine.id)}${esc(engine.label)}</button>`).join('')}
       </div>
-      <section id="claude-connection" data-connection-panel="claude"><div class="connection-heading"><h3>Claude Code</h3></div>
+      <section id="claude-connection" data-connection-panel="claude">
       <div class="chart route-connect" id="route-connect"></div>
       <div id="route-notice" role="status"></div>
       <section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量', 'Account usage', 'アカウント使用量'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计；历史请求只从代理启用后开始记录。', 'Based on recent requests captured by the local proxy. Tracking starts when the proxy is enabled.', 'ローカルプロキシを経由した最近のリクエストの集計です。プロキシ有効化後のリクエストが対象です。'))}</p></div><button class="btn" id="account-usage-refresh">${esc(rt('刷新', 'Refresh', '更新'))}</button></div><div id="account-usage-list"><p class="route-muted">${esc(rt('正在读取用量…', 'Loading usage…', '使用量を読み込み中…'))}</p></div></section>
-      </section><section class="codex-panel" id="codex-panel" data-connection-panel="codex"><div class="route-heading"><div><h3>Codex</h3><p class="route-muted">${esc(rt('订阅登录自动加入 Codex 账号池，也支持代理账号。CLI 与抓包设置仅影响本机接入。', 'Subscriptions join the Codex pool automatically; proxy accounts are supported too. CLI and capture settings configure local integration.', 'サブスクリプションにログインすると Codex のプールに追加されます。プロキシアカウントも使用できます。CLI と通信記録の設定はこのマシンのみが対象です。'))}</p></div><button class="btn" id="codex-refresh">${esc(rt('刷新', 'Refresh', '更新'))}</button></div><div id="codex-body"><p class="route-muted">${esc(rt('正在读取…', 'Loading…', '読み込み中…'))}</p></div><section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量','Account usage', 'アカウント使用量'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计。','Based on recent requests captured by the local proxy.', 'ローカルプロキシを経由した最近のリクエストの集計です。'))}</p></div><button class="btn" id="codex-usage-refresh">${esc(rt('刷新','Refresh', '更新'))}</button></div><div id="codex-account-usage-list"></div></section></section>${ENGINES.filter(engine => !DEDICATED_CONNECTION_PANELS.includes(engine.id)).map(genericConnectionPanel).join('')}`;
+      </section><section class="codex-panel" id="codex-panel" data-connection-panel="codex"><section class="chart account-terminal"><header class="route-heading"><h3>${esc(rt('本机 Codex 终端','Local Codex terminal','ローカルの Codex 端末'))}</h3><button class="btn" id="codex-refresh">${esc(rt('刷新','Refresh','更新'))}</button></header><div id="codex-body"><p class="route-muted">${esc(rt('正在读取…','Loading…','読み込み中…'))}</p></div><div class="account-terminal-actions"><button type="button" class="btn" id="codex-pool-terminal" data-terminal-routing hidden></button>${hasEngine('claude')?`<button type="button" class="btn" id="codex-pool-bridge">${esc(rt('在 Claude Code 使用 Codex 订阅','Use a Codex subscription in Claude Code','Claude Code で Codex の契約を利用'))}</button>`:''}</div></section><section class="account-usage chart"><div class="route-heading"><div><h3>${esc(rt('账号用量','Account usage', 'アカウント使用量'))}</h3><p class="route-muted">${esc(rt('按本地代理抓取的最近请求统计。','Based on recent requests captured by the local proxy.', 'ローカルプロキシを経由した最近のリクエストの集計です。'))}</p></div><button class="btn" id="codex-usage-refresh">${esc(rt('刷新','Refresh', '更新'))}</button></div><div id="codex-account-usage-list"></div></section></section>${ENGINES.filter(engine => !DEDICATED_CONNECTION_PANELS.includes(engine.id)).map(genericConnectionPanel).join('')}`;
     $('[data-agent-access]').onclick = () => window.openAgentAccess({api,rt,onClose:() => renderClusterPanel(null, true),machineId:()=> $('[data-panel-link-machine]')?.value || localStorage.getItem('panel-link-machine') || 'auto'});
     $('[data-panel-link-settings]').onclick = () => $('#panel-link-options').showModal();
     const copyLink = $('[data-copy-panel-link]');
@@ -6267,7 +6427,7 @@ async function renderProxyTab() {
       const c = routeData.connection;
       renderEngineAccountPool('claude'); renderEngineAccountPool('codex');
       $('#route-connect').innerHTML = c.connected
-        ? `<div><span class="route-badge">● ${esc(rt('已接入本地代理', 'Connected', 'ローカルプロキシに接続済み'))}</span><p class="route-muted">${esc(rt('选择上方账号即可切换，使用时保持面板运行。', 'Choose an account above to switch. Keep the panel running.', '上のアカウントを選んで切り替えられます。利用中はパネルを起動しておいてください。'))}</p></div>`
+        ? `<div><h3>${esc(rt('本机 Claude Code 终端','Local Claude Code terminal','ローカルの Claude Code 端末'))}</h3><span class="route-badge">● ${esc(rt('已接入本地代理', 'Connected', 'ローカルプロキシに接続済み'))}</span><p class="route-muted">${esc(rt('终端通过本机面板使用共享账号。', 'This terminal uses shared accounts through the local panel.', 'この端末はローカルパネル経由で共有アカウントを使用します。'))}</p></div>`
         : `<div><h3>${esc(rt('终端 Claude 接入与抓包', 'Terminal Claude integration & capture', '端末の Claude の接続と通信記録'))}</h3><p>${esc(c.canImport ? rt('已检测到当前配置：', 'Current configuration found: ', '検出した設定：') + c.currentHost : rt('面板与 IM 会话自动使用上方账号池；终端 Claude 可选择接入同一账号池与抓包。', 'Panel and IM sessions use the pool above automatically. Terminal Claude can optionally use the same pool and capture.', 'パネルと IM の会話では上のアカウントプールを使用します。端末の Claude でも同じプールと通信記録を利用できます。'))}</p><p class="route-muted">${esc(rt('自动保存当前账号、备份原配置，并完成代理接入。', 'Saves your current account, backs up settings, and connects the proxy automatically.', '現在のアカウントを自動保存し、元の設定をバックアップしてプロキシに接続します。'))}</p></div><button class="btn primary" id="route-setup" ${!c.canImport && !routeData.accounts.some(a => a.enabled && a.authType !== 'passthrough') ? 'disabled' : ''}>${esc(rt('一键配置', 'Set up in one click', '自動設定'))}</button>`;
       const setupButton = $('#route-setup');
       if (setupButton) setupButton.onclick = () => run(async () => {
@@ -6287,7 +6447,7 @@ async function renderProxyTab() {
       try {
         const data = await api('GET', 'account-usage?engine='+engine); if (state.type !== 'proxy' || !box.isConnected) return;
         const f = n => Number(n || 0).toLocaleString(document.documentElement.lang);
-        box.innerHTML = data.accounts.length ? data.accounts.map(a => `<article class="account-usage-row"><div class="account-usage-name"><strong>${esc(a.name)}</strong><span>${f(a.requests)} ${esc(rt('次请求', 'requests', ' 件のリクエスト'))}</span></div><div class="account-usage-metrics"><span><b>${f(a.inputTokens)}</b>${esc(rt('输入', 'in', '入力'))}</span><span><b>${f(a.outputTokens)}</b>${esc(rt('输出', 'out', '出力'))}</span><span><b>${f(a.cacheReadTokens)}</b>${esc(rt('缓存读取', 'cache read', 'キャッシュ読み取り'))}</span><span><b>${f(a.cacheWriteTokens)}</b>${esc(rt('缓存写入', 'cache write', 'キャッシュ書き込み'))}</span><span><b>${a.costKnown ? '$' + a.cost.toFixed(2) : '≈ $' + a.cost.toFixed(2) + '*'}</b>${esc(rt('估算费用', 'est. cost', '推定費用'))}</span></div><small>${esc(a.lastUsedAt ? new Date(a.lastUsedAt).toLocaleString(document.documentElement.lang) : '')}</small></article>`).join('') : `<div class="route-empty"><p>${esc(rt('还没有抓到用量。使用 Claude Code 或面板对话发起请求后，会按实际路由账号显示。', 'No usage captured yet. Use Claude Code or panel chat to make a request.', '使用量の記録がありません。Claude Code またはパネルからリクエストを送ると、実際に使用したアカウント別に表示されます。'))}</p></div>`;
+        box.innerHTML = data.accounts.length ? data.accounts.map(a => `<article class="account-usage-row"><div class="account-usage-name"><strong>${esc(a.name)}</strong><span>${f(a.requests)} ${esc(rt('次请求', 'requests', ' 件のリクエスト'))}</span></div><div class="account-usage-metrics"><span><b>${f(a.inputTokens)}</b>${esc(rt('输入', 'in', '入力'))}</span><span><b>${f(a.outputTokens)}</b>${esc(rt('输出', 'out', '出力'))}</span><span><b>${f(a.cacheReadTokens)}</b>${esc(rt('缓存读取', 'cache read', 'キャッシュ読み取り'))}</span><span><b>${f(a.cacheWriteTokens)}</b>${esc(rt('缓存写入', 'cache write', 'キャッシュ書き込み'))}</span><span><b>${a.costKnown ? '$' + a.cost.toFixed(2) : '≈ $' + a.cost.toFixed(2) + '*'}</b>${esc(rt('估算费用', 'est. cost', '推定費用'))}</span></div><small>${esc(a.lastUsedAt ? new Date(a.lastUsedAt).toLocaleString(document.documentElement.lang) : '')}</small></article>`).join('') : `<div class="route-empty"><p>${esc(rt('暂无用量记录。通过本机代理发起请求后，可在这里按账号查看。', 'No usage yet. Requests through this proxy will appear here by account.', '利用記録はまだありません。このプロキシ経由のリクエストがアカウント別に表示されます。'))}</p></div>`;
       } catch (e) { box.innerHTML = `<p class="route-muted">${esc(e.message)}</p>`; }
     }
     function openForm(account, { models: focusModel = false, env, name } = {}) {
