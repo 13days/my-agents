@@ -2421,7 +2421,7 @@ function renderReplay(wrap, r) {
     title.append(el('small', 'trace-legacy', ui('执行节点仍在使用旧版回放格式。更新该节点后可查看 SR。', 'The execution node uses the old replay format. Update it to see system reminders.', '実行ノードの記録形式が旧版です。更新後に SR を確認できます。')));
   }
   const setup = el('div', 'trace-setup'); wrap.append(setup);
-  if (r.systemPrompt) disclosure(setup, labels.system + ' · ' + labels[r.systemSource || (r.captured ? 'capture' : 'transcript')], d => d.append(code(r.systemPrompt)));
+  if (r.systemPrompt) disclosure(setup, labels.system + ' · ' + labels[r.systemSource || (r.captured ? 'capture' : 'transcript')], d => d.append(createPromptView(r.systemPrompt).element));
   if (r.toolDefs?.length) disclosure(setup, ui('工具定义', 'Tool definitions', 'ツール定義') + ' · ' + r.toolDefs.length, d => {
     for (const tool of r.toolDefs) disclosure(d, tool.name, box => box.append(code(JSON.stringify(tool, null, 2))));
   });
@@ -2472,7 +2472,7 @@ function renderReplay(wrap, r) {
     const sr = ctx.kind === 'sr', name = labels[ctx.kind] || labels.context;
     const text = ctx.text || '', preview = compact(text);
     event(sr ? 'sr' : 'context', sr ? 'SR' : name, sr ? name + (preview ? ' · ' + preview : '') : preview,
-      [labels[ctx.source], ctx.captureId && '#' + ctx.captureId].filter(Boolean).join(' · '), text ? body => body.append(code(text)) : null);
+      [labels[ctx.source], ctx.captureId && '#' + ctx.captureId].filter(Boolean).join(' · '), text ? body => body.append(ctx.kind === 'topic' ? code(text) : createPromptView(text).element) : null);
   }
   const tools = new Map();
   const modelLabel = item => item.modelSource === 'settings' && item.model
@@ -2848,8 +2848,12 @@ function renderCaptureDetail(wrap, r) {
         const el = document.createElement('div');
         el.style.cssText = 'font-size:0.71875rem;white-space:pre-wrap;word-break:break-word;line-height:1.5;margin:2px 0';
         if (part.kind === 'tool_use' || part.kind === 'tool_result') { el.style.fontFamily = 'ui-monospace,monospace'; el.style.color = part.kind === 'tool_use' ? 'var(--accent2)' : 'var(--muted)'; }
-        el.textContent = partText(part);
-        parts[partIndex++].element = el;
+        const entry = parts[partIndex++];
+        const isPrompt = part.kind === 'text' && (['system', 'developer'].includes(m.role) || /^\s*<(?:system-reminder|skills_instructions|environment_context|user_instructions)>/.test(part.text || ''));
+        if (isPrompt) {
+          entry.prompt = createPromptView(partText(part)); el.append(entry.prompt.element);
+        } else el.textContent = partText(part);
+        entry.element = el;
         row.appendChild(el);
       }
       box.appendChild(row);
@@ -2858,7 +2862,7 @@ function renderCaptureDetail(wrap, r) {
     };
     for (const [index, message] of r.messages.entries()) for (const part of message.parts || []) {
       const entry = { element: null }; parts.push(entry);
-      searchBlocks.push({ label: `${sum.textContent} · ${index + 1} · ${message.role}`, text: () => partText(part), reveal: () => { det.open = true; populate(); return entry.element; } });
+      searchBlocks.push({ label: `${sum.textContent} · ${index + 1} · ${message.role}`, text: () => partText(part), reveal: () => { det.open = true; populate(); return entry.prompt ? entry.prompt.showRaw() : entry.element; } });
     }
     det.populateForSearch = populate;
     det.addEventListener('toggle', populate);
@@ -2866,7 +2870,17 @@ function renderCaptureDetail(wrap, r) {
     wrap.appendChild(det);
   }
   if (r.routing || Object.keys(r.requestPolicy || {}).length) sec(ui('请求与路由策略', 'Request and routing policy', 'リクエストとルーティング方針'), () => JSON.stringify({ ...(r.routing ? { routing: r.routing } : {}), ...(r.requestPolicy || {}), ...(r.betas ? { betas: r.betas } : {}) }, null, 2), true, false);
-  if (r.system) sec(t('insSystem') + ' (' + (r.system.length/1000).toFixed(1) + 'k chars)', r.system, true, false);
+  if (r.system) {
+    const det = document.createElement('details'), summary = document.createElement('summary');
+    summary.textContent = t('insSystem'); det.append(summary); wrap.append(det);
+    let prompt;
+    const populate = () => {
+      if (det.open && !prompt) { prompt = createPromptView(r.system); det.append(prompt.element); }
+    };
+    det.populateForSearch = () => { populate(); prompt?.showRaw(); };
+    det.addEventListener('toggle', populate);
+    searchBlocks.push({ label: summary.textContent, text: () => r.system, reveal: () => { det.open = true; populate(); return prompt.showRaw(); } });
+  }
   if (r.tools && r.tools.length) {
     const body = () => r.tools.map(x => typeof x === 'string' ? '• ' + x : '• ' + x.name + (x.description ? '\n    ' + x.description : '')).join('\n');
     sec(t('insTools') + ' (' + r.tools.length + ')', body, false, false);

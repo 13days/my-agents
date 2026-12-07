@@ -322,3 +322,133 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
   }
   return { open, stop, inspect };
 }
+
+// Prompt text is archived data. Only standalone markup outside fenced examples
+// defines section boundaries. Keep the original string for copy, search and raw view.
+function splitPromptSections(source) {
+  const lines = source.split(/\r\n|[\r\n]/);
+  const tokens = [], tags = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      const body = [];
+      const close = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}[ \\t]*$');
+      while (++i < lines.length && !close.test(lines[i])) body.push(lines[i]);
+      tokens.push({ code: body.join('\n') });
+      continue;
+    }
+    const tag = /^\s*<(\/?)([A-Za-z][\w:.-]*)(?:\s+[^<>]*)?>\s*$/.exec(line);
+    const token = { line };
+    if (tag && !/\/\s*>\s*$/.test(line)) {
+      if (!tag[1]) tags.push({ name: tag[2], token });
+      else if (tags.at(-1)?.name === tag[2]) {
+        tags.pop().token.open = tag[2];
+        token.close = true;
+      }
+    }
+    tokens.push(token);
+  }
+  const sections = [], path = [];
+  let chunks = [], prose = [], freshHeading = false;
+  function flushProse() {
+    const value = prose.join('\n').replace(/^\n+|\n+$/g, '');
+    if (value.trim()) chunks.push({ text: value });
+    prose = [];
+  }
+  function finish(keepHeading = false) {
+    flushProse();
+    if (chunks.length || (keepHeading && freshHeading)) sections.push({ path: path.map(p => p.title), chunks });
+    chunks = []; freshHeading = false;
+  }
+  for (const token of tokens) {
+    if ('code' in token) { flushProse(); chunks.push(token); continue; }
+    const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/.exec(token.line);
+    if (token.open) {
+      finish();
+      path.push({ title: token.open, tag: true });
+    } else if (token.close) {
+      finish(true);
+      while (path.length && !path.pop().tag) { /* unwind headings inside this tag */ }
+    } else if (heading) {
+      const level = heading[1].length;
+      finish(path.at(-1)?.level >= level);
+      while (path.at(-1)?.level >= level) path.pop();
+      path.push({ title: heading[2].replace(/\s+#+$/, ''), level });
+      freshHeading = true;
+    } else prose.push(token.line);
+  }
+  finish(true);
+  return sections;
+}
+
+function createPromptView(source) {
+  const element = document.createElement('div'); element.className = 'prompt-view';
+  const toolbar = document.createElement('div'); toolbar.className = 'prompt-toolbar';
+  const modes = document.createElement('div'); modes.className = 'prompt-modes'; modes.setAttribute('role', 'group');
+  modes.setAttribute('aria-label', ui('提示词显示方式', 'Prompt display', 'プロンプトの表示方法'));
+  const button = (text, parent) => {
+    const node = document.createElement('button'); node.type = 'button'; node.textContent = text; parent.append(node); return node;
+  };
+  const read = button(ui('分块阅读', 'Sections', 'セクション'), modes);
+  const raw = button(ui('原文', 'Original', '原文'), modes);
+  toolbar.append(modes);
+  const copy = button(ui('复制原文', 'Copy original', '原文をコピー'), toolbar);
+  copy.onclick = async () => {
+    try { await copyText(source, copy); toast(ui('已复制原文', 'Original copied', '原文をコピーしました')); }
+    catch (err) { toast(err.message, false); }
+  };
+  const sections = document.createElement('div'); sections.className = 'prompt-sections';
+  const original = document.createElement('div'); original.className = 'prompt-original';
+  element.append(toolbar, sections, original);
+
+  function body(chunks) {
+    const content = document.createElement('div'); content.className = 'prompt-prose';
+    for (const chunk of chunks) {
+      if ('code' in chunk) {
+        const pre = document.createElement('pre'), code = document.createElement('code');
+        code.textContent = chunk.code; pre.append(code); content.append(pre);
+      } else {
+        const block = document.createElement('div'); block.innerHTML = md(chunk.text, ''); content.append(block);
+      }
+    }
+    return content;
+  }
+  let rawText;
+  function show(rawMode) {
+    read.setAttribute('aria-pressed', String(!rawMode)); raw.setAttribute('aria-pressed', String(rawMode));
+    sections.hidden = rawMode; original.hidden = !rawMode;
+    if (rawMode) {
+      if (!rawText) {
+        rawText = document.createElement('pre'); rawText.className = 'trace-body'; rawText.textContent = source;
+        addInlineExpansion(original, rawText); original.append(rawText);
+      }
+      return rawText;
+    }
+    if (sections.childElementCount) return;
+    const parts = splitPromptSections(source);
+    for (const [index, part] of parts.entries()) {
+      const lines = part.chunks.reduce((n, c) => n + (c.text ?? c.code).split('\n').length, 0);
+      if (!part.path.length && parts.length === 1 && lines <= 16) { sections.append(body(part.chunks)); continue; }
+      const details = document.createElement('details'), summary = document.createElement('summary');
+      const title = document.createElement('strong');
+      title.textContent = part.path.at(-1) || ui('正文', 'Text', '本文');
+      summary.append(title);
+      if (part.path.length > 1) {
+        const parent = document.createElement('small'); parent.textContent = part.path.slice(0, -1).join(' › '); summary.append(parent);
+      }
+      if (lines > 1) {
+        const size = document.createElement('span'); size.className = 'prompt-line-count';
+        size.textContent = ui(lines + ' 行', lines + ' lines', lines + ' 行'); summary.append(size);
+      }
+      details.append(summary); sections.append(details);
+      const populate = () => { if (details.open && details.childElementCount === 1) details.append(body(part.chunks)); };
+      details.addEventListener('toggle', populate);
+      details.populateForSearch = populate;
+      details.open = index === 0 && lines <= 16;
+      populate();
+    }
+  }
+  read.onclick = () => show(false); raw.onclick = () => show(true);
+  show(false);
+  return { element, showRaw: () => show(true) };
+}

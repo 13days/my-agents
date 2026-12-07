@@ -128,7 +128,7 @@ group('sessions', [
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要','','read'],
   ['messages','GET','sessions/:id/messages','读取对话消息及各次工具调用的模型和来源','?source=transcript, before, since, limit','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
-  ['replay','GET','sessions/:id/replay','从执行机器读取逐轮执行轨迹、系统提醒（SR）、模型输出、工具调用、返回及跨机器的 Inspector 抓包索引'],
+  ['replay','GET','sessions/:id/replay','从执行机器读取逐轮执行轨迹、系统提示词原文、系统提醒（SR）、模型输出、工具调用、返回及跨机器的 Inspector 抓包索引'],
   ['rename','PATCH','sessions/:id','重命名','title'], ['delete','DELETE','sessions/:id','删除会话'],
   ['pin','PUT','sessions/:id/pin','置顶或取消','pinned:boolean'], ['favorite','PUT','sessions/:id/favorite','移入或移出默认收藏文件夹','favorite:boolean'],
 ]);
@@ -227,7 +227,7 @@ group('reports', [
   ['work','GET','reports/work','按工作项查看指定电脑、项目和周期的 Token 与估算费用','?machineId, days, project, engine, sort, offset, limit','read'],
   ['activity','GET','reports/activity','按最近活动查看电脑上的对话','?machineId, since, project, engine, offset, limit','read'],
 ]);
-group('diagnostics',[['list','GET','inspector','列出请求诊断，可按会话筛选','?machineId, since, sessionId'],['get','GET','inspector/:id','查看一次请求','?machineId'],['navigation','GET','inspector/:id/navigation','定位诊断会话','?machineId'],['clear','DELETE','inspector','清空请求记录','?machineId'],['clear-archive','DELETE','inspector/archive','清空旧归档','?machineId']]);
+group('diagnostics',[['list','GET','inspector','列出请求诊断，可按会话筛选','?machineId, since, sessionId'],['get','GET','inspector/:id','查看请求详情及记录的提示词原文','?machineId'],['navigation','GET','inspector/:id/navigation','定位诊断会话','?machineId'],['clear','DELETE','inspector','清空请求记录','?machineId'],['clear-archive','DELETE','inspector/archive','清空旧归档','?machineId']]);
 group('toolbox', [
   ['machines','GET','toolbox/machines','列出各电脑的默认引擎、工具类型与项目范围'],
   ['list','GET','toolbox/list','查看指定电脑的工具','?machineId, engine, workspaceId, kind'],
