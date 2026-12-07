@@ -29,9 +29,9 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
           <div class="agent-permission-options">${Object.entries(roles).map(([role, [name]]) => `<label><input type="radio" name="role" value="${role}"><span>${esc(name)}</span></label>`).join('')}</div>
           <p data-role-help></p></fieldset>
         <label data-project-wrap hidden>${esc(rt('授权项目','Authorized project', '認可するプロジェクト'))}<select name="project"></select></label>
-        <details class="agent-advanced" style="margin-top:8px"><summary style="cursor:pointer;font-size:13px">${esc(rt('高级限制（有效期与范围，可选）', 'Advanced limits (expiry & scope, optional)', '詳細な制限（有効期限と範囲、任意）'))}</summary>
-          <div style="display:grid;gap:8px;padding-top:8px">
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <details class="agent-advanced"><summary>${esc(rt('高级限制（有效期与范围，可选）', 'Advanced limits (expiry & scope, optional)', '詳細な制限（有効期限と範囲、任意）'))}</summary>
+          <div class="agent-advanced-fields">
+            <div class="agent-fields">
               <label>${esc(rt('凭证有效期', 'Token expiry', '認証情報の有効期間'))}<select name="ttl">
                 <option value="">${esc(rt('永久有效（手动撤销）', 'No expiry', '無期限（手動で取り消し）'))}</option>
                 <option value="86400">${esc(rt('24 小时', '24 hours', '24 時間'))}</option>
@@ -40,12 +40,12 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
               </select></label>
               <label>${esc(rt('最大并发任务数', 'Max concurrent jobs', '同時実行タスクの上限'))}<input name="maxJobs" type="number" min="1" max="20" placeholder="${esc(rt('不限', 'Unlimited', '無制限'))}"></label>
             </div>
-            <div data-adv-machines hidden><small>${esc(rt('限定执行电脑（不勾表示不限）', 'Allowed machines (empty = all)', '実行マシンを限定（未選択で制限なし）'))}</small><div data-adv-machine-boxes style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px"></div></div>
-            <div data-adv-engines hidden><small>${esc(rt('限定可用引擎（不勾表示不限）', 'Allowed engines (empty = all)', '利用可能なエンジンを限定（未選択で制限なし）'))}</small><div data-adv-engine-boxes style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px"></div></div>
-            <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px">
-              <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" name="canReadTranscript" checked><span>${esc(rt('允许读历史对话', 'Read transcripts', '過去の会話の読み取りを許可'))}</span></label>
-              <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" name="canReadToolOutput" checked><span>${esc(rt('允许读工具输出', 'Read tool outputs', 'ツール出力の読み取りを許可'))}</span></label>
-              <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" name="canSendIM" checked><span>${esc(rt('允许发 IM 消息', 'Send IM', 'IM メッセージの送信を許可'))}</span></label>
+            <fieldset data-adv-machines hidden><legend>${esc(rt('限定执行电脑（不勾表示不限）', 'Allowed machines (empty = all)', '実行マシンを限定（未選択で制限なし）'))}</legend><div class="agent-checks" data-adv-machine-boxes></div></fieldset>
+            <fieldset data-adv-engines hidden><legend>${esc(rt('限定可用引擎（不勾表示不限）', 'Allowed engines (empty = all)', '利用可能なエンジンを限定（未選択で制限なし）'))}</legend><div class="agent-checks" data-adv-engine-boxes></div></fieldset>
+            <div class="agent-checks">
+              <label><input type="checkbox" name="canReadTranscript" checked><span>${esc(rt('允许读历史对话', 'Read transcripts', '過去の会話の読み取りを許可'))}</span></label>
+              <label><input type="checkbox" name="canReadToolOutput" checked><span>${esc(rt('允许读工具输出', 'Read tool outputs', 'ツール出力の読み取りを許可'))}</span></label>
+              <label><input type="checkbox" name="canSendIM" checked><span>${esc(rt('允许发 IM 消息', 'Send IM', 'IM メッセージの送信を許可'))}</span></label>
             </div>
           </div>
         </details>
@@ -247,12 +247,12 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
       const advMachines = [...machines.entries()];
       if (advMachines.length) {
         get('[data-adv-machines]').hidden = false;
-        get('[data-adv-machine-boxes]').innerHTML = advMachines.map(([id, label]) => `<label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" data-adv-machine value="${esc(id)}"><span>${esc(label)}</span></label>`).join('');
+        get('[data-adv-machine-boxes]').innerHTML = advMachines.map(([id, label]) => `<label><input type="checkbox" data-adv-machine value="${esc(id)}"><span>${esc(label)}</span></label>`).join('');
       }
       const advEngines = (eng.engines || []);
       if (advEngines.length) {
         get('[data-adv-engines]').hidden = false;
-        get('[data-adv-engine-boxes]').innerHTML = advEngines.map(e => `<label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" data-adv-engine value="${esc(e.id)}"><span>${esc(e.label || e.id)}</span></label>`).join('');
+        get('[data-adv-engine-boxes]').innerHTML = advEngines.map(e => `<label><input type="checkbox" data-adv-engine value="${esc(e.id)}"><span>${esc(e.label || e.id)}</span></label>`).join('');
       }
       const targets = (cluster.members || []).filter(m => !m.witness);
       const receiver = machines.get(cluster.leader);

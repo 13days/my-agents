@@ -2173,10 +2173,10 @@ label.tag-choice { cursor:pointer; }
 .agent-revoke-actions .btn { min-height:28px; padding:3px 7px; font-size:.73rem; }
 .agent-access-form fieldset { min-width:0; margin:0; padding:0; border:0; }
 .agent-access-form [data-fields],.agent-pair-result { display:grid; gap:14px; }
-.agent-access-form label:not(:has(input[type="radio"])) { display:grid; align-content:start; gap:5px; min-width:0; font-size:.78rem; font-weight:600; }
+.agent-fields > label,.agent-access-form [data-project-wrap] { display:grid; align-content:start; gap:5px; min-width:0; font-size:.78rem; font-weight:600; }
 .agent-access-form .panel-select { width:100%; min-width:0; }
 .agent-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:10px; }
-.agent-access-form input[name="name"],.agent-fields .panel-select-trigger { min-height:35px; padding-block:5px; font-size:.8rem; }
+.agent-fields input,.agent-fields .panel-select-trigger { min-height:35px; padding-block:5px; font-size:.8rem; }
 .agent-access-form legend { margin:0 0 6px; padding:0; font-weight:600; font-size:.78rem; }
 .agent-permission-options { display:flex; gap:4px; padding:3px; border:1px solid var(--border); background:var(--bg); border-radius:9px; }
 .agent-permission-options label { position:relative; display:grid; flex:1; min-width:0; text-align:center; cursor:pointer; }
@@ -2185,6 +2185,12 @@ label.tag-choice { cursor:pointer; }
 .agent-permission-options input:checked + span { background:var(--panel); color:var(--text); border-color:var(--border); font-weight:600; }
 .agent-permission-options input:focus-visible + span { outline:2px solid var(--accent); }
 .agent-permission-options input:disabled + span { opacity:.5; cursor:default; }
+.agent-advanced > summary { cursor:pointer; font-size:.82rem; }
+.agent-advanced-fields { display:grid; gap:12px; padding-top:10px; }
+.agent-checks { display:flex; flex-wrap:wrap; gap:4px 16px; }
+.agent-checks > label { display:inline-flex; align-items:center; gap:6px; flex:none; max-width:100%; min-height:28px; font-size:.8rem; cursor:pointer; }
+.agent-checks input[type="checkbox"] { flex:none; width:1em; height:1em; margin:0; padding:0; font-size:1rem; accent-color:var(--accent); cursor:inherit; }
+.agent-checks label > span { min-width:0; overflow-wrap:anywhere; }
 .agent-access-dialog [data-role-help] { margin-top:6px; }
 .agent-access-form footer,.agent-result-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; }
 .agent-install { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; border-top:1px solid var(--border); margin-top:15px; padding-top:10px; color:var(--muted); font-size:.73rem; }
