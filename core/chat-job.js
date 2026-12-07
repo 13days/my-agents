@@ -1,5 +1,6 @@
 // Browser connections subscribe to a job; closing a tab does not stop the CLI.
 const { projectStandardEvent, makeInitEvent, createSubtaskTracker } = require('./standard-events');
+const { upstreamWait } = require('../conversation-state');
 
 function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5000, maxEventBytes = 4 * 1024 * 1024 } = {}) {
   const events = [], subscribers = new Map(), listeners = new Set(), started = new Map();
@@ -8,8 +9,15 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
   // Every accepted turn must end with done, error or stopped. Track the ones still open so a
   // closing job or a silent engine can end them explicitly instead of leaving cards spinning.
   const open = new Map(), pendingPermissions = new Set(), subtasks = createSubtaskTracker();
+  const waits = new Map();
   const track = (event, data) => {
     const id = data.messageId || data.id;
+    if (event === 'stopped' || event === 'end' || event === 'idle') waits.clear();
+    else if (id && open.has(id)) {
+      const wait = upstreamWait(waits.get(id), event, data);
+      if (wait) waits.set(id, wait);
+      else if (waits.size) waits.delete(id);
+    }
     subtasks.apply(event, data);
     if (event === 'permission' && data.id) pendingPermissions.add(data.id);
     else if (event === 'permission_resolved' && data.id) pendingPermissions.delete(data.id);
@@ -57,6 +65,8 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
     get persistenceError() { return persistenceError; },
     get lastEventAt() { return lastEventAt; },
     openTurns: () => [...open.keys()],
+    turnStartedAt: id => open.has(id) ? started.get(id) || open.get(id) : undefined,
+    upstreamWait: id => !closed && open.has(id) ? waits.get(id) : undefined,
     activeBlockingTasks: () => subtasks.list(),
     canComplete: () => !subtasks.hasBlocking && pendingPermissions.size === 0,
     // Ends every open turn with an error; used when the run can no longer finish them.

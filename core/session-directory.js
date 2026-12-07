@@ -28,7 +28,8 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
       // The controller can be the only machine that sees the live turn, while the
       // executor owns the native transcript. Choose metadata and activity independently.
       const running = previous?.running || row.running;
-      all.set(row.id, running && !metadata.running ? { ...metadata, running: true } : metadata);
+      const upstreamWait = (row.running && row.upstreamWait) || (previous?.running && previous.upstreamWait);
+      all.set(row.id, running && (!metadata.running || upstreamWait !== metadata.upstreamWait) ? { ...metadata, running: true, upstreamWait: upstreamWait || undefined } : metadata);
     }
     return searchSessions([...all.values()]);
   }
@@ -49,7 +50,7 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
       cache = [...remoteCache].flatMap(([id, rows]) => {
         const offline = unavailable.includes(id);
         // A controller's foreign checkpoint was advertised solely for its live turn.
-        return rows.filter(row => !offline || row.machineId === id).map(row => ({ ...row, sourceUnavailable: offline, running: !offline && row.running }));
+        return rows.filter(row => !offline || row.machineId === id).map(row => ({ ...row, sourceUnavailable: offline, running: !offline && row.running, upstreamWait: !offline && row.running ? row.upstreamWait : undefined }));
       });
       at = now();
     })().finally(() => { pending = null; });

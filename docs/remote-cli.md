@@ -135,4 +135,6 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 
 Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine claude --accountId <accountId>` 设置首选代理（Harness 使用 `--engine deepseek`）。下一次模型请求优先走所选账号。使用 `remote proxy sessions` 查看实际请求账号与备用路由；切换时已经发出的请求会在原账号上结束。
 
+`remote sessions list` 中的 `running` 表示集群目前观察到该会话在运行。管理这一轮的面板收到上游重试事件时，会附上 `upstreamWait`，知道状态码时可读 `upstreamWait.httpStatus`。网页在输入框旁显示同一状态。该轮继续输出或结束后，等待提示随下一次状态同步清除。
+
 `remote sessions get <id>` 从执行机器读取详情。执行机器离线或仅有目录记录时，返回目录摘要及 `hasTranscript: false`。有原始记录时可用 `remote sessions replay <id>` 读取回放。详情、回放受读取对话记录授权约束。

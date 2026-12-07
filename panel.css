@@ -1980,11 +1980,18 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
   field-sizing:content; resize:none; overflow-y:auto; color:var(--text);
   border:0; border-radius:0; background:transparent; box-shadow:none; outline:none;
 }
-.chat-dock #chat-status {
+.chat-dock :is(#chat-status,#chat-observed) {
   grid-column:1; grid-row:2; min-width:0; color:var(--muted); font-size:.72rem; line-height:1.35;
   overflow-wrap:anywhere;
 }
 .chat-dock #chat-status:empty,.chat-dock #chat-status:has(.chat-keyboard-hint) { display:none; }
+.chat-dock #chat-observed:not([hidden]) + #chat-status { display:none; }
+.chat-dock [data-activity] { color:var(--text); font-weight:550; }
+.chat-dock [data-activity]::before {
+  content:''; display:inline-block; width:7px; height:7px; margin-inline-end:6px;
+  border-radius:50%; background:var(--green); vertical-align:1px;
+}
+.chat-dock [data-activity="waiting"]::before { background:var(--orange); }
 .chat-dock .chat-compose-footer { grid-column:2; grid-row:2; min-width:0; align-items:center; flex-wrap:nowrap; gap:4px; margin:0; }
 .chat-dock .chat-compose-footer .btn {
   box-sizing:border-box; flex:none; min-height:32px; margin:0; padding:4px 9px; font-size:.78rem; white-space:nowrap;
@@ -2006,7 +2013,7 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
 }
 @container chat-dock (max-width:30rem) {
   .composer-line { grid-template-columns:minmax(0,1fr); padding-inline:6px; }
-  .composer-line #chat-status { grid-row:3; margin:0 3px; white-space:normal; overflow-wrap:anywhere; }
+  .composer-line :is(#chat-status,#chat-observed) { grid-row:3; margin:0 3px; white-space:normal; overflow-wrap:anywhere; }
   .composer-line .chat-compose-footer { grid-column:1; flex-wrap:wrap; justify-content:flex-end; }
   .composer-line #chat-attach { margin-inline-end:auto; }
 }

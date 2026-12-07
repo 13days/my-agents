@@ -346,9 +346,9 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   }
 
   // Delivers a warning into the active turn of a session (e.g. upstream errors seen by the proxy).
-  function warn(id, warning, kind) {
+  function warn(id, warning, kind, httpStatus) {
     const run = runs.get(resolveId(id));
-    if (live(run) && run.session.currentId) run.job.publish('warning', { messageId: run.session.currentId, warning, ...(kind ? { kind } : {}) });
+    if (live(run) && run.session.currentId) run.job.publish('warning', { messageId: run.session.currentId, warning, ...(kind ? { kind } : {}), ...(httpStatus ? { httpStatus } : {}) });
   }
 
   return {

@@ -4030,7 +4030,7 @@ async function refreshSessionList() {
     if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open]')) return;
     if (chatView.optimisticItem && !items.some(item => item.key === chatView.sessionId)) items.unshift(chatView.optimisticItem);
     else if (items.some(item => item.key === chatView.sessionId)) chatView.optimisticItem = null;
-    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.pinnedAt, item.favoriteAt, item.running, item.previousSessionId, item.last]));
+    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.pinnedAt, item.favoriteAt, item.running, item.upstreamWait, item.previousSessionId, item.last]));
     if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession) return;
     const favoritesChanged = sessionLibrary.sync(sessionFavorites);
     const tagsChanged = sessionTagView.sync(sessionTags);
@@ -4042,7 +4042,10 @@ async function refreshSessionList() {
     const focusedGroup = focused?.closest('[data-group-key]')?.dataset.groupKey;
     state.items = items; renderList(); list.scrollTop = scroll;
     const selected = items.find(item => item.key === state.current);
-    if (selected && $('#chat-messages')) { $('#title').firstChild.textContent = selected.name; updateChatStopControl(chatView); }
+    if ($('#chat-messages')) {
+      if (selected) $('#title').firstChild.textContent = selected.name;
+      updateChatStopControl(chatView);
+    }
     if (focused) {
       const region = focusedGroup && Array.from(list.querySelectorAll('[data-group-key]')).find(el => el.dataset.groupKey === focusedGroup);
       const target = focusedId ? Array.from((region || list).querySelectorAll('[data-sid]')).find(el => el.dataset.sid === focusedId)
@@ -4638,7 +4641,7 @@ function renderChat(position = null) {
   const routeHint = v.engine === 'codex' ? 'sessionProxy' : 'preferredProxyHint';
   const detail = existing ? `<button type="button" class="btn" id="chat-detail" data-i18n="details"></button>` : '';
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel(v.engine))}</button>` : '';
-  const chatStatus = `<span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
+  const chatStatus = `${launch ? '' : '<span id="chat-observed" role="status" hidden></span>'}<span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2 data-i18n="launch"></h2></div>` : ''}
     <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}</button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
@@ -5120,11 +5123,27 @@ function pendingChatTurn(run) {
   const active = run.turns.get(run.activeId);
   return active && !active.finished ? active : Array.from(run.turns.values()).find(turn => !turn.finished);
 }
+function upstreamWaitLabel(wait) {
+  const text = rt('等待模型响应', ...ConversationState.labels('等待模型响应'));
+  return wait.httpStatus ? text + ' · HTTP ' + wait.httpStatus : text;
+}
 function updateChatStopControl(v) {
   const button = $('#chat-stop');
   if (!button || chatView !== v) return;
   const run = v.run, turn = pendingChatTurn(run);
-  const external = !turn && v.sessionId && (routeOf(v.sessionId)?.running || state.items.find(item => item.key === v.sessionId)?.running);
+  const item = !turn && v.sessionId && state.items.find(item => item.key === v.sessionId);
+  const external = !turn && v.sessionId && (item?.running || routeOf(v.sessionId)?.running);
+  const observed = $('#chat-observed');
+  if (observed) {
+    // A subscribed turn owns its live and terminal status, even if a directory poll still shows it running.
+    const finishedWait = item?.upstreamWait?.messageId && item.upstreamWait.messageId === v.lastEndedMessageId;
+    const show = external && !finishedWait && !(run && (run.lastStatus || run.stopped || run.ended));
+    const wait = show && item?.running && item.upstreamWait;
+    const label = show ? (wait ? upstreamWaitLabel(wait) : rt('运行中', 'Running', '実行中')) : '';
+    observed.hidden = !show;
+    observed.dataset.activity = wait ? 'waiting' : 'running';
+    if (observed.textContent !== label) observed.textContent = label;
+  }
   const native = run?.nativeAttached || run?.taskState?.nativeAttached;
   button.hidden = !turn && !external;
   button.disabled = !!v.stopRequest;
@@ -5253,14 +5272,18 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   run.restoring = !!paintHistory;
   const visible = () => state.type === 'sessions' && chatView === v && !!$('#chat-messages');
   const updateStatus = () => {
-    const active = run.turns.get(run.activeId) || Array.from(run.turns.values()).find(turn => !turn.finished);
-    if (run.terminalContinued && !run.ended) status.textContent = rt('已同步原终端的新对话', 'Synced the latest terminal conversation', '元の端末の最新の会話を同期しました');
-    else if (active && !active.finished) status.textContent = `${engineLabel(v.engine)} ${active.phase}… · ${Math.floor((Date.now() - active.startedAt) / 1000)}s`;
+    const active = pendingChatTurn(run);
+    if (active && !run.reconnecting && !run.terminalContinued) status.dataset.activity = active.upstreamWait ? 'waiting' : 'running';
+    else delete status.dataset.activity;
+    if (run.reconnecting) status.textContent = run.lastStatus;
+    else if (run.terminalContinued && !run.ended) status.textContent = rt('已同步原终端的新对话', 'Synced the latest terminal conversation', '元の端末の最新の会話を同期しました');
+    else if (active) status.textContent = `${engineLabel(v.engine)} · ${active.upstreamWait ? upstreamWaitLabel(active.upstreamWait) : active.phase} · ${Math.floor((Date.now() - active.startedAt) / 1000)}s`;
     else if (run.lastStatus) status.textContent = run.lastStatus;
   };
   run.updateStatus = updateStatus;
   run.markStopped = payload => {
     if (run.stopped) return;
+    v.lastEndedMessageId = run.activeId || v.lastEndedMessageId;
     run.stopped = run.ended = true;
     if (run.jobId) v.stoppedJobId = run.jobId;
     if (run.nativeAttached) {
@@ -5286,6 +5309,16 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (v.engine === 'codex' && (kind === 'error' || kind === 'done') && payload.error) payload.error = ConversationState.codexLoginHint(payload.error, run.codexLogin);
     if (sequence) run.lastSeq = sequence;
     run.taskState ||= ConversationState.create(); ConversationState.apply(run.taskState, kind, payload);
+    const target = run.turns.get(payload.messageId || (kind === 'turn' ? payload.id : run.activeId));
+    if (target && !target.finished) {
+      const wait = ConversationState.upstreamWait(target.upstreamWait, kind, payload);
+      if (target.upstreamWait && !wait) {
+        target.article.querySelector('.chat-upstream-retry')?.remove();
+        target.phaseCopy = ['正在处理', 'Working', '処理中'];
+        target.label.textContent = target.phase;
+      }
+      target.upstreamWait = wait;
+    }
     const shown = visible();
     if (kind === 'end') { run.ended = true; if (run.taskState.phase === '结果待核对') { run.statusCopy = ['执行结果待核对；未自动重跑', 'Execution outcome needs review; not replayed automatically', '実行結果の確認が必要です']; run.turns.forEach(item => { if (!item.finished) item.finish(run.lastStatus); }); } return; }
     if (kind === 'input') {
@@ -5350,7 +5383,8 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       const active = run.turns.get(payload.messageId || run.activeId);
       if (active && !active.finished) {
         if (['native_delivery_pending', 'native_approval'].includes(payload.kind)) { active.nativeWarning = payload.warning; v.followRevision = ''; }
-        active.phaseCopy = [run.taskState.phase, ...ConversationState.labels(run.taskState.phase)];
+        const phase = active.upstreamWait ? '等待模型响应' : run.taskState.phase;
+        active.phaseCopy = [phase, ...ConversationState.labels(phase)];
         active.label.textContent = active.phase;
         const retry = payload.kind === 'upstream_retry' || /^(上游返回 \d{3}|上游请求失败|Codex 账号「.*」返回 HTTP \d{3})/.test(payload.warning || '');
         let detail = active.article.querySelector(retry ? '.chat-upstream-retry' : '.chat-warning:not(.chat-upstream-retry)');
@@ -5392,14 +5426,15 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (kind === 'done' || kind === 'error') {
       if (shown && run.replayed) $('#chat-messages')?.refreshLinks?.(true);
       if (run.nativeAttached) v.followRevision = '';
-      run.activeId = '';
+      v.lastEndedMessageId = payload.messageId || run.activeId;
+      if (v.lastEndedMessageId === run.activeId) run.activeId = '';
       run.statusCopy = kind === 'error' || payload.isError ? ['请求失败', 'Request failed', 'リクエストに失敗しました'] : ['完成', 'Done', '完了'].map(label => label + (payload.cost ? ` · $${Number(payload.cost).toFixed(4)}` : ''));
     }
     if (kind === 'done' && payload.terminalTakeover) run.statusCopy = ['已由原终端接手', 'Continued in the original terminal', '元の端末で続行中'];
     if (kind === 'done' && payload.terminalInterrupted) run.statusCopy = ['已在原终端中断', ...ConversationState.labels('已在原终端中断')];
     if (!current) { if (kind === 'done') { updateChatSendState(v); refreshSessionList(); } updateStatus(); return; }
     const answer = current.answer;
-    if (['text', 'reasoning', 'tool'].includes(kind)) current.article.querySelector('.chat-upstream-retry')?.remove();
+    if (['text', 'reasoning', 'tool', 'tool_input', 'tool_result'].includes(kind)) current.article.querySelector('.chat-upstream-retry')?.remove();
     // Reasoning is engine-neutral: any engine that streams it gets the same collapsible summary.
     if (kind === 'reasoning') {
       answer.reasoning ||= [];
@@ -5460,6 +5495,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
           body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, sessionId: v.sessionId, messageId: turn.id, accountId: can(v.engine, 'accounts') ? v.accountId : undefined, engine: v.engine }), signal: abort.signal,
         });
         if (!response.ok) throw await responseError(response);
+        run.reconnecting = false;
         const reader = response.body.getReader(), decoder = new TextDecoder(); let buffer = '';
         while (true) {
           const { value, done } = await reader.read(); if (done) break;
@@ -5486,6 +5522,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       // Only resume once the server has acknowledged the run; retrying a POST that never landed could send the prompt twice.
       if (!run.metaSeen || !lost.retryable) { failure = lost; break; }
       const delay = Math.min(30000, 1000 * 2 ** attempt++);
+      run.reconnecting = true;
       run.statusCopy = [`连接中断，${Math.round(delay / 1000)} 秒后重连…`, `Connection lost; reconnecting in ${Math.round(delay / 1000)}s…`, `接続が切れました。${Math.round(delay / 1000)} 秒後に再接続します…`];
       if (visible()) status.textContent = run.lastStatus;
       await sleep(delay);
@@ -5507,6 +5544,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     run.turns.forEach(item => { if (!item.finished) item.finish(rt('会话连接已结束', 'Session connection ended', 'セッション接続が終了しました')); });
     if (v.run === run) { v.run = null; if (run.nativeAttached && visible()) { v.followRevision = ''; paintNativeQueue(v, null, v.messages); } }
     if (chatAbort === abort) chatAbort = null;
+    delete status.dataset.activity;
     updateChatSendState(v); if (visible()) { status.finalCopy = run.lastStatus ? run.statusCopy : ['完成', 'Done', '完了']; status.textContent = rt(...status.finalCopy); }
   }
 }
@@ -6579,8 +6617,8 @@ if (splitFrame) {
   document.addEventListener('pointerdown', () => host.activate(splitFrame), true);
   document.addEventListener('focusin', () => host.activate(splitFrame));
   window.syncSplitConversation = (row, routes) => {
+    state.items = row ? [{ ...row }] : [];
     if (row) {
-      state.items = [{ ...row }];
       if (row.name && $('#chat-messages') && $('#title').firstChild.textContent !== row.name) $('#title').firstChild.textContent = row.name;
     }
     routeInfo = routes; paintRoutes();

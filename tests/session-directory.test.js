@@ -101,14 +101,14 @@ test('only explicit handoffs collapse into a conversation, keeping every stage a
 });
 
 test('a third panel combines controller activity with the execution machine’s transcript', async () => {
-  let working = true, reachable = true;
+  let working = true, reachable = true, waiting = true;
   const native = { id: 'continued', machineId: 'executor', native: true, title: 'native title', project: '/project', last: 1, running: false };
   const controller = () => {
     if (!reachable) throw Error('offline');
-    return [{ id: native.id, machineId: 'executor', title: 'checkpoint', last: 9, running: working }];
+    return [{ id: native.id, machineId: 'executor', title: 'checkpoint', last: 9, running: working, ...(waiting ? { upstreamWait: { httpStatus: 502 } } : {}) }];
   };
   for (const reverse of [false, true]) {
-    working = reachable = true;
+    working = reachable = waiting = true;
     const peers = [{ id: 'executor', peer: { call: async () => [native] } }, { id: 'controller', peer: { call: controller } }];
     const directory = createSessionDirectory({ selfId: () => 'viewer', local: () => [], peers: () => reverse ? peers.slice().reverse() : peers });
     const row = async () => {
@@ -119,8 +119,13 @@ test('a third panel combines controller activity with the execution machine’s 
       return sessions[0];
     };
     assert.equal((await row()).running, true);
+    assert.deepEqual((await row()).upstreamWait, { httpStatus: 502 });
+    waiting = false;
+    assert.equal((await row()).upstreamWait, undefined);
+    waiting = true;
     reachable = false;
     assert.equal((await row()).running, false);
+    assert.equal((await row()).upstreamWait, undefined);
     reachable = true;
     assert.equal((await row()).running, true);
     working = false;

@@ -124,7 +124,7 @@ group('access', [
 ]);
 group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
-  ['list','GET','sessions','列出会话和标签','?q, cachedPeers','read'],
+  ['list','GET','sessions','列出会话、标签和运行状态，等待模型响应时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要','','read'],
   ['messages','GET','sessions/:id/messages','读取对话消息','?source=transcript, before, since, limit','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],

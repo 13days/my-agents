@@ -8,17 +8,40 @@ const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
 const source = html.slice(html.indexOf('function pendingChatTurn('), html.indexOf('async function sendChat('));
 
 function fixture(accepted = true) {
-  const button = {}, turn = { id: 'message-two' }, calls = [], notices = [];
+  const button = {}, observed = { dataset: {} }, turn = { id: 'message-two' }, calls = [], notices = [];
   const run = { metaSeen: true, jobId: 'job-web', abort: new AbortController(), finished: Promise.resolve(),
     turns: new Map([['message-one', { id: 'message-one', finished: true }], [turn.id, turn]]),
     markStopped() { this.stopped = true; } };
   const chatView = { sessionId: 'session-web', run };
-  const ctx = vm.createContext({ chatView, state: { items: [] }, $: () => button, rt: zh => zh, routeOf: () => null,
+  const ctx = vm.createContext({ chatView, state: { items: [] }, $: id => id === '#chat-observed' ? observed : button, rt: zh => zh, routeOf: () => null, ConversationState: require('../conversation-state'),
     api: async (...args) => { calls.push(args); return { stopped: accepted }; },
     toast: text => notices.push(text), updateChatSendState() {} });
   vm.runInContext(source, ctx);
-  return { ctx, chatView, run, calls, notices, button };
+  return { ctx, chatView, run, calls, notices, button, observed };
 }
+
+test('an observer sees the current turn waiting, making progress, and ending independently of stop controls', () => {
+  const { ctx, chatView, observed } = fixture();
+  chatView.run = null;
+  const row = { key: chatView.sessionId, running: true };
+  ctx.state.items = [row];
+  const label = () => { ctx.updateChatStopControl(chatView); return observed.hidden ? null : observed.textContent; };
+  assert.equal(label(), '运行中');
+  row.upstreamWait = { messageId: 'turn', httpStatus: 502 };
+  assert.equal(label(), '等待模型响应 · HTTP 502');
+  chatView.lastEndedMessageId = 'turn';
+  assert.equal(label(), null);
+  row.upstreamWait = { messageId: 'next' };
+  assert.equal(label(), '等待模型响应');
+  delete row.upstreamWait;
+  assert.equal(label(), '运行中');
+  row.running = false;
+  ctx.routeOf = () => ({ running: false, lastStatus: 502 });
+  assert.equal(label(), null);
+  row.running = true;
+  chatView.sessionId = 'another-session';
+  assert.equal(label(), null);
+});
 
 test('the composer shows the appropriate action for a managed turn, a terminal attachment, and an observed request', () => {
   const { ctx, chatView, button, run } = fixture();

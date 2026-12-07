@@ -1924,10 +1924,12 @@ function warnUpstream(rec) {
   const purpose = rec.observation?.purpose;
   if (purpose && !['model_request', 'compaction'].includes(purpose)) return;
   const run = manager.current(rec.sessionId);
+  // A previous turn's slow request can finish after the next prompt was accepted.
+  if (Date.parse(rec.startedAt) < run.job.turnStartedAt(run.session.currentId)) return;
   const source = run.engine === 'codex' && rec.upstreamName ? `Codex 账号「${rec.upstreamName}」` : '模型上游';
   const networkError = /连接失败或超时|ETIMEDOUT|ECONNRESET|connection timed out/i.test((rec.responseBody || '').slice(0, 512));
   const reason = networkError ? '连接失败或超时' : '请求失败';
-  manager.warn(rec.sessionId, `${source}${reason}（HTTP ${rec.status}），正在等待本轮后续响应。`, 'upstream_retry');
+  manager.warn(rec.sessionId, `${source}${reason}（HTTP ${rec.status}），正在等待本轮后续响应。`, 'upstream_retry', rec.status);
 }
 function recordExchange(reqPath, status, durationMs, reqBody, resBody, isStream, reqHeaders, resEncoding, upstreamId, upstreamName, requestInfo = {}) {
   resBody = decodeBody(resBody, resEncoding);
@@ -2201,11 +2203,17 @@ const sessionDirectory = require('./core/session-directory').createSessionDirect
 });
 let sessionTitleRevision = 0;
 // Catalog scans can parse many native transcripts. Keep them off the HTTP and gateway event loop.
-function listPanelSessions() {
-  return historyWorker.read('sessionList', {
+async function listPanelSessions() {
+  const rows = await historyWorker.read('sessionList', {
     titleRevision: sessionTitleRevision,
     running: [...manager.running(), ...executionRuntime.running({ sessionIds: true })],
     proxyRuns: accountRouter.sessions().items.filter(row => row.running).map(row => row.id),
+  });
+  return rows.map(row => {
+    const run = row.running && manager.current(row.id);
+    const messageId = run && !run.stopped && run.session?.currentId;
+    const wait = messageId && run.job.upstreamWait(messageId);
+    return wait ? { ...row, upstreamWait: { messageId, ...wait } } : row;
   });
 }
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
@@ -3685,7 +3693,7 @@ const server = http.createServer(async (req, res) => {
           pinnedAt: Object.hasOwn(pins, s.id) ? pins[s.id] : 0,
           favoriteAt: Object.hasOwn(favorites, s.id) ? favorites[s.id] : 0,
           description: `${s.machineId} · ${path.basename(s.repository || s.project || '') || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''}${s.workspaceLabel ? ' · ' + s.workspaceLabel : ''} · ${s.last ? new Date(s.last).toISOString().slice(0, 16).replace('T',' ') : '?'}${s.latestPrompt ? ' · ' + s.latestPrompt.slice(0, 100) : ''}`,
-          machineId: s.machineId, cwd: s.project, repository: s.repository, running: s.running, gitBranch: s.gitBranch, sessionName: s.sessionName,
+          machineId: s.machineId, cwd: s.project, repository: s.repository, running: s.running, upstreamWait: s.running ? s.upstreamWait : undefined, gitBranch: s.gitBranch, sessionName: s.sessionName,
           origin: 'user',
           titleSource: s.titleSource,
           engine: s.engine,

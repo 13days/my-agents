@@ -82,6 +82,15 @@
       return ids.every(match => +match[1] > 0 && +match[1] <= images.length) ? '' : prefix;
     });
   }
+  // Only retain an upstream warning until this same turn makes progress or ends.
+  function upstreamWait(previous, event, data) {
+    if (event === 'warning' && data.kind === 'upstream_retry') {
+      const code = Number(data.httpStatus || /(?:HTTP\s+|[（(])([45]\d\d)\b/i.exec(data.warning || '')?.[1]);
+      return Number.isInteger(code) && code >= 400 && code < 600 ? { httpStatus: code } : {};
+    }
+    if (previous && ['turn','text','reasoning','tool','tool_input','tool_result','permission','permission_resolved','subtask_started','subtask_finished','done','error','stopped','end'].includes(event)) return null;
+    return previous;
+  }
   const warningPhases = { storage_error: '存储异常', native_handoff: '等待原会话接续', native_attachment: '已连接原终端', native_background: '等待后台任务', native_summary: '等待原会话汇总', native_approval: '等待原窗口确认', native_delivery_pending: '投递待确认', node_reconnecting: '等待节点重连', recovery_unknown: '结果待核对', recovery: '结果待核对', waiting_children: '等待后台任务' };
   function create() { return { text: '', tools: new Map(), reasoning: new Map(), permissions: new Map(), subtasks: new Map(), phase: '正在处理', done: false, nativeAttached: false }; }
   function apply(view, event, data = {}) {
@@ -130,7 +139,7 @@
     if (event === 'end') { view.phase = data.state === 'unknown' || view.phase === '结果待核对' ? '结果待核对' : '连接已结束'; view.subtasks.clear(); delete view.pendingDone; view.done = true; }
     return view;
   }
-  const translations = { '已由原终端接手': ['Continued in the original terminal','元のターミナルで続行'], '已在原终端中断': ['Interrupted in the original terminal','元のターミナルで中断'], '等待后台任务': ['Waiting for background tasks','バックグラウンドタスク待ち'], '等待原会话汇总': ['Waiting for terminal summary','元のセッションの要約待ち'], '等待原窗口确认': ['Waiting for terminal approval','元のターミナルの承認待ち'], '投递待确认': ['Delivery awaiting confirmation','送信確認待ち'], '等待节点重连': ['Waiting for node reconnection','ノードの再接続待ち'], '结果待核对': ['Outcome needs review','結果の確認が必要'], '已连接原终端': ['Original terminal connected','元のターミナルに接続済み'], '等待原会话接续': ['Waiting to continue the original session','元のセッションの再開待ち'], '连接重试中': ['Retrying connection','接続を再試行中'] };
+  const translations = { '等待模型响应': ['Waiting for model response','モデルの応答待ち'], '已由原终端接手': ['Continued in the original terminal','元のターミナルで続行'], '已在原终端中断': ['Interrupted in the original terminal','元のターミナルで中断'], '等待后台任务': ['Waiting for background tasks','バックグラウンドタスク待ち'], '等待原会话汇总': ['Waiting for terminal summary','元のセッションの要約待ち'], '等待原窗口确认': ['Waiting for terminal approval','元のターミナルの承認待ち'], '投递待确认': ['Delivery awaiting confirmation','送信確認待ち'], '等待节点重连': ['Waiting for node reconnection','ノードの再接続待ち'], '结果待核对': ['Outcome needs review','結果の確認が必要'], '已连接原终端': ['Original terminal connected','元のターミナルに接続済み'], '等待原会话接续': ['Waiting to continue the original session','元のセッションの再開待ち'], '连接重试中': ['Retrying connection','接続を再試行中'] };
 
   function webUrl(raw) {
     if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw) || /[\s\\<>"'`]/.test(raw)) return null;
@@ -249,5 +258,5 @@
     return '';
   }
 
-  return { sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

@@ -9,6 +9,30 @@ function subscriber() {
   return res;
 }
 
+test('only a still-open turn can advertise an upstream wait to another panel', () => {
+  const job = createChatJob({});
+  const warn = (id, data) => job.publish('warning', { messageId: id, kind: 'upstream_retry', ...data });
+  job.publish('input', { id: 'first' });
+  warn('first', { warning: '模型上游连接失败或超时（HTTP 502）' });
+  job.publish('input', { id: 'queued' });
+  job.publish('tool_result', { messageId: 'queued', id: 'other-tool' });
+  assert.deepEqual(job.upstreamWait('first'), { httpStatus: 502 });
+  assert.equal(job.upstreamWait('queued'), undefined);
+  for (const event of ['tool_result','reasoning','text']) {
+    warn('first', { httpStatus: 503 });
+    job.publish(event, { messageId: 'first', id: 'tool' });
+    assert.equal(job.upstreamWait('first'), undefined);
+  }
+  warn('first', {});
+  assert.deepEqual(job.upstreamWait('first'), {});
+  job.publish('done', { messageId: 'first' });
+  warn('first', { httpStatus: 502 });
+  assert.equal(job.upstreamWait('first'), undefined);
+  warn('queued', { httpStatus: 429 });
+  job.publish('stopped', {});
+  assert.equal(job.upstreamWait('queued'), undefined);
+});
+
 test('a task keeps progress after the browser disconnects and replays tool output and final text', () => {
   const job = createChatJob({ sessionId: 'test-session', cwd: '/tmp' });
   const first = subscriber(); job.subscribe(first);
