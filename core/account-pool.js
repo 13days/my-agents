@@ -90,7 +90,7 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     if (!['manual','failover','round-robin'].includes(mode)) throw new Error('Claude 路由模式无效');
     const list = current.accounts, account = list.find(row => row.id === selected);
     if (selected && (!account || !account.enabled) || mode === 'manual' && !selected) throw new Error('请选择启用的 Claude 账号');
-    const toGlobal = id => { const row = list.find(item => item.id === id); return row && !row.managed && !row.shared ? 'cluster:' + identity().id + ':' + id : id; };
+    const toGlobal = id => { const row = list.find(item => item.id === id); return row ? globalAccountId('claude',row) : id; };
     let order = Array.isArray(prev.order) ? prev.order : [];
     if (input.order !== undefined) {
       if (!Array.isArray(input.order)) throw new Error('账号优先级顺序必须是数组');
@@ -105,7 +105,7 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
       const auth = vault.credential(row.id, row.auth);
       return { id:row.id, name:row.name, origin:row.origin, enabled:row.enabled, mode:'subscription', managed:true, available:claudeCredentials.available(auth,now()), renewable:!!auth.claudeAiOauth.refreshToken, expiresAt:auth.claudeAiOauth.expiresAt ? new Date(auth.claudeAiOauth.expiresAt).toISOString() : '' };
     })];
-    return { ...status, mode:status.mode==='manual'&&!status.selected&&status.accounts.length ? 'failover' : status.mode, accounts: sortByOrder(list, status.order) };
+    return { ...status, mode:status.mode==='manual'&&!status.selected&&status.accounts.length ? 'failover' : status.mode, accounts: sortByOrder(list.map(row => ({...row, preferredModel: accountModel('claude',row)})), status.order) };
   }
   function importClaude(auth, name) { vault.importClaude(auth || claude.read(), { name, explicit:true }); install(); return claudeStatus(); }
   function configureClaude(id, input) { vault.configureClaude(id,{name:input.name,enabled:input.enabled,deleted:input.deleted}); install(); return claudeStatus(); }
@@ -139,7 +139,7 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     if (id && !Object.values(vault.codexAccounts()).some(row => row.id === id && row.enabled && !row.deleted)) throw new Error('Codex 账号不存在或已停用');
     vault.preference('codex-pin:' + sessionId, id ? { accountId: id, manual: true } : { accountId: '', manual: true, followGlobal: true });
   }
-  const routeFor = (entry, mode) => ({ id: entry.key + ':' + fingerprint(entry.auth.tokens?.access_token || entry.auth.OPENAI_API_KEY).slice(0, 16), accountId: entry.key, sourceNode: entry.source, label: entry.label, mode: routing().mode, authMode:entry.mode, upstream:entry.mode === 'api-key' ? entry.auth.base_url || 'https://api.openai.com/v1' : 'https://chatgpt.com/backend-api/codex', headers: codexCredentials(entry.auth, entry.mode || mode) });
+  const routeFor = (entry, mode) => ({ id: entry.key + ':' + fingerprint(entry.auth.tokens?.access_token || entry.auth.OPENAI_API_KEY).slice(0, 16), accountId: entry.key, preferredModel: accountModel('codex',{id:entry.key}), sourceNode: entry.source, label: entry.label, mode: routing().mode, authMode:entry.mode, upstream:entry.mode === 'api-key' ? entry.auth.base_url || 'https://api.openai.com/v1' : 'https://chatgpt.com/backend-api/codex', headers: codexCredentials(entry.auth, entry.mode || mode) });
   function codexRoute(mode, sessionId = '', excluded = [], forced = '', { subscriptionOnly = false } = {}) {
     const config = routing(), pin = sessionId && vault.preference('codex-pin:' + sessionId);
     const explicit = pin?.followGlobal ? '' : pin?.manual ? pin.accountId : forced;
@@ -190,12 +190,30 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     const stale = Object.values(vault.codexAccounts()).filter(row => !row.deleted && row.enabled && row.mode === 'chatgpt' && now() - (vault.preference('codex-usage:' + row.id)?.checkedAt || 0) >= maxAge);
     await Promise.all(stale.map(row => checkCodexUsage(row.id).catch(() => null)));
   }
-  // One default model per engine for new sessions, replicated to every node with the pool.
+  // Local Claude proxies acquire an owner-qualified ID on peers. Subscriptions and
+  // Codex accounts already have a stable pool ID. Each preference merges independently.
+  function globalAccountId(engine, row) {
+    return engine === 'claude' && !row.managed && !row.shared ? 'cluster:' + identity().id + ':' + row.id : row.id;
+  }
+  function accountModel(engine, row) {
+    return row ? vault.preference('account-model:' + engine + ':' + globalAccountId(engine, row)) || '' : '';
+  }
+  function setAccountModel(engine, id, model) {
+    const rows = engine === 'claude' ? claudeStatus().accounts : engine === 'codex' ? codexStatus().accounts : [];
+    const row = rows.find(item => item.id === id);
+    if (!row) throw new Error('账号不存在');
+    validateModel(model);
+    vault.preference('account-model:' + engine + ':' + globalAccountId(engine,row), model);
+    return {engine, accountId:id, preferredModel:model};
+  }
+  function validateModel(model) {
+    if (typeof model !== 'string' || model && !/^[\w.\/:\[\]-]{1,100}$/.test(model)) throw new Error('模型名称无效');
+  }
   const DEFAULT_MODEL_ENGINES = ['claude', 'codex'];
   const defaultModels = () => Object.fromEntries(DEFAULT_MODEL_ENGINES.map(engine => [engine, vault.preference('default-model:' + engine) || '']));
   function setDefaultModel(engine, model) {
     if (!DEFAULT_MODEL_ENGINES.includes(engine)) throw new Error('引擎无效');
-    if (model && (typeof model !== 'string' || !/^[\w.\/:\[\]-]{1,100}$/.test(model))) throw new Error('模型名称无效');
+    validateModel(model || '');
     vault.preference('default-model:' + engine, model || ''); return defaultModels();
   }
   function codexStatus() {
@@ -206,7 +224,7 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     const list = Object.values(vault.codexAccounts()).filter(row => !row.deleted).map(row => {
       const auth = vault.credential(row.id, row.auth), health = vault.preference('codex-health:' + row.id) || {};
       let expiresAt = ''; try { const exp = JSON.parse(Buffer.from(auth.tokens.access_token.split('.')[1], 'base64url')).exp; if (exp) expiresAt = new Date(exp * 1000).toISOString(); } catch {}
-      return { id: row.id, name: row.name, email:row.mode==='chatgpt'?accountEmail(auth):'', origin: row.origin, enabled: row.enabled, mode: row.mode, usage: vault.preference('codex-usage:' + row.id) || null, url:auth.base_url || (row.mode === 'api-key' ? 'https://api.openai.com/v1' : ''), available: !!codexCredentials(auth, row.mode), renewable: !!auth.tokens?.refresh_token, expiresAt, lastRefresh: auth.last_refresh || '', ...health };
+      return { id: row.id, name: row.name, preferredModel: accountModel('codex',row), email:row.mode==='chatgpt'?accountEmail(auth):'', origin: row.origin, enabled: row.enabled, mode: row.mode, usage: vault.preference('codex-usage:' + row.id) || null, url:auth.base_url || (row.mode === 'api-key' ? 'https://api.openai.com/v1' : ''), available: !!codexCredentials(auth, row.mode), renewable: !!auth.tokens?.refresh_token, expiresAt, lastRefresh: auth.last_refresh || '', ...health };
     });
     return { ...current, routes, manualRoutes, accounts: sortByOrder(list, current.order) };
   }
@@ -358,6 +376,6 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
   observe(); install();
   accounts.setPreparation?.(prepareClaude);
   accounts.setRoutingObserver?.(input => { if (input.selected || input.mode!=='manual') setClaudeRouting(input); });
-  return { setClaudeRouting, observeNative: (source, input) => { for(const auth of (Array.isArray(input.claude)?input.claude:[input.claude]))if(auth)vault.importClaude(auth,{origin:source}); for(const auth of (Array.isArray(input.codex)?input.codex:[input.codex]))if(auth)vault.importCodex(auth,{origin:source}); install(); }, claudeStatus, importClaude, configureClaude, prepareClaude, catalog, egress: excluded => { const candidate = [...sources].filter(([id, source]) => !excluded.includes(id) && source.catalog?.codex?.token).sort(([a], [b]) => a.localeCompare(b))[0]; return candidate ? { id: candidate[0], url: candidate[1].url, token: candidate[1].catalog.codex.token } : null; }, codexStatus, resetCodex: () => { for (const entry of Object.values(vault.codexAccounts())) vault.preference('codex-health:' + entry.id, { cooldownUntil: 0, lastStatus: 0 }); return codexStatus(); }, setRouting, pinCodex, defaultModels, setDefaultModel, checkCodexUsage, refreshCodexUsage, importCodex, configureCodex, accepted, rejected, exchange, exchangeWire, refreshWire, renewWire, exchangeKey: () => ({ publicKey: transport.publicKey }), refresh, refreshAtLeader, resolveCodex, codexRoute, status, vault };
+  return { setClaudeRouting, observeNative: (source, input) => { for(const auth of (Array.isArray(input.claude)?input.claude:[input.claude]))if(auth)vault.importClaude(auth,{origin:source}); for(const auth of (Array.isArray(input.codex)?input.codex:[input.codex]))if(auth)vault.importCodex(auth,{origin:source}); install(); }, claudeStatus, importClaude, configureClaude, prepareClaude, catalog, egress: excluded => { const candidate = [...sources].filter(([id, source]) => !excluded.includes(id) && source.catalog?.codex?.token).sort(([a], [b]) => a.localeCompare(b))[0]; return candidate ? { id: candidate[0], url: candidate[1].url, token: candidate[1].catalog.codex.token } : null; }, codexStatus, resetCodex: () => { for (const entry of Object.values(vault.codexAccounts())) vault.preference('codex-health:' + entry.id, { cooldownUntil: 0, lastStatus: 0 }); return codexStatus(); }, setRouting, pinCodex, defaultModels, setDefaultModel, accountModel, setAccountModel, checkCodexUsage, refreshCodexUsage, importCodex, configureCodex, accepted, rejected, exchange, exchangeWire, refreshWire, renewWire, exchangeKey: () => ({ publicKey: transport.publicKey }), refresh, refreshAtLeader, resolveCodex, codexRoute, status, vault };
 }
 module.exports = { createAccountPool };

@@ -443,9 +443,9 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     rememberCard(result, msg, binding);
   }
   const selectedModel = binding => state.sessionModels[binding.id] ?? modelFor(engineOf(binding)) ?? '';
-  const defaultLabel = engine => { const shared = panel.defaultModel?.(engine); return shared ? `默认（${shared}）` : engine === 'codex' ? '默认（账号实时推荐）' : '默认（CLI 配置）'; };
+  const defaultLabel = (engine, id) => { const shared = panel.preferredModel?.(engine,id) || panel.defaultModel?.(engine); return shared ? `默认（${shared}）` : engine === 'codex' ? '默认（账号实时推荐）' : '默认（CLI 配置）'; };
   const modelLabel = binding => {
-    const next = selectedModel(binding) || defaultLabel(engineOf(binding)), active = panel.currentModel?.(binding.id);
+    const next = selectedModel(binding) || defaultLabel(engineOf(binding), binding.id), active = panel.currentModel?.(binding.id);
     if (!selectedModel(binding) && active) return active;
     return panel.running(binding.id) && active && active !== selectedModel(binding) ? `${active}（下一轮：${next}）` : next;
   };
@@ -456,7 +456,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     let data = { models: [] };
     try { data = await panel.models?.({ engine, sessionId: binding.id, node: nodeOf(binding), refresh }) || data; } catch {}
     if (!detailed(msg)) return send(msg, { text: `${notice ? notice + '\n' : ''}${contextLabel(msg)} · ${catalog().label(engine)}\n模型：${modelLabel(binding)}\n/model 模型ID 切换；/model default 恢复默认。${data.models.length ? '\n可用模型：\n' + data.models.map(item => item.id).join('\n') : ''}` });
-    const result = await send(msg, { card: cards.modelPicker({ defaultModel: panel.defaultModel?.(engine) || '', owner: msg.senderId, key: contextKey(msg), location: contextLabel(msg), engines: catalog(), engine, sessionId: binding.id, model: selectedModel(binding), models: data.models, accountName: data.accountName, forcedModel: data.forcedModel, notice }) });
+    const result = await send(msg, { card: cards.modelPicker({ preferredModel: data.preferredModel, defaultModel: panel.defaultModel?.(engine) || '', owner: msg.senderId, key: contextKey(msg), location: contextLabel(msg), engines: catalog(), engine, sessionId: binding.id, model: selectedModel(binding), models: data.models, accountName: data.accountName, forcedModel: data.forcedModel, notice }) });
     rememberCard(result, msg, binding);
   }
   // The cluster-wide default for new sessions of this engine (shared by every machine and the panel).
@@ -470,7 +470,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (!reset && !model) throw new Error('当前会话没有选定模型，请先选择一个模型，或发送 /model global 模型ID');
     if (model && (!/^[\w.\/:\[\]-]{1,100}$/.test(model) || panel.validModel && !panel.validModel(engine, model))) throw new Error('该引擎的模型 ID 无效');
     await panel.setDefaultModel(engine, model);
-    const notice = model ? `已将 ${catalog().label(engine)} 全局默认模型设为 ${model}：所有机器、面板和飞书中未单独选模型的新一轮都会使用它。` : `已清除 ${catalog().label(engine)} 全局默认模型，恢复为${engine === 'codex' ? '账号实时推荐' : '网关 / CLI 配置'}。`;
+    const notice = model ? `已将 ${catalog().label(engine)} 全局默认模型设为 ${model}：面板和飞书中的新对话，在账号和会话都未指定模型时使用它。` : `已清除 ${catalog().label(engine)} 全局默认模型，恢复为${engine === 'codex' ? '账号实时推荐' : '网关 / CLI 配置'}。`;
     return binding ? modelsCard(msg, notice) : send(msg, { text: notice });
   }
   // Stop waiting on the bound session and answer the waiting question in a new session on the

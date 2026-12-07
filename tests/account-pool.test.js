@@ -362,3 +362,27 @@ test('expired subscriptions try other renewable accounts and manual selection st
   await assert.rejects(node.pool.resolveCodex('chatgpt', 'thread'), /共享登录刷新失败/);
   assert.equal(calls.at(-1), first);
 });
+
+test('account model preferences merge by stable account identity and clear independently of engine defaults', async t => {
+  const f = fixture(t), owner = f.add('owner',auth()), peer = f.add('peer');
+  const proxies = ['one','two'].map(id => ({id,name:id,url:'https://'+id+'.example.test',token:id,enabled:true,authType:'bearer',modelMap:{}}));
+  owner.router.save({mode:'manual',selected:'one',accounts:proxies});
+  owner.pool.setDefaultModel('claude','fallback');
+  await peer.pool.refresh();
+  peer.pool.setAccountModel('claude','cluster:owner:one','first-model');
+  owner.pool.setAccountModel('claude','two','second-model');
+  const codex = owner.pool.codexStatus().accounts[0].id;
+  owner.pool.setAccountModel('codex',codex,'codex-only');
+  await peer.pool.refresh();
+  const values = pool => Object.fromEntries(pool.claudeStatus().accounts.map(row=>[row.id,row.preferredModel]));
+  assert.deepEqual(values(owner.pool),{one:'first-model',two:'second-model'});
+  assert.deepEqual(values(peer.pool),{'cluster:owner:one':'first-model','cluster:owner:two':'second-model'});
+  assert.equal(peer.pool.codexRoute('chatgpt').preferredModel,'codex-only');
+  const restarted = createAccountPool(peer.options);
+  assert.equal(values(restarted)['cluster:owner:one'],'first-model');
+  owner.pool.setAccountModel('claude','one',''); await peer.pool.refresh();
+  assert.equal(values(peer.pool)['cluster:owner:one'],'');
+  assert.equal(peer.pool.defaultModels().claude,'fallback');
+  assert.equal(peer.pool.codexStatus().accounts[0].preferredModel,'codex-only');
+  assert.throws(()=>owner.pool.setAccountModel('claude','missing','abc'),/账号不存在/);
+});

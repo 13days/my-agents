@@ -37,7 +37,7 @@ function createDeepseekEngine({ dir, env = process.env, route } = {}) {
     id: 'deepseek', meta: { label: 'DeepSeek Harness', short: 'DSH', aliases: ['dsh','deepseek-harness'], emblem: '◈', cliEnv: 'DSH_CLI' },
     capabilities: { sessionId: 'assigned', steer: 'queue', streamingText: false, permissions: 'none', accounts: !!route, images: false, ...toolboxCapabilities({ global: ['plugins'], managed: false }), capture: !!route, usage: {} },
     detect, owns: id => !!nativeId(id), validModel: model => /^[\w./:\[\]-]{1,100}$/.test(model),
-    async open({ host, cwd, model, accountId, sessionId, resume, routeEnv, emit, onIdle, onClosed }) {
+    async open({ host, cwd, model, useAccountModel, accountId, sessionId, resume, routeEnv, emit, onIdle, onClosed }) {
       if (!uuid.test(sessionId)) throw Error('DeepSeek Harness 会话 ID 无效');
       const cli = detect();
       if (!cli) throw Error('执行机器未找到可运行的 dsh，请安装 DeepSeek Harness 或设置 DSH_CLI。');
@@ -50,7 +50,7 @@ function createDeepseekEngine({ dir, env = process.env, route } = {}) {
       if (!routed && (model || accountId)) throw Error('请先配置 Claude Code 代理，再指定 DeepSeek Harness 的代理账号或模型。');
       const childEnv = { ...env, PWD: cwd };
       if (routed) Object.assign(childEnv, { MY_AGENTS_DSH_URL: proxy.ANTHROPIC_BASE_URL, MY_AGENTS_DSH_KEY: proxy.ANTHROPIC_AUTH_TOKEN,
-        MY_AGENTS_DSH_MODEL: selected, MY_AGENTS_DSH_SESSION: sessionId, ...(proxy.NO_PROXY ? { NO_PROXY: proxy.NO_PROXY, no_proxy: proxy.NO_PROXY } : {}) });
+        MY_AGENTS_DSH_MODEL: selected, MY_AGENTS_DSH_DEFAULT: useAccountModel ? selected : '', MY_AGENTS_DSH_SESSION: sessionId, ...(proxy.NO_PROXY ? { NO_PROXY: proxy.NO_PROXY, no_proxy: proxy.NO_PROXY } : {}) });
       let child, closed = false, resolveReady, rejectReady;
       const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
       // Each invocation owns one native turn. Keep the native ID on the executing machine across restarts.

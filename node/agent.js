@@ -76,7 +76,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   });
   peer.handle('host.cancelWorktree', ({ operationId }) => { worktrees.get(operationId)?.abort(); return true; });
 
-  handlePreparation('session.open', async ({ sid, engine: name, sessionId, resume, cwd, model, routeEnv, nativeOnly = false }) => {
+  handlePreparation('session.open', async ({ sid, engine: name, sessionId, resume, cwd, model, useAccountModel, routeEnv, nativeOnly = false }) => {
     if (nativeOnly && !await engineOf(name).nativeSessionAvailable?.(sessionId)) throw new Error('原终端会话已退出或切换，未另起执行进程');
     if (sessions.has(sid) && !runtime?.record(ownerId, sid)?.closed) return { routed: !!sessions.get(sid).routed, nativeAttached: !!sessions.get(sid).nativeAttached };
     await beforeOpen(sessionId, { engine: name });
@@ -94,7 +94,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     let session = null;
     const notify = (method, extra = {}) => { const data = { sid, ...extra, state: state(session) }; if (runtime) runtime.emit(ownerId, sid, method, data); else peer.notify(method, data); };
     try { session = await engine.open({
-      host, sessionId, resume, nativeOnly, cwd: host.resolveDir(cwd), model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
+      host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: host.resolveDir(cwd), model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
       emit: (event, data) => notify('session.event', { event, data }),
       onIdle: () => notify('session.idle'),
       onClosed: () => { if (!runtime) sessions.delete(sid); notify('session.closed'); },

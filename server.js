@@ -2035,6 +2035,8 @@ const accountRouter = require('./proxy-router').createRouter({
   dir: DATA_DIR, claudeDir: CLAUDE_DIR, port: PROXY_PORT, record: recordExchange,
   reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
   observeRoute: rec => proxyObservation.begin(rec),
+  preferredModel: account => accountPool?.accountModel('claude',account) || '',
+  fallbackModel: () => accountPool?.defaultModels().claude || '',
   associateBridge: (account, trace) => {
     const url = new URL(account.url);
     if (!trace.sessionId || trace.purpose !== 'model_request' || account.token !== bridgeToken || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || Number(url.port) !== Number(PORT) || url.pathname.replace(/\/$/, '') !== '/codex-subscription') return '';
@@ -2054,7 +2056,7 @@ let accountPool;
 const codexProxy = createCodexProxy({
   observation: proxyObservation,
   record: recordExchange, reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
-  relay: { token: codexRelayToken, credentials: mode => codexCredentials(readCodexAuth(), mode), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
+  relay: { token: codexRelayToken, fallbackModel: async id => accountPool?.defaultModels().codex || (id && (await codexModelCatalog.get(id).catch(() => null))?.defaultModel) || '', credentials: mode => codexCredentials(readCodexAuth(), mode), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
 });
 // A separate Claude-compatible endpoint uses only subscription entries.
 const { createCodexBridge, equal: bridgeSecretEqual } = require('./core/codex-bridge');
@@ -2148,9 +2150,25 @@ function combinedAccountSessions() {
   return { ...claude, codexRouting: { mode: codex.mode, selected: codex.selected, pins: codex.manualRoutes, lastAccounts: codex.routes }, accounts: [...claude.accounts.map(a => ({ ...a, engine: 'claude' })), ...codex.accounts.map(a => ({ ...a, engine: 'codex' }))], routes: { ...claude.routes, ...codex.manualRoutes }, items: [...claude.items, ...codexProxy.sessions(), ...subscriptionProxy.sessions(), ...codexBridge.sessions()] };
 }
 const codexModelCatalog = require('./core/model-catalog').createModelCatalog({ load: async accountId => (await checkCodexPool(accountId)).catalog });
-async function codexPoolModels({ accountId = '', sessionId = '', refresh = false } = {}) {
-  const selected = accountId || accountPool.codexRoute(codexAuthMode() === 'apikey' ? 'api-key' : 'chatgpt', sessionId)?.accountId || '';
-  return codexModelCatalog.get(selected, refresh);
+function codexModelAccount({accountId, sessionId} = {}) {
+  return accountId || accountPool.codexRoute(codexAuthMode() === 'apikey' ? 'api-key' : 'chatgpt', sessionId)?.accountId || '';
+}
+async function codexPoolModels(options = {}) {
+  const id = codexModelAccount(options);
+  const catalog = await codexModelCatalog.get(id, options.refresh);
+  return {...catalog, accountId:id, preferredModel:id ? accountPool.accountModel('codex',{id}) : ''};
+}
+function preferredSessionModel({engine, accountId, sessionId}) {
+  if (engine === 'codex') {
+    const id = codexModelAccount({accountId,sessionId});
+    return id ? accountPool.accountModel('codex',{id}) : '';
+  }
+  if (engine === 'claude' || engine === 'deepseek') return accountRouter.configuredTarget(sessionId,'',accountId)?.preferredModel || '';
+  return '';
+}
+async function launchModel(input) {
+  const fallback = accountPool?.defaultModels()[input.engine] || '';
+  return preferredSessionModel(input) || fallback || (input.engine === 'codex' ? (await codexPoolModels(input).catch(() => null))?.defaultModel || '' : '');
 }
 function codexStatus() {
   const cli = resolveCodex();
@@ -2174,7 +2192,7 @@ async function deepseekRoute({ sessionId, accountId, model } = {}) {
   const env = await accountRouteEnv(accountRouter, { sessionId, accountId: accountId || undefined });
   if (!env.ANTHROPIC_BASE_URL) return null;
   const target = accountRouter.configuredTarget(sessionId);
-  env.ANTHROPIC_MODEL = model || accountPool?.defaultModels().claude || target?.model || env.ANTHROPIC_MODEL || env.ANTHROPIC_DEFAULT_SONNET_MODEL;
+  env.ANTHROPIC_MODEL = model || target?.preferredModel || accountPool?.defaultModels().claude || target?.model || env.ANTHROPIC_MODEL || env.ANTHROPIC_DEFAULT_SONNET_MODEL;
   if (!env.ANTHROPIC_MODEL) {
     const catalog = await accountRouter.models({ sessionId, accountId });
     env.ANTHROPIC_MODEL = catalog.forcedModel || catalog.models[0]?.id || '';
@@ -2184,10 +2202,10 @@ async function deepseekRoute({ sessionId, accountId, model } = {}) {
 registry.register(createCodexEngine({
   toolbox: codexResources.toolbox, sessions: codexSessions, accounts: true,
   nativeSessions: require('./engines/codex/native').createCodexNativeSessions({ home: CODEX_HOME }),
-  capture: ({ provider, accountId }) => {
+  capture: ({ provider, accountId, defaultModel }) => {
     if (provider !== 'panel' && (!codexCaptureEnabled() || (provider && provider !== 'openai'))) return null;
     const base = 'http://127.0.0.1:' + PROXY_PORT + (codexAuthMode() === 'apikey' ? '/codex-openai/v1' : '/backend-api/codex');
-    const config = require('./engines/codex/proxy').codexRelayConfig(base, { accountId, provider: provider || 'panel' });
+    const config = require('./engines/codex/proxy').codexRelayConfig(base, { accountId, provider: provider || 'panel', defaultModel });
     return { config, env: { [RELAY_TOKEN_ENV]: codexRelayToken } };
   },
 }));
@@ -2479,8 +2497,7 @@ const manager = createSessionManager({
     if (target && target !== 'local' && target !== machineId() && executionMachines().find(item => item.id === target)?.panelOnline) await waitForMachine(target, 60 * 1000).catch(() => {});
     return workspaceStore.resolve(input, owner);
   },
-  // Cluster-shared default first; otherwise Codex follows the account catalog and Claude its CLI/gateway default.
-  resolveModel: async input => accountPool?.defaultModels()[input.engine] || (input.engine === 'codex' ? (await codexPoolModels(input).catch(() => null))?.defaultModel || '' : ''), // a failed catalog lookup must not block the turn: Codex then uses its own default
+  resolveModel: launchModel,
   history: {
     isOriginal: id => !!codexSessions.pathFor(id) || sessionDirectory.hasCachedNative(id),
     ownerOf: id => resolveSessionReference(id),
@@ -2542,7 +2559,7 @@ const heartflow = HISTORY_WORKER ? null : require('./core/heartflow').createHear
   sessions: async () => (await sessionDirectory.list()).sessions,
   analyze: require('./core/heartflow-model').createHeartflowModel({
     url: `http://127.0.0.1:${PROXY_PORT}/backend-api/codex/responses`, token: codexRelayToken,
-    defaultModel: async () => accountPool.defaultModels().codex || (await codexPoolModels({})).defaultModel,
+    defaultModel: () => launchModel({engine:'codex'}),
   }),
   dispatch: async delivery => {
     const a = delivery.action;
@@ -2651,6 +2668,7 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     models: imModels,
     validModel: (engine, model, node = 'local') => !!(registry.adapter(engine, node) || registry.get(engine))?.validModel(model),
     defaultModel: engine => accountPool?.defaultModels()[engine === 'deepseek' ? 'claude' : engine] || '',
+    preferredModel: (engine, sessionId) => preferredSessionModel({engine,sessionId}),
     setDefaultModel: async (engine, model) => { if (!accountPool) throw new Error('账号池未就绪'); return setValidatedDefaultModel(engine, model); },
     routeObservation: ({ sessionId, node, since, until }) => sessionRouteObservation(sessionId, node, { since, until }),
     currentModel: id => { const run = manager.get(id); return run && !run.job.closed ? run.job.meta.model || '' : ''; },
@@ -3460,6 +3478,24 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'GET' && parts.length === 2) return sendJSON(res, 200, { ...accountRouter.status(), pool: accountPool?.status() || [] });
       if (req.method === 'GET' && parts[2] === 'sessions') return sendJSON(res, 200, combinedAccountSessions());
+      if (req.method === 'PUT' && parts[2] === 'account-model' && parts.length === 3) {
+        if (!accountPool) return sendJSON(res, 503, {error:'账号池未就绪'});
+        if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, {error:'需要 application/json'});
+        try {
+          const {engine, accountId, model} = JSON.parse(await readBody(req, 4096) || '{}');
+          if (!['claude','codex'].includes(engine) || typeof accountId !== 'string' || !accountId || typeof model !== 'string') throw new Error('请指定引擎、账号和首选模型');
+          if (model) {
+            if (!registry.get(engine)?.validModel(model)) throw new Error('该引擎的模型 ID 无效');
+            if (engine === 'claude') await accountPool.prepareClaude();
+            const options = {accountId, refresh:true};
+            const catalog = engine === 'codex' ? await codexPoolModels(options) : await accountRouter.models(options);
+            if (!catalog.models.some(item => item.id === model)) throw new Error('此账号未返回该模型，首选模型未保存');
+          }
+          const saved = accountPool.setAccountModel(engine,accountId,model);
+          await accountPool.refresh();
+          return sendJSON(res,200,saved);
+        } catch (error) { return sendJSON(res,400,{error:error instanceof SyntaxError ? 'JSON 格式无效' : error.message}); }
+      }
       if (parts[2] === 'default-models' && parts.length === 3) {
         if (!accountPool) return sendJSON(res, 503, { error: '账号池未就绪' });
         if (req.method === 'GET') return sendJSON(res, 200, accountPool.defaultModels());
@@ -3939,7 +3975,7 @@ const runtimeRouting = {
       const env = await accountRouteEnv(accountRouter, options);
       if (!env.ANTHROPIC_BASE_URL) return null;
       // Unless the run picks a model, use this panel's default rather than one pinned in the node's settings.
-      const shared = accountPool?.defaultModels().claude;
+      const shared = preferredSessionModel({engine:'claude', ...options}) || accountPool?.defaultModels().claude;
       if (!env.ANTHROPIC_MODEL && shared) env.ANTHROPIC_MODEL = shared;
       if (!env.ANTHROPIC_MODEL) { try { const { model } = JSON.parse(fs.readFileSync(path.join(CLAUDE_DIR, 'settings.json'), 'utf8')); const routed = require('./model-defaults').routedDefaultModel(model, env); if (routed) env.ANTHROPIC_MODEL = routed; } catch {} }
       return env;

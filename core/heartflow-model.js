@@ -6,7 +6,7 @@ const requestBudget=context=>Buffer.byteLength(INSTRUCTIONS)+Buffer.byteLength(J
 function createHeartflowModel({ url, token, defaultModel = async ()=>{throw new Error('请配置分析模型或账号池默认模型');}, fetchImpl = fetch }) {
   return async function analyze(context, configuredModel, options={}) {
     const model=configuredModel || await defaultModel();
-    const response=await fetchImpl(url,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},signal:AbortSignal.timeout(90000),body:JSON.stringify({model,store:false,stream:true,max_output_tokens:options.maxOutputTokens||MAX_OUTPUT_TOKENS,
+    const response=await fetchImpl(url,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json',...(!configuredModel && model ? {'x-my-agents-default-model':model} : {})},signal:AbortSignal.timeout(90000),body:JSON.stringify({model,store:false,stream:true,max_output_tokens:options.maxOutputTokens||MAX_OUTPUT_TOKENS,
       instructions:INSTRUCTIONS,
       input:[{role:'user',content:[{type:'input_text',text:JSON.stringify(context)}]}]})});
     if(!response.ok){let reason='';try{const body=await response.json();reason=String(body.error?.message||body.detail||'').slice(0,500);}catch{}throw new Error('助理模型请求失败 HTTP '+response.status+(reason?'：'+reason:''));}

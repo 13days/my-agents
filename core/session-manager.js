@@ -153,7 +153,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     let model = typeof input.model === 'string' && input.model.trim() && engine.validModel(input.model.trim()) ? input.model.trim() : '';
     const requestedModel = model;
     if (nativeOnly) model = '';
-    else if (!model && resolveModel) model = await resolveModel({ engine: engineId, sessionId: requested, accountId: input.accountId || '', node: nodeId }) || '';
+    else if (!model && resolveModel) model = await resolveModel({ engine: engineId, sessionId: sessionId || requested, accountId: input.accountId, node: nodeId }) || '';
     const baseHistory = known || location?.handoff ? await history.messages(requested) : null;
     if (location?.handoff) {
       const checkpoint = (baseHistory?.messages || []).slice(-12).map(item => `${item.role}: ${String(item.text || '').slice(0,1500)}`).join('\n').slice(-7500);
@@ -194,7 +194,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     };
     let session;
     cancelled();
-    session = await engine.open({ host, sessionId, resume: known, nativeOnly, cwd, model, accountId: input.accountId, emit, onIdle: armIdle, onClosed });
+    session = await engine.open({ host, sessionId, resume: known, nativeOnly, cwd, model, useAccountModel: !requestedModel && !nativeOnly, accountId: input.accountId, emit, onIdle: armIdle, onClosed });
     if (preparation.controller.signal.aborted) { session.close(); cancelled(); }
     const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });
     let realId;

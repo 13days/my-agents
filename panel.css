@@ -2584,3 +2584,25 @@ html[data-split-pane] :is(#workspace-search,#mobile-nav-open) { display:none !im
 }
 .terminal-diagnostics { margin-top: 8px; border-top: 1px solid var(--border); }
 .terminal-diagnostics > summary { padding: 12px 0; cursor: pointer; color: var(--muted); font-size: .82rem; }
+
+.account-model-choice { display: grid; align-self: start; gap: 2px; align-content: center; text-align: start; min-width: 0; width: clamp(6rem,22%,10rem); min-height: 42px; margin-block: 10px; padding: 3px 7px; background: transparent; border: 0; border-radius: 6px; color: var(--text); }
+.account-model-choice:hover, .account-model-choice:focus-visible { background: var(--hover); }
+.account-model-choice small { font-size: .68rem; color: var(--muted); }
+.account-model-choice span { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--accent2); }
+.account-model-choice b { font-size: .76rem; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-model-choice svg { width: 12px; height: 12px; }
+[data-ordering="true"] .account-model-choice { display: none; }
+.account-preference-dialog { width: min(25rem, calc(100vw - 24px)); padding: 18px; }
+.account-preference-dialog h2 { font-size: 1rem; margin: 0; }
+.account-preference-dialog header { margin-bottom: 16px; }
+.account-preference-dialog small, .account-preference-dialog [role=status] { color: var(--muted); font-size: .77rem; overflow-wrap: anywhere; }
+.account-preference-dialog [role=status] { margin-top: 9px; }
+.account-preference-dialog [data-reload] { margin-inline-end: auto; }
+@container engine-detail (max-width: 29rem) {
+  #render .account-entry { flex-wrap: wrap; row-gap: 0; }
+  .account-entry .account-record { flex-basis: 100%; }
+  [data-ordering="true"] .account-entry .account-record { flex-basis: 0; }
+  .account-model-choice { width: auto; max-width: calc(100% - 22px); margin: -5px 0 3px 22px; min-height: 36px; padding: 3px 5px; display: inline-flex; align-items: center; gap: 8px; }
+  .account-model-choice small { flex: none; }
+  [data-ordering="true"] .account-model-choice { display: none; }
+}

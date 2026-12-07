@@ -3867,10 +3867,10 @@ async function loadChatModels(force = false) {
     if (select.modelsRequest !== request) return;
     if (!select.isConnected) { delete select.dataset.modelsKey; return; }
     select.refreshModelLabels = () => {
-      select.innerHTML = chatModelOptions(data.models || [], chatModelChoice(chatView), data.sharedDefault ? rt('全局默认 · ', 'Global default · ', '全体の既定 · ') + data.sharedDefault : data.defaultModel ? rt('默认 · ', 'Default · ', '既定 · ') + data.defaultModel : undefined);
+      select.innerHTML = chatModelOptions(data.models || [], chatModelChoice(chatView), data.preferredModel ? rt('账号首选 · ','Account preference · ','アカウントの優先 · ') + data.preferredModel : data.sharedDefault ? rt('全局默认 · ', 'Global default · ', '全体の既定 · ') + data.sharedDefault : data.defaultModel ? rt('默认 · ', 'Default · ', '既定 · ') + data.defaultModel : undefined);
       syncChatPicker(select);
       hint.textContent = data.forcedModel
-        ? rt(`账号固定映射到 ${data.forcedModel}，会覆盖模型选择`, `Account mapping overrides selection: ${data.forcedModel}`, `このアカウントは ${data.forcedModel} に固定されています。モデル選択より優先されます`)
+        ? rt(`手动选择的模型受账号固定映射规则约束（${data.forcedModel}）`, `Manual choices follow this account’s mapping (${data.forcedModel})`, `手動で選んだモデルにはアカウントの固定マッピング（${data.forcedModel}）が適用されます`)
         : (data.models?.length ? `${data.models.length} ${rt('个可选模型', 'available models', ' 件の選択可能なモデル')}` : rt('未获取到模型，可刷新或手动输入', 'No models returned. Refresh or enter a model ID.', 'モデルを取得できません。再読み込みするか、手動で入力してください'));
     };
     select.refreshModelLabels();
@@ -6093,11 +6093,13 @@ function poolAccountRow(account, index, data, engine) {
       <div class="account-tools">
         ${canPreferPoolAccount(account) && !preferred ? action('use', data.mode === 'round-robin' ? rt('指定使用此账号','Use this account manually','このアカウントを指定') : rt('设为首选','Make preferred','優先に設定')) : ''}
         ${action('check', rt('检查连接','Check connection','接続を確認'), !account.enabled)}
-        ${subscription ? action('login', rt('重新授权','Sign in again','再認証')) : (engine === 'claude' ? action('models', rt('选择模型','Choose model','モデルを選択')) : '') + action('edit', rt('编辑代理','Edit proxy','プロキシを編集'))}
+        ${subscription ? action('login', rt('重新授权','Sign in again','再認証')) : (engine === 'claude' ? action('models', rt('固定映射','Model mapping','固定マッピング')) : '') + action('edit', rt('编辑代理','Edit proxy','プロキシを編集'))}
         ${action('rename', rt('改名','Rename','名前を変更'))}
         ${action('toggle', account.enabled ? rt('停用','Disable','無効化') : rt('启用','Enable','有効化'))}
         ${action('remove', rt('移除','Remove','削除'))}
       </div></div></details>
+    <button type="button" class="account-model-choice" data-account-preference aria-haspopup="dialog" aria-label="${esc(rt('设置首选模型','Set preferred model','優先モデルを設定') + ' · ' + name)}">
+      <small>${esc(rt('首选模型','Preferred model','優先モデル'))}</small><span><b>${esc(account.preferredModel || rt('跟随默认','Use default','既定に従う'))}</b>${icon('chevron')}</span></button>
     ${data.accounts.length > 1 ? `<div class="account-moves">${move('up', rt('上移','Move up','上に移動'), index === 0)}${move('down', rt('下移','Move down','下に移動'), index === data.accounts.length - 1)}</div>` : ''}
   </li>`;
 }
@@ -6132,10 +6134,65 @@ function accountPoolMarkup(engine, data, prefix) {
     <div class="account-fields">
       ${field('mode',rt('账号选择方式','Account selection','選択方法'),Object.entries(modes).map(([id,label]) => option(id,label,data.mode,id==='manual'&&!usable.length)).join(''))}
       ${data.mode !== 'round-robin' ? field('preferred',rt('首选账号','Preferred account','優先アカウント'),preferredOptions,!usable.length) : ''}
-      ${data.defaultModelsReady ? field('default-model',rt('默认模型','Default model','既定モデル'),modelOptions) : ''}
+      ${data.defaultModelsReady ? field('default-model',rt('未设账号首选时','Fallback model','優先モデル未設定時'),modelOptions) : ''}
     ${engine === 'codex' && hasEngine('claude') && can('claude','accounts') ? `<button type="button" class="connection-text-action" data-account-bridge>${icon('link')}${esc(rt('在 Claude Code 使用 Codex 订阅','Use a subscription in Claude Code','Claude Code でサブスクリプションを使用'))}</button>` : ''}
     </div></aside></div>
     <input type="file" accept=".json,application/json" id="${prefix}file-input" hidden>`;
+}
+
+function openAccountPreference(engine, account, fallback) {
+  const label = rt('首选模型','Preferred model','優先モデル');
+  const inherit = fallback ? rt('沿用引擎默认','Use engine default','エンジンの既定') + ' · ' + fallback : rt('跟随账号或工具推荐','Use account or tool recommendation','アカウントまたはツールの推奨設定');
+  const current = account.preferredModel;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'session-dialog account-preference-dialog';
+  dialog.setAttribute('aria-labelledby','account-preference-title');
+  dialog.innerHTML = `<form><header><h2 id="account-preference-title">${esc(label)}</h2><small>${esc(engineLabel(engine))} · ${esc(poolAccountName(account))}</small></header>
+    <label class="account-field"><span>${esc(rt('这个账号可用的模型','Models available to this account','このアカウントで使えるモデル'))}</span><select disabled></select></label>
+    <p role="status"></p><footer class="session-dialog-footer"><button type="button" class="btn" data-reload>${esc(rt('刷新列表','Refresh list','一覧を更新'))}</button>
+    <button type="button" class="btn" data-close>${esc(rt('取消','Cancel','キャンセル'))}</button><button type="submit" class="btn primary" disabled>${esc(rt('保存','Save','保存'))}</button></footer></form>`;
+  const form = dialog.querySelector('form'), select = form.querySelector('select'), status = form.querySelector('[role=status]');
+  const submit = form.querySelector('[type=submit]'), reload = form.querySelector('[data-reload]');
+  select.innerHTML = chatModelOptions([], current, inherit);
+  let available = new Set(), saving = false;
+  function sync() {
+    submit.disabled = saving || select.disabled || select.value === current || !!select.value && !available.has(select.value);
+    syncChatPicker(select);
+  }
+  async function load(refresh) {
+    reload.disabled = select.disabled = true;
+    sync();
+    status.textContent = rt('正在读取此账号的模型…','Loading models for this account…','このアカウントのモデルを読み込み中…');
+    let models = [];
+    try {
+      const result = await api('GET','proxy/models?engine='+engine+'&accountId='+encodeURIComponent(account.id)+(refresh?'&refresh=1':''));
+      models = result.models || [];
+      status.textContent = models.length ? rt('对话选择「默认」时使用此设置。','Used when a conversation follows its default model.','会話のモデルが「既定」のときに使用します。') : rt('此账号未返回可用模型，可检查连接后刷新。','No models returned. Check the account connection and refresh.','利用可能なモデルがありません。接続を確認して更新してください。');
+    } catch (error) { status.textContent = error.message; }
+    if (!dialog.isConnected) return;
+    available = new Set(models.map(model => model.id));
+    select.innerHTML = chatModelOptions(models, current, inherit);
+    select.disabled = !models.length && !current;
+    reload.disabled = false;
+    sync();
+  }
+  form.querySelector('[data-close]').onclick = () => dialog.close();
+  reload.onclick = () => load(true);
+  select.onchange = sync;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled || saving) return;
+    saving = true; reload.disabled = select.disabled = true; sync();
+    try {
+      await api('PUT','proxy/account-model',{engine,accountId:account.id,model:select.value});
+      dialog.close(); await renderEngineAccountPool(engine);
+    } catch (error) {
+      status.textContent = error.message; saving = false; reload.disabled = select.disabled = false; sync();
+    }
+  };
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog); dialog.showModal();
+  load(false);
 }
 
 function openPoolAddDialog(engine, { login, proxy, file }) {
@@ -6197,6 +6254,14 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
   section.innerHTML = accountPoolMarkup(engine, data, prefix);
   const rows = [...section.querySelectorAll('[data-engine-account]')];
   for (const row of rows) row.querySelector('details').open = opened.has(row.dataset.engineAccount);
+  for (const row of rows) {
+    const button = row.querySelector('[data-account-preference]');
+    const account = data.accounts.find(item => item.id === row.dataset.engineAccount);
+    button.onclick = () => {
+      if (typeof account.preferredModel !== 'string') return toast(rt('此面板服务更新并重启后即可保存账号首选模型。','Update and restart this panel service to save account preferences.','このパネルを更新して再起動するとアカウントの優先モデルを保存できます。'), false);
+      openAccountPreference(engine, account, data.defaultModel);
+    };
+  }
   const sort = section.querySelector('[data-order-toggle]');
   const paintOrder = () => {
     if (!sort) { delete section.dataset.ordering; return; }
@@ -6210,7 +6275,7 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
   if (focused) {
     const row = rows.find(el => el.dataset.engineAccount === focusRow);
     const target = (focusSelect ? document.getElementById(focusSelect) : null) || (focused.id && document.getElementById(focused.id)) ||
-      (focused.hasAttribute('data-order-toggle') && sort) || (row && ([...row.querySelectorAll('[data-engine-action]:not(:disabled)')].find(el => el.dataset.engineAction === focused.dataset.engineAction) || row.querySelector('summary')));
+      (focused.hasAttribute('data-order-toggle') && sort) || (row && focused.hasAttribute('data-account-preference') && row.querySelector('[data-account-preference]')) || (row && ([...row.querySelectorAll('[data-engine-action]:not(:disabled)')].find(el => el.dataset.engineAction === focused.dataset.engineAction) || row.querySelector('summary')));
     if (target?.tagName === 'SELECT') { enhancePanelSelect(target); target.parentElement.querySelector('.panel-select-trigger').focus({preventScroll:true}); }
     else target?.focus({preventScroll:true});
   }

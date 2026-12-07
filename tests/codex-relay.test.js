@@ -263,3 +263,25 @@ for (const provider of ['openai', 'panel', 'custom-provider']) {
     });
   }
 }
+
+test('Codex rewrites the model for each attempted pool account only on automatic turns', async t => {
+  const sent = [];
+  const upstream = http.createServer(async (req,res) => {
+    const chunks=[]; for await (const chunk of req) chunks.push(chunk);
+    sent.push([req.url, JSON.parse(Buffer.concat(chunks)).model, req.headers['x-my-agents-default-model']]);
+    res.writeHead(req.url.startsWith('/a/') ? 429 : 200); res.end('{}');
+  });
+  await new Promise(resolve=>upstream.listen(0,'127.0.0.1',resolve));
+  const base = 'http://127.0.0.1:'+upstream.address().port;
+  const p = await proxyWith({token:'test',resolve:async (_mode,_session,excluded) => {
+    const id = excluded.length ? 'b' : 'a';
+    return {id,accountId:id,upstream:base+'/'+id,headers:{authorization:'Bearer account'},preferredModel:'model-'+id};
+  }});
+  t.after(()=>{p.close();upstream.closeAllConnections();upstream.close();});
+  const call = (path,headers={}) => fetch(p.url+'/backend-api/codex/'+path,{method:'POST',headers:{authorization:'Bearer test',...headers},body:JSON.stringify({model:'model-a'})});
+  await (await call('responses',{'x-my-agents-default-model':'model-a'})).text();
+  await (await call('_default/model-a/responses')).text();
+  await (await call('responses')).text();
+  assert.deepEqual(sent.map(row=>row[1]),['model-a','model-b','model-a','model-b','model-a','model-a']);
+  assert.ok(sent.every(([path,,marker])=>!path.includes('_default') && !marker));
+});

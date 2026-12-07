@@ -106,7 +106,7 @@ MY_AGENTS_HOME="$HOME/.my-agents" MY_AGENTS_BIND=0.0.0.0 node server.js
 
 ![网页新对话，可直接输入任务或更换机器、目录、引擎和模型](new-chat-preview.png)
 
-在「电脑与 AI 账号 → AI 账号」先选择要使用的工具。Claude Code 和 Codex 默认打开「账号与模型」。点「添加账号」连接订阅或代理，已有账号可展开查看状态并编辑。「新对话默认设置」决定新会话如何选择账号和模型。
+在「电脑与 AI 账号 → AI 账号」先选择要使用的工具。Claude Code 和 Codex 默认打开「账号与模型」。点「添加账号」连接订阅或代理，已有账号可展开查看状态并编辑。每行账号右侧的「首选模型」只列出该账号可用的模型。点开后选择并保存，其他电脑会同步这项设置。未指定模型的面板和 IM 对话优先使用实际路由账号的首选模型。未设置时沿用引擎默认值；选择「沿用引擎默认」或「跟随账号或工具推荐」可清除已有首选。
 
 「本机终端」用于配置在这台电脑上独立启动的 CLI。「账号用量」按账号列出经过本机代理的请求和费用，点开一行可看输入、输出和缓存用量。使用原生 CLI 登录的工具会显示安装状态及登录位置。
 
@@ -136,7 +136,7 @@ Codex CLI 与扩展会共用登录缓存；在同一目录退出或换号，可�
 
 Claude 原生凭证从 macOS 钥匙串或对应配置目录的 `.credentials.json` 发现；Codex 从 `CODEX_HOME/auth.json` 发现。自定义 Claude 登录目录应与面板 / 节点的 `CLAUDE_CONFIG_DIR` 一致。原生登录方法见 [Claude Code 官方认证说明](https://code.claude.com/docs/en/authentication)。
 
-使用自定义网关时，在「电脑与 AI 账号 → AI 账号 → Claude Code」点「添加账号 → 自定义代理 / API」。网关需要支持 Anthropic Messages API。粘贴 Claude Code 的 env 配置，或填写网关地址和 Token，保存后展开这一行账号，点「选择模型」查看网关提供的模型。若希望独立启动的终端 Claude Code 也用这个账号，切到「本机终端」，点「连接本机终端」，再重新启动 Claude Code。
+使用自定义网关时，在「电脑与 AI 账号 → AI 账号 → Claude Code」点「添加账号 → 自定义代理 / API」。网关需要支持 Anthropic Messages API。粘贴 Claude Code 的 env 配置，或填写网关地址和 Token，保存后展开这一行账号，点「固定映射」配置请求模型的改写规则。若希望独立启动的终端 Claude Code 也用这个账号，切到「本机终端」，点「连接本机终端」，再重新启动 Claude Code。
 
 Codex 自定义网关从「Codex → 添加账号 → 自定义代理 / API」接入，地址应为兼容 OpenAI Responses API 的端点，通常以 `/v1` 结尾。
 
@@ -152,7 +152,7 @@ DeepSeek Harness 对话可共用 Claude Code 账号池。独立 Harness 网页�
 
 ### Claude 代理账号的模型列表
 
-在 Claude 代理账号卡片点击「选择模型」，可从该账号的实时目录选择固定模型，也可刷新目录。选择会写入 `modelMap["*"]`，覆盖客户端 `/model`，更具体的精确 ID / 家族映射仍优先；「不固定」只移除 `*`，不会删除高级映射。目录查询失败不会清空已保存的模型，未保存或停用的账号须先保存 / 启用。
+在 Claude 代理账号卡片点击「固定映射」，可从该账号的实时目录选择固定模型，也可刷新目录。选择会写入 `modelMap["*"]`，覆盖客户端 `/model`，更具体的精确 ID / 家族映射仍优先；「不固定」只移除 `*`，不会删除高级映射。目录查询失败不会清空已保存的模型，未保存或停用的账号须先保存 / 启用。
 
 ### Claude Code 底部代理状态
 

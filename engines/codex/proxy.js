@@ -30,14 +30,18 @@ function codexProviderConfig(proxyPort, { apiKey = false } = {}) {
 // Same, for Codex on a remote node: `base` is the node's relay URL plus the route prefix,
 // the relay token comes from MY_AGENTS_CODEX_TOKEN and never Codex's own (absent) login.
 const RELAY_TOKEN_ENV = 'MY_AGENTS_CODEX_TOKEN';
-function codexRelayConfig(base, { accountId = '', provider = 'panel' } = {}) {
+function codexRelayConfig(base, { accountId = '', provider = 'panel', defaultModel = '' } = {}) {
   // Codex reserves the built-in provider name. Its supported base URL setting
   // and exec's CODEX_API_KEY keep the original thread resumable.
   if (provider === 'openai') {
-    const endpoint = accountId ? base + '/_account/' + encodeURIComponent(accountId) : base;
+    const scopedBase = defaultModel ? base + '/_default/' + encodeURIComponent(defaultModel) : base;
+    const endpoint = accountId ? scopedBase + '/_account/' + encodeURIComponent(accountId) : scopedBase;
     return ['openai_base_url=' + JSON.stringify(endpoint), 'model_provider="openai"'];
   }
-  return [`model_providers.${/^[A-Za-z0-9_-]+$/.test(provider) ? provider : JSON.stringify(provider)}={name="my-agents",base_url="${base}",wire_api="responses",env_key="${RELAY_TOKEN_ENV}",requires_openai_auth=false${accountId ? ',http_headers={"x-my-agents-codex-account"=' + JSON.stringify(accountId) + '}' : ''}}`, `model_provider=${JSON.stringify(provider)}`];
+  const headers = [];
+  if (accountId) headers.push('"x-my-agents-codex-account"=' + JSON.stringify(accountId));
+  if (defaultModel) headers.push('"x-my-agents-default-model"=' + JSON.stringify(defaultModel));
+  return [`model_providers.${/^[A-Za-z0-9_-]+$/.test(provider) ? provider : JSON.stringify(provider)}={name="my-agents",base_url="${base}",wire_api="responses",env_key="${RELAY_TOKEN_ENV}",requires_openai_auth=false${headers.length ? ',http_headers={' + headers.join(',') + '}' : ''}}`, `model_provider=${JSON.stringify(provider)}`];
 }
 
 // The built-in provider first negotiates WebSocket. HTTP 426 selects its SSE transport
@@ -141,6 +145,13 @@ function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), requ
     }
     const relayedEgress = req.headers['x-my-agents-egress-hop'] === '1';
     let forcedAccount = String(req.headers['x-my-agents-codex-account'] || '');
+    let defaultModel = req.headers['x-my-agents-default-model'];
+    const defaultPath = req.url.slice(route.prefix.length).match(/^_default\/([^/?]+)\//);
+    if (defaultPath) {
+      if (!relay?.token || !sameSecret(req.headers.authorization || '', 'Bearer ' + relay.token)) { res.writeHead(403); return res.end(); }
+      try { defaultModel = decodeURIComponent(defaultPath[1]); } catch { res.writeHead(400); return res.end(); }
+      req.url = route.prefix + req.url.slice(route.prefix.length + defaultPath[0].length);
+    }
     const accountPath = req.url.slice(route.prefix.length).match(/^_account\/([^/?]+)\//);
     if (accountPath) {
       if (!relay?.token || !sameSecret(req.headers.authorization || '', 'Bearer ' + relay.token)) {
@@ -185,6 +196,7 @@ function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), requ
       if (turn && sessionId) { const e = live.get(sessionId) || { inflight: 0 }; e.inflight++; e.lastAt = Date.now(); live.set(sessionId, e); res.on('close', () => { e.inflight = Math.max(0, e.inflight - 1); e.lastAt = Date.now(); }); }
       const headers = {};
       for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k.toLowerCase()) && k.toLowerCase() !== TRACE_HEADER) headers[k] = v;
+      delete headers['x-my-agents-default-model'];
       delete headers['x-my-agents-local-account'];
       delete headers['x-my-agents-codex-account'];
       delete headers['x-my-agents-egress-hop'];
@@ -216,18 +228,29 @@ function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), requ
         Object.assign(headers, next.url ? { authorization: `Bearer ${next.token}`, 'x-my-agents-local-account': '1' } : next.headers || relay.credentials?.(route.mode));
         return true;
       };
-      const send = () => {
+      const send = async () => {
       const upstreamURL = selectedAccount?.upstream;
       const tail = new URL(req.url, 'http://localhost');
       if (selectedAccount?.authMode === 'api-key') { delete headers['chatgpt-account-id']; tail.searchParams.delete('client_version'); }
       const directURL = upstreamURL ? upstreamURL.replace(/\/$/,'') + '/' + tail.pathname.slice(route.prefix.length) + tail.search : route.origin + req.url.slice(route.strip.length);
       const target = new URL(delegatedURL ? delegatedURL + req.url : directURL);
       const attemptInfo = attemptCount++ ? { ...reserveCapture(), sessionId, method: req.method, requestOrder: info.id, routing: { ...info.routing, attempt: attemptCount } } : info;
-      observation?.begin({ ...attemptInfo, purpose: trace?.purpose || (turn ? 'model_request' : 'other'), upstreamId: selectedAccount?.accountId || '', upstreamName: selectedAccount?.label || '', model: info.routing.actualModel });
+      let outgoing = body;
+      const requested = info.routing.requestedModel;
+      const preference = pooled && turn && requested && (defaultModel === '*' || defaultModel === requested) && (selectedAccount?.preferredModel || await relay.fallbackModel?.(selectedAccount?.accountId));
+      if (res.destroyed) return;
+      attemptInfo.routing.actualModel = preference || requested;
+      if (preference && preference !== requested) {
+        const payload = JSON.parse(body.toString());
+        payload.model = preference;
+        outgoing = Buffer.from(JSON.stringify(payload));
+      }
+      if (outgoing.length) headers['content-length'] = outgoing.length;
+      observation?.begin({ ...attemptInfo, purpose: trace?.purpose || (turn ? 'model_request' : 'other'), upstreamId: selectedAccount?.accountId || '', upstreamName: selectedAccount?.label || '', model: attemptInfo.routing.actualModel });
       let saved = false, connectTimer;
       const save = (code, responseBody, stream, encoding, incomplete) => {
         if (saved) return; saved = true;
-        try { record(req.url, code, Date.now() - started, body, responseBody, stream, req.headers, encoding || '', selectedAccount?.accountId || (route.mode === 'chatgpt' ? 'codex-chatgpt' : 'codex-api'), selectedAccount?.label || (route.mode === 'chatgpt' ? 'Codex 订阅' : 'Codex API Key'), { ...attemptInfo, incomplete: !!incomplete }); } catch {}
+        try { record(req.url, code, Date.now() - started, outgoing, responseBody, stream, req.headers, encoding || '', selectedAccount?.accountId || (route.mode === 'chatgpt' ? 'codex-chatgpt' : 'codex-api'), selectedAccount?.label || (route.mode === 'chatgpt' ? 'Codex 订阅' : 'Codex API Key'), { ...attemptInfo, incomplete: !!incomplete }); } catch {}
       };
       upstream = (target.protocol === 'https:' ? request.https : request.http).request({ ...upstreamNetwork, timeout: 10 * 60 * 1000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: target.pathname + target.search, method: req.method, headers }, response => {
         clearTimeout(connectTimer);
@@ -280,7 +303,7 @@ function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), requ
         if (!res.headersSent && (await useEgress() || await switchAccount(502))) return send();
         if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '上游连接失败或超时' })); } else res.destroy();
       });
-      upstream.end(body);
+      upstream.end(outgoing);
       };
       if (directUnavailableUntil > Date.now()) useEgress().then(() => { if (!res.destroyed) send(); }); else send();
     });

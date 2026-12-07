@@ -64,7 +64,7 @@ test('model picker discovers the selected or pinned account and shares its cache
   f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
   const sid = '11111111-1111-4111-8111-111111111111';
   f.router.setSessionRoute(sid, 'a1');
-  assert.deepEqual(await f.router.models({ sessionId: sid }), { accountName: 'Account 1', forcedModel: 'fixed-model', available: true, models: [{ id: 'claude-sonnet-6', name: 'Model 1' }] });
+  assert.deepEqual(await f.router.models({ sessionId: sid }), { accountId: 'a1', preferredModel:'', accountName: 'Account 1', forcedModel: 'fixed-model', available: true, models: [{ id: 'claude-sonnet-6', name: 'Model 1' }] });
   const global = await f.router.models();
   assert.equal(global.models[0].id, 'claude-sonnet-5');
   await f.router.modelEnvForSession('');
@@ -570,4 +570,31 @@ test('setSessionRoute clears cooldown and immediately switches an in-flight requ
   const res = await reqPromise;
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { from: 'a1' });
+});
+
+test('automatic Claude requests use each attempted account’s preference and explicit requests preserve mapping', async t => {
+  const sent = [], prefs = {a0:'model-a', a1:'model-b'};
+  let fallback = 'engine-fallback';
+  const f = await fixture(t,[0,1].map(index => (req,res,body) => {
+    if (req.url === '/v1/models') return res.end(JSON.stringify({data:[{id:'catalog-default'}]}));
+    sent.push(JSON.parse(body).model);
+    assert.equal(req.headers['x-my-agents-default-model'], undefined);
+    res.writeHead(index ? 200 : 503); res.end('{}');
+  }), {preferredModel: account => prefs[account.id], fallbackModel: () => fallback});
+  f.accounts[1].modelMap = {'*':'fixed-b'};
+  f.router.save({mode:'failover',selected:'a0',accounts:f.accounts});
+  const headers = {authorization:'Bearer '+ f.router.sharedCatalog().token, 'x-my-agents-default-model':'model-a'};
+  assert.equal((await f.send({model:'model-a'},{headers})).status,200);
+  assert.deepEqual(sent,['model-a','model-b']);
+  await f.send({model:'manual-model'},{headers});
+  assert.equal(sent.at(-1),'fixed-b');
+  f.accounts[1].modelMap = {}; delete prefs.a1;
+  f.router.save({mode:'manual',selected:'a1',accounts:f.accounts});
+  await f.send({model:'model-a'},{headers});
+  assert.equal(sent.at(-1),'engine-fallback');
+  fallback = '';
+  await f.send({model:'model-a'},{headers});
+  assert.equal(sent.at(-1),'catalog-default');
+  await f.send({model:'model-a'},{headers:{authorization:headers.authorization}});
+  assert.equal(sent.at(-1),'model-a');
 });

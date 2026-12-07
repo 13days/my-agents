@@ -32,13 +32,14 @@ function createCodexEngine({ toolbox = null, sessions, nativeSessions = null, ca
     nativeSessionAvailable: async id => !!await nativeSessions?.find(id),
     // `routeEnv` comes from a hub when this adapter runs inside a remote node: the hub's proxy
     // via this node's relay, authenticated with a relay token instead of a local Codex login.
-    async open({ host, sessionId, nativeOnly = false, cwd, model, accountId, routeEnv, emit, onIdle, onClosed }) {
+    async open({ host, sessionId, nativeOnly = false, cwd, model, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
       if (sessionId && await nativeSessions?.find(sessionId)) return nativeSessions.open({ sessionId, emit, onIdle, onClosed });
       if (nativeOnly) throw new Error('原 Codex 会话已退出或切换，未另起执行进程');
       // A resumed thread must keep the provider identifier it was created with.
       const provider = sessionId ? sessions.provider(sessionId) : '';
       const relayed = routeEnv?.MY_AGENTS_CODEX_BASE && routeEnv[RELAY_TOKEN_ENV] ? routeEnv : null;
-      const proxy = relayed ? { config: codexRelayConfig(relayed.MY_AGENTS_CODEX_BASE, { accountId: relayed.MY_AGENTS_CODEX_ACCOUNT || accountId, provider: provider || 'panel' }) } : capture({ provider, accountId });
+      const defaultModel = useAccountModel ? model || '*' : '';
+      const proxy = relayed ? { config: codexRelayConfig(relayed.MY_AGENTS_CODEX_BASE, { accountId: relayed.MY_AGENTS_CODEX_ACCOUNT || accountId, provider: provider || 'panel', defaultModel }) } : capture({ provider, accountId, defaultModel });
       const relayToken = relayed?.[RELAY_TOKEN_ENV] || proxy?.env?.[RELAY_TOKEN_ENV];
       const info = resolveCodex({ env });
       let stopping = false, closed = false;

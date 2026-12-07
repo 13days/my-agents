@@ -50,7 +50,7 @@ function sessionIdOf(parsed) {
   return m ? m[1].toLowerCase() : '';
 }
 const SESSION_ROUTES_MAX = 500, LIVE_TTL = 30 * 60 * 1000;
-function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCapture = () => ({}), observeRoute = () => {}, associateBridge = () => '', recoveryWaitMs = 65000 }) {
+function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCapture = () => ({}), observeRoute = () => {}, associateBridge = () => '', preferredModel = () => '', fallbackModel = () => '', recoveryWaitMs = 65000 }) {
   const file = path.join(dir, 'panel-proxy.json');
   let config = { mode: 'manual', selected: '', order: [], accounts: [], localToken: crypto.randomBytes(32).toString('hex') };
   if (fs.existsSync(file)) config = { ...config, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
@@ -70,8 +70,8 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
   const modelHealth = createBoundedMap({ maxEntries: 512, ttlMs: 30 * 60 * 1000 });
   const modelKey = (a,m) => JSON.stringify([a.id,a.url,a.token,m]);
   const mappedModel = (a,m) => {const map=a.modelMap||{},key=Object.keys(map).find(k=>k!=='*'&&m.toLowerCase().includes(k.toLowerCase()));return map[m]||map[key]||map['*']||m;};
-  function modelRank(a,m){
-    const actual=mappedModel(a,m),h=modelHealth.get(modelKey(a,actual));
+  function modelRank(a,m,actual=mappedModel(a,m)){
+    const h=modelHealth.get(modelKey(a,actual));
     if(h&&Date.now()-h.at<300000)return h.ok?0:3;
     const c=modelCache.get(a.id+a.url+a.token);
     if(c?.value?.available&&Date.now()-c.at<300000)return c.value.models.some(x=>x.id===actual)?1:2;
@@ -257,8 +257,22 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
       const enabled = snapshot.accounts.filter(a => a.enabled);
       let sessionId = '', model = '';
       try { const parsed = JSON.parse(body.toString()); sessionId = sessionIdOf(parsed); model = typeof parsed.model === 'string' ? parsed.model : ''; } catch {}
-      const usableModel = account => countTokens || modelRank(account,model) < 3;
       const trusted = req.headers.authorization === 'Bearer ' + config.localToken || req.headers['x-api-key'] === config.localToken;
+      const marker = trusted && req.headers['x-my-agents-default-model'];
+      const automatic = !!model && (marker === '*' || marker === model);
+      const fallback = automatic && fallbackModel();
+      const inheritedFromAccount = automatic && !fallback && enabled.some(account => preferredModel(account) === model);
+      const actualModel = account => {
+        const preference = automatic && preferredModel(account);
+        if (preference) return preference;
+        const mapped = mappedModel(account, fallback || model);
+        if (!inheritedFromAccount || mapped !== model) return mapped;
+        const models = modelCache.get(account.id + account.url + account.token)?.value?.models;
+        if (!models?.length || models.some(item => item.id === mapped)) return mapped;
+        return account.env?.ANTHROPIC_MODEL && models.some(item => item.id === account.env.ANTHROPIC_MODEL) ? account.env.ANTHROPIC_MODEL : models[0].id;
+      };
+      const rank = account => modelRank(account,model,actualModel(account));
+      const usableModel = account => countTokens || rank(account) < 3;
       const harnessSession = req.headers['x-my-agents-session'];
       if (trusted && typeof harnessSession === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(harnessSession)) {
         sessionId = harnessSession.toLowerCase();
@@ -281,7 +295,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
       } else if (preferred && candidates.includes(preferred)) {
         candidates = [preferred, ...candidates.filter(a => a !== preferred)];
       }
-      if(!countTokens&&!delegated&&!isOAuth&&!pinned&&snapshot.mode==='failover')candidates.sort((a,b)=>modelRank(a,model)-modelRank(b,model));
+      if(!countTokens&&!delegated&&!isOAuth&&!pinned&&snapshot.mode==='failover')candidates.sort((a,b)=>rank(a)-rank(b));
       candidates=candidates.filter(a=>delegated||isOAuth||usableModel(a));
       let turn;
       if (sessionId && endpoint.endsWith('/messages')) {
@@ -302,12 +316,16 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
       // Never send the local proxy credential to an OAuth service.
       if (isOAuth && (req.headers.authorization === 'Bearer ' + snapshot.localToken || req.headers['x-api-key'] === snapshot.localToken)) return fail(400, '本地代理凭证不能用于 OAuth，请使用 API Token 模式');
       let index = 0;
-      function attempt() {
+      async function attempt() {
         if (res.destroyed) return;
         lastAttemptCaptured = false;
         const account = candidates[index++];
         if (!account) return fail(503, routable.length ? '所有可用上游仍在冷却，请按 Retry-After 重试；未禁用账号或更改会话引擎' : '没有已启用且可连接的模型路由，请恢复账号或来源节点连接');
         if (account.id && !accountsOf().some(a => a.id === account.id && a.enabled)) return attempt();
+        if (inheritedFromAccount && !preferredModel(account) && mappedModel(account, model) === model) {
+          await discoverModels(account, sessionId, !!pinned);
+          if (res.destroyed) return;
+        }
         const preference = !isOAuth && (delegated || snapshot.sessionRoutes?.[sessionId] || (snapshot.mode === 'manual' && snapshot.selected));
         const fallback = index > 1 || !!(preference && preference !== account.id);
         if (turn) Object.assign(turn, { accountId:account.id, accountName:account.name, fallback, lastStatus:0 });
@@ -324,10 +342,8 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           const parsed = JSON.parse(body.toString());
           attemptInfo.routing.effort = reasoningEffort(parsed);
           if (typeof parsed.model === 'string') {
-            const map = account.modelMap;
-            const key = Object.keys(map).find(k => k !== '*' && parsed.model.toLowerCase().includes(k.toLowerCase()));
-            const mapped = map[parsed.model] || map[key] || map['*'];
-            if (mapped) { parsed.model = mapped; attemptInfo.routing.actualModel = mapped; data = Buffer.from(JSON.stringify(parsed)); }
+            const mapped = actualModel(account);
+            if (mapped !== parsed.model) { parsed.model = mapped; attemptInfo.routing.actualModel = mapped; data = Buffer.from(JSON.stringify(parsed)); }
           }
         } catch {}
         const headers = cleanHeaders(req.headers);
@@ -339,9 +355,13 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
         const association = associateBridge(account, trace);
         if (association) headers[TRACE_HEADER] = association;
         observeRoute({ ...attemptInfo, purpose, upstreamId: account.id, upstreamName: account.name, model: attemptInfo.routing.actualModel });
+        delete headers['x-my-agents-default-model'];
         delete headers['x-my-agents-session'];
         delete headers['x-my-agents-account'];
-        if (account.delegateAccount) headers['x-my-agents-account'] = account.delegateAccount;
+        if (account.delegateAccount) {
+          headers['x-my-agents-account'] = account.delegateAccount;
+          if (automatic) headers['x-my-agents-default-model'] = attemptInfo.routing.actualModel;
+        }
         delete headers['accept-encoding'];
         headers['accept-encoding'] = 'identity';
         headers['content-length'] = data.length;
@@ -551,17 +571,17 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
     const pinned = config.sessionRoutes[String(sessionId).toLowerCase()];
     const account = accountId ? accountsOf().find(a => a.enabled && a.id === accountId) : accountsOf().find(a => a.enabled && a.id === (pinned || config.selected)) || accountsOf().find(a => a.enabled);
     if (accountId && !account) throw new Error('账号不存在或已禁用');
-    if (!account || account.authType === 'passthrough') return { models: [], available: false, accountName: account?.name || '', forcedModel: '' };
+    if (!account || account.authType === 'passthrough') return { models: [], available: false, accountName: account?.name || '', accountId: account?.id || '', preferredModel: '', forcedModel: '' };
     if (refresh) modelCache.delete(account.id + account.url + account.token);
-    return { ...await discoverModels(account, sessionId, !!pinned), accountName: account.name, forcedModel: account.modelMap['*'] || '' };
+    return { ...await discoverModels(account, sessionId, !!pinned), accountName: account.name, accountId: account.id, preferredModel: preferredModel(account), forcedModel: account.modelMap['*'] || '' };
   }
 
-  function configuredTarget(sessionId = '', clientModel = '') {
-    const id = String(sessionId).toLowerCase(), pinned = config.sessionRoutes[id];
+  function configuredTarget(sessionId = '', clientModel = '', accountId) {
+    const id = String(sessionId).toLowerCase(), pinned = accountId ?? config.sessionRoutes[id];
     const account = accountsOf().find(a => a.enabled && a.id === (pinned || config.selected)) || (config.mode !== 'manual' ? accountsOf().find(a => a.enabled) : null);
     if (!account) return null;
     const map = account.modelMap || {}, key = clientModel && Object.keys(map).find(k => k !== '*' && clientModel.toLowerCase().includes(k.toLowerCase()));
-    return { accountName: account.name, model: map[clientModel] || map[key] || map['*'] || clientModel, mode: config.mode, pinned: !!pinned };
+    return { preferredModel: preferredModel(account), accountName: account.name, model: map[clientModel] || map[key] || map['*'] || clientModel, mode: config.mode, pinned: !!pinned };
   }
 
   // Live view of sessions that recently went through the proxy, plus per-session account pins.

@@ -96,7 +96,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
           if (existing) { opened = await connection.peer.call('session.attach', { sid, after: 0 }); if (opened.sessionId) proxy.resolveReady(opened.sessionId); if (opened.state) Object.assign(proxy.state, opened.state); } else {
           const nativeOnly = options.nativeOnly || (!!options.resume && !!options.sessionId && await probeNative(engine.id, options.sessionId));
           const env = routeEnv && !nativeOnly ? await routeEnv(options) : null;
-          opened = await peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, nativeOnly, ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
+          opened = await peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, useAccountModel: options.useAccountModel, nativeOnly, ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
           }
         }
         catch (e) { sessions.delete(sid); throw e; }
