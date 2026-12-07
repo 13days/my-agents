@@ -24,3 +24,8 @@ test('unmatched tags, plain lists and empty Markdown headings remain readable', 
     [['Empty'],[]], [['Next'],[{text:'<example>\n- entry'}]],
   ]);
 });
+
+test('multiword block names survive in the reader alongside ordinary XML attributes', () => {
+  const rows = split('<permissions instructions>\nrules\n</permissions instructions>\n<tools type="list">\nitems\n</tools>');
+  assert.deepEqual(rows.map(r => r.path), [['permissions instructions'], ['tools']]);
+});

@@ -160,6 +160,7 @@ test('Codex separates archived skill instructions, preserving their original tex
   const { turns } = codexReplay(fp, store, 's');
   assert.deepEqual(turns.map(turn => turn.messageRole), ['developer', 'system', undefined, undefined, undefined, 'developer', 'developer', 'developer']);
   assert.deepEqual(turns[0].contexts.map(c => [c.kind, c.text]), [['developer', 'Before'], ['skills', catalog], ['developer', 'After'], ['developer', example.replace(/\r\n/g, '\n')]]);
+  assert.deepEqual(turns[0].contexts.map(c => c.blockName), [undefined, '<skills_instructions>', undefined, undefined]);
   assert.deepEqual(turns.flatMap(tr => tr.contexts || []).filter(isReplayReminder).map(c => [c.kind,c.text]),
     [['skills', catalog], ['skills', '<skills_instructions>another list</skills_instructions>'], ['skill', loaded], ['sr', 'Reminder'], ['skills', catalog]]);
   assert.deepEqual(turns[6].contexts.map(c => [c.kind, c.text]), [['developer', 'One'], ['sr', 'Reminder'], ['developer', 'Two'], ['skills', catalog]]);
@@ -169,4 +170,13 @@ test('Codex separates archived skill instructions, preserving their original tex
   const legacy = { kind: 'developer', source: 'transcript', text: rules };
   assert.deepEqual(replayContextParts('codex', legacy).map(c => c.text), ['Before', catalog, 'After']);
   assert.deepEqual(replayContextParts('claude', legacy), [legacy]);
+});
+
+test('instruction block names use the original tag or leading heading', () => {
+  const { replayBlockName } = require('../conversation-state');
+  assert.equal(replayBlockName('<permissions instructions>\nrules'), '<permissions instructions>');
+  assert.equal(replayBlockName('<future:mode version="2">rule'), '<future:mode>');
+  assert.equal(replayBlockName('\n## Example heading ##\r\nbody'), 'Example heading');
+  assert.equal(replayBlockName('Plain text\n## Later heading'), '');
+  assert.equal(replayBlockName('~~~xml\n<tools>\n~~~'), '');
 });

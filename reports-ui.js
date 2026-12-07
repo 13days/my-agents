@@ -342,8 +342,11 @@ function splitPromptSections(source) {
     if (tag && !/\/\s*>\s*$/.test(line)) {
       if (!tag[1]) tags.push({ name: tag[2], token });
       else if (tags.at(-1)?.name === tag[2]) {
-        tags.pop().token.open = tag[2];
-        token.close = true;
+        const name = line.trim().slice(2, -1).trim();
+        if (name === tag[2] || tags.at(-1).token.line.trim() === '<' + name + '>') {
+          tags.pop().token.open = name;
+          token.close = true;
+        }
       }
     }
     tokens.push(token);

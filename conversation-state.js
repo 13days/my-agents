@@ -262,6 +262,19 @@
     return ctx.kind === 'sr' || ctx.kind === 'skills' || ctx.kind === 'skill';
   }
 
+  // Native prompts use both XML-style tags and names such as <permissions instructions>.
+  // Attribute values belong to the original text, not the block's display name.
+  function replayBlockName(text) {
+    if (typeof text !== 'string') return '';
+    const tag = /^\s*<([a-z][\w:.-]*)(?:[ \t]+([^<>\r\n]*?))?[ \t]*\/?>/i.exec(text);
+    if (tag) {
+      const extra = tag[2]?.trim();
+      const name = extra && /^[\w.:-]+(?:[ \t]+[\w.:-]+)*$/.test(extra) ? tag[1] + ' ' + extra : tag[1];
+      return '<' + name + '>';
+    }
+    return /^\s*#{1,6}[ \t]+([^\r\n]+)/.exec(text)?.[1].trim().replace(/\s+#+$/, '') || '';
+  }
+
   // Older nodes return CLI skill injections inside generic transcript contexts.
   // Use the same envelope rules when reading a native record and when displaying those replays.
   function replayContextParts(engine, ctx) {
@@ -359,5 +372,5 @@
     return replay;
   }
 
-  return { isReplayReminder, replayContextParts, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { isReplayReminder, replayBlockName, replayContextParts, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

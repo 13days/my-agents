@@ -2488,6 +2488,7 @@ function renderReplay(wrap, r) {
       if (!node.open || node.childElementCount > 1) return;
       const body = el('div', 'trace-content'); populate(body); node.append(body);
     });
+    return node;
   }
   function context(ctx) {
     const sr = ConversationState.isReplayReminder(ctx), name = labels[ctx.kind] || labels.context;
@@ -2508,28 +2509,29 @@ function renderReplay(wrap, r) {
   }
   const linkedCaptures = new Set(turns.flatMap(tr => tr.round ? [tr.round.id] : []));
   const sectionNames = new Map([
-    ['permissions instructions', ui('权限设置', 'Permissions', '権限設定')],
-    ['collaboration_mode', ui('协作模式', 'Collaboration mode', 'コラボレーションモード')],
-    ['tools', ui('工具', 'Tools', 'ツール')],
-    ['multi_agent_role', ui('多智能体角色', 'Agent role', 'エージェントの役割')],
-    ['multi_agent_mode', ui('多智能体协作', 'Agent collaboration', 'エージェント連携')],
+    ['<skills_instructions>', labels.skills],
+    ['<permissions instructions>', ui('权限设置', 'Permissions', '権限設定')],
+    ['<collaboration_mode>', ui('协作模式', 'Collaboration mode', 'コラボレーションモード')],
+    ['<tools>', ui('工具', 'Tools', 'ツール')],
+    ['<multi_agent_role>', ui('多智能体角色', 'Agent role', 'エージェントの役割')],
+    ['<multi_agent_mode>', ui('多智能体协作', 'Agent collaboration', 'エージェント連携')],
   ]);
   function renderInstructions(row, filtered) {
     const role = row.instructionRole, sections = row.contexts;
-    const titles = sections.map(ctx => {
-      if (ctx.kind !== role) return labels[ctx.kind] || labels.context;
-      const tag = /^\s*<([\w.:-]+(?: [\w.:-]+)*)>/.exec(ctx.text)?.[1];
-      return sectionNames.get(tag) || tag || (sections.length > 1 ? ui('指令正文', 'Instructions', '指示本文') : compact(ctx.text));
-    });
-    const preview = [...new Set(titles)];
+    const n = sections.length;
+    const preview = [ui(n + ' 块', n + (n === 1 ? ' block' : ' blocks'), n + ' ブロック')];
     if (!filtered && row.turn.images) preview.push(ui('图片', 'Images', '画像') + ' × ' + row.turn.images);
-    event('context', labels[role], preview.join(' · '), labels.transcript, sections.length ? body => {
-      for (const [i, section] of sections.entries()) {
-        const show = host => host.append(createPromptView(section.text || '').element);
-        if (sections.length === 1) show(body);
-        else disclosure(body, titles[i], show);
+    const message = event('context', labels[role], preview.join(' · '), labels.transcript, n ? body => {
+      body.classList.add('trace-blocks');
+      for (const section of sections) {
+        const name = section.blockName || ConversationState.replayBlockName(section.text);
+        const label = sectionNames.get(name) || (section.kind !== role && labels[section.kind]);
+        const title = label || name || ui('指令正文', 'Instructions', '指示本文');
+        const item = disclosure(body, title, host => host.append(createPromptView(section.text || '').element));
+        if (name && name !== title) item.firstElementChild.append(' ', el('code', 'trace-block-name', name));
       }
     } : null);
+    if (n) message.open = true;
   }
   function renderTurn(row) {
     const { turn, contexts } = row;

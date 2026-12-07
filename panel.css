@@ -309,6 +309,10 @@ summary.trace-line:hover, .trace-event[open] > summary { background: var(--panel
 .trace-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trace-meta { font: .68rem/1.4 var(--mono); overflow-wrap: anywhere; }
 .trace-content { padding: 8px; overflow-wrap: anywhere; }
+.trace-blocks { padding: 0 8px 4px; margin-inline-start: 8px; border-inline-start: 1px solid var(--border); }
+.trace-blocks > .trace-disclosure { padding: 0; }
+.trace-blocks > .trace-disclosure > summary { padding-block: 5px; color: var(--text); overflow-wrap: anywhere; }
+.trace-block-name { color: var(--muted); font: .74rem/1.4 var(--mono); margin-inline-start: .4em; }
 .trace-body { margin: 5px 0; padding: 10px; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code-bg); color: var(--text); font: .76rem/1.6 var(--mono); }
 .prompt-view { min-width: 0; margin-block: 5px 10px; white-space: normal; font-size: .8rem; line-height: 1.55; color: var(--text); }
 .prompt-toolbar, .prompt-modes { display: flex; align-items: center; gap: 3px; }

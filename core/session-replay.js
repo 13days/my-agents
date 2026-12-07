@@ -3,7 +3,7 @@ const { claudeRelayMessage } = require('./claude-relay-message');
 const { toolModel } = require('./tool-model');
 const { codexRecord, codexUserText, codexAssistantText, toolOutput, SKIP_MESSAGES } = require('../engines/codex/sessions');
 const { recentCaptureInputs } = require('./capture-inputs');
-const { replayContextParts, isReplayReminder } = require('../conversation-state');
+const { replayContextParts, isReplayReminder, replayBlockName } = require('../conversation-state');
 const { reasoningText } = require('../engines/codex/runner');
 
 // The delivery header may also be quoted inside a reminder or command input.
@@ -81,6 +81,12 @@ function replayInstructions(engine, role, content) {
       // Skill documentation can itself contain examples of system reminders.
       if (isReplayReminder(part)) { input.contexts.push(part); continue; }
       input.contexts.push(...replayInput(part.text, part.kind).contexts);
+    }
+  }
+  if (role === 'developer' || role === 'system') {
+    for (const section of input.contexts) {
+      const name = replayBlockName(section.text);
+      if (name) section.blockName = name;
     }
   }
   return input;
