@@ -2093,6 +2093,18 @@ async function checkCodexPool(accountId) {
     request.on('error', () => { clearTimeout(timer); reject(new Error('账号连接检查失败，请检查集群出网状态')); });
   });
 }
+async function setClaudeSessionRouteCluster(sessionId, accountId) {
+  const localResult = accountRouter.setSessionRoute(sessionId, accountId || '');
+  let switchedNow = !!localResult?.switchedNow;
+  if (clusterNetwork && clusterConfig?.members?.length) {
+    const row = accountId ? accountRouter.status().accounts.find(a => a.id === accountId) : null;
+    const globalId = accountId && row && !row.managed && !row.shared ? `cluster:${machineId()}:${accountId}` : (accountId || '');
+    const peers = clusterConfig.members.filter(m => m.id !== machineId() && !m.witness && clusterNetwork.peer(m.id));
+    const results = await Promise.all(peers.map(m => clusterNetwork.call(m.id, 'accounts.sessionRoute', { sessionId, accountId: globalId }, { timeout: 5000 }).catch(() => null)));
+    if (results.some(r => r?.switchedNow)) switchedNow = true;
+  }
+  return { ...localResult, switchedNow };
+}
 function combinedAccountSessions() {
   const claude = accountRouter.sessions(), codex = accountPool.codexStatus();
   return { ...claude, codexRouting: { mode: codex.mode, selected: codex.selected, pins: codex.manualRoutes, lastAccounts: codex.routes }, accounts: [...claude.accounts.map(a => ({ ...a, engine: 'claude' })), ...codex.accounts.map(a => ({ ...a, engine: 'codex' }))], routes: { ...claude.routes, ...codex.manualRoutes }, items: [...claude.items, ...codexProxy.sessions(), ...subscriptionProxy.sessions(), ...codexBridge.sessions()] };
@@ -2602,7 +2614,7 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     routes: engine => engine === 'codex' ? { ...accountPool.codexStatus(), engine: 'codex', pins: accountPool.codexStatus().routes } : ({ ...accountRouter.status(), pins: accountRouter.sessions().routes }),
     route: (input, engine) => engine === 'codex' ? (accountPool.setRouting({ ...accountPool.codexStatus(), ...input }), accountPool.codexStatus()) : accountRouter.route(input),
     resetRoutes: engine => engine === 'codex' ? accountPool.resetCodex() : accountRouter.reset(),
-    pinRoute: (id, accountId, engine) => engine === 'codex' ? accountPool.pinCodex(id, accountId) : accountRouter.setSessionRoute(id, accountId),
+    pinRoute: (id, accountId, engine) => engine === 'codex' ? accountPool.pinCodex(id, accountId) : setClaudeSessionRouteCluster(id, accountId),
     codex: () => { const { version, authMode, capture } = codexStatus(); return { version, authMode, capture }; },
     setCodexCapture: capture => writePanelConfig({ ...readPanelConfig(), codexCapture: capture }),
     watch: imWatch,
@@ -3430,7 +3442,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'POST' && parts[2] === 'import') return sendJSON(res, 200, accountRouter.importSettings());
         if (req.method === 'POST' && parts[2] === 'setup') return sendJSON(res, 200, accountRouter.setup());
         if (req.method === 'POST' && parts[2] === 'reset') return sendJSON(res, 200, accountRouter.reset());
-        if (req.method === 'PUT' && parts[2] === 'sessions' && parts.length === 4) { const body = JSON.parse(await readBody(req)); if (body.engine === 'codex') { accountPool.pinCodex(decodeURIComponent(parts[3]), body.accountId || ''); await accountPool.refresh(); return sendJSON(res, 200, combinedAccountSessions()); } accountRouter.setSessionRoute(decodeURIComponent(parts[3]), body.accountId || ''); return sendJSON(res, 200, combinedAccountSessions()); }
+        if (req.method === 'PUT' && parts[2] === 'sessions' && parts.length === 4) { const body = JSON.parse(await readBody(req)); if (body.engine === 'codex') { accountPool.pinCodex(decodeURIComponent(parts[3]), body.accountId || ''); await accountPool.refresh(); return sendJSON(res, 200, combinedAccountSessions()); } const switched = await setClaudeSessionRouteCluster(decodeURIComponent(parts[3]), body.accountId || ''); return sendJSON(res, 200, { ...combinedAccountSessions(), switchedNow: !!switched?.switchedNow }); }
         return sendJSON(res, 405, { error: 'method not allowed' });
       } catch (e) { return sendJSON(res, 400, { error: e instanceof SyntaxError ? 'JSON 格式无效' : e.message }); }
     }
@@ -3978,6 +3990,11 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, ownedSessions: () => manager.liveSessions(), canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
   clusterNetwork.handle('accounts.configureProxy', (_, input) => saveClaudeProxy(input));
+  clusterNetwork.handle('accounts.sessionRoute', (_, { sessionId, accountId }) => {
+    const prefix = 'cluster:' + machineId() + ':';
+    const localId = typeof accountId === 'string' && accountId.startsWith(prefix) ? accountId.slice(prefix.length) : (accountId || '');
+    return accountRouter.setSessionRoute(sessionId, localId);
+  });
   clusterNetwork.handle('accounts.observation', (_, { sessionId, window }) => proxyObservation.status(sessionId, null, window));
   clusterNetwork.handle('accounts.models', (_, {engine,sessionId,refresh}) => engine==='codex'?codexPoolModels({sessionId,refresh}):accountRouter.models({sessionId,refresh}));
   clusterNetwork.handle('accounts.catalog', () => accountPool.catalog());

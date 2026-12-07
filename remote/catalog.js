@@ -174,7 +174,7 @@ group('accounts', [
     [engine+'-check','POST','accounts/'+engine+'/check','检查账号及可用模型','accountId'],
     [engine+'-import','POST','accounts/'+engine,'导入授权','auth?, name?'],
     [engine+'-proxy','POST','accounts/'+engine+'/proxy','配置代理账号','url, token, name?'],
-    [engine+'-route','PUT','accounts/'+engine+'/routing','更新账号路由','mode, selected?'],
+    [engine+'-route','PUT','accounts/'+engine+'/routing','更新账号路由与备用优先级','mode?, selected?, order?'],
     [engine+'-edit','PUT','accounts/'+engine+'/:id','修改账号','账号配置对象'],
     [engine+'-remove','DELETE','accounts/'+engine+'/:id','移除账号'],
   ]),

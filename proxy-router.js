@@ -52,11 +52,16 @@ function sessionIdOf(parsed) {
 const SESSION_ROUTES_MAX = 500, LIVE_TTL = 30 * 60 * 1000;
 function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCapture = () => ({}), observeRoute = () => {}, associateBridge = () => '', recoveryWaitMs = 65000 }) {
   const file = path.join(dir, 'panel-proxy.json');
-  let config = { mode: 'manual', selected: '', accounts: [], localToken: crypto.randomBytes(32).toString('hex') };
+  let config = { mode: 'manual', selected: '', order: [], accounts: [], localToken: crypto.randomBytes(32).toString('hex') };
   if (fs.existsSync(file)) config = { ...config, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
   if (!config.sessionRoutes || typeof config.sessionRoutes !== 'object' || Array.isArray(config.sessionRoutes)) config.sessionRoutes = {};
   let shared = [], prepare = null, routeObserver = null, poolRequired = false;
-  const accountsOf = () => [...config.accounts, ...shared];
+  const sortByOrder = (list, order) => {
+    if (!Array.isArray(order) || !order.length) return list;
+    const rank = new Map(order.map((id, i) => [id, i]));
+    return [...list].sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 1e9) - (rank.has(b.id) ? rank.get(b.id) : 1e9));
+  };
+  const accountsOf = () => sortByOrder([...config.accounts, ...shared], config.order);
   const { createBoundedMap } = require('./core/bounded-map');
   const health = new Map();
   const countHealth = createBoundedMap({ maxEntries:512, ttlMs:86400000 });
@@ -101,7 +106,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
     } catch { return { connected: false, canImport: false, currentHost: '' }; }
   }
   function status() {
-    return { mode: config.mode, selected: config.selected, lastUsed, proxyURL: localURL, connection: connectionStatus(),
+    return { mode: config.mode, selected: config.selected, order: Array.isArray(config.order) ? config.order : [], lastUsed, proxyURL: localURL, connection: connectionStatus(),
       accounts: accountsOf().map(({ token, env, delegateAccount, ...a }) => ({ ...a, envKeys: Object.keys(env || {}), clientEnvKeys: Object.keys(env || {}).filter(k => !ROUTED_ENV.has(k)), hasToken: !!token, ...(health.get(a.id) || {}) })) };
   }
   function save(input) {
@@ -140,7 +145,8 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
     const selected = input.selected || '';
     if (selected && ![...accounts, ...shared].some(a => a.id === selected && a.enabled)) throw new Error('选中账号不存在或已禁用');
     if (input.mode === 'manual' && accounts.some(a => a.enabled) && !selected) throw new Error('手动模式请选择一个启用账号');
-    const next = { ...config, mode: input.mode, selected, accounts };
+    const order = Array.isArray(input.order) ? [...new Set(input.order.filter(id => typeof id === 'string' && id))].slice(0, 200) : (Array.isArray(config.order) ? config.order : []);
+    const next = { ...config, mode: input.mode, selected, order, accounts };
     const settingsChange = connectionStatus().connected ? prepareClientEnv(next) : null;
     atomicJSON(file, next);
     for (const a of accounts) {
@@ -470,6 +476,17 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           if (!res.headersSent && index < candidates.length && !isOAuth && !delegated) { moved = true; attempt(); }
           else fail(502, '上游连接失败或超时');
         });
+        if (turn && !isOAuth && !delegated) {
+          turn.switchTo = nextAccount => {
+            if (!nextAccount || nextAccount.id === account.id || moved || res.headersSent || res.destroyed) return false;
+            moved = true;
+            turn.switchTo = null;
+            candidates.splice(index, 0, nextAccount);
+            try { upstream.destroy(); } catch {}
+            attempt();
+            return true;
+          };
+        }
         upstream.end(data);
       }
       // Respect cooldowns, but keep a request alive for short recovery windows.
@@ -551,10 +568,11 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
   function sessions() {
     const now = Date.now();
     for (const [id, e] of live) if (!e.active.size && now - e.lastAt > LIVE_TTL) live.delete(id);
-    const items = [...live].map(([id, e]) => ({
-      id, ...([...e.active].at(-1) || e.latest), running:e.active.size > 0, inflight:e.active.size,
-      lastAt:e.lastAt, routeAccountId:config.sessionRoutes[id] || '',
-    }));
+    const items = [...live].map(([id, e]) => {
+      const { switchTo: _s, ...latest } = [...e.active].at(-1) || e.latest || {};
+      return { id, ...latest, running:e.active.size > 0, inflight:e.active.size,
+        lastAt:e.lastAt, routeAccountId:config.sessionRoutes[id] || '' };
+    });
     return { items, routes: { ...config.sessionRoutes }, accounts: accountsOf().map(a => ({ id: a.id, name: a.name, enabled: a.enabled })), mode: config.mode, selected: config.selected };
   }
   function setSessionRoute(sessionId, accountId) {
@@ -571,13 +589,22 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
     const next = { ...config, sessionRoutes: routes };
     atomicJSON(file, next);
     config = next;
-    return sessions();
+    // Clear cooldown on the newly chosen target and immediately switch any in-flight turn waiting for headers.
+    const targetId = accountId || (config.mode === 'manual' ? config.selected : '');
+    if (targetId) { health.delete(targetId); countHealth.delete(targetId); }
+    const target = targetId && accountsOf().find(a => a.id === targetId && a.enabled);
+    let switchedNow = false;
+    if (target) {
+      const entry = live.get(id);
+      if (entry?.active?.size) for (const activeTurn of entry.active) if (activeTurn.switchTo?.(target)) switchedNow = true;
+    }
+    return { ...sessions(), switchedNow };
   }
   // Switch mode / selected account without touching stored credentials (used by Feishu /route).
   function route({ mode = config.mode, selected = config.selected } = {}) {
     if (!accountsOf().some(a => a.id === selected && a.enabled)) selected = '';
     return save({ mode, selected, accounts: accountsOf().map(({ token, env, delegateAccount, ...a }) => a) });
   }
-  return { requirePool: value => { poolRequired=!!value; }, setRoutingObserver: fn => { routeObserver = fn; }, applyPoolRouting: input => { if (config.mode === input.mode && config.selected === input.selected) return; config={...config,mode:input.mode,selected:input.selected};atomicJSON(file,config); }, setPreparation: fn => { prepare = fn; }, exportAccounts: () => JSON.parse(JSON.stringify(config.accounts)), sharedCatalog: () => ({ token: config.localToken, accounts: config.accounts.filter(a => a.enabled && a.authType !== 'passthrough').map(({ id, name, modelMap }) => ({ id, name, modelMap })) }), setShared: accounts => { for (const account of accounts) {const old=shared.find(row=>row.id===account.id);if(old&&old.token!==account.token){health.delete(account.id);countHealth.delete(account.id);}} shared = accounts; }, status, save, saveValidated, route, importSettings, setup, handle, clientEnv, modelEnvForSession, models, configuredTarget, sessions, setSessionRoute, reset: () => { health.clear(); countHealth.clear(); modelHealth.clear(); return status(); } };
+  return { requirePool: value => { poolRequired=!!value; }, setRoutingObserver: fn => { routeObserver = fn; }, applyPoolRouting: input => { const order = Array.isArray(input.order) ? [...new Set(input.order.filter(id => typeof id === 'string' && id))].slice(0, 200) : (Array.isArray(config.order) ? config.order : []); if (config.mode === input.mode && config.selected === input.selected && JSON.stringify(config.order || []) === JSON.stringify(order)) return; config={...config,mode:input.mode,selected:input.selected,order};atomicJSON(file,config); }, setPreparation: fn => { prepare = fn; }, exportAccounts: () => JSON.parse(JSON.stringify(config.accounts)), sharedCatalog: () => ({ token: config.localToken, accounts: config.accounts.filter(a => a.enabled && a.authType !== 'passthrough').map(({ id, name, modelMap }) => ({ id, name, modelMap })) }), setShared: accounts => { for (const account of accounts) {const old=shared.find(row=>row.id===account.id);if(old&&old.token!==account.token){health.delete(account.id);countHealth.delete(account.id);}} shared = accounts; }, status, save, saveValidated, route, importSettings, setup, handle, clientEnv, modelEnvForSession, models, configuredTarget, sessions, setSessionRoute, reset: () => { health.clear(); countHealth.clear(); modelHealth.clear(); return status(); } };
 }
 module.exports = { createRouter, parseEnvInput };

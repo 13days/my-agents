@@ -538,3 +538,36 @@ test('a keepalive-only stall after tool results ends the turn with an empty end_
   assert.match(text, /"stop_reason":"end_turn"/);
   assert.match(text, /event: message_stop/);
 });
+
+test('failover follows configured account priority order instead of raw list order', async t => {
+  const hits = [];
+  const f = await fixture(t, [
+    (_req, res) => { hits.push('a0'); res.writeHead(502); res.end('bad gateway'); },
+    (_req, res) => { hits.push('a1'); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ from: 'a1' })); },
+    (_req, res) => { hits.push('a2'); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ from: 'a2' })); },
+  ]);
+  f.router.save({ mode: 'manual', selected: 'a0', order: ['a0', 'a2', 'a1'], accounts: f.accounts });
+  assert.deepEqual(f.router.status().accounts.map(a => a.id), ['a0', 'a2', 'a1']);
+  const res = await f.send({ model: 'claude-sonnet', messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { from: 'a2' });
+  assert.deepEqual(hits, ['a0', 'a2']);
+});
+
+test('setSessionRoute clears cooldown and immediately switches an in-flight request waiting for headers', async t => {
+  const sid = '11111111-2222-4333-8444-555555555555';
+  let slowReqSeen;
+  const waited = new Promise(r => { slowReqSeen = r; });
+  const f = await fixture(t, [
+    (_req, _res) => { slowReqSeen(); }, // hangs before sending headers
+    (_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ from: 'a1' })); },
+  ]);
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
+  const reqPromise = f.send({ model: 'claude-sonnet', metadata: { user_id: `u_session_${sid}` }, messages: [{ role: 'user', content: 'hi' }] });
+  await waited;
+  const switched = f.router.setSessionRoute(sid, 'a1');
+  assert.equal(switched.switchedNow, true);
+  const res = await reqPromise;
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { from: 'a1' });
+});
