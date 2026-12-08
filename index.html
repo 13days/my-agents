@@ -1949,6 +1949,12 @@ async function setSessionPin(item, enabled) {
 }
 let listPage = { key: '', index: 0 };
 const LIST_PAGE_SIZE = 80;
+function listedConversation(id) {
+  if (!id) return null;
+  const row = state.items.find(item => item.key === id);
+  if (row && !row.previousSessionId && !state.items.some(item => item.previousSessionId === id)) return row;
+  return ConversationState.sessionGroups(state.items).find(group => group.key === id || group.stages?.some(stage => stage.key === id));
+}
 function renderList({ revealCurrent = false } = {}) {
   if (splitFrame) return;
   const kw = state.keyword.toLowerCase();
@@ -2156,7 +2162,12 @@ function editSession(item, action) {
         chatPageCache.delete(id);
         if (sessionNavigation?.current === id) sessionNavigation.current = '';
       }
-      else { item.name = result.title; item.titleSource = 'manual'; const stored = state.items.find(it => it.key === target); if (stored) { stored.name = result.title; stored.titleSource = 'manual'; } }
+      else {
+        const named = { name:result.title, titleSource:'manual', titleUpdatedAt:result.titleUpdatedAt || Date.now() };
+        Object.assign(item, named);
+        const stored = state.items.find(it => it.key === target);
+        if (stored) Object.assign(stored, named);
+      }
       if (state.type === 'sessions') {
         if (state.current === target) { if (removing) { chatAbort?.abort(); state.current = null; showEmpty(); } else $('#title').firstChild.textContent = result.title; }
         renderList(); document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(state.items).length;
@@ -2335,7 +2346,7 @@ $('#newName').addEventListener('keydown', e => { if (e.key === 'Enter') createIt
 
 const sessionVisitHistory = createSessionVisitHistory($('#session-history'), {
   icon, rt, current: () => state.current,
-  title: id => state.items.find(item => item.key === id)?.name,
+  title: id => listedConversation(id)?.name,
   open: id => openSessionChat(id),
 });
 const sessionTagView = createSessionTagView({ api, rt, esc, icon, groups: () => ConversationState.sessionGroups(state.items),
@@ -4072,15 +4083,16 @@ function installAccountModelPicker(dialog) {
 async function loadChatModels(force = false) {
   const select = $('#chat-model');
   if (!select || select.tagName !== 'SELECT' || chatModelMode(chatView) !== 'panel' || chatView.sessionId && !chatView.settingsOpen) return;
-  const accountId = $('#chat-route')?.value || '';
-  const key = JSON.stringify([chatView.engine, accountId, routeInfo?.selected, routeInfo?.mode, chatView.sessionId]);
+  const accountId = chatRouteChoice(chatView);
+  const sessionId = chatView.switchMachine ? '' : chatView.sessionId || '';
+  const key = JSON.stringify([chatView.engine, accountId, routeInfo?.selected, routeInfo?.mode, sessionId]);
   if (!force && select.dataset.modelsKey === key) return;
   select.dataset.modelsKey = key;
   const request = select.modelsRequest = (select.modelsRequest || 0) + 1;
   const hint = $('#chat-model-hint');
   hint.textContent = rt('正在读取可用模型…', 'Loading available models…', '利用可能なモデルを読み込み中…');
   try {
-    const data = await api('GET', `proxy/models?engine=${encodeURIComponent(chatView.engine)}&accountId=${encodeURIComponent(accountId)}&sessionId=${encodeURIComponent(chatView.sessionId || '')}${force ? '&refresh=1' : ''}`);
+    const data = await api('GET', `proxy/models?engine=${encodeURIComponent(chatView.engine)}&accountId=${encodeURIComponent(accountId)}&sessionId=${encodeURIComponent(sessionId)}${force ? '&refresh=1' : ''}`);
     if (select.modelsRequest !== request) return;
     if (!select.isConnected) { delete select.dataset.modelsKey; return; }
     select.refreshModelLabels = () => {
@@ -4197,7 +4209,7 @@ function restoreChatPage(key) {
   const cached=chatPageCache.get(key);if(!cached)return false;
   chatPageCache.delete(key);chatPageCache.set(key,cached);
   chatScrollObserver?.disconnect();chatView=cached.view;
-  chatChrome(state.items.find(item=>item.key===key)?.name||cached.title,cached.path);
+  chatChrome(listedConversation(key)?.name||cached.title,cached.path);
   $('#render').replaceChildren(...cached.nodes);
   mountChatToolbar();
   if (chatView.language && chatView.language !== lang) {
@@ -4252,7 +4264,7 @@ async function refreshSessionList() {
     if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open]')) return;
     if (chatView.optimisticItem && !items.some(item => item.key === chatView.sessionId)) items.unshift(chatView.optimisticItem);
     else if (items.some(item => item.key === chatView.sessionId)) chatView.optimisticItem = null;
-    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.pinnedAt, item.favoriteAt, item.running, item.upstreamWait, item.previousSessionId, item.last]));
+    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.titleUpdatedAt, item.machineId, item.engine, item.cwd, item.repository, item.gitBranch, item.pinnedAt, item.favoriteAt, item.running, item.upstreamWait, item.previousSessionId, item.last]));
     if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession) return;
     const favoritesChanged = sessionLibrary.sync(sessionFavorites);
     const tagsChanged = sessionTagView.sync(sessionTags);
@@ -4263,7 +4275,7 @@ async function refreshSessionList() {
     const focusedId = focused?.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid;
     const focusedGroup = focused?.closest('[data-group-key]')?.dataset.groupKey;
     state.items = items; renderList(); list.scrollTop = scroll;
-    const selected = items.find(item => item.key === state.current);
+    const selected = listedConversation(state.current);
     if ($('#chat-messages')) {
       if (selected) $('#title').firstChild.textContent = selected.name;
       updateChatStopControl(chatView);
@@ -4342,6 +4354,10 @@ function routeOf(id) {
   const used = accountId && r.accounts.find(account => account.id === accountId);
   return e || pin || used ? { ...e, accountName: used?.email || e?.accountName || used?.name, pin, pinName } : null;
 }
+function chatRouteChoice(v) {
+  if (!v.sessionId || v.switchMachine && v.handoffAccount !== undefined) return (v.switchMachine ? v.handoffAccount : v.accountId) || '';
+  return routeInfo?.routes?.[v.sessionId.toLowerCase()] || '';
+}
 function routeOptions(current) {
   const r = routeInfo, opts = [`<option value="">${esc(routeGlobalLabel())}</option>`];
   for (const a of (r ? r.accounts : []).filter(a => (!a.engine || a.engine === (chatView?.engine === 'deepseek' ? 'claude' : chatView?.engine || 'claude')) && (a.enabled || a.id === current))) opts.push(`<option value="${esc(a.id)}"${a.id === current ? ' selected' : ''}${a.enabled ? '' : ' disabled'}>📌 ${esc(a.email || a.name)}</option>`);
@@ -4371,7 +4387,7 @@ function paintRoutes() {
     if (chatView.settingsOpen) refreshChatModelState(chatView);
     const sel = $('#chat-route');
     if (sel && document.activeElement !== sel) {
-      const cur = chatView.sessionId ? ((routeInfo && routeInfo.routes[chatView.sessionId.toLowerCase()]) || '') : (chatView.accountId || '');
+      const cur = chatRouteChoice(chatView);
       const html = routeOptions(cur); if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; syncChatPicker(sel); }
       loadChatModels();
     }
@@ -4610,15 +4626,15 @@ async function openSessionChat(id, { fresh=false } = {}) {
   selectSessionInList(id);
   if(!fresh&&restoreChatPage(id))return;
   const controller = openSessionChat.abort = typeof AbortController === 'function' ? new AbortController() : null;
-  chatChrome(state.items.find(item => item.key === id)?.name || t('tabs').sessions, '');
+  chatChrome(listedConversation(id)?.name || t('tabs').sessions, '');
   $('#render').innerHTML = `<p class="route-muted">${esc(rt('正在读取会话…', 'Loading session…', '会話を読み込み中…'))}</p>`;
   try {
     const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages?limit=30`, null, controller ? { signal: controller.signal } : undefined), initialEngineLoad]);
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
     if (!Array.isArray(d.messages)) throw new Error(rt('会话数据暂未就绪，请稍后重试', 'Session data is not ready. Please try again.', '会話データを準備中です。しばらくしてから再試行してください'));
-    chatView = { sessionId: id, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
+    chatView = { sessionId: id, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', workspaceId:d.workspaceId, worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
     const first = d.messages.find(m => m.role === 'user');
-    chatChrome(state.items.find(item => item.key === id)?.name || (first ? ConversationState.titleText(first.text).slice(0, 60) || rt('图片对话','Image conversation', '画像を含む会話') : id.slice(0, 8)), (d.project || '').replace(/^\/Users\/[^/]+/, '~'));
+    chatChrome(listedConversation(id)?.name || (first ? ConversationState.titleText(first.text).slice(0, 60) || rt('图片对话','Image conversation', '画像を含む会話') : id.slice(0, 8)), (d.project || '').replace(/^\/Users\/[^/]+/, '~'));
     renderChat();
     if (d.liveReplay) streamChat(chatView, { reconnect: true });
   } catch (e) {
@@ -4637,7 +4653,7 @@ async function loadChatExecution(v) {
   const machine = $('#chat-machine'), project = $('#chat-project-map'); if (!machine || !project) return;
   try {
     const data = await api('GET', 'workspaces'); if (chatView !== v || !machine.isConnected) return;
-    const id = v.machineId || (!v.sessionId && data.config.defaultMachine) || data.selfId; v.machineId = id;
+    const id = v.machineId === 'local' ? data.selfId : v.machineId || (!v.sessionId && data.config.defaultMachine) || data.selfId; v.machineId = id;
     if (!v.sessionId && !v.cwd) v.cwd = data.machines.find(item => item.id === id)?.defaultDirectory || '';
     v.workspaceId ||= data.config.projects.find(item => item.paths[id] === (v.worktree?.repository || v.cwd))?.id || '';
     const folder = $('#chat-launch-folder');
@@ -4652,7 +4668,7 @@ async function loadChatExecution(v) {
     };
     const renderExecutionLabels = () => {
       const id = v.machineId;
-      machine.innerHTML = data.machines.map(item => `<option value="${esc(item.id)}"${item.id === id ? ' selected' : ''}${!item.online && item.id !== id ? ' disabled' : ''}>${esc(item.label || item.id)}${v.sessionId && item.label !== item.id ? ' (' + esc(item.id) + ')' : ''}${item.online ? '' : ' · ' + esc(rt('未连接', 'Disconnected', '未接続'))}</option>`).join('');
+      machine.innerHTML = data.machines.map(item => `<option value="${esc(item.id)}"${item.id === id ? ' selected' : ''}${!item.online && item.id !== id ? ' disabled' : ''}>${esc(item.label || item.id)}${v.sessionId && item.label && item.label.toLowerCase() !== item.id.toLowerCase() ? ' (' + esc(item.id) + ')' : ''}${item.online ? '' : ' · ' + esc(rt('未连接', 'Disconnected', '未接続'))}</option>`).join('');
       if (!Array.from(machine.options).some(option => option.value === id)) machine.add(new Option(id, id));
       machine.value = id; machine.disabled = !!v.busy;
       $('#chat-execution-hint').textContent = v.sessionId ? rt('切换机器、项目或引擎后，下次发送会接续到新会话。', 'Changing the machine, project or engine continues in a new session on your next send.', 'マシン、プロジェクト、エンジンの変更は次の送信時に新しい会話で引き継がれます。') : rt('目录在所选机器上校验。IM 主节点只接收消息。', 'Directories are validated on the execution machine. The IM leader only receives messages.', '選択した実行マシンでディレクトリを確認します。IM のリーダーはメッセージの受信を担当します。');
@@ -4876,7 +4892,7 @@ function renderChat(position = null) {
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
       ${launch ? '' : `<div class="chat-field"><span data-i18n="engine"></span>${engine}</div>`}
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-status" role="status" hidden></div><div id="chat-model-editor">${can(v.engine, 'accounts') ? `<select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small><details class="chat-custom-model"><summary data-i18n="customModel"></summary><input id="chat-custom-model" type="text" data-i18n-aria-label="modelId" placeholder="model-id" value="${esc(chatModel)}"></details>` : `<input id="chat-model" type="text" data-i18n-placeholder="default" value="${esc(chatModel)}">`}</div></div>
-      <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span data-i18n="${routeLabel}"></span><select id="chat-route" data-i18n-aria-label="${routeLabel}" data-i18n-title="${routeHint}">${routeOptions(existing ? ((routeInfo && routeInfo.routes[v.sessionId.toLowerCase()]) || '') : (v.accountId || ''))}</select></div>
+      <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span data-i18n="${routeLabel}"></span><select id="chat-route" data-i18n-aria-label="${routeLabel}" data-i18n-title="${routeHint}">${routeOptions(chatRouteChoice(v))}</select></div>
       <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
       <small id="chat-execution-hint"></small>
     </div></header>
@@ -4913,7 +4929,7 @@ function renderChat(position = null) {
   if (engineSelect) engineSelect.onchange = () => {
     if (v.engine === engineSelect.value) return;
     const draft = $('#chat-prompt').value;
-    if (v.sessionId) v.switchMachine = true;
+    if (v.sessionId) { v.switchMachine = true; v.handoffAccount = ''; }
     else v.accountId = '';
     v.engine = engineSelect.value; localStorage.setItem('panel-chat-engine', v.engine);
     renderChat(); $('#chat-prompt').value = draft; updateChatSendState(v);
@@ -4970,6 +4986,7 @@ function renderChat(position = null) {
   }
   $('#chat-route').onchange = async e => {
     const accountId = e.target.value;
+    if (v.switchMachine) { v.handoffAccount = accountId; loadChatModels(); return; }
     if (!v.sessionId) { v.accountId = accountId; loadChatModels(); return; }
     ++routeEpoch; ++routeWrites;
     const select = e.target;
@@ -5302,10 +5319,10 @@ function registerChatInSidebar(v, prompt) {
   }
   else {
     const index = state.items.findIndex(item => item.key === v.sessionId);
-    if (state.items[index].titleSource !== 'manual') state.items[index].name = ConversationState.titleText(prompt).slice(0, 80) || rt('图片对话', 'Image conversation', '画像を含む会話');
+    if (listedConversation(v.sessionId)?.titleSource !== 'manual') state.items[index].name = ConversationState.titleText(prompt).slice(0, 80) || rt('图片对话', 'Image conversation', '画像を含む会話');
     state.items.unshift(...state.items.splice(index, 1));
   }
-  $('#title').firstChild.textContent = state.items.find(item => item.key === v.sessionId).name;
+  $('#title').firstChild.textContent = listedConversation(v.sessionId).name;
   state.current = v.sessionId; sessionVisitHistory.record(v.sessionId); routeView = ''; writeRoute(); renderList();
   document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(state.items).length;
 }
@@ -5566,7 +5583,19 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (payload.sessionId && v.sessionId !== payload.sessionId) {
         const previous = v.sessionId, item = state.items.find(entry => entry.key === previous);
         v.sessionId = payload.sessionId; v.modelState = null; v.transcriptModel = null; v.modelChecked = 0;
-        if (item) { item.key = payload.sessionId; item.engine = payload.engine; }
+        if (item && payload.handoff) {
+          const named = listedConversation(previous);
+          const destination = state.items.find(row => row.key === payload.sessionId);
+          const stage = destination || { key:payload.sessionId, name:named.name, titleSource:named.titleSource, titleUpdatedAt:named.titleUpdatedAt, origin:'user' };
+          Object.assign(stage, { previousSessionId:payload.handoff.previousSessionId || previous, engine:payload.engine,
+            machineId:payload.machineId, cwd:payload.cwd, repository:payload.worktree?.repository || payload.cwd, running:true, last:Date.now() });
+          if (!destination) { state.items.unshift(stage); v.optimisticItem = stage; }
+        } else if (item && !state.items.some(row => row.key === payload.sessionId)) {
+          item.key = payload.sessionId; item.engine = payload.engine;
+        }
+        sessionListRevision++;
+        const cached = chatPageCache.get(previous);
+        if (cached?.view === v) { chatPageCache.delete(previous); chatPageCache.set(payload.sessionId, cached); }
         sessionVisitHistory.updateId(previous, payload.sessionId);
         if (state.current === previous) { state.current = payload.sessionId; if (state.type === 'sessions') { writeRoute(); renderList(); } }
       }
@@ -5574,12 +5603,19 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (payload.cwd) v.cwd = payload.cwd;
       if (payload.machineId) v.machineId = payload.machineId;
       v.switchMachine = false;
+      delete v.handoffAccount; delete v.accountId;
       v.modelChoice = run.nativeAttached ? undefined : run.model;
       const key = 'panel-session-model:' + v.engine + ':' + v.sessionId;
       if (!run.nativeAttached && localStorage.getItem(key) === run.model) localStorage.removeItem(key);
       if (shown) { resetChatModelPicker(v); paintChatModel(v); refreshChatModelState(v, { fresh: true }); }
       if (payload.handoff && shown) toast(rt(`执行位置已切换：${payload.handoff.from} → ${payload.handoff.to}；上下文：${payload.handoff.context === 'checkpoint' ? '对话检查点' : '未恢复'}`, `Execution moved: ${payload.handoff.from} → ${payload.handoff.to}; context: ${payload.handoff.context}`, `実行先を変更：${payload.handoff.from} → ${payload.handoff.to}、コンテキスト：${payload.handoff.context === 'checkpoint' ? '会話のチェックポイント' : '未復元'}`));
-      if (payload.worktree) v.worktree = payload.worktree;
+      if (payload.handoff || payload.worktree !== undefined) v.worktree = payload.worktree || null;
+      if (payload.handoff || payload.workspaceId !== undefined) v.workspaceId = payload.workspaceId || '';
+      if (shown && payload.handoff) {
+        const group = listedConversation(v.sessionId);
+        if (group) $('#title').firstChild.textContent = group.name;
+        $('#chat-messages')?.refreshExecutionLabels?.();
+      }
       if (shown && (payload.cwd || payload.engine)) {
         paintChatTrail(v);
         const workspace = $('#chat-workspace');
@@ -5588,8 +5624,8 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       v.liveId = payload.sessionId; v.lastReplayJobId = payload.jobId; resolveReady(); updateChatSendState(v); refreshRoutes();
       if (!shown) return;
       const picker = $('#chat-engine-picker');
-      if (picker) { picker.disabled = false; picker.value = v.engine; syncChatPicker(picker); }
-      if (!$('#chat-detail')) {
+      if (shown && picker) { picker.disabled = false; picker.value = v.engine; syncChatPicker(picker); }
+      if (shown && !$('#chat-detail')) {
         const actions = $('.chat-top-actions'), settings = $('#chat-settings-toggle');
         for (const [id, text, action] of [['chat-detail', rt('详情', 'Details', '詳細'), () => { state.sessionDetail = true; openItem(v.sessionId); }], ['chat-replay', replayLabel(), () => loadReplay(v.sessionId)]]) {
           const button = document.createElement('button'); button.type = 'button'; button.className = 'btn'; button.id = id; button.textContent = text; button.onclick = action;
@@ -5723,7 +5759,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (resume && attempt && !run.lastSeq) resetRun();
         const response = await fetch(resume ? `/api/chat/${encodeURIComponent(v.sessionId)}/events` : '/api/chat', {
           method: resume ? 'GET' : 'POST', headers: resume ? (run.lastSeq ? { 'Last-Event-ID': `${v.lastReplayJobId}:${run.lastSeq}` } : undefined) : { 'Content-Type': 'application/json' },
-          body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, sessionId: v.sessionId, messageId: turn.id, accountId: can(v.engine, 'accounts') ? v.accountId : undefined, engine: v.engine }), signal: abort.signal,
+          body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, sessionId: v.sessionId, messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
         });
         if (!response.ok) throw await responseError(response);
         run.reconnecting = false;
@@ -7242,7 +7278,7 @@ if (splitFrame) {
 } else {
   splitWorkspace = window.splitWorkspaceView = createSplitWorkspace({
     items: () => ConversationState.sessionGroups(state.items),
-    item: id => state.items.find(row => row.key === id),
+    item: id => listedConversation(id),
     primary: () => state.current,
     visible: () => state.type === 'sessions',
     engines: async () => { await initialEngineLoad; return { engines: ENGINES, default: ENGINE_DEFAULT, nodes: ENGINE_NODES }; },

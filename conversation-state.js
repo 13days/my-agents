@@ -18,6 +18,15 @@
     return String(text || '').replace(/<\/?image\b[^>]*(?:>|$)/gi, ' ')
       .replace(/\[Image\s+#\d+\]/gi, ' ').replace(/\s+/g, ' ').trim();
   }
+  // On older panels renames had no timestamp. Prefer the current stage on a tie.
+  function manualTitleOf(...records) {
+    let chosen;
+    for (const row of records) {
+      if (row?.titleSource !== 'manual' || !(row.name || row.title)) continue;
+      if (!chosen || (row.titleUpdatedAt || 0) > (chosen.titleUpdatedAt || 0)) chosen = row;
+    }
+    if (chosen) return { title:chosen.name || chosen.title, titleSource:'manual', titleUpdatedAt:chosen.titleUpdatedAt || 0 };
+  }
   // Fold only explicit handoffs. Independent native conversations can share a directory, branch and title.
   function sessionGroups(rows) {
     const byId = new Map(rows.map(row => [row.key, row])), roots = new Map(), groups = new Map();
@@ -42,9 +51,10 @@
       const leaves = stages.filter(row => !parents.has(row.key));
       const head = leaves.find(row => row.running) || leaves[0] || stages[0];
       const generic = /^(继续|接着|接着做|继续执行|continue|go on)[。.!！]?$/i;
+      const named = manualTitleOf(head, ...stages);
       const title = head.titleSource !== 'manual' && generic.test(head.name.trim())
         ? stages.find(row => row.name && !generic.test(row.name.trim()))?.name || head.name : head.name;
-      return { ...head, name: title, running: stages.some(row => row.running), stages, pinKey: root, pinnedAt: Math.max(...stages.map(row => row.pinnedAt || 0)), favoriteAt: Math.max(...stages.map(row => row.favoriteAt || 0)) };
+      return { ...head, name: named?.title || title, ...(named && { titleSource:named.titleSource, titleUpdatedAt:named.titleUpdatedAt }), running: stages.some(row => row.running), stages, pinKey: root, pinnedAt: Math.max(...stages.map(row => row.pinnedAt || 0)), favoriteAt: Math.max(...stages.map(row => row.favoriteAt || 0)) };
     });
   }
   function codexNotice(message) {
@@ -401,5 +411,5 @@
     return replay;
   }
 
-  return { isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

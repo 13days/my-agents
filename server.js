@@ -48,6 +48,7 @@ const { noResponseMarker } = require('./engines/claude/result');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
 const { chooseFolder } = require('./folder-picker');
+const { manualTitleOf } = require('./conversation-state');
 const { createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch } = require('./session-store');
 const { createCaptureStore } = require('./capture-store');
 const { TRACE_HEADER, createProxyObservation, findTurnObservation, streamOutcome } = require('./core/proxy-observation');
@@ -936,7 +937,8 @@ function listSessions() {
   return collectSessionRows(id => executing.has(id) || manager.busy(id), proxyRuns);
 }
 function collectSessionRows(isBusy, proxyRuns) {
-  const sessionMetadata = { ...(typeof conversations !== 'undefined' ? conversations.read() : {}), ...sessionStore.read() };
+  const checkpoints = conversations.read();
+  const sessionMetadata = { ...checkpoints, ...sessionStore.read() };
   // 只列磁盘上仍有 transcript 的会话——这些才能查看详情/回放/关联抓包。
   // Claude Code 约 30 天清理 transcript，但 history.jsonl 会长期保留，
   // 若按 history 列会出现大量点开就 404 的“幽灵会话”。
@@ -979,12 +981,15 @@ function collectSessionRows(isBusy, proxyRuns) {
     if (!map.has(id) && meta.project && (meta.createdAt || meta.machineId)) map.set(id, { id, engine: meta.engine || 'claude', title: meta.title || '新对话', project: meta.project, count: 0, first: meta.createdAt || 0, last: meta.lastAt || meta.updatedAt || meta.createdAt || 0 });
   }
   return [...map.values()].filter(s => !sessionMetadata[s.id]?.deleted).map(s => {
-    const meta = sessionMetadata[s.id] || {}, manual = isManualTitle(meta, s.firstTitle);
+    const meta = sessionMetadata[s.id] || {};
+    const named = manualTitleOf(meta, checkpoints[s.id]);
+    const manual = !!named || isManualTitle(meta, s.firstTitle);
+    const previousSessionId = meta.handoff?.previousSessionId || checkpoints[s.id]?.handoff?.previousSessionId;
     const labels = idToFile.has(s.id) ? require('./core/transcript-labels').transcriptLabels(idToFile.get(s.id)) : {};
     const native = idToFile.has(s.id) || s.native === true;
     const pendingInput = isBusy(s.id);
     const automatic = meta.autoTitle && (pendingInput || meta.autoTitleAt >= (s.promptAt || 0)) ? meta.autoTitle : s.promptAt ? s.title : meta.title || s.title;
-    return { ...s, ...labels, native, ...(meta.handoff?.previousSessionId ? { previousSessionId: meta.handoff.previousSessionId } : {}), latestPrompt: s.title, project: labels.cwd || s.project, running: pendingInput || proxyRuns.has(s.id), ...(meta.worktree ? { worktree: meta.worktree } : {}), ...(meta.node ? { node: meta.node } : {}), machineId: meta.machineId || (meta.node && meta.node !== 'local' ? meta.node : machineId()), engine: s.engine || 'claude', title: manual ? meta.title : labels.sessionName || automatic || meta.title || s.id, titleSource: manual ? 'manual' : 'auto', last: Math.max(s.last, meta.lastAt || 0) };
+    return { ...s, ...labels, native, ...(previousSessionId ? { previousSessionId } : {}), latestPrompt: s.title, project: labels.cwd || s.project, running: pendingInput || proxyRuns.has(s.id), ...(meta.worktree ? { worktree: meta.worktree } : {}), ...(meta.node ? { node: meta.node } : {}), machineId: meta.machineId || (meta.node && meta.node !== 'local' ? meta.node : machineId()), engine: s.engine || 'claude', title: manual ? named?.title || meta.title : labels.sessionName || automatic || meta.title || s.id, titleSource: manual ? 'manual' : 'auto', titleUpdatedAt:named?.titleUpdatedAt, last: Math.max(s.last, meta.lastAt || 0) };
   }).sort((a, b) => b.last - a.last);
 }
 
@@ -2200,12 +2205,14 @@ if (HISTORY_WORKER) {
   });
   return;
 }
-function saveSessionName(id, value) {
+function saveSessionName(id, value, titleUpdatedAt = Date.now()) {
   const title = typeof value === 'string' ? value.trim() : '';
   if (!title || title.length > 80) throw Object.assign(new Error('请输入 1–80 个字符的会话名称'), { status: 400 });
-  sessionStore.update(id, { title, titleSource: 'manual' });
+  const named = { title, titleSource:'manual', titleUpdatedAt };
+  sessionStore.update(id, named);
+  if (conversations.get(id)) conversations.put(id, named);
   sessionTitleRevision++;
-  return { ok: true, title };
+  return { ok:true, ...named };
 }
 async function renameSession(id, title) {
   const run = manager.current(id);
@@ -2215,8 +2222,8 @@ async function renameSession(id, title) {
   if (owner !== machineId() && clusterConfig?.members?.some(member => member.id === owner && !member.witness)) {
     const saved = await clusterNetwork.call(owner, 'sessions.rename', { id, title }, { timeout: 5000 });
     // A controller can list the conversation before its native transcript appears on the executor.
-    if (sessionStore.read()[id]) saveSessionName(id, saved.title);
-    await sessionDirectory.peerRenamed(owner, id, saved.title);
+    if (sessionStore.read()[id]) saveSessionName(id, saved.title, saved.titleUpdatedAt);
+    await sessionDirectory.peerRenamed(owner, id, saved.title, saved.titleUpdatedAt);
     return saved;
   }
   return saveSessionName(id, title);
@@ -2430,8 +2437,11 @@ const manager = createSessionManager({
       const meta = sessionStore.read()[id] || {};
       const fp = transcriptPathFor(id);
       const created = engine ? { engine, machineId: executionMachine || machineId(), ...(node && node !== 'local' ? { node } : {}), project: cwd, ...(worktree ? { worktree } : {}), workspaceId, ...(handoff ? { handoff } : {}), initialPrompt: meta.initialPrompt || prompt, createdAt: meta.createdAt || Date.now() } : {};
-      sessionStore.update(id, { ...autoTitlePatch(meta, prompt, fp ? transcriptHead(fp).title : ''), ...created, lastAt: Date.now() });
-      conversations.put(id, { ...created, ...(handoff ? { messages: conversations.get(handoff.previousSessionId)?.messages || [] } : {}), title: meta.title || String(prompt || '').slice(0,80), lastAt: Date.now() });
+      const previous = handoff && conversations.get(handoff.previousSessionId);
+      const inherited = handoff && manualTitleOf(sessionDirectory.findCached(handoff.previousSessionId), sessionStore.read()[handoff.previousSessionId], previous);
+      const named = manualTitleOf(meta, conversations.get(id), inherited);
+      const saved = sessionStore.update(id, { ...autoTitlePatch(meta, prompt, fp ? transcriptHead(fp).title : ''), ...named, ...created, lastAt: Date.now() });
+      conversations.put(id, { ...created, ...(handoff ? { messages:previous?.messages || [] } : {}), title:saved.title, titleSource:saved.titleSource, titleUpdatedAt:saved.titleUpdatedAt, lastAt:saved.lastAt });
     },
   },
 });
@@ -3713,7 +3723,7 @@ const server = http.createServer(async (req, res) => {
           description: `${s.machineId} · ${path.basename(s.repository || s.project || '') || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''}${s.workspaceLabel ? ' · ' + s.workspaceLabel : ''} · ${s.last ? new Date(s.last).toISOString().slice(0, 16).replace('T',' ') : '?'}${s.latestPrompt ? ' · ' + s.latestPrompt.slice(0, 100) : ''}`,
           machineId: s.machineId, cwd: s.project, repository: s.repository, running: s.running, upstreamWait: s.running ? s.upstreamWait : undefined, gitBranch: s.gitBranch, sessionName: s.sessionName,
           origin: 'user',
-          titleSource: s.titleSource,
+          titleSource: s.titleSource, titleUpdatedAt:s.titleUpdatedAt,
           engine: s.engine,
         }));
         return sendJSON(res, 200, { items, sessionFavorites, sessionTags: withMachineTags(sessionTags.read(), items), unavailable: directory.unavailable });
@@ -3744,7 +3754,7 @@ const server = http.createServer(async (req, res) => {
           const sliceOffset = Math.max(0, running.baseMessages.length - reqLimit);
           const pagedMessages = sliceOffset > 0 ? running.baseMessages.slice(sliceOffset) : running.baseMessages;
           const historyBefore = baseStart + sliceOffset;
-          return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), liveReplay: true, machineId: running.job.meta.machineId || running.node, modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
+          return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, workspaceId: running.job.meta.workspaceId, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), liveReplay: true, machineId: running.job.meta.machineId || running.node, modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
         }
         let directoryItem = sessionDirectory.findCached(id);
         const metadata = sessionStore.read()[id];
@@ -3766,7 +3776,7 @@ const server = http.createServer(async (req, res) => {
           const failure = state.lastCodexLoginFailure(diagnosticRun.job.events, r.messages);
           if (failure) lastLoginFailure = { at: failure.timestamp, hint: state.codexLoginHint(failure.error, codexLoginSource(diagnosticRun)) };
         }
-        return sendJSON(res, 200, { ...r, modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, worktree: metadata?.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
+        return sendJSON(res, 200, { ...r, modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, workspaceId:metadata?.workspaceId || saved?.workspaceId || directoryItem?.workspaceId, worktree: metadata?.worktree || saved?.worktree || directoryItem?.worktree || r.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'replay') {
         const r = await conversationDocument(decodeURIComponent(parts[2]), 'replay', lang);

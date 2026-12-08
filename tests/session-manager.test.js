@@ -218,6 +218,18 @@ test('restart retains the newest native-session alias after repeated handoffs', 
  const {registry}=setup(),manager=createSessionManager({registry,history:{},runStore:store});assert.equal(manager.resolveId('original-native'),'newest-native');
 });
 
+test('repeated handoffs resolve the original and intermediate IDs after restart', t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'session-move-')); t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  let time=0;
+  const store=require('../core/run-store').createRunStore({dir,now:()=>++time});
+  for (const [source,target] of [['root-thread','middle-thread'],['middle-thread','latest-thread']]) {
+    const job=store.begin({requestedId:source,conversationId:'root-thread'},{messageId:target});
+    store.update(job.id,{sessionId:target,state:'completed',jobMeta:{handoff:{previousSessionId:source}}});
+  }
+  const {registry}=setup(), manager=createSessionManager({registry,history:{isOriginal:()=>true},runStore:store});
+  for(const key of ['root-thread','middle-thread','latest-thread']) assert.equal(manager.resolveId(key),'latest-thread');
+});
+
 test('old implicit forks do not redirect durable originals, while explicit handoffs retain their aliases', t => {
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'original-alias-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const store=require('../core/run-store').createRunStore({dir});

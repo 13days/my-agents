@@ -141,3 +141,28 @@ test('a grouped row keeps the current leaf and reflects turns on earlier stages'
   stages[0].running = false;
   assert.equal(sessionGroups(stages)[0].running, false);
 });
+
+
+test('a handoff keeps the explicit name across stages without sharing execution settings or renaming history', () => {
+  const { sessionGroups } = require('../conversation-state');
+  const root = {key:'root', name:'企业问答', titleSource:'manual', last:1, machineId:'dev', pinnedAt:1};
+  const leaf = {key:'leaf', previousSessionId:'root', name:'继续查日志', titleSource:'auto', last:2, machineId:'mac', engine:'codex', cwd:'/new'};
+  const [group] = sessionGroups([leaf,root]);
+  assert.equal(group.name,root.name);
+  assert.equal(group.titleSource,'manual');
+  assert.equal(group.machineId,'mac');
+  assert.equal(group.engine,'codex');
+  assert.equal(group.cwd,'/new');
+  assert.equal(group.pinnedAt,1);
+  assert.equal(group.stages[0].name,'继续查日志');
+  const renamed = {...leaf,titleSource:'manual',titleUpdatedAt:10};
+  assert.equal(sessionGroups([root,renamed])[0].name,renamed.name);
+  assert.equal(sessionGroups([{...root,titleUpdatedAt:11},renamed])[0].name,root.name);
+});
+
+test('a native transcript and a controller checkpoint contribute execution and naming independently', async () => {
+  const row = {id:'continued', machineId:'linux', title:'项目讨论',titleSource:'manual',titleUpdatedAt:7,previousSessionId:'previous',project:'/old'};
+  const dir = createSessionDirectory({selfId:()=>'mac',local:()=>[row],peers:()=>[{id:'linux',peer:{call:async()=>[{id:row.id,native:true,title:'automatic',titleSource:'auto',project:'/native'}]}}]});
+  const [merged] = (await dir.list()).sessions;
+  assert.equal(merged.title,row.title); assert.equal(merged.titleUpdatedAt,7); assert.equal(merged.project,'/native'); assert.equal(merged.previousSessionId,'previous');
+});

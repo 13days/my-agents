@@ -15,13 +15,25 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   const runs = new Map(), resumingInputs = new Map();
   const aliases = new Map(), handoffAliases = new Set(), preparations = new Map();
   runStore?.recover();
-  for (const row of runStore?.list() || []) if (row.requestedId && row.sessionId && !aliases.has(row.requestedId)) {
-    aliases.set(row.requestedId, row.sessionId);
-    if (row.jobMeta?.handoff) handoffAliases.add(row.requestedId);
+  for (const row of runStore?.list() || []) {
+    if (!row.sessionId) continue;
+    const handoff = row.jobMeta?.handoff;
+    for (const source of [row.requestedId, handoff?.previousSessionId]) {
+      if (!source || aliases.has(source)) continue;
+      aliases.set(source, row.sessionId);
+      if (handoff) handoffAliases.add(source);
+    }
   }
-  // Older Codex adapters silently forked occupied terminal threads. A durable
-  // original remains canonical, even if an old run recorded a different id.
-  const resolveId = id => !aliases.has(id) || (!handoffAliases.has(id) && history.isOriginal?.(id)) ? id : aliases.get(id);
+  // An original with an implicit CLI fork remains addressable; explicit moves follow the chain.
+  function resolveId(id) {
+    const seen = new Set();
+    while (aliases.has(id) && aliases.get(id) !== id && !seen.has(id)) {
+      if (!handoffAliases.has(id) && history.isOriginal?.(id)) break;
+      seen.add(id);
+      id = aliases.get(id);
+    }
+    return id;
+  }
   const live = run => run && !run.job.closed;
   // An engine that reports idle while a turn is still open, with no events for a while, lost
   // that turn (rejected input, crashed writer…). End it rather than let clients wait forever.
@@ -156,6 +168,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     else if (!model && resolveModel) model = await resolveModel({ engine: engineId, sessionId: sessionId || requested, accountId: input.accountId, node: nodeId }) || '';
     const baseHistory = known || location?.handoff ? await history.messages(requested) : null;
     if (location?.handoff) {
+      location.handoff.previousSessionId = requested;
       const checkpoint = (baseHistory?.messages || []).slice(-12).map(item => `${item.role}: ${String(item.text || '').slice(0,1500)}`).join('\n').slice(-7500);
       location.handoff.context = checkpoint ? 'checkpoint' : 'unavailable';
       turn.context = (`执行位置已从 ${location.handoff.from} 切换到 ${location.handoff.to}。这是新的原生 Agent 会话。以下仅为可获取的对话检查点，不代表文件或工具状态已同步。上一任务的执行结果可能未知，先检查项目现状，不要直接重放之前的命令。\n${checkpoint || '没有可恢复的历史摘要，请明确说明缺少上下文。'}\n\n` + turn.context).slice(0,12000);

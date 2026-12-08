@@ -8,7 +8,7 @@ test('external transcript updates move existing sessions ahead of stale CLI hist
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const start = source.indexOf('function listSessions() {');
   const end = source.indexOf('function transcriptPathFor(', start);
-  const context = vm.createContext({ machineId: () => 'mac',
+  const context = vm.createContext({ machineId: () => 'mac', conversations: { read: () => ({}) }, manualTitleOf: require('../conversation-state').manualTitleOf,
     codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false,
     path,
     require: name => { assert.equal(name, './core/transcript-labels'); return { transcriptLabels: file => file.includes('new-cli') ? { sessionName: 'project-plugin-recommendations', gitBranch: 'worktree-isolated-task', cwd: '/project/.claude/worktrees/isolated-task' } : {} }; },

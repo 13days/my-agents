@@ -1,4 +1,4 @@
-const { titleText } = require('../conversation-state');
+const { titleText, manualTitleOf } = require('../conversation-state');
 const time = value => typeof value === 'number' ? value : Date.parse(value || '') || 0;
 function searchSessions(rows, query = '') {
   const words = String(query).toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -24,7 +24,14 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
     for (const row of [...localRows, ...remoteRows]) {
       const previous = all.get(row.id);
       const preferRow = !previous || row.native && !previous.native || row.native === previous.native && time(row.last) > time(previous.last);
-      const metadata = preferRow ? row : previous;
+      let metadata = preferRow ? row : previous;
+      if (previous) {
+        const other = preferRow ? previous : row;
+        const title = manualTitleOf(metadata, other);
+        if (title || (!metadata.previousSessionId && other.previousSessionId)) {
+          metadata = { ...metadata, ...title, previousSessionId:metadata.previousSessionId || other.previousSessionId };
+        }
+      }
       // The controller can be the only machine that sees the live turn, while the
       // executor owns the native transcript. Choose metadata and activity independently.
       const running = previous?.running || row.running;
@@ -58,12 +65,12 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
     localCache = rows.map(row => normalize(row, selfId(), row.native));
     return { sessions: searchSessions(merge(localCache, cache), query), unavailable };
   }
-  async function peerRenamed(owner, id, title) {
+  async function peerRenamed(owner, id, title, titleUpdatedAt) {
     // An older history.list may already be in flight. Apply the acknowledged edit
     // after it lands, including the rows retained when the owner goes offline.
     await pending;
     for (const rows of [cache, remoteCache.get(owner) || []]) {
-      for (const row of rows) if (row.id === id && row.machineId === owner) Object.assign(row, { title, titleSource: 'manual' });
+      for (const row of rows) if (row.id === id && row.machineId === owner) Object.assign(row, { title, titleSource: 'manual', titleUpdatedAt });
     }
     at = 0;
   }
