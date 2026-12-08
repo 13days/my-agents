@@ -192,7 +192,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
         const rows = buckets.get(tag.id) || [];
         if (!rows.length) continue;
         const key = 'tag:'+tag.id;
-        fragment.append(group({key,label:tag.name,glyph:'tag',count:rows.length,onOpen:body=>appendRows(body,rows,key,item=>makeRow(item,tag.id))}));
+        fragment.append(group({key,label:tag.name,glyph:'tag',count:rows.length,onOpen:body=>appendRows(body,rows,key,makeRow)}));
       }
       return [];
     }

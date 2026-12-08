@@ -57,7 +57,7 @@
 [data-skin="glass"] #session-engines .engine-filter, [data-skin="glass"] .infrastructure-tabs {
   background:var(--glass-sheet); border:1px solid var(--glass-rim); border-radius:16px; box-shadow:var(--glass-edge);
 }
-[data-skin="glass"] #conversation-search-open kbd, [data-skin="glass"] .session-tag-chip {
+[data-skin="glass"] #conversation-search-open kbd {
   background:var(--glass-frost); border-radius:6px;
 }
 [data-skin="glass"] #session-engines .engine-filter button,

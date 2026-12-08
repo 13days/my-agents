@@ -606,15 +606,6 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
 
   function tone(tag) { const n = parseInt(tag.id.slice(0,2),16); const idx = Number.isNaN(n) ? [...tag.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) : n; return ['accent2','green','orange','muted'][idx % 4]; }
   function dot(tag) { return '<i aria-hidden="true" class="tag-dot" style="--tag-color:var(--'+tone(tag)+')"></i>'; }
-  function decorate(heading, item, groupTag) {
-    const labels = forItem(item).filter(tag => tag.id !== groupTag);
-    if (!labels.length) return;
-    const chip = document.createElement('span'); chip.className = 'session-tag-chip';
-    chip.title = labels.map(t => t.name).join('、');
-    chip.setAttribute('aria-label', chip.title);
-    chip.innerHTML = dot(labels[0]) + '<span>' + esc(labels[0].name) + '</span>' + (labels.length > 1 ? '<small>+' + (labels.length-1) + '</small>' : '');
-    heading.append(chip);
-  }
 
   function open(item = null, permanentKey = null, onClose, rows = groups) {
     const dialog = document.createElement('dialog');
@@ -758,7 +749,7 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     paint(); dialog.showModal(); focusQuery();
     api('GET','session-tags').then(snapshot => { if (dialog.open && sync(snapshot)) { changed(); paint(); } }).catch(error => { if (dialog.open) report(error.message); });
   }
-  return { open, sync, chrome, decorate, matches, keys, forItem, toggle, available: () => tags, selected: id => filters.has(id), filterKey: () => [...filters].join(',') };
+  return { open, sync, chrome, matches, keys, forItem, toggle, available: () => tags, selected: id => filters.has(id), filterKey: () => [...filters].join(',') };
 }
 
 // The dialog reads the same session directory, transcripts and task records as the chat panel.
@@ -1963,7 +1954,7 @@ function renderList({ revealCurrent = false } = {}) {
   listPage.index = Math.max(0, Math.min(listPage.index, Math.ceil(ordinary.length / LIST_PAGE_SIZE) - 1));
   const start = listPage.index * LIST_PAGE_SIZE, end = Math.min(ordinary.length, start + LIST_PAGE_SIZE);
   if (!visibleItems.length) { const note = document.createElement('p'); note.className = 'list-empty'; note.textContent = kw || (isSessionList && sessionTagView.filterKey()) ? ui('没有找到匹配的内容', 'No matching results', '一致する結果がありません') : ui('这里还没有内容', 'Nothing here yet', '項目はまだありません'); fragment.append(note); }
-  function makeRow(it, groupTag) {
+  function makeRow(it) {
       const key = it.key || it.name;
       const div = document.createElement('button');
       div.type = 'button';
@@ -1980,7 +1971,6 @@ function renderList({ revealCurrent = false } = {}) {
         const title = document.createElement('span');
         title.className = 'session-title'; title.textContent = it.name;
         heading.replaceChildren(title);
-        sessionTagView.decorate(heading, it, groupTag);
         if (it.pinnedAt) {
           const pin = document.createElement('span'); pin.className = 'session-pin'; pin.title = rt('已置顶', 'Pinned', '固定済み'); pin.setAttribute('aria-label', pin.title);
           pin.innerHTML = icon('pin'); heading.append(pin);

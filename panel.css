@@ -2069,10 +2069,6 @@ body:not([data-section="sessions"]) #session-tag-clear { display:none; }
 .tag-dialog footer [data-done] { margin-inline-start:auto; }
 #session-tag-clear { align-self:flex-start; max-width:calc(100% - 32px); margin:0 16px 6px; padding:3px 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:1px solid var(--border); border-radius:6px; color:var(--accent2); background:var(--selected); font-size:.7rem; cursor:pointer; }
 .tag-dot { display:inline-block; flex:none; width:.45rem; height:.45rem; border-radius:50%; background:var(--tag-color); }
-.session-tag-chip { display:inline-flex; align-items:center; gap:3px; flex:0 1 auto; min-width:0; max-width:42%; border-radius:5px; padding:1px 4px; color:var(--muted); background:var(--hover); font-size:.62rem; font-weight:500; line-height:1.45; }
-.session-tag-chip > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.session-tag-chip small { font:inherit; flex:none; }
-.session-tag-chip .tag-dot { width:4px; height:4px; }
 .tag-dialog { width:min(400px,calc(100vw - 24px)); max-height:min(80dvh,580px); padding:0; overflow:hidden; border-color:var(--border-strong); background:var(--panel); }
 .tag-dialog[open] { display:flex; flex-direction:column; }
 .tag-dialog header, .tag-dialog footer, .tag-query { display:flex; align-items:center; gap:8px; flex:none; }
