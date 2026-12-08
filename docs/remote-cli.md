@@ -145,4 +145,4 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 `remote sessions get <id>` 从执行机器读取详情。执行机器离线或仅有目录记录时，返回目录摘要及 `hasTranscript: false`。有原始记录时可用 `remote sessions replay <id>` 查看执行轨迹。按顺序读取 `turns`。Codex 的每条开发者或系统指令保留一个 `role: "context"` 事件。`messageRole` 是原始消息角色（`developer` 或 `system`），`contexts` 按消息内顺序列出内容块。以标签或 Markdown 标题开头的块通过 `contexts[].blockName` 返回原始块名，例如 `<skills_instructions>`。面板的「只看 SR」包含三种 `contexts[].kind`：`sr` 是系统提醒，`skills` 是当时提供的技能清单，`skill` 是载入的技能正文。CLI 可按这三个值筛选，展开内容取自 `text`。`source` 标明来自会话消息（`transcript`）、CLI 原生请求（`native`）或 Inspector 抓包（`capture`）。工具调用和返回通过工具 ID 关联。系统提示词单列在 `systemPrompt`。回放里的 `captures` 汇总各代理节点仍保留的同会话请求，用 `machineId` 和抓包 `id` 一起定位原文。只匹配到会话的请求在总览里显示，能匹配响应或工具 ID 的请求也会出现在对应步骤。`captureLookup.incomplete` 列出未能查完的节点。旧节点返回的字段可能较少。详情、回放受读取对话记录授权约束。
 
-网页的执行轨迹按用户输入划分轮次。点轮次标题可展开或收起，使用「上一轮」「下一轮」，或输入轮号后按 Enter 跳转。「只看首轮」单独显示第 1 轮，返回时恢复原来的轮次。「只看 SR」沿用原轮号，轮次导航跳过没有提醒的轮次。首条输入以前的记录和未关联轮次的抓包在完整轨迹中单列。
+网页的执行轨迹按用户输入划分轮次。点轮次标题可展开或收起，使用「上一轮」「下一轮」，或输入轮号后按 Enter 跳转。「只看 SR」沿用原轮号，轮次导航跳过没有提醒的轮次。同一次 CLI 请求输入中的提醒显示在对应的「模型请求」前。首条输入以前的记录和未关联轮次的抓包在完整轨迹中单列。

@@ -2460,13 +2460,13 @@ function renderReplay(wrap, r) {
   const nav = el('nav', 'trace-nav'), jump = el('form', 'trace-jump');
   nav.setAttribute('aria-label', ui('轮次导航', 'Turn navigation', 'ターン移動'));
   const previous = el('button', 'btn', ui('上一轮', 'Previous turn', '前のターン'));
-  const next = el('button', 'btn', ui('下一轮', 'Next turn', '次のターン')), first = el('button', 'btn trace-first');
-  previous.type = next.type = first.type = 'button';
+  const next = el('button', 'btn', ui('下一轮', 'Next turn', '次のターン'));
+  previous.type = next.type = 'button';
   const field = el('input'), submit = el('button', 'btn', ui('跳转', 'Go', '移動'));
   field.type = 'number'; field.min = '1'; field.max = String(count); field.required = true;
   field.inputMode = 'numeric'; field.setAttribute('aria-label', ui('跳转到第几轮', 'Go to turn number', '移動先のターン番号'));
   submit.type = 'submit'; jump.append(field, el('small', '', '/ ' + count), submit);
-  nav.append(previous, next, jump, first);
+  nav.append(previous, next, jump);
   const list = el('div', 'trace-list'); wrap.append(nav, list);
   let group;
   function event(kind, badge, preview, meta, populate) {
@@ -2535,8 +2535,8 @@ function renderReplay(wrap, r) {
       event('user', labels.user, compact(prompt) || attachment, [stamp, prompt && attachment].filter(Boolean).join(' · '), prompt ? b => b.append(code(prompt)) : null);
       for (const rd of turn.rounds || []) if (!linkedCaptures.has(rd.id)) event('request', labels.capture, rd.model || '#' + rd.id, seconds(rd.durationMs), b => b.append(captureLink(rd)));
     }
-    if (turn.role === 'request') event('request', ui('模型请求', 'Model request', 'モデルリクエスト'), turn.model || '', [stamp, labels.native].filter(Boolean).join(' · '));
     for (const ctx of contexts) context(ctx);
+    if (turn.role === 'request') event('request', ui('模型请求', 'Model request', 'モデルリクエスト'), turn.model || '', [stamp, labels.native].filter(Boolean).join(' · '));
     if (turn.role === 'meta') {
       event('duration', ui('耗时', 'Duration', '所要時間'), seconds(turn.durationMs), stamp);
       return;
@@ -2570,32 +2570,31 @@ function renderReplay(wrap, r) {
     return { keys, current: keys[0], expanded: new Set([0, null, keys[0]]) };
   }
   const full = navigation(numbers), reminders = navigation(numbers.filter(n => rounds.get(n).reminders.length));
-  let view = full, firstOnly = false, firstExpanded = true;
+  let view = full;
   const mounted = new Map();
   const scroller = $('#content');
   const stickyInset = () => parseFloat(getComputedStyle(scroller).paddingTop) || 0;
 
   function updateNav() {
     const index = view.keys.indexOf(view.current);
-    nav.hidden = !count; previous.hidden = next.hidden = jump.hidden = firstOnly;
+    nav.hidden = !count;
     previous.disabled = index <= 0; next.disabled = index < 0 || index + 1 >= view.keys.length;
     field.disabled = submit.disabled = !view.keys.length;
-    field.value = String((firstOnly ? 1 : view.current) || '');
+    field.value = String(view.current || '');
     field.setCustomValidity('');
-    first.setAttribute('aria-pressed', String(firstOnly));
-    first.textContent = firstOnly ? ui('返回全部轮次', 'Back to all turns', '全ターンに戻る') : ui('只看首轮', 'First turn only', '最初のターンのみ');
   }
   function selectRound(n) {
-    if (firstOnly || !n || n === view.current) return;
+    if (!n || n === view.current) return;
     mounted.get(view.current)?.removeAttribute('data-current');
     view.current = n;
     mounted.get(n)?.setAttribute('data-current', '');
     updateNav();
   }
-  function locate(n, expand) {
+  function navigate(n) {
     const item = mounted.get(n);
     if (!item) return;
-    if (expand) item.open = true;
+    selectRound(n);
+    item.open = true;
     list.style.setProperty('--trace-nav-offset', (stickyInset() + nav.offsetHeight + 6) + 'px');
     item.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
@@ -2610,7 +2609,7 @@ function renderReplay(wrap, r) {
       const prompt = !sr && compact(userPrompt(round.rows[0].turn));
       if (prompt) heading.append(el('span', 'trace-round-preview', prompt));
       item.dataset.turn = String(key);
-      if (key === (firstOnly ? 1 : view.current)) item.setAttribute('data-current', '');
+      if (key === view.current) item.setAttribute('data-current', '');
       heading.addEventListener('click', () => selectRound(key));
     }
     item.append(heading); list.append(item); mounted.set(key, item);
@@ -2636,12 +2635,11 @@ function renderReplay(wrap, r) {
       if (body) return;
       body = el('div', 'trace-round-body'); item.append(body); appendChunk();
     }
-    item.open = firstOnly ? firstExpanded : view.expanded.has(key);
+    item.open = view.expanded.has(key);
     if (item.open) populate();
     item.addEventListener('toggle', () => {
       if (!list.contains(item)) return;
-      if (firstOnly) firstExpanded = item.open;
-      else if (item.open) view.expanded.add(key);
+      if (item.open) view.expanded.add(key);
       else view.expanded.delete(key);
       if (item.open) populate();
       else { body?.remove(); body = null; loaded = 0; }
@@ -2650,18 +2648,13 @@ function renderReplay(wrap, r) {
   function draw() {
     mounted.clear(); list.replaceChildren();
     for (const round of rounds.values()) {
-      if (firstOnly && round.key !== 1) continue;
       const visible = view === reminders ? round.reminders : round.rows;
       if (visible.length) drawRound(round, visible);
     }
-    setup.hidden = firstOnly || view === reminders; empty.hidden = mounted.size > 0;
+    setup.hidden = view === reminders; empty.hidden = mounted.size > 0;
     empty.textContent = view === full ? ui('暂无执行事件。', 'No execution events recorded.', '実行イベントがありません。')
-      : firstOnly ? ui('首轮没有 SR。', 'No system reminders in the first turn.', '最初のターンには SR がありません。')
       : ui('这段记录中没有 SR。', 'No system reminders in this trace.', 'この記録には SR がありません。');
     updateNav();
-  }
-  function navigate(n) {
-    selectRound(n); locate(n, true);
   }
   previous.onclick = () => navigate(view.keys[view.keys.indexOf(view.current) - 1]);
   next.onclick = () => navigate(view.keys[view.keys.indexOf(view.current) + 1]);
@@ -2676,10 +2669,6 @@ function renderReplay(wrap, r) {
     submit.focus({ preventScroll: true });
     navigate(n);
   };
-  first.onclick = () => {
-    firstOnly = !firstOnly; firstExpanded = true; draw();
-    locate(firstOnly ? 1 : view.current, false);
-  };
   filter.onclick = () => {
     view = view === full ? reminders : full;
     filter.setAttribute('aria-pressed', String(view === reminders)); draw();
@@ -2687,10 +2676,10 @@ function renderReplay(wrap, r) {
   // Follow the heading beneath the sticky toolbar without moving the reading position.
   let frame = 0;
   wrap.syncReplayScroll = () => {
-    if (frame || firstOnly || !view.keys.length || document.activeElement === field) return;
+    if (frame || !view.keys.length || document.activeElement === field) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      if (!wrap.isConnected || firstOnly || !view.keys.length || document.activeElement === field) return;
+      if (!wrap.isConnected || !view.keys.length || document.activeElement === field) return;
       const bar = nav.getBoundingClientRect(), viewport = scroller.getBoundingClientRect();
       if (bar.top > viewport.top + scroller.clientTop + stickyInset() + 2) return;
       const top = bar.bottom + 8, currentTop = mounted.get(view.current).getBoundingClientRect().top;

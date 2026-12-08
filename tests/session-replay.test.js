@@ -199,3 +199,26 @@ test('round navigation keeps the original user boundaries across long turns and 
   assert.equal(rounds.get(null).rows[0].capture, capture);
   assert.equal(tools.get(after.toolId), calls.at(-1).tools[0]);
 });
+
+test('native requests and Inspector retain user reminders before trailing metadata', t => {
+  const blob = (hash, role, content) => ({ type: 'api-request-blob', hash, message: { role, content } });
+  const request = (...tail) => ({ type: 'api-request', keep: 0, tail });
+  const listing = '- guide', reminders = [listing, 'Project instructions', 'Working context', 'Commit attribution'];
+  const current = reminders.map(value => text(sr(value)));
+  const { fp, store } = fixture(t, [
+    user('question'), { type: 'attachment', attachment: { type: 'skill_listing', content: listing } },
+    blob('history', 'user', sr('old')), blob('response', 'assistant', 'previous reply'),
+    blob('current', 'user', current), blob('metadata', 'system', sr('quoted in system text')),
+    request('history', 'response', 'current', 'metadata'),
+    request('history', 'response', 'current', 'metadata'), request('history', 'missing', 'metadata'),
+    reply([text('answer')]),
+  ]);
+  store.append({ id: 1, respMsgId: 'same-response', messages: [
+    { role: 'user', parts: [{ kind: 'text', text: sr('history') }] }, { role: 'assistant', parts: [] },
+    { role: 'user', parts: [...reminders, 'capture only'].map(value => ({ kind: 'text', text: sr(value) })) },
+    { role: 'system', parts: [{ kind: 'text', text: sr('quoted in system text') }] },
+  ] });
+  const { turns } = claudeReplay(fp, store, 's');
+  assert.deepEqual(turns.filter(row => row.role === 'request').map(row => row.contexts.map(c => c.text)), [reminders.slice(1), [], []]);
+  assert.deepEqual(turns.flatMap(row => row.contexts || []).filter(c => c.source === 'capture').map(c => c.text), ['capture only']);
+});

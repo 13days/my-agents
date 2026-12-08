@@ -347,8 +347,6 @@ summary.trace-line:hover, .trace-event[open] > summary { background: var(--panel
 .trace-jump input { width: calc(5ch + 10px); min-width: 0; padding: 3px 4px; height: 30px; box-sizing: border-box; text-align: center; font: inherit; font-variant-numeric: tabular-nums; appearance: textfield; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 5px; }
 .trace-jump input::-webkit-inner-spin-button { appearance: none; }
 .trace-jump small { color: var(--muted); }
-.trace-first { margin-inline-start: auto; }
-.trace-first[aria-pressed="true"] { color: var(--accent2); border-color: currentColor; }
 @media (max-width: 640px) {
   .trace-line { flex-wrap: wrap; gap: 3px 7px; }
   .trace-meta { order: 1; flex-basis: 100%; }

@@ -2,7 +2,7 @@ const { forEachLine } = require('./incremental-jsonl');
 const { claudeRelayMessage } = require('./claude-relay-message');
 const { toolModel } = require('./tool-model');
 const { codexRecord, codexUserText, codexAssistantText, toolOutput, SKIP_MESSAGES } = require('../engines/codex/sessions');
-const { recentCaptureInputs } = require('./capture-inputs');
+const { recentCaptureInputs, requestInputStart } = require('./capture-inputs');
 const { replayContextParts, isReplayReminder, replayBlockName } = require('../conversation-state');
 const { reasoningText } = require('../engines/codex/runner');
 
@@ -152,8 +152,7 @@ function nativeClaudeRequests(trace) {
       trace.clientVersion ||= row.version || '';
       // History may be resent on a retry. Inspect only the new input suffix.
       const reminders = new Set();
-      let start = row.tail.length;
-      while (start && blobs.get(row.tail[start - 1])?.role === 'user') start--;
+      const start = requestInputStart(row.tail, hash => blobs.get(hash)?.role);
       for (let i = start; i < row.tail.length; i++) {
         const hash = row.tail[i], blob = blobs.get(hash);
         if (hash === prior[i]) continue;
