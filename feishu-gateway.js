@@ -880,6 +880,11 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (!allowed(msg)) { if (msg.chatType === 'p2p') await send(msg, { text: '此账号尚未配对。请在「IM 接入」生成配对码，再发送 /pair 配对码。' }); return; }
     const key = scope(msg), binding = state.bindings[key];
     const engines = catalog();
+    if (command === 'panel') {
+      const urls = panel.panelUrls?.() || [];
+      if (!urls.length) return send(msg, { text: '暂未获取到面板地址，请检查本机网络或集群连接。' });
+      return send(msg, { text: `当前可用面板地址：\n${urls.map(u => '- ' + u).join('\n')}\n\n让外部 Agent 一键接入：\nmy-agents remote login ${urls[0]} --name <名称>` });
+    }
     if (command === 'leader' || command === 'cluster') {
       const info = panel.cluster?.status();
       if (!info?.enabled) throw new Error('当前以单机模式运行，尚未建立集群');
@@ -1080,6 +1085,13 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (value.action === 'heartflow_review') {
       try { if(!panel.heartflowReview)throw new Error('当前节点尚未支持助理，请同步升级');await panel.heartflowReview(value,msg.senderId);return send(msg,{text:'助理 check 已记录；执行进度可在助理页面查看。'}); }
       catch(error) { return send(msg,{text:'助理：'+error.message}); }
+    }
+    if (value.action === 'agent_auth_review') {
+      try {
+        if (!panel.agentAuthReview) throw new Error('当前节点尚未支持一键配对，请同步升级');
+        await panel.agentAuthReview(value, msg.senderId);
+        return send(msg, { text: value.decision === 'approve' ? `已批准接入（核对码 ${value.userCode}，权限：${value.role === 'manage' ? '面板管理' : '只读'}），外部 Agent 将自动完成连接。` : `已拒绝接入请求（核对码 ${value.userCode}）。` });
+      } catch (error) { return send(msg, { text: '外部 Agent 配对：' + error.message }); }
     }
     if (value.action === 'selfheal_review') {
       try { if (!panel.selfhealReview) throw new Error('当前节点尚未支持自愈，请同步升级'); const fix = await panel.selfhealReview(value, msg.senderId); return send(msg, { text: { approve: '已批准，开始灰度上线：先更新一台，确认正常后再更新其余机器，进展会更新在卡片上。', reject: '已驳回，这个故障 7 天内不再自动修复。', defer: '已暂缓，明天再处理。' }[value.decision] + (fix?.status === 'conflict' ? '\n但修复与最新代码冲突，需要人工合并。' : '') }); }

@@ -13,6 +13,8 @@ const { validateSkillDir } = require('../core/resource-validator');
 
 const help = `my-agents remote — use a running panel
   [--profile <name>]                              use a named client profile (default: remote.json)
+  login [<url>] [--name <label>] [--role read|manage] [--no-wait] [--complete <deviceCode>] [--relay <url>]
+                                                   one-click link / Feishu card pairing (no copy-paste)
   connect <url> [--code-stdin | --token-stdin]     pair or sign in (secret is read on stdin)
   whoami | logout                                show active / preferred panel and backups, or forget this client
   catalog [group | --all] | describe <g.a>        discover the connected panel's commands (grouped by default)
@@ -247,6 +249,81 @@ async function main(args) {
     fs.rmSync(file,{force:true});
     emit({forgotten:true,...(profileName&&{profile:profileName})});
     return;
+  }
+  if(command==='login'){
+    const { generateKeyPair, openPayload } = require('../core/pair-rendezvous');
+    let address = '', name = '', role = 'read', noWait = false, complete = '', relay = process.env.MY_AGENTS_PAIR_RELAY || '';
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === '--name') name = args[++i] || '';
+      else if (a === '--role') role = args[++i] || 'read';
+      else if (a === '--no-wait') noWait = true;
+      else if (a === '--complete') complete = args[++i] || '';
+      else if (a === '--relay') relay = args[++i] || '';
+      else if (!a.startsWith('-') && !address) address = a;
+      else throw Error('未知参数：' + a);
+    }
+    const coldStart = !address;
+    const targetUrl = address ? origin(address) : (relay ? origin(relay) : '');
+    if (!targetUrl) throw Error('请提供面板地址（remote login <面板地址>）或配对服务地址（--relay <地址> / MY_AGENTS_PAIR_RELAY）');
+    const keyFile = dc => path.join(path.dirname(file), `pair-key-${crypto.createHash('sha256').update(dc).digest('hex').slice(0, 16)}.json`);
+    const saveCredentials = async (panelBase, token, endpoints, grant) => {
+      const candidates = [...new Set([panelBase, ...(endpoints || [])].filter(Boolean))];
+      let chosen = candidates[0] || panelBase;
+      for (const candidate of candidates) {
+        try { const probe = createClient({ file, primary: candidate, token, initial: candidates }); await probe.select(); chosen = candidate; break; } catch {}
+      }
+      const client = createClient({ file, primary: chosen, token, initial: candidates });
+      const info = grant?.id && grant.role ? grant : await client.select();
+      const stored = keyring.set(profileName, token);
+      if (stored.storage === 'keyring') atomicWriteJson(file, { base: chosen, tokenStorage: 'keyring', tokenRef: stored.ref }, { fsync: true });
+      else atomicWriteJson(file, { base: chosen, tokenStorage: 'file', token }, { fsync: true });
+      emit({ connected: chosen, panel: client.active, endpoints: client.origins, role: info.role, workspaceId: info.workspaceId, tokenStorage: stored.storage, ...(profileName && { profile: profileName }) });
+    };
+    const finishApproved = async (dc, polled) => {
+      let token = polled.token, grant = polled.grant, endpoints = polled.endpoints || [], panelUrl = polled.panelUrl || targetUrl;
+      if (polled.sealed) {
+        let savedKey;
+        try { savedKey = JSON.parse(fs.readFileSync(keyFile(dc), 'utf8')); } catch { throw Error('找不到本次冷启动配对的本地私钥，请重新发起 remote login'); }
+        const opened = openPayload(savedKey.privateKey, polled.sealed);
+        token = opened.token; grant = opened.grant; endpoints = opened.urls || []; panelUrl = endpoints[0] || '';
+        fs.rmSync(keyFile(dc), { force: true });
+      }
+      if (!token || !panelUrl) throw Error('配对响应缺少连接地址或凭据');
+      await saveCredentials(panelUrl, token, endpoints, grant);
+    };
+    if (complete) {
+      const polled = await (await request(targetUrl, '', 'agent-auth/poll', 'POST', { deviceCode: complete })).json();
+      if (polled.status === 'pending') { emit({ status: 'pending', userCode: polled.userCode, expiresIn: polled.expiresIn, deviceCode: complete }); return; }
+      if (polled.status === 'approved') { await finishApproved(complete, polled); return; }
+      fs.rmSync(keyFile(complete), { force: true });
+      throw Error(polled.status === 'denied' ? '用户已拒绝本次连接请求' : '配对码已过期或已被使用，请重新发起 remote login');
+    }
+    let keyPair = null;
+    if (coldStart) keyPair = generateKeyPair();
+    const started = await (await request(targetUrl, '', 'agent-auth/start', 'POST', {
+      name: name || '外部 Agent', clientHost: os.hostname(), role,
+      ...(keyPair ? { publicKey: keyPair.publicKey, coldStart: true } : {}),
+    })).json();
+    if (keyPair) atomicWriteJson(keyFile(started.deviceCode), { privateKey: keyPair.privateKey, createdAt: Date.now() }, { mode: 0o600, dirMode: 0o700 });
+    const link = coldStart ? started.connectUrl : started.verificationUrl;
+    if (noWait) {
+      emit({ status: 'pending', userCode: started.userCode, verificationUrl: link, deviceCode: started.deviceCode, expiresIn: started.expiresIn, mode: coldStart ? 'cold-start' : 'direct' });
+      return;
+    }
+    process.stderr.write(`请点击链接确认授权（或直接在飞书 Timi 卡片点批准）：\n  ${link}\n核对码：${started.userCode}\n等待确认中…\n`);
+    const deadline = Date.now() + (started.expiresIn || 600) * 1000;
+    const waitMs = Math.max(1000, (started.interval || 2) * 1000);
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, waitMs));
+      const polled = await (await request(targetUrl, '', 'agent-auth/poll', 'POST', { deviceCode: started.deviceCode })).json();
+      if (polled.status === 'pending') continue;
+      if (polled.status === 'approved') { await finishApproved(started.deviceCode, polled); return; }
+      fs.rmSync(keyFile(started.deviceCode), { force: true });
+      throw Error(polled.status === 'denied' ? '用户已拒绝本次连接请求' : '配对码已过期或已被使用');
+    }
+    fs.rmSync(keyFile(started.deviceCode), { force: true });
+    throw Error('等待确认超时，请重新发起 remote login');
   }
   if(command==='connect'){
     const [address,mode,...extra]=args;

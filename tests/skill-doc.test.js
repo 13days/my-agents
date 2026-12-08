@@ -27,7 +27,7 @@ test('bundled skill passes strict validator, yaml checks, and compact size budge
 test('every remote command referenced in SKILL.md exists in catalog or CLI built-ins', () => {
   const md = fs.readFileSync(SKILL_MD, 'utf8');
   const opNames = new Set(operations.map(op => op.name));
-  const builtinSingle = new Set(['whoami', 'connect', 'logout', 'catalog', 'describe', 'wait', 'follow', 'api', 'help']);
+  const builtinSingle = new Set(['whoami', 'login', 'connect', 'logout', 'catalog', 'describe', 'wait', 'follow', 'api', 'help']);
   const builtinPairs = new Set(['jobs.follow']);
   const topCommands = new Set(['remote', 'skill', 'service', 'acp', 'node', 'cluster', 'witness', 'help', 'migrate-data', 'install-proxy', 'uninstall-proxy']);
 

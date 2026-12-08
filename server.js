@@ -13,6 +13,10 @@ if (require.main === module && require('node:worker_threads').isMainThread && ['
   require('./remote/cli').main(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
   return;
 }
+if (require.main === module && require('node:worker_threads').isMainThread && process.argv[2] === 'up') {
+  require('./core/pair-up').runUpPair(process.argv.slice(3), { serverFile: __filename }).catch(error => { console.error(error.message); process.exitCode = 1; });
+  return;
+}
 if (require.main === module && require('node:worker_threads').isMainThread && process.argv[2] === 'acp') {
   const { createAcpServer, createHttpAcpBackend } = require('./core/acp-server');
   const args = process.argv.slice(3);
@@ -2585,6 +2589,12 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     },
     reportIncident,
     selfhealReview: (value, sender) => { if (!selfHeal) throw new Error('自愈尚未启动'); return selfHeal.review(value, sender, feishuGateway.status().config.allowedUserIds?.[0]); },
+    agentAuthReview: async (value, sender) => {
+      const owner = feishuGateway.status().config.allowedUserIds?.[0];
+      if (owner && sender !== owner) throw new Error('只有机器人主人可以审批外部 Agent 接入');
+      return pairLeaderCall(value.decision === 'approve' ? 'approve' : 'deny', { userCode: value.userCode, role: value.role || 'read' });
+    },
+    panelUrls: () => panelEndpointsList(),
     heartflowReview: async (value,sender) => {
       if(value.coordinator !== machineId()) return clusterNetwork.call(value.coordinator,'heartflow.review',{value,sender},{timeout:20000});
       if(heartflowStore.snapshot().config.notifyUserId!==sender)throw new Error('此建议不属于当前用户');
@@ -2773,6 +2783,85 @@ const scheduler = HISTORY_WORKER ? null : require('./core/scheduler').createSche
     });
   },
 });
+const pairRendezvous = HISTORY_WORKER ? null : require('./core/pair-rendezvous').createPairRendezvous();
+const { pairApprovalCard, pairApprovalHtml } = require('./core/pair-ui');
+function panelEndpointsList() {
+  const selfId = machineId();
+  const out = [];
+  if (clusterConfig?.members?.length) {
+    for (const m of clusterConfig.members) {
+      if (m.witness || !m.url) continue;
+      const online = m.id === selfId || !!clusterNetwork?.connected().includes(m.id);
+      if (online) out.push(m.url.replace(/\/$/, ''));
+    }
+  }
+  const lan = require('./node/lan-origin').lanOrigin(PORT);
+  if (lan && !out.includes(lan)) out.push(lan);
+  return [...new Set(out)];
+}
+async function pairLeaderCall(action, payload) {
+  if (!cluster?.status?.().enabled || cluster.canStart()) return handleLocalPairAuth(action, payload);
+  const leader = cluster.status().leader;
+  if (!leader) throw Object.assign(new Error('集群主节点暂不可用，请稍后重试'), { status: 503 });
+  return clusterNetwork.call(leader, 'pairAuth.' + action, payload, { timeout: 8000 });
+}
+const pairCardMessages = new Map(); // userCode -> messageId
+async function handleLocalPairAuth(action, payload = {}) {
+  if (action === 'start') {
+    const started = pairRendezvous.start(payload);
+    const info = pairRendezvous.inspect(started.userCode);
+    const base = String(payload.origin || panelEndpointsList()[0] || `http://127.0.0.1:${PORT}`).replace(/\/$/, '');
+    const verificationUrl = `${base}/pair/${started.userCode}`;
+    const connectUrl = `${base}/connect/${started.userCode}`;
+    if (!payload.coldStart) {
+      const owner = feishuGateway.status().config.allowedUserIds?.[0];
+      if (owner) {
+        sharedGateway('heartflowNotice', { owner, card: pairApprovalCard({ info, owner, coordinator: machineId(), verificationUrl }) })
+          .then(res => { if (res?.messageId) pairCardMessages.set(started.userCode, res.messageId); })
+          .catch(() => {});
+      }
+    }
+    return { ...started, verificationUrl, connectUrl, interval: 2 };
+  }
+  if (action === 'inspect') return pairRendezvous.inspect(payload.userCode);
+  if (action === 'poll') return pairRendezvous.poll(payload.deviceCode);
+  if (action === 'fulfill') {
+    const info = pairRendezvous.inspect(payload.userCode);
+    if (!info) throw Object.assign(new Error('配对码无效或已过期'), { status: 404 });
+    if (!info.hasPublicKey) throw Object.assign(new Error('此配对请求不支持端到端加密回传'), { status: 400 });
+    if (!payload.sealed || typeof payload.sealed !== 'object') throw Object.assign(new Error('缺少加密载荷'), { status: 400 });
+    return pairRendezvous.approve(info.userCode, { sealed: payload.sealed });
+  }
+  if (action === 'approve') {
+    const info = pairRendezvous.inspect(payload.userCode);
+    if (!info) throw Object.assign(new Error('配对码无效或已过期'), { status: 404 });
+    const role = ['read', 'project', 'manage'].includes(payload.role) ? payload.role : (info.requestedRole || 'read');
+    const workspaceId = role === 'project' ? String(payload.workspaceId || '') : '';
+    const issued = agentPanel.access.issue({ name: info.name, role, ...(workspaceId ? { workspaceId } : {}) });
+    const redeemed = agentPanel.access.redeem(issued.code, machineId());
+    const endpoints = panelEndpointsList();
+    const result = pairRendezvous.approve(info.userCode, { token: redeemed.token, grant: redeemed.grant, endpoints, panelUrl: endpoints[0] || `http://127.0.0.1:${PORT}` });
+    const owner = feishuGateway.status().config.allowedUserIds?.[0];
+    const msgId = pairCardMessages.get(info.userCode);
+    if (owner && msgId) {
+      sharedGateway('heartflowNotice', { owner, messageId: msgId, card: pairApprovalCard({ info, owner, coordinator: machineId(), decision: 'approve' }) }).catch(() => {});
+      pairCardMessages.delete(info.userCode);
+    }
+    return result;
+  }
+  if (action === 'deny') {
+    const info = pairRendezvous.inspect(payload.userCode);
+    const result = pairRendezvous.deny(payload.userCode);
+    const owner = feishuGateway.status().config.allowedUserIds?.[0];
+    const msgId = info && pairCardMessages.get(info.userCode);
+    if (owner && msgId) {
+      sharedGateway('heartflowNotice', { owner, messageId: msgId, card: pairApprovalCard({ info, owner, coordinator: machineId(), decision: 'deny' }) }).catch(() => {});
+      pairCardMessages.delete(info.userCode);
+    }
+    return result;
+  }
+  throw Object.assign(new Error('未知配对操作'), { status: 400 });
+}
 const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgentPanel({
   dir: DATA_DIR, workspaces: workspaceStore, directory: sessionDirectory, tags: sessionTags,
   ownerOf: resolveSessionReference, manager, runs: runStore, machineId, readBody, sendJSON,
@@ -2895,6 +2984,16 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] !== 'api') {
       // 静态页面
       if (auth.login(req, res, url)) { res.writeHead(302, { Location: '/' }); return res.end(); }
+      if (req.method === 'GET' && ['pair', 'connect'].includes(parts[0]) && parts[1]) {
+        const coldStart = parts[0] === 'connect';
+        if (!coldStart && !auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请先在浏览器打开已登录的面板，再点开此授权链接。'); }
+        const info = await pairLeaderCall('inspect', { userCode: decodeURIComponent(parts[1]) }).catch(() => null);
+        const hostHeader = req.headers.host || `127.0.0.1:${PORT}`;
+        const relayOrigin = `http://${hostHeader}`;
+        const workspaces = auth.pageAllowed(req) ? (workspaceStore.view().projects || []) : [];
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" });
+        return res.end(pairApprovalHtml({ info, workspaces, coldStart, relayOrigin }));
+      }
       if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已打开的面板进入「电脑与 AI 账号」，点击页面顶部的「复制登录链接」，或使用启动日志中的登录链接。'); }
       // A missing script must never receive the SPA document during a rolling update.
       if (/\.(?:js|mjs|css|woff2?|png|svg|ico|map)$/i.test(url.pathname) && (parts.length === 1 || ['assets', 'vendor', 'themes'].includes(parts[0]))) {
@@ -2912,9 +3011,35 @@ const server = http.createServer(async (req, res) => {
       const { pairingRoutes } = require('./remote/catalog');
       const redeem = req.method === 'POST' && url.pathname === '/api/' + pairingRoutes.redeem;
       const proof = req.method === 'POST' && url.pathname === '/api/' + pairingRoutes.proof;
+      const publicPairAuth = (parts[1] === 'agent-auth' && (
+        (req.method === 'POST' && ['start', 'poll', 'fulfill'].includes(parts[2]) && parts.length === 3) ||
+        (req.method === 'GET' && parts[2] === 'inspect' && parts.length === 4)
+      ));
       grant = agentPanel.authenticate(req);
-      const denied = auth.check(req, { authenticated: !!grant || redeem || proof });
+      const denied = auth.check(req, { authenticated: !!grant || redeem || proof || publicPairAuth });
       if (denied) return sendJSON(res, 403, { error: denied });
+      if (publicPairAuth) {
+        res.setHeader('Cache-Control', 'no-store');
+        if (parts[2] === 'inspect') {
+          const info = await pairLeaderCall('inspect', { userCode: decodeURIComponent(parts[3]) });
+          return info ? sendJSON(res, 200, info) : sendJSON(res, 404, { error: '配对码无效或已过期' });
+        }
+        if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
+        const input = JSON.parse(await readBody(req, 16 * 1024) || '{}');
+        if (parts[2] === 'start') {
+          const hostHeader = req.headers.host || '';
+          const origin = hostHeader ? `http://${hostHeader}` : '';
+          return sendJSON(res, 200, await pairLeaderCall('start', { ...input, origin, remoteAddress: req.socket?.remoteAddress || '' }));
+        }
+        return sendJSON(res, 200, await pairLeaderCall(parts[2], input));
+      }
+      if (parts[1] === 'agent-auth' && req.method === 'POST' && ['approve', 'deny'].includes(parts[2]) && parts.length === 3) {
+        res.setHeader('Cache-Control', 'no-store');
+        if (grant && grant.role !== 'owner') return sendJSON(res, 403, { error: '仅限面板主人审批外部 Agent 接入' });
+        if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
+        const input = JSON.parse(await readBody(req, 8 * 1024) || '{}');
+        return sendJSON(res, 200, await pairLeaderCall(parts[2], input));
+      }
       if (redeem || proof) {
         if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
         return await (redeem ? agentPanel.redeem : agentPanel.endpointProof)(req, res);
@@ -4126,6 +4251,9 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     agentPanel.access.recordConnections(ids, from);
     return true;
   });
+  for (const act of ['start', 'inspect', 'poll', 'fulfill', 'approve', 'deny']) {
+    clusterNetwork.handle('pairAuth.' + act, (_, payload) => handleLocalPairAuth(act, payload));
+  }
   clusterNetwork.handle('agentAccess.revoke', (_, { id }) => {
     if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
     agentPanel.access.revoke(id);
