@@ -49,7 +49,7 @@
       }).join('') : `<p class="product-muted">${esc(rt('还没有定时任务。新建后默认处于停用状态，确认无误再启用。', 'No schedules yet. New schedules start disabled until explicitly enabled.', 'スケジュールはまだありません。新規作成時は無効です。内容を確認後に有効にしてください。'))}</p>`;
 
       container.innerHTML = `<section class="product-page">
-        <header><h1>${esc(rt('定时任务', 'Schedules', 'スケジュール'))}</h1></header>
+        <header><h1>${esc(rt('定时任务', 'Schedules', 'スケジュール'))}</h1><a class="btn" href="/tasks">${esc(rt('查看会话监控', 'View session monitors', '会話モニターを表示'))}</a></header>
         <p class="product-muted">${esc(rt('由集群主节点按 Cron 定时触发后台任务，避免多台电脑重复执行。也可在飞书发送 /schedule 查看或新建。', 'Triggered once per schedule on the cluster leader. Also manageable in Feishu via /schedule.', 'クラスターのリーダーが Cron でタスクを起動し、マシン間での重複実行を防ぎます。Feishu の /schedule でも確認・作成できます。'))}</p>
         <form class="chart" data-sched-form style="padding:16px;margin-bottom:18px;display:grid;gap:10px">
           <h3 style="margin:0">${esc(rt('新建定时任务', 'New schedule', 'スケジュールを作成'))}</h3>

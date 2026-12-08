@@ -69,6 +69,8 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 执行期间用 `my-agents remote jobs show JOB_ID` 查看任务，或用 `my-agents remote jobs follow JOB_ID --format compact` 实时流式跟踪标准进度事件（`init` / `step_update` / `result`，支持 `--only phase,tool,permission,final`、`--after`、`--timeout`）。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、阻塞子任务数、最近输出或待确认项。跨集群查看全部机器的任务与准备中执行可用 `my-agents remote jobs list`（`?localOnly=1` 仅查当前入口面板）。
 
+Claude Code 在对话里启动的盯盘会出现在 `jobs list` 的 `monitors` 中。按名称或原生任务 ID 查找，用 `sessionId` 回到原会话。网页入口是「⌘K / Ctrl K → 任务 → 会话监控」。`started` 表示引擎确认启动，`expiresAt` 为预计到期时间。超过期限且没有结束回执时显示 `deadline_passed`。已完成、失败和主动停止分别显示 `completed`、`failed` 和 `stopped`。部分机器离线或读不到监控时，查看 `unavailable` 和 `monitorsUnavailable`。
+
 ```sh
 my-agents remote wait JOB_ID --timeout 180
 my-agents remote jobs result JOB_ID

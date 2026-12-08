@@ -228,10 +228,18 @@ test('three real isolated server processes expose build identity and connect the
  assert.equal((await cli(['whoami'])).panel,primary);
 
  // Cluster-wide GET /api/tasks fans out across online peers and supports ?localOnly=1
+ const monitorOwner = 1;
+ fs.appendFileSync(path.join(project, sid+'.jsonl'), [
+   {type:'assistant',message:{content:[{type:'tool_use',name:'Monitor',id:'call-1',input:{description:'Review checks'}}]}},
+   {type:'user',timestamp:new Date().toISOString(),message:{content:[{type:'tool_result',tool_use_id:'call-1'}]},toolUseResult:{taskId:'monitor-1',timeoutMs:60000}},
+ ].map(row=>JSON.stringify(row)).join('\n')+'\n');
  const allTasks = await (await request(receiver, 'tasks')).json();
+ assert.deepEqual(allTasks.monitors.map(m=>[m.id,m.machineId,m.panelMachineId,m.state]), [['monitor-1',ids[monitorOwner],ids[monitorOwner],'started']]);
+ assert.deepEqual(allTasks.monitorsUnavailable, []);
  assert.ok(Array.isArray(allTasks.items) && Array.isArray(allTasks.preparing) && Array.isArray(allTasks.unavailable));
  assert.equal(allTasks.unavailable.length, 0);
- const localTasks = await (await request(receiver, 'tasks?localOnly=1')).json();
+ const localTasks = await (await request(0, 'tasks?localOnly=1')).json();
  assert.ok(Array.isArray(localTasks.items) && Array.isArray(localTasks.unavailable));
+ assert.deepEqual(localTasks.monitors, []);
 
 });

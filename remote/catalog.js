@@ -145,7 +145,7 @@ group('jobs', [
   ['events','GET','agent-jobs/:id/events','分页读取指定任务持久事件','?after (数字游标), limit','project'],
   ['input','POST','agent-jobs/:id/input','向同一运行中的任务补充消息','prompt, messageId, mode? (insert/queue/steer)','project'],
   ['stop','POST','agent-jobs/:id/stop','按任务标识停止对应执行','','project'],
-  ['list','GET','tasks','跨集群列出各机器任务和准备中的执行','?localOnly=1','read'],
+  ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors）','?localOnly=1','read'],
 ]);
 group('chat', [
   ['start','POST','chat','启动会话并订阅 SSE','prompt, messageId, sessionId?, engine?, cwd?, machineId?'],

@@ -55,7 +55,7 @@ Fine-grained grants may further restrict `operationGroups`, `allowedMachines`, `
 
 ## Find Tasks, Resume Sessions & Dispatch Jobs
 
-1. **Inspect cluster tasks first**: `my-agents remote jobs list` aggregates tasks and `preparing` runs across all online cluster panels (each item carries `panelMachineId` and `machineId`; check `unavailable` for offline nodes).
+1. `my-agents remote jobs list` returns jobs, `preparing` runs and Claude Code `monitors` by machine. Open a monitor’s `sessionId` for context. Check `unavailable` and `monitorsUnavailable` for gaps.
 2. **Locate conversations**: Use `my-agents remote sessions find [--q ...] [--tag ...] [--engine ...] [--machine-id ...] [--cached-peers 1] [--limit 20]`, or `my-agents remote search messages --q <words>` (when granted; inspect `unavailable`).
 3. **Disambiguate before resuming**: Check `id`, `title`, `project`, `machineId`, `engine`, `updatedAt`, and `running`. If multiple candidates are plausible, read `my-agents remote sessions messages <id> --source transcript --limit 5`; **if still ambiguous, ask the user to confirm before dispatching**.
 4. **Check available engines**: Query `my-agents remote engines list` (when granted) rather than hardcoding an engine. `antigravity` (`agy`) appears only when installed on a node and does not support `images`, `accounts`, or interactive `permissions`.

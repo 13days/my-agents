@@ -788,12 +788,21 @@ function createConversationSearch() {
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
   let sessions = [], tasks = [], workspaces = {}, project = null, tab = 'all', status = '', detail = null;
   let version = 0, timer, queryVersion = 0, search = {}, loadNotes = [], loading = false;
-  let options = [], active = 0, limit = 40;
+  let options = [], active = 0, limit = 40, taskTimer, taskNotes = [];
   const tr = (...copy) => rt(...copy);
   const modes = () => [['all',tr('全部','All', 'すべて')],['projects',tr('项目','Projects', 'プロジェクト')],['chats',tr('对话','Chats', '会話')],['tags',tr('标签','Tags', 'タグ')],['messages',tr('问答','Messages', '質問と回答')],['tasks',tr('任务','Tasks', 'タスク')]];
-  const states = () => [['',tr('全部状态','All states', 'すべての状態')],['active',tr('进行中','Active', '進行中')],['attention',tr('需要处理','Needs attention', '要対応')],['completed',tr('已完成','Completed', '完了')],['cancelled',tr('已停止','Stopped', '停止済み')]];
+  const states = () => [['',tr('全部状态','All states', 'すべての状態')],['active',tr('进行中','Active', '進行中')],['attention',tr('需要处理','Needs attention', '要対応')],['completed',tr('已完成','Completed', '完了')],['cancelled',tr('已停止','Stopped', '停止済み')],['elapsed',tr('已到期','Deadline passed','期限経過')]];
   const stateGroup = s => ['running','executing','queued','preparing','preparing_workspace'].includes(s) ? 'active' : ['failed','unknown','blocked','interrupted'].includes(s) ? 'attention' : s;
   const stateLabel = s => states().find(([id]) => id === stateGroup(s))?.[1] || s || '';
+  const monitorStatus = {
+    started: ['active', '已启动', 'Started', '起動済み'],
+    deadline_passed: ['elapsed', '已过预计期限', 'Expected deadline passed', '終了予定時刻を経過'],
+    timed_out: ['elapsed', '已超时', 'Timed out', 'タイムアウト'],
+    stopped: ['cancelled', '已停止', 'Stopped', '停止済み'],
+    failed: ['attention', '失败', 'Failed', '失敗'],
+    completed: ['completed', '已完成', 'Completed', '完了'],
+  };
+  const monitorTitle = () => tr('会话监控', 'Session monitors', '会話モニター');
   const clean = value => ConversationState.titleText(String(value || '').replace(/!\[[^\]]*\]\([^)]*(?:\)|$)/g,' '));
   const basename = path => path.split(/[\\/]/).filter(Boolean).pop() || path;
   const machine = id => id && id !== 'local' ? id : workspaces.selfId || 'local';
@@ -843,8 +852,12 @@ function createConversationSearch() {
       const sid = t.sessionId || t.conversationId || t.requestedId;
       const s = byId.get(sid);
       const place = (s && resolveWhere(s)) || resolveWhere({ cwd: t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd, node: t.jobMeta?.machineId || t.node });
-      const haystack = [t.prompt, t.error, t.reason, t.sessionTitle, s?.name, place?.name, place?.path, t.engine, t.node, stateLabel(t.state)].filter(Boolean).join(' ').toLowerCase();
-      return { task: t, sid, place, haystack };
+      const monitor = t.kind === 'monitor';
+      const [group, ...labels] = monitorStatus[t.state] || [];
+      const label = monitor && labels.length ? tr(...labels) : stateLabel(t.state);
+      const haystack = [t.prompt, t.error, t.reason, t.sessionTitle, s?.name, place?.name, place?.path, t.engine, t.node, label,
+        ...(monitor ? [t.id, sid, t.description, resolveMachineLabel(t.machineId), monitorTitle(), '盯盘 monitor'] : [])].filter(Boolean).join(' ').toLowerCase();
+      return { task: t, sid, place, haystack, monitor, label, group: monitor ? group : stateGroup(t.state) };
     });
     indexCache = { sessions, tasks, workspaces, tagRev, machineLabels, registeredProjects, resolveMachineLabel, resolveWhere, byId, groups, groupEntries, taskEntries };
     return indexCache;
@@ -914,7 +927,7 @@ function createConversationSearch() {
     chip.title = tr('搜索所有项目','Search all projects', 'すべてのプロジェクトを検索');
   }
   function changeTab(id) {
-    tab=id; detail=null; limit=40; active=0; chrome(); query();
+    tab=id; detail=null; limit=40; active=0; chrome(); query(); scheduleTaskRefresh(version);
   }
   function selectTag(tag, fromResult) {
     sessionTagView.toggle(tag.id);
@@ -1004,7 +1017,7 @@ function createConversationSearch() {
       if (!items.length) return;
       markup.push('<div class="finder-group" role="presentation">'+esc(name)+'</div>');
       items.slice(0,max).forEach(draw);
-      if (items.length>max) row('more-'+mode,'arrow',tr('更多','More', 'その他')+' · '+name,'',()=>{ if(tab==='all') changeTab(mode); else { limit+=40; paint(); } });
+      if (items.length>max) row('more-'+mode+'-'+name,'arrow',tr('更多','More', 'その他')+' · '+name,'',()=>{ if(tab==='all') changeTab(mode); else { limit+=40; paint(); } });
     }
     if (detail) {
       row('back','arrow',tr('返回任务结果','Back to tasks', 'タスクの結果に戻る'),'',()=>{detail=null;paint();input.focus();});
@@ -1076,8 +1089,17 @@ function createConversationSearch() {
         if (search.unavailable?.length) notes.push(tr('未能搜索','Unavailable', '検索できませんでした')+' · '+search.unavailable.join('、'));
       }
       if (tab==='tasks' || (tab==='all' && q && !q.startsWith('#'))) {
-        const found = idx.taskEntries.filter(te => inTags(te.sid) && inProject(te.place) && (tab!=='tasks'||!status||stateGroup(te.task.state)===status) && words.every(w => te.haystack.includes(w)));
-        section(tr('执行记录','Task history', '実行履歴'), found, tab==='all'?4:limit, te => {
+        const found = idx.taskEntries.filter(te => inTags(te.sid) && inProject(te.place) && (tab!=='tasks'||!status||te.group===status) && words.every(w => te.haystack.includes(w)));
+        notes.push(...taskNotes);
+        section(monitorTitle(), found.filter(te => te.monitor), tab==='all'?3:limit, te => {
+          const t = te.task, source = byId.get(te.sid);
+          const when = t.state === 'started' || t.state === 'deadline_passed'
+            ? t.expiresAt && tr('预计到期', 'Due', '終了予定') + ' ' + new Date(t.expiresAt).toLocaleString(document.documentElement.lang)
+            : new Date(t.updatedAt).toLocaleString(document.documentElement.lang);
+          row('monitor-'+t.machineId+'-'+te.sid+'-'+t.id, 'inspector', t.description || tr('后台监控','Background monitor','バックグラウンドモニター'),
+            [te.label, when, t.id, idx.resolveMachineLabel(t.machineId), source?.name || te.sid].filter(Boolean).join(' · '), () => go(te.sid));
+        }, 'tasks');
+        section(tr('执行记录','Task history', '実行履歴'), found.filter(te => !te.monitor), tab==='all'?4:limit, te => {
           const t = te.task, p = te.place, id = t.sessionId || (byId.has(te.sid) ? te.sid : '');
           row('t'+t.id,'terminal',clean(t.prompt) || tr('执行任务','Task', 'タスクを実行'),
             [stateLabel(t.state),p?.name,t.error || t.reason || (t.createdAt && new Date(t.createdAt).toLocaleString(document.documentElement.lang))].filter(Boolean).join(' · '),
@@ -1091,6 +1113,27 @@ function createConversationSearch() {
     get('.finder-note').textContent=notes.join(' · ');
     const ix=options.findIndex(o=>o.key===previous);highlight(ix>=0?ix:0);
   }
+  function applyTasks(v) {
+    tasks = [...(v.items || []), ...(v.monitors || []).map(t => ({ ...t, kind: 'monitor' }))];
+    if (!Array.isArray(v.monitors)) { taskNotes = [tr('面板服务更新后可查看会话监控','Session monitors are available after the panel service updates','パネルの更新後に会話モニターを表示できます')]; return; }
+    const missing = [...new Set([...(v.unavailable || []), ...(v.monitorsUnavailable || [])])];
+    taskNotes = missing.length ? [tr('部分任务记录暂不可读','Some task records are unavailable','一部のタスク履歴を取得できません')+' · '+missing.join('、')] : [];
+  }
+  function scheduleTaskRefresh(rev) {
+    clearTimeout(taskTimer);
+    if (rev !== version || !dialog.open || tab !== 'tasks' || loading) return;
+    taskTimer = setTimeout(async () => {
+      if (!document.hidden) {
+        try {
+          const v = await api('GET','tasks');
+          if (rev === version && tab === 'tasks') { applyTasks(v); paint(); }
+        } catch {
+          if (rev === version && tab === 'tasks') { taskNotes = [tr('刷新失败，显示上次记录','Refresh failed. Showing previous records.','更新できないため前回の履歴を表示しています')]; paint(); }
+        }
+      }
+      if (rev === version) scheduleTaskRefresh(rev);
+    }, 15000);
+  }
   async function open(mode='all') {
     if (dialog.open) { input.focus(); return; }
     const rev=++version; active=0; options=[]; status=''; detail=null; limit=40; tab=mode;
@@ -1099,17 +1142,17 @@ function createConversationSearch() {
     dialog.showModal(); chrome(); query(); input.focus();
     const reads=[
       ['sessions?cachedPeers=1','sessions',v=>{sessions=v.items;if(sessionTagView.sync(v.sessionTags)){if(state.type==='sessions')renderList();chrome();}}],
-      ['tasks','tasks',v=>tasks=v.items],
+      ['tasks','tasks',applyTasks],
       ...(Date.now() - workspacesAt < 60000 && workspaces.machines ? [] : [['workspaces','workspaces',v=>{workspaces=v;workspacesAt=Date.now();if(project) project=where({cwd:project.path,machineId:project.node}) || project;syncTrigger();if(project && state.type==='sessions')renderList();}]]),
     ];
     await Promise.all(reads.map(async ([ep,key,apply])=>{
-      try { const result=await api('GET',ep); if(rev===version) apply(result); }
+      try { const result=await api('GET',ep); if(rev===version) { apply(result); paint(); } }
       catch { if(rev===version) loadNotes.push(({sessions:tr('对话暂不可读','Chats unavailable', '会話を取得できません'),tasks:tr('任务暂不可读','Tasks unavailable', 'タスクを取得できません'),workspaces:tr('项目配置暂不可读','Projects unavailable', 'プロジェクトの設定を取得できません')})[key]); }
     }));
-    if (dialog.open && rev===version) {loading=false;paint();}
+    if (dialog.open && rev===version) {loading=false;paint();scheduleTaskRefresh(rev);}
   }
   function close() { if(dialog.open) dialog.close(); }
-  dialog.addEventListener('close',()=>{++version;++queryVersion;clearTimeout(timer);searchAbort?.abort();searchAbort=null;});
+  dialog.addEventListener('close',()=>{++version;++queryVersion;clearTimeout(taskTimer);clearTimeout(timer);searchAbort?.abort();searchAbort=null;});
   dialog.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   dialog.addEventListener('click',e=>{ if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();} });
   input.oninput=e=>{ if (!e.isComposing) { detail=null;active=0;options=[];limit=40;query(); } };

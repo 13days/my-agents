@@ -79,7 +79,7 @@ function forEachLine(fp, consume, chunkSize = 256 * 1024, { skip, maxLineBytes =
 
 // Each reader retains parsed state, not raw rollout records. Re-read only the
 // appended bytes; preserve an incomplete UTF-8/JSON line until the next append.
-function updateJsonLines(fp, cached, initialize, consume, { skip, maxLineBytes = DEFAULT_MAX_LINE_BYTES } = {}) {
+function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, maxLineBytes = DEFAULT_MAX_LINE_BYTES } = {}) {
   let fd;
   try { fd = fs.openSync(fp, 'r'); } catch { return null; }
   try {
@@ -91,7 +91,8 @@ function updateJsonLines(fp, cached, initialize, consume, { skip, maxLineBytes =
     if (!cached || extendedEof || cached.ino !== stat.ino || cached.dev !== stat.dev || stat.size < cached.offset || (stat.size === cached.offset && stat.mtimeMs !== cached.mtime)) {
       cached = { ...initialize(), ino: stat.ino, dev: stat.dev, offset: 0, mtime: stat.mtimeMs, pending: Buffer.alloc(0), skipping: false };
     }
-    const consumeLine = line => {
+    const consumeLine = (line, complete = true) => {
+      if (complete && acceptLine && !acceptLine(line)) return true;
       let row; try { row = JSON.parse(line); } catch { return false; }
       if (!row || typeof row !== 'object') return true;
       consume(cached, row);
@@ -151,7 +152,7 @@ function updateJsonLines(fp, cached, initialize, consume, { skip, maxLineBytes =
     if (!cached.skipping && cached.pending.length) {
       if (skip && skip(cached.pending.subarray(0, Math.min(cached.pending.length, HEAD_BYTES)))) {
         cached.pending = Buffer.alloc(0); cached.eof = true;
-      } else if (consumeLine(cached.pending.toString('utf8'))) {
+      } else if (consumeLine(cached.pending.toString('utf8'), false)) {
         cached.pending = Buffer.alloc(0); cached.eof = true;
       }
     }

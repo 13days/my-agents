@@ -2198,12 +2198,17 @@ let runStore = null;
 const linkArchive = HISTORY_WORKER && createSessionLinks(DATA_DIR, require('./core/session-replies').createReplyReader(
   transcriptPathFor, id => codexSessions.pathFor(id), readHarnessHistory));
 if (HISTORY_WORKER) {
+  const monitorIndex = require('./core/claude-monitors').createClaudeMonitorIndex();
   parentPort.on('message', async ({ id, type, input }) => {
     try {
       const handlers = {
         sessionList: ({ running, proxyRuns }) => {
           const active = new Set(running);
           return collectSessionRows(id => active.has(id), new Set(proxyRuns));
+        },
+        monitors: () => {
+          const metadata = sessionStore.read();
+          return monitorIndex(transcriptFiles(1).sessionFiles).filter(item => !metadata[item.sessionId]?.deleted);
         },
         sessionDocument: localSessionDocument,
         messages: ({ id, page }) => sessionHistoryPage(id, page),
@@ -3410,21 +3415,35 @@ const server = http.createServer(async (req, res) => {
       }));
       const localItems = annotate(manager.tasks(), selfId);
       const localPreparing = annotate(manager.preparing(), selfId);
-      if (url.searchParams.get('localOnly') === '1' || !clusterConfig?.members?.length || !clusterNetwork) {
-        return sendJSON(res, 200, { items: localItems, preparing: localPreparing, unavailable: [] });
-      }
-      const peers = clusterConfig.members.filter(m => m.id !== selfId && !m.witness);
-      const unavailable = [];
-      const remoteResults = await Promise.all(peers.map(async member => {
+      const localOnly = url.searchParams.get('localOnly') === '1';
+      const peers = !localOnly && clusterNetwork ? (clusterConfig?.members || []).filter(m => m.id !== selfId && !m.witness) : [];
+      const unavailable = [], monitorsUnavailable = [];
+      const snapshots = Promise.all(peers.map(async member => {
         if (!clusterNetwork.peer(member.id)) { unavailable.push(member.label || member.id); return null; }
         try {
           const snap = await clusterNetwork.call(member.id, 'panel.tasks', {}, { timeout: 5000 });
-          return { id: member.id, items: annotate(snap?.items, member.id), preparing: annotate(snap?.preparing, member.id) };
+          return { items: annotate(snap?.items, member.id), preparing: annotate(snap?.preparing, member.id) };
         } catch {
           unavailable.push(member.label || member.id);
           return null;
         }
       }));
+      // Fetch monitor history independently so an older peer or a slow index cannot hide managed jobs.
+      const canReadMonitors = grant?.canReadTranscript !== false && (!grant?.allowedEngines?.length || grant.allowedEngines.includes('claude'));
+      const sources = canReadMonitors ? [{ id: selfId }, ...peers].filter(source => !grant?.allowedMachines?.length || grant.allowedMachines.includes(source.id)) : [];
+      const monitorReads = Promise.all(sources.map(async source => {
+        try {
+          if (source.id !== selfId && !clusterNetwork.peer(source.id)) return [];
+          const rows = source.id === selfId ? await historyWorker.read('monitors')
+            : await clusterNetwork.call(source.id, 'panel.monitors', {}, { timeout: 10000 });
+          return annotate(rows, source.id);
+        } catch {
+          monitorsUnavailable.push(source.label || source.id);
+          return [];
+        }
+      }));
+      const [remoteResults, monitorRows] = await Promise.all([snapshots, monitorReads]);
+      const monitors = monitorRows.flat().sort((a, b) => b.createdAt - a.createdAt);
       const itemMap = new Map();
       for (const row of localItems) itemMap.set(row.id, row);
       for (const resPeer of remoteResults) {
@@ -3442,7 +3461,7 @@ const server = http.createServer(async (req, res) => {
       }
       const items = [...itemMap.values()].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
       const preparing = [...prepMap.values()];
-      return sendJSON(res, 200, { items, preparing, unavailable: [...new Set(unavailable)] });
+      return sendJSON(res, 200, { items, preparing, monitors, monitorsUnavailable, unavailable: [...new Set(unavailable)] });
     }
     if (type === 'chat' && ['POST', 'GET'].includes(req.method)) {
       const id = parts[2] ? decodeURIComponent(parts[2]) : '';
@@ -4236,6 +4255,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   clusterNetwork.handle('sessions.watchOpen', (_, { sessionId }) => imWatchHost.open(sessionId));
   clusterNetwork.handle('sessions.watchPoll', (_, { id }) => imWatchHost.poll(id));
   clusterNetwork.handle('sessions.watchClose', (_, { id }) => imWatchHost.close(id));
+  clusterNetwork.handle('panel.monitors', () => historyWorker.read('monitors'));
   clusterNetwork.handle('panel.tasks', () => ({ items: manager.tasks(), preparing: manager.preparing(), machineId: machineId() }));
   clusterNetwork.handle('agentAccess.pair', (_, input) => {
     if (!cluster.canStart()) throw Object.assign(new Error('当前节点没有主节点租约，请稍后重试'), { status: 409 });
