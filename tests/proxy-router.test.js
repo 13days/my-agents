@@ -598,3 +598,18 @@ test('automatic Claude requests use each attempted account’s preference and ex
   await f.send({model:'model-a'},{headers:{authorization:headers.authorization}});
   assert.equal(sent.at(-1),'model-a');
 });
+
+test('failover maps unrecognised Claude tiers (e.g. fable) via opus/sonnet fallback when wildcard is absent', async t => {
+  const seen = [];
+  const f = await fixture(t, [
+    (_req, res) => { res.writeHead(502); res.end('bad gateway'); },
+    (_req, res, raw) => {
+      seen.push(JSON.parse(raw).model); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true }));
+    },
+  ]);
+  f.accounts[1].modelMap = { opus: 'gpt-6.1-sol', sonnet: 'gpt-6.1-sol', haiku: 'gpt-6.1-sol' };
+  f.router.save({ mode: 'manual', selected: 'a0', order: ['a0', 'a1'], accounts: f.accounts });
+  const res = await f.send({ model: 'auto/claude-fable-5-2', messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(seen, ['gpt-6.1-sol']);
+});

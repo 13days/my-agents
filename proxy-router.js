@@ -69,7 +69,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
   const modelCache = createBoundedMap({ maxEntries: 128, ttlMs: 30 * 60 * 1000 });
   const modelHealth = createBoundedMap({ maxEntries: 512, ttlMs: 30 * 60 * 1000 });
   const modelKey = (a,m) => JSON.stringify([a.id,a.url,a.token,m]);
-  const mappedModel = (a,m) => {const map=a.modelMap||{},key=Object.keys(map).find(k=>k!=='*'&&m.toLowerCase().includes(k.toLowerCase()));return map[m]||map[key]||map['*']||m;};
+  const mappedModel = (a,m) => {const map=a.modelMap||{},lower=String(m||'').toLowerCase(),key=Object.keys(map).find(k=>k!=='*'&&lower.includes(k.toLowerCase()));return map[m]||map[key]||map['*']||(lower.includes('claude')&&(map.opus||map.sonnet))||m;};
   function modelRank(a,m,actual=mappedModel(a,m)){
     const h=modelHealth.get(modelKey(a,actual));
     if(h&&Date.now()-h.at<300000)return h.ok?0:3;
