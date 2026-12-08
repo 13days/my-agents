@@ -2564,6 +2564,8 @@ function renderReplay(wrap, r) {
   const full = navigation(numbers), reminders = navigation(numbers.filter(n => rounds.get(n).reminders.length));
   let view = full, firstOnly = false, firstExpanded = true;
   const mounted = new Map();
+  const scroller = $('#content');
+  const stickyInset = () => parseFloat(getComputedStyle(scroller).paddingTop) || 0;
 
   function updateNav() {
     const index = view.keys.indexOf(view.current);
@@ -2586,7 +2588,7 @@ function renderReplay(wrap, r) {
     const item = mounted.get(n);
     if (!item) return;
     if (expand) item.open = true;
-    list.style.setProperty('--trace-nav-offset', (nav.offsetHeight + 6) + 'px');
+    list.style.setProperty('--trace-nav-offset', (stickyInset() + nav.offsetHeight + 6) + 'px');
     item.scrollIntoView({ block: 'start', behavior: 'instant' });
   }
 
@@ -2663,6 +2665,7 @@ function renderReplay(wrap, r) {
       field.setCustomValidity(ui('这一轮没有 SR。', 'This turn has no system reminders.', 'このターンには SR がありません。'));
       field.reportValidity(); return;
     }
+    submit.focus({ preventScroll: true });
     navigate(n);
   };
   first.onclick = () => {
@@ -2680,8 +2683,8 @@ function renderReplay(wrap, r) {
     frame = requestAnimationFrame(() => {
       frame = 0;
       if (!wrap.isConnected || firstOnly || !view.keys.length || document.activeElement === field) return;
-      const bar = nav.getBoundingClientRect(), viewport = $('#content').getBoundingClientRect();
-      if (bar.top > viewport.top + 2) return;
+      const bar = nav.getBoundingClientRect(), viewport = scroller.getBoundingClientRect();
+      if (bar.top > viewport.top + scroller.clientTop + stickyInset() + 2) return;
       const top = bar.bottom + 8, currentTop = mounted.get(view.current).getBoundingClientRect().top;
       if (currentTop >= top - 2 && currentTop < viewport.bottom) return;
       let lo = 0, hi = view.keys.length;
