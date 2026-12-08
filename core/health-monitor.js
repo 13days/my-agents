@@ -12,8 +12,10 @@ function defaultThresholds(env = process.env) {
     diskRedExitMb: Number(env.MY_AGENTS_DISK_RED_EXIT_MB) || 1536,
     diskYellowUsedRatio: 0.85,
     diskYellowExitUsedRatio: 0.80,
+    diskYellowUsedCapMb: Number(env.MY_AGENTS_DISK_YELLOW_CAP_MB) || 20480,
     diskRedUsedRatio: 0.92,
     diskRedExitUsedRatio: 0.88,
+    diskRedUsedCapMb: Number(env.MY_AGENTS_DISK_RED_CAP_MB) || 5120,
     heapYellowRatio: 0.75,
     heapYellowExitRatio: 0.65,
     heapRedRatio: 0.88,
@@ -86,10 +88,14 @@ function createHealthMonitor({
     if (enospcActive) escalate('red', '磁盘写入遇到空间不足');
 
     if (lastDisk.freeMb !== null) {
-      const diskRedEnter = lastDisk.freeMb < cfg.diskRedFreeMb || (lastDisk.usedRatio !== null && lastDisk.usedRatio > cfg.diskRedUsedRatio);
-      const diskRedStay = level === 'red' && (lastDisk.freeMb < cfg.diskRedExitMb || (lastDisk.usedRatio !== null && lastDisk.usedRatio > cfg.diskRedExitUsedRatio));
-      const diskYellowEnter = lastDisk.freeMb < cfg.diskYellowFreeMb || (lastDisk.usedRatio !== null && lastDisk.usedRatio > cfg.diskYellowUsedRatio);
-      const diskYellowStay = level !== 'green' && (lastDisk.freeMb < cfg.diskYellowExitMb || (lastDisk.usedRatio !== null && lastDisk.usedRatio > cfg.diskYellowExitUsedRatio));
+      // Percentage thresholds only apply when absolute free space is also low;
+      // a 500GB/1TB disk with 85GB free is not running out of space.
+      const diskRedRatioActive = lastDisk.usedRatio !== null && lastDisk.freeMb < cfg.diskRedUsedCapMb;
+      const diskYellowRatioActive = lastDisk.usedRatio !== null && lastDisk.freeMb < cfg.diskYellowUsedCapMb;
+      const diskRedEnter = lastDisk.freeMb < cfg.diskRedFreeMb || (diskRedRatioActive && lastDisk.usedRatio > cfg.diskRedUsedRatio);
+      const diskRedStay = level === 'red' && (lastDisk.freeMb < cfg.diskRedExitMb || (diskRedRatioActive && lastDisk.usedRatio > cfg.diskRedExitUsedRatio));
+      const diskYellowEnter = lastDisk.freeMb < cfg.diskYellowFreeMb || (diskYellowRatioActive && lastDisk.usedRatio > cfg.diskYellowUsedRatio);
+      const diskYellowStay = level !== 'green' && (lastDisk.freeMb < cfg.diskYellowExitMb || (diskYellowRatioActive && lastDisk.usedRatio > cfg.diskYellowExitUsedRatio));
       if (diskRedEnter || diskRedStay) escalate('red', `磁盘可用空间仅剩 ${lastDisk.freeMb} MiB`);
       else if (diskYellowEnter || diskYellowStay) escalate('yellow', `磁盘可用空间偏低（余 ${lastDisk.freeMb} MiB）`);
     }

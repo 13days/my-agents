@@ -228,3 +228,14 @@ test('health-monitor enforces hysteresis/confirmation and cluster-alert prevents
   assert.match(healthCard.elements[0].text.content, /安全清理完成/);
   monitor.stop();
 });
+
+test('large disks with ample free space (e.g. 85 GiB free at 86% used) do not trigger false disk warnings', () => {
+  const { createHealthMonitor } = require('../core/health-monitor');
+  const mon = createHealthMonitor({
+    dataDir: '/tmp',
+    statfs: () => ({ bsize: 4096, blocks: Math.round(500 * 1024 * 1024 * 1024 / 4096), bavail: Math.round(85 * 1024 * 1024 * 1024 / 4096) }),
+    memoryUsage: () => ({ rss: 200 * 1024 * 1024, heapUsed: 100 * 1024 * 1024, heapTotal: 200 * 1024 * 1024 }),
+  });
+  for (let i = 0; i < 5; i++) mon.sample();
+  assert.equal(mon.snapshot().level, 'green');
+});

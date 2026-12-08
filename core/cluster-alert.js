@@ -10,6 +10,7 @@ function createClusterAlert({
   notify = async () => {},
   intervalMs = 60 * 1000,
   cooldownMs = 30 * 60 * 1000,
+  yellowCooldownMs = 6 * 60 * 60 * 1000,
   maxPerHour = 6,
   now = Date.now,
   log = console,
@@ -61,7 +62,8 @@ function createClusterAlert({
           seenFingerprints.add(fp);
           const prev = active.get(fp);
           const upgraded = prev && LEVEL_RANK[st.level] > LEVEL_RANK[prev.level];
-          const cooled = !prev || (ts - prev.lastNotifiedAt >= cooldownMs);
+          const effectiveCooldown = st.level === 'yellow' ? Math.max(cooldownMs, yellowCooldownMs) : cooldownMs;
+          const cooled = !prev || (ts - prev.lastNotifiedAt >= effectiveCooldown);
           if (!prev || upgraded || cooled) {
             fresh.push({ nodeId: node.id, label: node.label, level: st.level, reasons: st.reasons || [], degradation: st.degradation || {}, disk: st.disk, memory: st.memory });
             active.set(fp, { nodeId: node.id, label: node.label, level: st.level, reasons: st.reasons || [], firstAt: prev?.firstAt || ts, lastNotifiedAt: ts });
