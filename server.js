@@ -2039,14 +2039,14 @@ async function checkCodexPool(accountId) {
     request.on('error', () => { clearTimeout(timer); reject(new Error('账号连接检查失败，请检查集群出网状态')); });
   });
 }
-async function setClaudeSessionRouteCluster(sessionId, accountId) {
-  const localResult = accountRouter.setSessionRoute(sessionId, accountId || '');
+async function setClaudeSessionRouteCluster(sessionId, accountId, { interrupt = true } = {}) {
+  const localResult = accountRouter.setSessionRoute(sessionId, accountId || '', { interrupt });
   let switchedNow = !!localResult?.switchedNow;
   if (clusterNetwork && clusterConfig?.members?.length) {
     const row = accountId ? accountRouter.status().accounts.find(a => a.id === accountId) : null;
     const globalId = accountId && row && !row.managed && !row.shared ? `cluster:${machineId()}:${accountId}` : (accountId || '');
     const peers = clusterConfig.members.filter(m => m.id !== machineId() && !m.witness && clusterNetwork.peer(m.id));
-    const results = await Promise.all(peers.map(m => clusterNetwork.call(m.id, 'accounts.sessionRoute', { sessionId, accountId: globalId }, { timeout: 5000 }).catch(() => null)));
+    const results = await Promise.all(peers.map(m => clusterNetwork.call(m.id, 'accounts.sessionRoute', { sessionId, accountId: globalId, interrupt }, { timeout: 5000 }).catch(() => null)));
     if (results.some(r => r?.switchedNow)) switchedNow = true;
   }
   return { ...localResult, switchedNow };
@@ -4033,10 +4033,10 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, ownedSessions: () => manager.liveSessions(), canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
   clusterNetwork.handle('accounts.configureProxy', (_, input) => saveClaudeProxy(input));
-  clusterNetwork.handle('accounts.sessionRoute', (_, { sessionId, accountId }) => {
+  clusterNetwork.handle('accounts.sessionRoute', (_, { sessionId, accountId, interrupt = true }) => {
     const prefix = 'cluster:' + machineId() + ':';
     const localId = typeof accountId === 'string' && accountId.startsWith(prefix) ? accountId.slice(prefix.length) : (accountId || '');
-    return accountRouter.setSessionRoute(sessionId, localId);
+    return accountRouter.setSessionRoute(sessionId, localId, { interrupt });
   });
   clusterNetwork.handle('accounts.observation', (_, { sessionId, window }) => proxyObservation.status(sessionId, null, window));
   clusterNetwork.handle('accounts.models', (_, {engine,sessionId,refresh}) => engine==='codex'?codexPoolModels({sessionId,refresh}):accountRouter.models({sessionId,refresh}));

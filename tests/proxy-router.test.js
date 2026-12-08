@@ -613,3 +613,29 @@ test('failover maps unrecognised Claude tiers (e.g. fable) via opus/sonnet fallb
   assert.equal(res.status, 200);
   assert.deepEqual(seen, ['gpt-6.1-sol']);
 });
+
+test('setSessionRoute aborts an already-streaming queued response so the client immediately retries on the new proxy', async t => {
+  const sid = '22222222-3333-4444-8555-666666666666';
+  let queuedSent;
+  const waited = new Promise(r => { queuedSent = r; });
+  const f = await fixture(t, [
+    (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"TRAE 排队中：第 5 位"}}\n\n');
+      queuedSent();
+    },
+    (_req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ from: 'a1' })); },
+  ]);
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
+  const reqPromise = f.send({ model: 'claude-sonnet', stream: true, metadata: { user_id: `u_session_${sid}` }, messages: [{ role: 'user', content: 'hi' }] });
+  await waited;
+  await new Promise(r => setTimeout(r, 30));
+  const switched = f.router.setSessionRoute(sid, 'a1', { interrupt: true });
+  assert.equal(switched.switchedNow, true);
+  // The queued stream is closed/aborted rather than hanging forever.
+  await assert.rejects(async () => { const r = await reqPromise; await r.text(); });
+  // The immediate retry lands on the newly selected proxy.
+  const retryRes = await f.send({ model: 'claude-sonnet', metadata: { user_id: `u_session_${sid}` }, messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(retryRes.status, 200);
+  assert.deepEqual(await retryRes.json(), { from: 'a1' });
+});

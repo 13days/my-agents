@@ -386,7 +386,9 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           const seconds = cooldownSeconds(status);
           accountHealth.set(account.id, { ...accountHealth.get(account.id), lastStatus: status, cooldownUntil: Date.now() + seconds * 1000 });
         };
+        let activeResponse = null;
         const upstream = (target.protocol === 'https:' ? https : http).request({ ...upstreamNetwork, timeout: 120000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: requestPath, method: req.method, headers }, response => {
+          activeResponse = response;
           if (res.destroyed) { response.destroy(); return; }
           const code = response.statusCode;
           if (turn) turn.lastStatus = code;
@@ -497,13 +499,24 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           else fail(502, '上游连接失败或超时');
         });
         if (turn && !isOAuth && !delegated) {
-          turn.switchTo = nextAccount => {
-            if (!nextAccount || nextAccount.id === account.id || moved || res.headersSent || res.destroyed) return false;
+          turn.switchTo = (nextAccount, { interrupt = false } = {}) => {
+            if (!nextAccount || nextAccount.id === account.id || moved || res.destroyed) return false;
+            if (!res.headersSent) {
+              moved = true;
+              turn.switchTo = null;
+              candidates.splice(index, 0, nextAccount);
+              try { upstream.destroy(); } catch {}
+              attempt();
+              return true;
+            }
+            if (!interrupt) return false;
             moved = true;
             turn.switchTo = null;
-            candidates.splice(index, 0, nextAccount);
+            // Already streaming (e.g. TRAE queue messages / keepalives): drop the stalled stream
+            // so the CLI immediately retries against the newly selected proxy without waiting.
+            try { activeResponse?.unpipe(res); activeResponse?.destroy(); } catch {}
             try { upstream.destroy(); } catch {}
-            attempt();
+            try { res.socket?.destroy(); res.destroy(); } catch {}
             return true;
           };
         }
@@ -595,7 +608,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
     });
     return { items, routes: { ...config.sessionRoutes }, accounts: accountsOf().map(a => ({ id: a.id, name: a.name, enabled: a.enabled })), mode: config.mode, selected: config.selected };
   }
-  function setSessionRoute(sessionId, accountId) {
+  function setSessionRoute(sessionId, accountId, { interrupt = false } = {}) {
     if (typeof sessionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) throw new Error('会话 ID 无效');
     const id = sessionId.toLowerCase();
     const routes = { ...config.sessionRoutes };
@@ -610,13 +623,13 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
     atomicJSON(file, next);
     config = next;
     // Clear cooldown on the newly chosen target and immediately switch any in-flight turn waiting for headers.
-    const targetId = accountId || (config.mode === 'manual' ? config.selected : '');
+    const targetId = accountId || (config.mode === 'manual' ? config.selected : accountsOf().find(a => a.enabled)?.id || '');
     if (targetId) { health.delete(targetId); countHealth.delete(targetId); }
     const target = targetId && accountsOf().find(a => a.id === targetId && a.enabled);
     let switchedNow = false;
     if (target) {
       const entry = live.get(id);
-      if (entry?.active?.size) for (const activeTurn of entry.active) if (activeTurn.switchTo?.(target)) switchedNow = true;
+      if (entry?.active?.size) for (const activeTurn of entry.active) if (activeTurn.switchTo?.(target, { interrupt })) switchedNow = true;
     }
     return { ...sessions(), switchedNow };
   }
