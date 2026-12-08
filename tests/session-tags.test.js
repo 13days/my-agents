@@ -49,3 +49,22 @@ test('Feishu origins stay distinct across equal prefixes and respect manual edit
   tags.attachFeishu({ ...orig, chatName:'迟到的群名', resolveNameOnly:true });
   assert.equal(tags.read().tags.length,1);
 });
+
+test('mergeMachineTags automatically derives read-only machine tags without colliding with manual tags', () => {
+  const { mergeMachineTags } = require('../core/session-tags');
+  const catalog = { revision: 3, tags: [{ id: 't1', name: 'Mac', sessions: ['s1'] }] };
+  const merged = mergeMachineTags(catalog, [
+    { key: 's1', machineId: 'mac' },
+    { key: 's2', machineId: 'devbox' },
+    { key: 's3', machineId: 'devbox' },
+    { key: 's4', machineId: 'sgdev' },
+  ], { mac: 'Mac', devbox: '开发机', sgdev: 'sgdev' });
+  assert.equal(merged.revision, 3);
+  assert.equal(catalog.tags.length, 1); // original catalog untouched
+  const byId = Object.fromEntries(merged.tags.map(t => [t.id, t]));
+  assert.equal(byId['machine:devbox'].name, '开发机');
+  assert.equal(byId['machine:devbox'].auto, true);
+  assert.deepEqual(byId['machine:devbox'].sessions.sort(), ['s2', 's3']);
+  assert.equal(byId['machine:sgdev'].name, 'sgdev');
+  assert.equal(byId['machine:mac'].name, '机器 · Mac'); // avoided collision with manual 'Mac'
+});

@@ -87,4 +87,31 @@ function createSessionTags(dir) {
   }
   return { read, apply, attachFeishu };
 }
-module.exports = { createSessionTags };
+
+// Derives read-only per-machine tags from the session list so every conversation (including
+// existing history) automatically carries its execution machine's name without bloating the
+// persisted tag catalog or cluster snapshots.
+function mergeMachineTags(catalog, sessions = [], machineLabels = {}) {
+  const base = catalog || { revision: 0, tags: [] };
+  const existingNames = new Set((base.tags || []).map(tag => String(tag.name || '').toLowerCase()));
+  const byMachine = new Map();
+  for (const row of sessions || []) {
+    const mid = row?.machineId || row?.node || '';
+    const sid = row?.key || row?.id || '';
+    if (!mid || !sid) continue;
+    if (!byMachine.has(mid)) byMachine.set(mid, new Set());
+    byMachine.get(mid).add(sid);
+  }
+  const autoTags = [];
+  for (const [mid, set] of byMachine) {
+    const rawLabel = String(machineLabels[mid] || mid).trim() || mid;
+    let name = rawLabel;
+    if (existingNames.has(name.toLowerCase())) name = `机器 · ${rawLabel}`;
+    existingNames.add(name.toLowerCase());
+    autoTags.push({ id: `machine:${mid}`, name, sessions: [...set], auto: true, machineId: mid });
+  }
+  autoTags.sort((a, b) => a.name.localeCompare(b.name));
+  return { ...base, tags: [...(base.tags || []), ...autoTags] };
+}
+
+module.exports = { createSessionTags, mergeMachineTags };

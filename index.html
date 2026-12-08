@@ -556,7 +556,7 @@ function createSplitWorkspace(app) {
 function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
   const trigger = document.querySelector('#conversation-search-open');
   const clear = document.querySelector('#session-tag-clear');
-  let revision = -1, tags = [], bySession = new Map();
+  let revision = -1, tags = [], bySession = new Map(), tagSignature = '';
   const filters = new Set();
   const fold = text => text.normalize('NFKC').trim().toLowerCase();
   function keys(item) {
@@ -573,9 +573,13 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     return [...filters].every(id => ids.has(id));
   }
   function sync(snapshot) {
-    if (!snapshot || snapshot.revision <= revision) return false;
+    if (!snapshot || snapshot.revision < revision) return false;
+    const nextTags = (snapshot.tags || []).slice().sort((a,b) => Number(!!a.auto) - Number(!!b.auto) || a.name.localeCompare(b.name));
+    const sig = JSON.stringify(nextTags.map(t => [t.id, t.name, !!t.auto, t.sessions.length, t.sessions[0] || '', t.sessions[t.sessions.length - 1] || '']));
+    if (snapshot.revision === revision && sig === tagSignature) return false;
     revision = snapshot.revision;
-    tags = snapshot.tags.slice().sort((a,b) => a.name.localeCompare(b.name));
+    tagSignature = sig;
+    tags = nextTags;
     bySession = new Map();
     for (const tag of tags) for (const key of tag.sessions) {
       if (!bySession.has(key)) bySession.set(key, []);
@@ -600,7 +604,7 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     chrome(); changed();
   }
 
-  function tone(tag) { return ['accent2','green','orange','muted'][parseInt(tag.id.slice(0,2),16) % 4]; }
+  function tone(tag) { const n = parseInt(tag.id.slice(0,2),16); const idx = Number.isNaN(n) ? [...tag.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) : n; return ['accent2','green','orange','muted'][idx % 4]; }
   function dot(tag) { return '<i aria-hidden="true" class="tag-dot" style="--tag-color:var(--'+tone(tag)+')"></i>'; }
   function decorate(heading, item, groupTag) {
     const labels = forItem(item).filter(tag => tag.id !== groupTag);
@@ -707,7 +711,11 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
           if (!assign) {
             const n = document.createElement('small'); n.textContent = String(counts.get(tag.id) || 0); choice.append(n);
           }
-          if (manage) {
+          if (tag.auto) {
+            const badge = document.createElement('small'); badge.className = 'route-muted'; badge.textContent = rt('自动 · 机器','Auto · machine','自動・マシン');
+            if (!manage) { const box = choice.querySelector('input'); box.checked = assigned.has(tag.id); box.disabled = true; }
+            row.append(badge);
+          } else if (manage) {
             for (const [action, label] of [['rename',rt('改名','Rename','名前を変更')],['delete',rt('删除','Delete','削除')]]) {
               const b = document.createElement('button'); b.type='button'; b.className='tag-text-action'; b.textContent=label;
               b.setAttribute('aria-label', label+' · '+tag.name);

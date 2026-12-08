@@ -285,7 +285,8 @@ const { createSessionPins } = require('./core/session-pins');
 const sessionFolders = require('./core/session-folders').createSessionFolders(DATA_DIR);
 const sessionMarks = { pin:createSessionPins(DATA_DIR), favorite:sessionFolders.favorites };
 
-const sessionTags = require('./core/session-tags').createSessionTags(DATA_DIR);
+const { createSessionTags, mergeMachineTags } = require('./core/session-tags');
+const sessionTags = createSessionTags(DATA_DIR);
 
 const { resourceTypes: claudeResourceTypes, listFiles: listClaudeFiles } = require('./engines/claude/resources');
 const TYPES = claudeResourceTypes(CLAUDE_DIR);
@@ -3622,10 +3623,12 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, importBundle(bundle));
     }
 
+    const machineLabelMap = () => Object.fromEntries(executionMachines().map(m => [m.id, m.label || m.id]));
+    const withMachineTags = (catalog, rows = sessionDirectory.snapshot()) => mergeMachineTags(catalog, rows, machineLabelMap());
     if (['session-tags', 'session-folders'].includes(type) && parts.length === 2) {
       const folders = type === 'session-folders';
-      const read = folders ? readSessionFolders : sessionTags.read;
-      const apply = folders ? sessionFolders.edit : sessionTags.apply;
+      const read = folders ? readSessionFolders : () => withMachineTags(sessionTags.read());
+      const apply = folders ? sessionFolders.edit : input => withMachineTags(sessionTags.apply(input));
       res.setHeader('Cache-Control', 'no-store');
       if (req.method === 'GET') return sendJSON(res, 200, await read());
       if (req.method !== 'POST') return sendJSON(res, 405, { error: 'method not allowed' });
@@ -3635,7 +3638,10 @@ const server = http.createServer(async (req, res) => {
       if (!cluster.canStart()) {
         const leader = cluster.status().leader;
         if (!leader) return sendJSON(res, 503, { error: '主节点尚未就绪，请稍后重试' });
-        try { return sendJSON(res, 200, await clusterNetwork.call(leader, folders ? 'sessions.folders' : 'sessions.tags', input, { timeout: 5000 })); }
+        try {
+          const result = await clusterNetwork.call(leader, folders ? 'sessions.folders' : 'sessions.tags', input, { timeout: 5000 });
+          return sendJSON(res, 200, folders ? result : withMachineTags(result));
+        }
         catch (error) { return sendJSON(res, error.status || 503, { error: error.message }); }
       }
       try { return sendJSON(res, 200, apply(input)); }
@@ -3689,7 +3695,7 @@ const server = http.createServer(async (req, res) => {
           titleSource: s.titleSource,
           engine: s.engine,
         }));
-        return sendJSON(res, 200, { items, sessionFavorites, sessionTags: sessionTags.read(), unavailable: directory.unavailable });
+        return sendJSON(res, 200, { items, sessionFavorites, sessionTags: withMachineTags(sessionTags.read(), items), unavailable: directory.unavailable });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'model-state') {
         res.setHeader('Cache-Control', 'no-store');
