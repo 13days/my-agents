@@ -1,4 +1,4 @@
-const { titleText, manualTitleOf } = require('../conversation-state');
+const { preferredTitle, manualTitleOf } = require('../conversation-state');
 const time = value => typeof value === 'number' ? value : Date.parse(value || '') || 0;
 function searchSessions(rows, query = '') {
   const words = String(query).toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -9,9 +9,13 @@ function searchSessions(rows, query = '') {
 }
 function normalize(row, source, native = false) {
   const project = row.cwd || row.project || '', split = project.split('/.claude/worktrees/');
-  const prompt = titleText(row.latestPrompt);
-  const title = row.titleSource === 'manual' ? row.title : titleText(row.title) || (row.title ? prompt || '图片对话' : row.title);
-  return { ...row, title, ...(row.latestPrompt ? { latestPrompt: prompt || '图片对话' } : {}), machineId: native ? source : row.machineId || (row.node && row.node !== 'local' ? row.node : source), project,
+  const prompt = preferredTitle(row.latestPrompt), firstTitle = preferredTitle(row.firstTitle);
+  const fallback = /^(?:<image\b|\[Image #)/i.test(row.title || '') ? '图片对话' : '未命名对话';
+  const chosen = row.titleSource === 'manual' || row.sessionName && row.title === row.sessionName ? row.title
+    : preferredTitle(row.title, prompt, firstTitle);
+  const title = chosen || (row.title ? fallback : row.title);
+  const titleNeedsHistory = !chosen && title === '未命名对话';
+  return { ...row, title, firstTitle, latestPrompt: prompt, ...(titleNeedsHistory && { titleNeedsHistory }), machineId: native ? source : row.machineId || (row.node && row.node !== 'local' ? row.node : source), project,
     repository: row.worktree?.repository || row.repository || split[0] || project,
     workspaceLabel: split.length > 1 ? split[1].split('/')[0] : row.workspaceLabel || '', native: native || row.native === true };
 }

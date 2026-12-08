@@ -1,16 +1,20 @@
 const fs = require('fs');
 const path = require('path');
-const { titleText } = require('./conversation-state');
-const normalizeTitle = text => titleText(text).slice(0, 80);
+const { preferredTitle, visiblePromptText } = require('./conversation-state');
+const normalizeTitle = (...candidates) => preferredTitle(...candidates).slice(0, 80);
 function isManualTitle(meta = {}, firstTitle = '') {
   if (meta.titleSource) return meta.titleSource === 'manual';
   if (!meta.title) return false;
+  // Pre-titleSource panels clipped raw prompts before extracting the user text.
+  if ([meta.initialPrompt, firstTitle].some(text => text && text.replace(/\s+/g, ' ').trim().slice(0, 80) === meta.title) && meta.createdAt) return false;
+  if (!normalizeTitle(meta.title)) return false;
   if (!meta.createdAt) return true;
   const original = firstTitle || meta.initialPrompt;
   return !!original && normalizeTitle(meta.title) !== normalizeTitle(original) && normalizeTitle(meta.title) !== normalizeTitle(meta.initialPrompt);
 }
 function autoTitlePatch(meta, prompt, firstTitle = '') {
-  const title = normalizeTitle(prompt) || '图片对话';
+  const fallback = !prompt || /^(?:<image\b|\[Image #)/i.test(visiblePromptText(prompt)) ? '图片对话' : '未命名对话';
+  const title = normalizeTitle(prompt, meta.autoTitle, firstTitle, meta.initialPrompt) || fallback;
   return { autoTitle: title, autoTitleAt: Date.now(), ...(isManualTitle(meta, firstTitle) ? { titleSource: 'manual' } : { title, titleSource: 'auto' }) };
 }
 

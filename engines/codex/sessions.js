@@ -8,18 +8,9 @@ const { messageTimestamp, annotateMessageTimings } = require('../../message-timi
 // Reads Codex CLI rollout files (~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl).
 // Newer files wrap records as {timestamp, type, payload}; older ones store the
 // response items at top level. Both are normalized to the panel's message shape.
-const GATEWAY_START = '[my-agents 飞书发送上下文，本轮有效]\n', GATEWAY_END = '[/my-agents 飞书发送上下文]';
-const { titleText } = require('../../conversation-state');
+const { preferredTitle, visiblePromptText: stripGatewayContext } = require('../../conversation-state');
 const ID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 
-function stripGatewayContext(text) {
-  const t = String(text || '');
-  const legacy = t.startsWith('[Claude Panel 飞书发送上下文，本轮有效]\n');
-  if (!legacy && !t.startsWith(GATEWAY_START)) return t;
-  const marker = legacy ? '[/Claude Panel 飞书发送上下文]' : GATEWAY_END;
-  const end = t.indexOf(marker);
-  return end < 0 ? t : t.slice(end + marker.length).replace(/^\s+/, '');
-}
 // Codex injects AGENTS.md, environment and skill context as user messages.
 function codexUserText(content) {
   const text = (Array.isArray(content) ? content : []).filter(b => b && (b.type === 'input_text' || b.type === 'text')).map(b => b.text || '').join('\n');
@@ -138,9 +129,10 @@ function createCodexSessions({ home } = {}) {
       if (kind === 'event_msg' && p.type === 'thread_settings_applied' && p.thread_settings?.model) state.model = p.thread_settings.model;
       if (kind === 'response_item' && p.type === 'message' && p.role === 'user') {
         const text = codexUserText(p.content);
-        if (!text && !p.content?.some?.(b => b?.type === 'input_image')) return;
+        const title = preferredTitle(text);
+        if (!title && !p.content?.some?.(b => b?.type === 'input_image')) return;
         state.count++;
-        const line = titleText(text).slice(0, 200) || '图片对话';
+        const line = title.slice(0, 200) || '图片对话';
         if (!state.firstTitle) state.firstTitle = line;
         state.title = line; state.promptAt = at || state.promptAt;
       }

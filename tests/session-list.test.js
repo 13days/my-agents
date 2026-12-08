@@ -19,7 +19,7 @@ test('external transcript updates move existing sessions ahead of stale CLI hist
     fs: { statSync: file => ({ mtimeMs: file.includes('older') ? 500 : file.includes('new-cli') ? 300 : 200 }) },
     transcriptHead: () => ({ title: 'CLI print session', cwd: '/project' }),
     latestTranscriptPrompt: () => ({ title: '', at: 0 }),
-    isManualTitle: require('../session-store').isManualTitle,
+    ...require('../session-store'),
     manager: { busy: () => false },
     executionRuntime: { running: options => options.sessionIds ? ['new-cli'] : ['executor-handle'] },
   });
@@ -34,6 +34,14 @@ test('external transcript updates move existing sessions ahead of stale CLI hist
   assert.equal(sessions[0].running, false);
   assert.equal(sessions[0].last, 500);
   assert.equal(sessions[0].title, 'Renamed older session');
+
+  const delivery = '[my-agents 飞书发送上下文，本轮有效]\n' + 'routing metadata '.repeat(8) + '[/my-agents 飞书发送上下文]\n';
+  const clipped = delivery.replace(/\s+/g, ' ').slice(0, 80);
+  context.sessionStore.read = () => ({ older:{title:clipped, autoTitle:clipped, titleSource:'auto', autoTitleAt:999, initialPrompt:delivery + '查一下目录权限'} });
+  context.latestTranscriptPrompt = () => ({ title:'继续', at:600 });
+  const restored = context.listSessions().find(item => item.id === 'older');
+  assert.equal(restored.title, '查一下目录权限');
+  assert.equal(restored.latestPrompt, '继续');
 });
 
 test('only upstream inference failures reach the active turn, model discovery stays in diagnostics', () => {

@@ -1,3 +1,4 @@
+const { visiblePromptText: visibleRelayText } = require('../conversation-state');
 // Display-only decoding of our IM bridge envelope. This does not change the
 // native session's permission policy or turn peer text into execution approval.
 function claudeRelayMessage(row) {
@@ -20,14 +21,5 @@ function claudeRelayMessage(row) {
   let body = text.slice(match[0].length, footer).trim();
   body = visibleRelayText(body);
   return body ? { text: body, relayMessageId: match[2], source: match[1] === '飞书' ? 'feishu' : 'panel' } : null;
-}
-function visibleRelayText(body) {
-  const context = /^\[(my-agents|Claude Panel) 飞书发送上下文，本轮有效\]\r?\n/.exec(body);
-  if (context) {
-    const closing = `[/${context[1]} 飞书发送上下文]`, end = body.indexOf(closing, context[0].length);
-    if (end < 0) return '';
-    body = body.slice(end + closing.length).trim();
-  }
-  return body;
 }
 module.exports = { claudeRelayMessage, visibleRelayText };

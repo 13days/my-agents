@@ -111,6 +111,8 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 更换执行电脑、项目或引擎后，`sessions find` 按整条对话返回手动名称及当前阶段的执行位置。用 `sessions rename ID --title 名称` 改名后，后续阶段会沿用这个名字。查看指定阶段的原始消息可用 `sessions messages ID --source transcript`。
 
+网页和 CLI 共用会话名称。飞书会话用用户提问命名，自愈任务用具体报错命名。发「继续」时优先沿用已有主题。历史会话在读取时应用相同规则，手动名称优先。
+
 
 在网页「对话 → 按标签 → 管理标签」打开 **AI 自动标签**，或用管理凭证执行 `my-agents remote tags edit --data '{"action":"configureTopics","enabled":true}'`。主节点分批整理新旧对话，只抽取开头和最近的用户提问，优先复用同义标签，每个对话最多分配两个 AI 主题。手工解绑后会记住选择。首次安装默认关闭。每天最多向模型提交 60 个对话样本（UTC 日，重试计数），同样的提问抽样不会重复提交。用 `my-agents remote tags list` 查看 `automation`，关闭时将 `enabled` 改为 `false`。
 

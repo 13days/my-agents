@@ -116,7 +116,7 @@ test('internal interrupt notices do not appear as user prompts in saved sessions
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const start = source.indexOf('function transcriptUserText(');
   const end = source.indexOf('function sessionMessages(', start);
-  const context = vm.createContext({}); vm.runInContext(source.slice(start, end), context);
+  const context = vm.createContext({ visiblePromptText: require('../conversation-state').visiblePromptText }); vm.runInContext(source.slice(start, end), context);
   assert.equal(vm.runInContext('transcriptUserText("[Request interrupted by user]")', context), '');
   assert.equal(vm.runInContext('transcriptUserText([{type:"text",text:"[Request interrupted by user for tool use]"}])', context), '');
   assert.equal(vm.runInContext('transcriptUserText("这个目录下有什么")', context), '这个目录下有什么');

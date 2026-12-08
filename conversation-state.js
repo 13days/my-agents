@@ -12,11 +12,57 @@
     const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
   }
+  function visiblePromptText(input) {
+    let text = String(input || '').trim();
+    // Older panels may have saved only the first 80 characters of a delivery envelope.
+    while (text.startsWith('[')) {
+      const route = /^\[(my-agents|Claude Panel) 飞书发送上下文，本轮有效\]/.exec(text);
+      const topic = /^\[my-agents 飞书(?:当前话题|当前群聊最近|话题)消息(?:，|])/.test(text);
+      if (!route && !topic) break;
+      const close = route ? '[/' + route[1] + ' 飞书发送上下文]' : '[/my-agents 飞书话题消息]';
+      const end = text.indexOf(close);
+      if (end < 0) return '';
+      text = text.slice(end + close.length).trimStart();
+      text = text.replace(/^\[my-agents\] 这条消息原本排在上一轮之后[^\r\n]*(?:\r?\n|$)/, '').trimStart();
+    }
+    return text;
+  }
   // Native CLIs include attachment descriptors in user text. Historical titles
   // may end inside a descriptor because older clients clipped the raw prompt.
   function titleText(text) {
-    return String(text || '').replace(/<\/?image\b[^>]*(?:>|$)/gi, ' ')
+    return visiblePromptText(text).replace(/<\/?image\b[^>]*(?:>|$)/gi, ' ')
       .replace(/\[Image\s+#\d+\]/gi, ' ').replace(/\s+/g, ' ').trim();
+  }
+  const followUpTitle = /^(?:继续|接着|接着做|继续执行|还是不好理解|continue|go on)[。.!！]?$/i;
+  function preferredTitle(...candidates) {
+    let fallback = '';
+    for (const candidate of candidates) {
+      let text = visiblePromptText(candidate);
+      if (text.startsWith('<system-reminder>')) text = text.replace(/^(?:<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)\s*)+/, '');
+      if (/^(?:# AGENTS\.md instructions for |<environment_context>|Another language model started to solve this problem and produced a summary|This session is being continued from a previous conversation that ran out of context)/.test(text)) continue;
+      if (text.startsWith('你是 my-agents 的自愈修复代理。')) {
+        const error = text.match(/(?:^|\n)- 报错：[ \t]*([^\r\n]+)/);
+        if (!error) continue;
+        text = '自愈 · ' + error[1];
+      }
+      // Dispatched tasks often put the execution location and authorization ahead of the action.
+      text = text.replace(/^[^\s，。！？：:]{1,20}已明确授权[：:]\s*(?=\S)/, '');
+      const task = /^(?:请对|在)\s*(?:(?:这台)?(?:开发机|服务器|电脑|机器)\s*[\w.-]*|[\w.-]+)\s*(?:[（(][^()（）\n]{1,120}[）)]\s*)?(?:上[，,]?\s*)?(?:做一次|按下面【白名单】执行一次)(【只读】)?([^，,。！？：:（(\n]+)/.exec(text);
+      if (task) text = (task[1] ? '只读 · ' : '') + task[2];
+      if (text.includes('](')) {
+        let link = '';
+        const caption = text.replace(/\[([^\]\n]*)\]\((https?:\/\/[^\s)]+)\)/gi, (_, label, url) => {
+          link ||= url;
+          return /^https?:\/\//i.test(label) ? '' : label;
+        }).trim();
+        text = caption || link;
+      }
+      const title = titleText(text);
+      if (!title) continue;
+      if (!followUpTitle.test(title)) return title;
+      fallback ||= title;
+    }
+    return fallback;
   }
   // On older panels renames had no timestamp. Prefer the current stage on a tie.
   function manualTitleOf(...records) {
@@ -50,10 +96,9 @@
       stages.sort((a, b) => (b.last || 0) - (a.last || 0));
       const leaves = stages.filter(row => !parents.has(row.key));
       const head = leaves.find(row => row.running) || leaves[0] || stages[0];
-      const generic = /^(继续|接着|接着做|继续执行|continue|go on)[。.!！]?$/i;
       const named = manualTitleOf(head, ...stages);
-      const title = head.titleSource !== 'manual' && generic.test(head.name.trim())
-        ? stages.find(row => row.name && !generic.test(row.name.trim()))?.name || head.name : head.name;
+      const title = followUpTitle.test(head.name.trim())
+        ? stages.find(row => row.name && !followUpTitle.test(row.name.trim()))?.name || head.name : head.name;
       return { ...head, name: named?.title || title, ...(named && { titleSource:named.titleSource, titleUpdatedAt:named.titleUpdatedAt }), running: stages.some(row => row.running), stages, pinKey: root, pinnedAt: Math.max(...stages.map(row => row.pinnedAt || 0)), favoriteAt: Math.max(...stages.map(row => row.favoriteAt || 0)) };
     });
   }
@@ -411,5 +456,5 @@
     return replay;
   }
 
-  return { isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

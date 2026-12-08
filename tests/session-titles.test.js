@@ -2,6 +2,34 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), vm = require('node:vm');
 const { normalizeTitle, isManualTitle, autoTitlePatch } = require('../session-store');
+const { preferredTitle } = require('../conversation-state');
+
+test('titles use the human request after delivery and topic context, including old clipped names', () => {
+  for (const brand of ['Claude Panel', 'my-agents']) {
+    const delivery = '[' + brand + ' 飞书发送上下文，本轮有效]\r\n' + 'private routing data '.repeat(8) + '[/' + brand + ' 飞书发送上下文]';
+    const topic = '[my-agents 飞书当前群聊最近消息，由机器人只读获取，按时间先后排列]\n另一条消息\n[/my-agents 飞书话题消息]';
+    const prompt = delivery + '\n' + topic + '\n[my-agents] 这条消息原本排在上一轮之后，重新投递。\n\n[https://example.com/doc](https://example.com/doc) 优化这篇文档';
+    const clipped = prompt.replace(/\s+/g, ' ').slice(0, 80);
+    assert.equal(normalizeTitle(prompt), '优化这篇文档');
+    assert.equal(autoTitlePatch({}, delivery).title, '未命名对话');
+    assert.equal(normalizeTitle(clipped, prompt), '优化这篇文档');
+    assert.equal(normalizeTitle('讨论 ' + delivery.split('\r')[0]), '讨论 ' + delivery.split('\r')[0]);
+    assert.equal(isManualTitle({ title:clipped, initialPrompt:prompt, createdAt:1 }), false);
+    assert.equal(isManualTitle({ title:clipped, titleSource:'manual' }), true);
+    assert.equal(autoTitlePatch({ autoTitle:clipped, initialPrompt:prompt }, '继续').title, '优化这篇文档');
+    assert.equal(preferredTitle('[合并请求 #13](https://example.com/mr/13)'), '合并请求 #13');
+  }
+  assert.equal(preferredTitle('<system-reminder>skills list</system-reminder>\n真正的问题'), '真正的问题');
+  assert.equal(preferredTitle('<environment_context>cwd /project</environment_context>', '排查构建失败'), '排查构建失败');
+});
+
+test('generated task titles distinguish incidents and keep the work in a dispatched task', () => {
+  const { fixPrompt } = require('../core/self-heal/fixer');
+  const prompt = fixPrompt({ source:'turn', message:'项目目录不存在', count:2, samples:[], firstAt:1, lastAt:2 }, { branch:'selfheal/test', base:'abcd1234' });
+  assert.equal(normalizeTitle(prompt.slice(0, 80), prompt), '自愈 · 项目目录不存在');
+  assert.equal(normalizeTitle('请对这台服务器（node1, Linux）做一次【只读】磁盘占用排查，禁止删除文件'), '只读 · 磁盘占用排查');
+  assert.equal(normalizeTitle('在电脑上打开浏览器时为什么会闪退？'), '在电脑上打开浏览器时为什么会闪退？');
+});
 
 test('automatic names follow new prompts while explicit and legacy manual names remain fixed', () => {
   const automatic = { title: 'First question', initialPrompt: 'First question', createdAt: 1 };
@@ -27,12 +55,19 @@ test('latest transcript prompt scans backwards past large replies, tools and int
     fs.writeFileSync(file, lines.map(JSON.stringify).join('\n') + '\n');
     const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     const start = source.indexOf('function transcriptUserText('), end = source.indexOf('function sessionMessages(', start);
-    const context = vm.createContext({ ...require('../core/incremental-jsonl'), codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, Buffer, normalizeTitle, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage });
+    const context = vm.createContext({ ...require('../core/incremental-jsonl'), visiblePromptText: require('../conversation-state').visiblePromptText, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, Buffer, normalizeTitle, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage });
     vm.runInContext(source.slice(start, end), context);
     context.file = file;
     assert.equal(vm.runInContext('latestTranscriptPrompt(file).title', context), '最新的问题');
     fs.appendFileSync(file, JSON.stringify({ type: 'user', message: { content: 'Another question' } }) + '\n');
     assert.equal(vm.runInContext('latestTranscriptPrompt(file).title', context), 'Another question');
+    const envelope = '[my-agents 飞书发送上下文，本轮有效]\n' + 'internal '.repeat(30) + '[/my-agents 飞书发送上下文]';
+    for (const content of [envelope + '\n确认新加坡节点状态', [{type:'text',text:envelope},{type:'text',text:'确认新加坡节点状态'}]]) {
+      fs.appendFileSync(file, JSON.stringify({ type:'user', message:{ content } }) + '\n');
+      assert.equal(vm.runInContext('latestTranscriptPrompt(file).title', context), '确认新加坡节点状态');
+    }
+    fs.appendFileSync(file, JSON.stringify({ type:'user', message:{ content:envelope } }) + '\n');
+    assert.equal(vm.runInContext('latestTranscriptPrompt(file).title', context), '确认新加坡节点状态');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

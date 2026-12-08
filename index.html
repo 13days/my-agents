@@ -829,7 +829,7 @@ function createConversationSearch() {
       const tagLower = tagTokens.join(' ').toLowerCase();
       const places = stages.map(resolveWhere);
       const primaryPlace = resolveWhere(group);
-      const titleClean = clean(group.name) || '';
+      const titleClean = group.titleSource === 'manual' ? group.name : clean(group.name) || '';
       const titleLower = titleClean.toLowerCase();
       const stageHaystacks = stages.map((s, idx) => ({
         stage: s,
@@ -1748,6 +1748,50 @@ function matchOrigin(it, type) {
 }
 
 const pendingApiReads = new Map();
+// During a rolling update older executors can send an 80-character title with no user text left.
+const recoveredTitles = new Map();
+let recoveringTitles = false;
+function prepareSessionTitles(items) {
+  for (const item of items) {
+    if (item.titleSource === 'manual' || item.sessionName === item.name) continue;
+    const title = ConversationState.preferredTitle(item.name);
+    if (title && !item.titleNeedsHistory) { item.name = title; continue; }
+    if (!item.name) continue;
+    const recovered = recoveredTitles.get(item.key)?.title;
+    item.missingTitle = !recovered;
+    item.name = recovered || rt('未命名对话','Untitled conversation','無題の会話');
+    // Old list responses also include the clipped prompt after the timestamp.
+    item.description = item.description?.replace(/( · \d{4}-\d\d-\d\d \d\d:\d\d) · [\s\S]*$/, '$1');
+  }
+}
+async function recoverVisibleTitles() {
+  if (recoveringTitles || document.hidden) return;
+  recoveringTitles = true;
+  let changed = false;
+  try {
+    while (state.type === 'sessions' && !document.hidden) {
+      const button = [...document.querySelectorAll('#list [data-missing-title]')].find(row => {
+        const cached = recoveredTitles.get(row.dataset.sid);
+        return !cached?.title && !(cached?.retryAt > Date.now());
+      });
+      if (!button) break;
+      const id = button.dataset.sid;
+      try {
+        const page = await api('GET', 'sessions/' + encodeURIComponent(id) + '/messages?source=transcript&before=2&limit=2');
+        const prompts = (page.messages || []).filter(m => m.role === 'user').map(m => m.text);
+        const title = ConversationState.preferredTitle(...prompts).slice(0, 80);
+        recoveredTitles.set(id, {title, retryAt:Date.now() + 300000});
+        changed ||= !!title;
+      } catch {
+        recoveredTitles.set(id, {retryAt:Date.now() + 60000});
+      }
+      if (recoveredTitles.size > 300) recoveredTitles.delete(recoveredTitles.keys().next().value);
+    }
+  } finally {
+    recoveringTitles = false;
+    if (changed) refreshSessionList();
+  }
+}
 async function api(method, path, body, { signal } = {}) {
   const resource = isResourceType(path.split(/[/?]/)[0]);
   const q = 'lang=' + lang + (state.scope ? '&scope=' + encodeURIComponent(state.scope) : '') + (resource && state.resourceEngine !== defaultResourceEngine() ? '&engine=' + encodeURIComponent(state.resourceEngine) : '');
@@ -1758,7 +1802,10 @@ async function api(method, path, body, { signal } = {}) {
     try { res = await fetch(url, { method, signal, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined }); }
     catch (error) { if (error?.name === 'AbortError') throw error; throw friendlyError(error); }
     if (!res.ok) throw await responseError(res);
-    try { return await res.json(); } catch (error) { throw friendlyError(error, res.status); }
+    let data;
+    try { data = await res.json(); } catch (error) { throw friendlyError(error, res.status); }
+    if (method === 'GET' && path.split('?')[0] === 'sessions' && Array.isArray(data.items)) prepareSessionTitles(data.items);
+    return data;
   })();
   if (method !== 'GET' || signal) return request;
   pendingApiReads.set(url, request);
@@ -1995,6 +2042,7 @@ function renderList({ revealCurrent = false } = {}) {
       div.querySelector('.nm').textContent = prefix + it.name;
       div.querySelector('.ds').textContent = it.description || '';
       if (state.type === 'sessions') {
+        if (it.missingTitle && it.titleSource !== 'manual') div.dataset.missingTitle = '';
         const heading = div.querySelector('.nm');
         const title = document.createElement('span');
         title.className = 'session-title'; title.textContent = it.name;
@@ -2082,7 +2130,7 @@ function renderList({ revealCurrent = false } = {}) {
     next.onclick = () => { listPage.index++; renderList(); list.scrollTop = 0; };
     pager.append(previous, range, next);
   }
-  if (isSessionList) { sessionVisitHistory.sync(); paintRoutes(); }
+  if (isSessionList) { sessionVisitHistory.sync(); paintRoutes(); recoverVisibleTitles(); }
   list.scrollTop = samePage ? previousScroll : 0;
 
 }
@@ -4634,7 +4682,7 @@ async function openSessionChat(id, { fresh=false } = {}) {
     if (!Array.isArray(d.messages)) throw new Error(rt('会话数据暂未就绪，请稍后重试', 'Session data is not ready. Please try again.', '会話データを準備中です。しばらくしてから再試行してください'));
     chatView = { sessionId: id, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', workspaceId:d.workspaceId, worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
     const first = d.messages.find(m => m.role === 'user');
-    chatChrome(listedConversation(id)?.name || (first ? ConversationState.titleText(first.text).slice(0, 60) || rt('图片对话','Image conversation', '画像を含む会話') : id.slice(0, 8)), (d.project || '').replace(/^\/Users\/[^/]+/, '~'));
+    chatChrome(listedConversation(id)?.name || (first ? ConversationState.preferredTitle(first.text).slice(0, 60) || rt('图片对话','Image conversation', '画像を含む会話') : id.slice(0, 8)), (d.project || '').replace(/^\/Users\/[^/]+/, '~'));
     renderChat();
     if (d.liveReplay) streamChat(chatView, { reconnect: true });
   } catch (e) {
@@ -5312,14 +5360,14 @@ function updateChatSendState(v) {
 function registerChatInSidebar(v, prompt) {
   if (!v.sessionId) v.sessionId = ConversationState.createChatId();
   if (!state.items.some(item => item.key === v.sessionId)) {
-    const name = ConversationState.titleText(prompt).slice(0, 80) || rt('图片对话', 'Image conversation', '画像を含む会話');
+    const name = ConversationState.preferredTitle(prompt).slice(0, 80) || rt('图片对话', 'Image conversation', '画像を含む会話');
     v.optimisticItem = { key: v.sessionId, name, description: `${v.cwd.split('/').filter(Boolean).pop() || '/'} · ${new Date().toLocaleDateString('sv-SE')}`, origin: 'user', titleSource: 'auto', engine: v.engine };
     state.items.unshift(v.optimisticItem);
     $('#title').firstChild.textContent = name;
   }
   else {
     const index = state.items.findIndex(item => item.key === v.sessionId);
-    if (listedConversation(v.sessionId)?.titleSource !== 'manual') state.items[index].name = ConversationState.titleText(prompt).slice(0, 80) || rt('图片对话', 'Image conversation', '画像を含む会話');
+    if (listedConversation(v.sessionId)?.titleSource !== 'manual') state.items[index].name = ConversationState.preferredTitle(prompt, state.items[index].name).slice(0, 80) || rt('图片对话', 'Image conversation', '画像を含む会話');
     state.items.unshift(...state.items.splice(index, 1));
   }
   $('#title').firstChild.textContent = listedConversation(v.sessionId).name;

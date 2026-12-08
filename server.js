@@ -48,7 +48,7 @@ const { noResponseMarker } = require('./engines/claude/result');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
 const { chooseFolder } = require('./folder-picker');
-const { manualTitleOf } = require('./conversation-state');
+const { manualTitleOf, visiblePromptText } = require('./conversation-state');
 const { createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch } = require('./session-store');
 const { createCaptureStore } = require('./capture-store');
 const { TRACE_HEADER, createProxyObservation, findTurnObservation, streamOutcome } = require('./core/proxy-observation');
@@ -699,9 +699,11 @@ function transcriptHead(fp) {
   for (const line of text.split('\n')) {
     let d; try { d = JSON.parse(line); } catch { continue; }
     if (!head.cwd && d.cwd) head.cwd = d.cwd;
-    if (!head.title && d.type === 'user' && !d.isMeta && d.message) {
-      const t = transcriptUserText(d.message.content);
-      if (t) head.title = normalizeTitle(t) || '图片对话';
+    if (!head.title && !d.isSidechain) {
+      const relay = claudeRelayMessage(d);
+      const t = relay?.text || (d.type === 'user' && !d.isMeta && transcriptUserText(d.message?.content));
+      if (t) head.title = normalizeTitle(t);
+      if (!head.title && d.type === 'user' && !d.isMeta && Array.isArray(d.message?.content) && d.message.content.some(b => b?.type === 'image')) head.title = '图片对话';
     }
     if (head.cwd && head.title) break;
   }
@@ -712,8 +714,8 @@ function transcriptHead(fp) {
 // 用户消息里真正由人输入的文本（排除工具返回、命令回显等系统注入内容）
 function transcriptUserText(content) {
   const text = typeof content === 'string' ? content
-    : Array.isArray(content) ? content.filter(b => b && b.type === 'text' && !(/^\[(?:my-agents|Claude Panel) 飞书发送上下文，本轮有效\]\n/.test(b.text || '') && /\[\/(?:my-agents|Claude Panel) 飞书发送上下文\]$/.test(b.text || ''))).map(b => b.text || '').join('\n') : '';
-  const t = text.trim();
+    : Array.isArray(content) ? content.filter(b => b?.type === 'text').map(b => visiblePromptText(b.text)).filter(Boolean).join('\n') : '';
+  const t = visiblePromptText(text);
   if (/^\[Request interrupted by user(?: for tool use)?\]$/i.test(t)) return '';
   if (!t || /^<(command-|local-command|system-reminder|bash-|task-notification)/.test(t) || t.startsWith('Caveat:')) return '';
   return t;
@@ -733,10 +735,11 @@ function latestTranscriptPrompt(fp) {
         for (let i = lines.length - 1; i >= (start ? 1 : 0); i--) {
           let d; try { d = JSON.parse(lines[i]); } catch { continue; }
           const relay = claudeRelayMessage(d);
-          if (d.type !== 'user' || (d.isMeta && !relay) || d.isSidechain || !d.message) continue;
-          const text = relay?.text || transcriptUserText(d.message.content);
-          const hasImage = Array.isArray(d.message.content) && d.message.content.some(b => b.type === 'image');
-          if (text || hasImage) { value = { title: normalizeTitle(text) || '图片对话', at: Date.parse(d.timestamp) || st.mtimeMs }; break; }
+          if (d.isSidechain || (!relay && (d.type !== 'user' || d.isMeta || !d.message))) continue;
+          const content = d.message?.content;
+          const title = normalizeTitle(relay?.text || transcriptUserText(content));
+          const hasImage = Array.isArray(content) && content.some(b => b.type === 'image');
+          if (title || hasImage) { value = { title: title || '图片对话', at: Date.parse(d.timestamp) || st.mtimeMs }; break; }
         }
         if (value.title || size === st.size) break;
       }
@@ -966,7 +969,7 @@ function collectSessionRows(isBusy, proxyRuns) {
     const latest = latestTranscriptPrompt(fp);
     if (map.has(id)) {
       const session = map.get(id); session.last = Math.max(session.last, mt);
-      if (latest.title && latest.at >= (session.promptAt || 0)) { session.title = latest.title; session.promptAt = latest.at; }
+      if (latest.title && (latest.at >= (session.promptAt || 0) || !normalizeTitle(session.title))) { session.title = latest.title; session.promptAt = latest.at; }
       continue;
     }
     const head = transcriptHead(fp);
@@ -988,8 +991,11 @@ function collectSessionRows(isBusy, proxyRuns) {
     const labels = idToFile.has(s.id) ? require('./core/transcript-labels').transcriptLabels(idToFile.get(s.id)) : {};
     const native = idToFile.has(s.id) || s.native === true;
     const pendingInput = isBusy(s.id);
-    const automatic = meta.autoTitle && (pendingInput || meta.autoTitleAt >= (s.promptAt || 0)) ? meta.autoTitle : s.promptAt ? s.title : meta.title || s.title;
-    return { ...s, ...labels, native, ...(previousSessionId ? { previousSessionId } : {}), latestPrompt: s.title, project: labels.cwd || s.project, running: pendingInput || proxyRuns.has(s.id), ...(meta.worktree ? { worktree: meta.worktree } : {}), ...(meta.node ? { node: meta.node } : {}), machineId: meta.machineId || (meta.node && meta.node !== 'local' ? meta.node : machineId()), engine: s.engine || 'claude', title: manual ? named?.title || meta.title : labels.sessionName || automatic || meta.title || s.id, titleSource: manual ? 'manual' : 'auto', titleUpdatedAt:named?.titleUpdatedAt, last: Math.max(s.last, meta.lastAt || 0) };
+    const latestPrompt = normalizeTitle(s.title);
+    const savedFirst = pendingInput || meta.autoTitleAt >= (s.promptAt || 0);
+    const automatic = normalizeTitle(savedFirst && meta.autoTitle, latestPrompt, meta.initialPrompt, s.firstTitle,
+      checkpoints[s.id]?.messages?.findLast(m => m.role === 'user')?.text, meta.autoTitle, meta.title);
+    return { ...s, ...labels, native, ...(previousSessionId ? { previousSessionId } : {}), firstTitle:normalizeTitle(s.firstTitle), latestPrompt, project: labels.cwd || s.project, running: pendingInput || proxyRuns.has(s.id), ...(meta.worktree ? { worktree: meta.worktree } : {}), ...(meta.node ? { node: meta.node } : {}), machineId: meta.machineId || (meta.node && meta.node !== 'local' ? meta.node : machineId()), engine: s.engine || 'claude', title: manual ? named?.title || meta.title : labels.sessionName || automatic || '未命名对话', titleSource: manual ? 'manual' : 'auto', titleUpdatedAt:named?.titleUpdatedAt, last: Math.max(s.last, meta.lastAt || 0) };
   }).sort((a, b) => b.last - a.last);
 }
 
@@ -3723,7 +3729,7 @@ const server = http.createServer(async (req, res) => {
           description: `${s.machineId} · ${path.basename(s.repository || s.project || '') || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''}${s.workspaceLabel ? ' · ' + s.workspaceLabel : ''} · ${s.last ? new Date(s.last).toISOString().slice(0, 16).replace('T',' ') : '?'}${s.latestPrompt ? ' · ' + s.latestPrompt.slice(0, 100) : ''}`,
           machineId: s.machineId, cwd: s.project, repository: s.repository, running: s.running, upstreamWait: s.running ? s.upstreamWait : undefined, gitBranch: s.gitBranch, sessionName: s.sessionName,
           origin: 'user',
-          titleSource: s.titleSource, titleUpdatedAt:s.titleUpdatedAt,
+          titleSource: s.titleSource, titleUpdatedAt:s.titleUpdatedAt, ...(s.titleNeedsHistory && { titleNeedsHistory:true }),
           engine: s.engine,
         }));
         return sendJSON(res, 200, { items, sessionFavorites, sessionTags: withMachineTags(sessionTags.read(), items), unavailable: directory.unavailable });
