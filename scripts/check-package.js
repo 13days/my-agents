@@ -62,7 +62,11 @@ async function freePort() {
         }
         const favorites = await read('/api/session-folders');
         if (!favorites.folders?.some(f => f.id === favorites.defaultFolderId) || !favorites.locations) throw Error('Packaged session folders unavailable');
-        if (!Array.isArray(sessionTags.tags)) throw Error('Packaged session tags unavailable');
+        if (!Array.isArray(sessionTags.tags) || sessionTags.automation?.enabled !== false) throw Error('Packaged session tags unavailable');
+        for (const enabled of [true, false]) {
+          const response = await fetch(base + '/api/session-tags', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({action:'configureTopics', enabled}) });
+          if (!response.ok || (await response.json()).automation?.enabled !== enabled) throw Error('Packaged AI tag settings unavailable');
+        }
         const reports = await read('/api/reports/machines');
         if (!reports.machines.find(m => m.id === reports.selfId)?.operations.includes('activity')) throw Error('Packaged machine reports unavailable');
         const page = await fetch(base + '/sessions/example');

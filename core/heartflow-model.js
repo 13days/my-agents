@@ -3,35 +3,10 @@ const INSTRUCTIONS='你是个人工作消息分流助手。用户的固定偏好
 // Byte count is a conservative admission estimate, not a tokenizer measurement.
 const requestBudget=context=>Buffer.byteLength(INSTRUCTIONS)+Buffer.byteLength(JSON.stringify(context))+MAX_OUTPUT_TOKENS+2048;
 // This model has no execution tools. Its output is untrusted draft data.
-function createHeartflowModel({ url, token, defaultModel = async ()=>{throw new Error('请配置分析模型或账号池默认模型');}, fetchImpl = fetch }) {
-  return async function analyze(context, configuredModel, options={}) {
-    const model=configuredModel || await defaultModel();
-    const response=await fetchImpl(url,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json',...(!configuredModel && model ? {'x-my-agents-default-model':model} : {})},signal:AbortSignal.timeout(90000),body:JSON.stringify({model,store:false,stream:true,max_output_tokens:options.maxOutputTokens||MAX_OUTPUT_TOKENS,
-      instructions:INSTRUCTIONS,
-      input:[{role:'user',content:[{type:'input_text',text:JSON.stringify(context)}]}]})});
-    if(!response.ok){let reason='';try{const body=await response.json();reason=String(body.error?.message||body.detail||'').slice(0,500);}catch{}throw new Error('助理模型请求失败 HTTP '+response.status+(reason?'：'+reason:''));}
-    let output='',pending='',usage=null;
-    const reader=response.body.getReader(),decoder=new TextDecoder();let bytes=0;
-    function consume(line) {
-      if(!line.startsWith('data:')||line==='data: [DONE]')return;
-      let event;try{event=JSON.parse(line.slice(5));}catch{return;}
-      if(event.response?.usage){usage=event.response.usage;options.onUsage?.(usage);}
-      if(event.type==='response.incomplete')throw new Error('模型输出达到上限，未保存不完整判断');
-      if(event.type==='response.output_text.delta')output+=event.delta||'';
-      if(event.type==='error'||event.type==='response.failed')throw new Error('模型分析失败');
-      if(event.type==='response.completed'&&!output)output=(event.response?.output||[]).flatMap(x=>x.content||[]).map(x=>x.text||'').join('');
-    }
-    try {
-      while(true){
-        const {done,value}=await reader.read();
-        if(done){pending+=decoder.decode();if(pending.trim())consume(pending.trim());break;}
-        bytes+=value.length;if(bytes>2*1024*1024)throw new Error('模型输出过大');
-        pending+=decoder.decode(value,{stream:true});
-        let nl;while((nl=pending.indexOf('\n'))>=0){const line=pending.slice(0,nl).trim();pending=pending.slice(nl+1);consume(line);}
-      }
-    } finally { await reader.cancel().catch(()=>{}); }
-
-    let result;try{result=JSON.parse(output.replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}catch{throw new Error('模型未返回有效建议，请重试分析');}
+function createHeartflowModel(config) {
+  const request = require('./json-model').createJsonModel({ ...config, instructions:INSTRUCTIONS, maxOutputTokens:MAX_OUTPUT_TOKENS });
+  return async (context, configuredModel, options) => {
+    const {model,usage,result} = await request(context, configuredModel, options);
     if(!Array.isArray(result.suggestions)||result.suggestions.length>20)throw new Error('模型建议格式无效');
     return {model,usage,completion:result.completion,reopen:result.reopen,exclusion:result.exclusion,memory:result.memory,topic:result.topic,suggestions:result.suggestions,resolutions:Array.isArray(result.resolutions)?result.resolutions:[]};
   };

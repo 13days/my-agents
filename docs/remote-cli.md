@@ -109,6 +109,9 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 自建文件夹改名用 `rename` 并传 `id`、`name`。`delete` 删除文件夹，里面的对话回到列表。`unfile` 移出对话。一次操作针对一条对话，交接过的对话按“根会话、其他阶段”的顺序传 `sessions`。一个对话可用 `tags list` 在多个标签下查看。
 
+在网页「对话 → 按标签 → 管理标签」打开 **AI 自动标签**，或用管理凭证执行 `my-agents remote tags edit --data '{"action":"configureTopics","enabled":true}'`。主节点分批整理新旧对话，只抽取开头和最近的用户提问，优先复用同义标签，每个对话最多分配两个 AI 主题。手工解绑后会记住选择。首次安装默认关闭。每天最多向模型提交 60 个对话样本（UTC 日，重试计数），同样的提问抽样不会重复提交。用 `my-agents remote tags list` 查看 `automation`，关闭时将 `enabled` 改为 `false`。
+
+
 旧指令 `favorite` 和 `move` 的空目标 `id:""` 都会把对话移到默认文件夹。`remove` 只移出该文件夹的成员。按 ID 执行 `rename` 和 `delete` 只适用于自建文件夹。
 
 

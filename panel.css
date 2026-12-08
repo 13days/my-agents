@@ -2078,6 +2078,11 @@ body:not([data-section="sessions"]) #session-tag-clear { display:none; }
 .tag-dialog .tag-context { margin:4px 0 0; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tag-dialog .tag-close, .tag-text-action, .tag-view-switch { border:0; background:transparent; color:var(--muted); cursor:pointer; font:inherit; }
 .tag-dialog .tag-close { width:30px; height:30px; flex:none; font-size:1.3rem; border-radius:6px; }
+.tag-automation { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 18px 10px; padding:8px 0; border-bottom:1px solid var(--border); cursor:pointer; }
+.tag-automation[hidden] { display:none; }
+.tag-automation strong, .tag-automation small { display:block; }
+.tag-automation small { margin-top:2px; color:var(--muted); }
+.tag-automation input { flex:none; accent-color:var(--accent); }
 .tag-query { margin:0 18px 9px; }
 .tag-dialog input:not([type=checkbox]) { min-width:0; height:34px; font:inherit; font-size:.8rem; }
 .tag-dialog .btn { flex:none; min-height:30px; padding:4px 10px; font-size:.77rem; }

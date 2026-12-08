@@ -1,9 +1,10 @@
 const { messageTimestamp } = require('../message-timing');
 const { titleText } = require('../conversation-state');
+const { visibleRelayText } = require('./claude-relay-message');
 const shorten = (text, size) => Array.from(text).slice(0, size).join('');
 // Attachment transport markup is not a useful conversation label.
 function previewText(text) {
-  return titleText(text)
+  return titleText(visibleRelayText(String(text || '').trim()))
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[邮箱已隐藏]').replace(/\s+/g, ' ').trim();
 }
 function userMessages(history) {

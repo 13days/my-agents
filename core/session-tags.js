@@ -4,12 +4,25 @@ const { randomUUID, createHash } = require('node:crypto');
 const { atomicWriteJson } = require('./safe-fs');
 const { validId } = require('./session-links');
 
+const TOPIC_DAILY_LIMIT = 60;
+const topicDay = () => new Date().toISOString().slice(0, 10);
+const fold = name => name.normalize('NFKC').trim().toLowerCase();
+const topicState = catalog => catalog.topics ||= { enabled:false, records:{}, excluded:[] };
+
 function createSessionTags(dir) {
   const file = path.join(dir, 'panel-session-tags.json');
-  function read() {
+  function load() {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') return { revision: 0, tags: [] }; throw error; }
   }
+  function snapshot(catalog) {
+    const { enabled = false, records = {}, day, used = 0, lastError = '' } = catalog.topics || {};
+    return { revision:catalog.revision, tags:catalog.tags, automation:{
+      enabled, reviewed:Object.values(records).filter(record => record.digest).length,
+      used:day === topicDay() ? used : 0, dailyLimit:TOPIC_DAILY_LIMIT, lastError,
+    } };
+  }
+  const read = () => snapshot(load());
   function save(catalog) {
     catalog.revision++;
     atomicWriteJson(file, catalog);
@@ -19,7 +32,7 @@ function createSessionTags(dir) {
     if (!validId(sessionId) || !['group','p2p'].includes(chatType) || !chatId || !appId) throw Error('无效的飞书来源');
     const group = chatType === 'group';
     const origin = group ? createHash('sha256').update(JSON.stringify([appId, chatId])).digest('hex') : 'p2p';
-    const catalog = read();
+    const catalog = load();
     let tag = catalog.tags.find(row => row.feishuOrigin === origin);
     const title = group && typeof chatName === 'string' && chatName !== chatId
       ? chatName.normalize('NFKC').replace(/[\s\u0000-\u001f\u007f]+/gu, ' ').trim() : '';
@@ -43,8 +56,18 @@ function createSessionTags(dir) {
     if (!resolveNameOnly && !tag.sessions.includes(sessionId)) { tag.sessions.push(sessionId); changed = true; }
     if (changed) save(catalog);
   }
-  function apply({ action, id, name, sessions = [] }) {
-    const catalog = read();
+  function apply({ action, id, name, sessions = [], enabled }) {
+    const catalog = load();
+    if (action === 'configureTopics') {
+      if (typeof enabled !== 'boolean') throw Error('enabled 必须是布尔值');
+      if (!!catalog.topics?.enabled !== enabled) {
+        const state = topicState(catalog);
+        state.enabled = enabled;
+        state.lastError = '';
+        save(catalog);
+      }
+      return snapshot(catalog);
+    }
     let tag = catalog.tags.find(tag => tag.id === id);
     if (!['create', 'rename', 'delete', 'attach', 'detach'].includes(action)) throw Error('未知标签操作');
     if (!tag && action !== 'create') throw Error('标签已被删除，请重新打开标签列表');
@@ -65,6 +88,7 @@ function createSessionTags(dir) {
         if (existing && existing !== tag) throw Error('已有同名标签');
         changed = tag.name !== name;
         if (changed) delete tag.awaitingGroupName;
+        if (changed && catalog.topics) catalog.topics.excluded = [...new Set([...catalog.topics.excluded, fold(tag.name)])];
         tag.name = name;
       }
     }
@@ -72,6 +96,20 @@ function createSessionTags(dir) {
       if (!sessions.length) throw Error('请选择一个会话');
       // The first key is the handoff root. Remove old stage bindings in the same write.
       const stages = new Set(sessions);
+      if ((catalog.topics || action === 'detach') && !tag.feishuOrigin) {
+        topicState(catalog);
+        for (const key of stages) {
+          if (Object.hasOwn(Object.prototype,key)) continue;
+          const record = catalog.topics.records[key] ||= {};
+          const blocked = new Set(record.blocked);
+          if (action === 'detach') blocked.add(tag.id); else blocked.delete(tag.id);
+          const owned = (record.owned || []).filter(value => value !== tag.id);
+          if (blocked.size !== (record.blocked || []).length || owned.length !== (record.owned || []).length) {
+            Object.assign(record, { blocked:[...blocked], owned });
+            changed = true;
+          }
+        }
+      }
       const keep = tag.sessions.filter(key => !stages.has(key));
       if (action !== 'detach') keep.push(sessions[0]);
       if (keep.length !== tag.sessions.length || (action !== 'detach' && !tag.sessions.includes(sessions[0]))) {
@@ -80,12 +118,52 @@ function createSessionTags(dir) {
       }
     }
     if (action === 'delete') {
+      if (!tag.feishuOrigin) {
+        const state = topicState(catalog);
+        state.excluded = [...new Set([...state.excluded, fold(tag.name)])];
+      }
       catalog.tags = catalog.tags.filter(t => t !== tag);
       changed = true;
     }
-    return changed ? save(catalog) : catalog;
+    return snapshot(changed ? save(catalog) : catalog);
   }
-  return { read, apply, attachFeishu };
+  // Reserve before inference so retries and leadership changes share the same allowance.
+  function reserveTopics(revision, count) {
+    const catalog = load(), state = catalog.topics;
+    if (!state?.enabled || catalog.revision !== revision) return;
+    const day = topicDay(), used = state.day === day ? state.used : 0;
+    if (count > TOPIC_DAILY_LIMIT - (used || 0)) return;
+    Object.assign(state, { day, used:(used || 0) + count });
+    return save(catalog).revision;
+  }
+  function finishTopics(revision, rows, lastError = '') {
+    const catalog = load(), state = catalog.topics;
+    if (!state?.enabled || revision !== catalog.revision) return;
+    for (const { id, stamp, digest, names } of rows) {
+      const record = state.records[id] ||= {};
+      Object.assign(record, { stamp, digest });
+      if (!names) continue; // Only the transcript timestamp changed.
+      const owned = new Set(record.owned), next = new Set();
+      for (const name of names) {
+        let tag = catalog.tags.find(t => fold(t.name) === fold(name));
+        if (tag?.feishuOrigin || record.blocked?.includes(tag?.id)) continue;
+        if (!tag) {
+          if (state.excluded.includes(fold(name))) continue;
+          tag = { id:randomUUID(), name, source:'ai', sessions:[] };
+          catalog.tags.push(tag);
+        }
+        if (!tag.sessions.includes(id)) { tag.sessions.push(id); next.add(tag.id); }
+        else if (owned.has(tag.id)) next.add(tag.id);
+      }
+      for (const tag of catalog.tags) {
+        if (owned.has(tag.id) && !next.has(tag.id)) tag.sessions = tag.sessions.filter(key => key !== id);
+      }
+      record.owned = [...next];
+    }
+    state.lastError = lastError;
+    save(catalog);
+  }
+  return { read, apply, attachFeishu, topicCatalog:load, topicStatus:catalog => snapshot(catalog).automation, reserveTopics, finishTopics };
 }
 
 // Derives read-only per-machine tags from the session list so every conversation (including

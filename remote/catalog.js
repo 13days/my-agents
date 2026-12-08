@@ -136,7 +136,7 @@ group('folders', [
   ['list','GET','session-folders','列出全部对话文件夹（含默认收藏）、默认文件夹 ID 和会话归属','','read'],
   ['edit','POST','session-folders','管理自建文件夹，移动或移出对话；默认收藏常驻','action:create|rename|delete|move|unfile|favorite|remove, id?, name?, sessions[]?'],
 ]);
-group('tags', [['list','GET','session-tags','列出标签及会话绑定','','read'],['edit','POST','session-tags','新建、改名、删除或绑定标签','action, id, name, sessions[]']]);
+group('tags', [['list','GET','session-tags','列出标签、会话绑定和 AI 自动标签状态','','read'],['edit','POST','session-tags','管理标签或启停 AI 话题归类','action (create/rename/delete/attach/detach/configureTopics), id, name, sessions[], enabled (boolean for configureTopics)']]);
 group('search', [['messages','GET','search','跨项目搜索历史问答','?q (必填), engine, before','read']]);
 group('jobs', [
   ['submit','POST','agent-jobs','后台启动或接续并返回持久任务标识','prompt, messageId (重试键), sessionId?, engine?, machineId?, workspaceId?, cwd?, model?, worktree?','project'],

@@ -556,7 +556,7 @@ function createSplitWorkspace(app) {
 function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
   const trigger = document.querySelector('#conversation-search-open');
   const clear = document.querySelector('#session-tag-clear');
-  let revision = -1, tags = [], bySession = new Map(), tagSignature = '';
+  let revision = -1, tags = [], bySession = new Map(), tagSignature = '', automation = {};
   const filters = new Set();
   const fold = text => text.normalize('NFKC').trim().toLowerCase();
   function keys(item) {
@@ -578,6 +578,7 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     const sig = JSON.stringify(nextTags.map(t => [t.id, t.name, !!t.auto, t.sessions.length, t.sessions[0] || '', t.sessions[t.sessions.length - 1] || '']));
     if (snapshot.revision === revision && sig === tagSignature) return false;
     revision = snapshot.revision;
+    automation = snapshot.automation || {};
     tagSignature = sig;
     tags = nextTags;
     bySession = new Map();
@@ -613,6 +614,7 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     dialog.setAttribute('aria-labelledby', 'session-tag-title');
     dialog.innerHTML = '<header><div><h3 id="session-tag-title"></h3><p class="tag-context"></p></div><button type="button" class="tag-close" data-close>×</button></header>' +
       '<div class="tag-query"><input type="search" maxlength="48" autocomplete="off"><button type="button" class="btn" data-create hidden></button></div>' +
+      '<label class="tag-automation" data-topic-automation hidden><span><strong></strong><small></small></span><input type="checkbox" role="switch"></label>' +
       '<div class="tag-options"></div><p class="session-dialog-error" role="alert" hidden></p>' +
       '<footer><button type="button" class="tag-view-switch"></button><button type="button" class="btn primary" data-done></button></footer>';
     document.body.append(dialog);
@@ -649,6 +651,18 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
         }
       }
     }
+    const auto = el('[data-topic-automation]'), toggleAutomation = auto.querySelector('input');
+    toggleAutomation.onchange = () => save({action:'configureTopics', enabled:toggleAutomation.checked});
+    function paintAutomation() {
+      auto.hidden = mode !== 'manage' || typeof automation.enabled !== 'boolean';
+      toggleAutomation.checked = !!automation.enabled;
+      auto.querySelector('strong').textContent = rt('AI 自动标签','AI topic tags','AI 自動タグ');
+      const used = automation.used, limit = automation.dailyLimit;
+      auto.querySelector('small').textContent = !automation.enabled
+        ? rt('按你的提问整理新旧对话，优先复用已有标签。','Group new and past chats by your questions, reusing existing tags.','過去と新しい会話を質問から分類し、既存タグを優先します。')
+        : (automation.lastError ? rt('模型暂未返回有效标签，将重试。','Waiting to retry the model. ','モデルの再試行を待っています。') : '') +
+          rt(`已检查 ${automation.reviewed} 个对话 · 今日分析 ${used}/${limit}`,`Reviewed ${automation.reviewed} chats · Today ${used}/${limit}`,`確認済み ${automation.reviewed} 件 · 本日 ${used}/${limit}`);
+    }
     function create() {
       const name = query.value.trim();
       if (!name || add.hidden) return;
@@ -663,8 +677,11 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
     function finishEdit() {
       editor = null; report(''); paint(); focusQuery();
     }
+    let paintedRevision;
     function paint() {
+      paintedRevision = revision;
       const manage = mode === 'manage', assign = mode === 'assign';
+      paintAutomation();
       el('h3').textContent = manage ? rt('管理标签','Manage tags','タグを管理') : rt('编辑会话标签','Edit conversation tags','会話のタグを編集');
       const context = el('.tag-context');
       context.textContent = manage ? '' : item.name;
@@ -741,7 +758,12 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
       const rect = dialog.getBoundingClientRect();
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
     };
+    // The session list periodically receives fresh tag snapshots while this dialog is open.
+    const statusTimer = setInterval(() => {
+      if (mode === 'manage' && !busy && !editor && paintedRevision !== revision && !options.contains(document.activeElement)) paint();
+    }, 3000);
     dialog.onclose = () => {
+      clearInterval(statusTimer);
       dialog.remove();
       const origin = item && [...document.querySelectorAll('#list [data-sid]')].find(button => button.dataset.sid === item.key.toLowerCase());
       if (onClose) onClose(); else (origin || trigger).focus({preventScroll:true});
