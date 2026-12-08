@@ -456,5 +456,45 @@
     return replay;
   }
 
-  return { isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  // Earlier panels expose the native launch receipt as tool output. A chat bubble's
+  // timestamp can cover several tools, so only the structured transcript supplies times.
+  function monitorReceipt(tool) {
+    if (tool?.state !== 'done' || !['Monitor', 'TaskStop'].includes(tool.name)) return null;
+    const output = Array.isArray(tool.output) ? tool.output.find(block => block?.type === 'text')?.text : tool.output;
+    let result = output;
+    if (typeof output === 'string' && output.startsWith('{')) {
+      try { result = JSON.parse(output); } catch { return null; }
+    }
+    if (tool.name === 'TaskStop') {
+      const id = result?.task_id;
+      return typeof id === 'string' && id === tool.input?.task_id && /^[\w-]{1,128}$/.test(id) ? { id, state:'stopped' } : null;
+    }
+    const id = typeof result === 'string' ? result.match(/^Monitor started \(task ([\w-]{1,128})[,)]/)?.[1] : result?.taskId;
+    if (typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id)) return null;
+    return { id, state:'recorded', description: String(tool.input?.description || '').slice(0,300) };
+  }
+
+  function chatMonitors(previous, page) {
+    const rows = new Map((previous || []).map(row => [row.id, row]));
+    for (const m of page.messages || []) {
+      if (m.role !== 'assistant') continue;
+      for (const tool of m.tools || []) {
+        const receipt = monitorReceipt(tool);
+        if (!receipt) continue;
+        const existing = rows.get(receipt.id);
+        if (receipt.state === 'stopped') {
+          if (existing) rows.set(receipt.id, { ...existing, state:'stopped' });
+        } else if (!existing) rows.set(receipt.id, { ...receipt, observedAt:Date.parse(m.timestamp) || 0, order:rows.size });
+      }
+    }
+    for (const row of page.monitors || []) {
+      const existing = rows.get(row.id);
+      // A launch-time replay snapshot can arrive after a newer stop receipt.
+      if (existing && (existing.updatedAt > row.updatedAt || (existing.state === 'stopped' && row.state === 'started'))) continue;
+      rows.set(row.id, row);
+    }
+    return [...rows.values()].sort((a,b) => (b.createdAt || b.observedAt || 0) - (a.createdAt || a.observedAt || 0) || (b.order || 0) - (a.order || 0));
+  }
+
+  return { monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

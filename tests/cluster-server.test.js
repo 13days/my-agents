@@ -236,6 +236,9 @@ test('three real isolated server processes expose build identity and connect the
  const allTasks = await (await request(receiver, 'tasks')).json();
  assert.deepEqual(allTasks.monitors.map(m=>[m.id,m.machineId,m.panelMachineId,m.state]), [['monitor-1',ids[monitorOwner],ids[monitorOwner],'started']]);
  assert.deepEqual(allTasks.monitorsUnavailable, []);
+ const tinyPage = await (await request(0, 'sessions/'+sid+'/messages?source=transcript&limit=1')).json();
+ assert.ok(tinyPage.messages.length <= 1);
+ assert.deepEqual(tinyPage.monitors.map(m=>[m.id,m.sessionId,m.state]), [['monitor-1',sid,'started']]);
  assert.ok(Array.isArray(allTasks.items) && Array.isArray(allTasks.preparing) && Array.isArray(allTasks.unavailable));
  assert.equal(allTasks.unavailable.length, 0);
  const localTasks = await (await request(0, 'tasks?localOnly=1')).json();

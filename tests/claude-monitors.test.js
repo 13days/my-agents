@@ -41,3 +41,19 @@ test('native monitors require a successful receipt and retain distinct runs and 
   assert.deepEqual(read([file], time).map(r=>r.id),['new-task']);
   assert.deepEqual(read([], time),[]);
 });
+
+test('chat monitor links use successful tool receipts, preserve stop state and prefer exact transcript times over bubble times', () => {
+  const { chatMonitors } = require('../conversation-state');
+  const start = (id, name = 'Monitor') => ({ name, state:'done', input:{description:'CI watch'}, output:'Monitor started (task '+id+', expires in 30m unless the source ends first)' });
+  const stop = {name:'TaskStop',state:'done',input:{task_id:'old'},output:JSON.stringify({task_id:'old'})};
+  const messages = [{role:'user',text:'Monitor started (task fake, expires in 30m)'}, {role:'assistant',timestamp:'2026-01-01T12:00:00Z', tools:[
+    start('old'),stop,start('new'),{...start('error'),state:'error'},start('other','Bash')
+  ]}];
+  const receipts = chatMonitors([], {messages});
+  assert.deepEqual(receipts.map(r=>[r.id,r.state,r.expiresAt]), [['new','recorded',undefined],['old','stopped',undefined]]);
+  const structured = {id:'new',state:'completed',createdAt:10,updatedAt:20,expiresAt:1000};
+  const confirmed = chatMonitors(receipts, {monitors:[structured]});
+  const stale = chatMonitors(confirmed, {monitors:[{...structured,state:'started',updatedAt:10}]});
+  assert.deepEqual(stale.find(r=>r.id==='new'), structured);
+  assert.equal(chatMonitors(stale,{messages}).find(r=>r.id==='old').state,'stopped');
+});

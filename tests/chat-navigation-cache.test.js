@@ -17,7 +17,7 @@ function setupRefresh(api){
  const box={scrollTop:20,scrollHeight:200,clientHeight:100,querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0})};
  const send={disabled:true}, steer={disabled:true};
  const prompt={value:'draft',selectionStart:2,selectionEnd:2,setSelectionRange(){}};
- const context={expandedWindow:null,state:{type:'sessions'},chatView:{sessionId:'a',messages:[],lastReplayJobId:'same-job'},document:{querySelector:()=>null},api,renderChat(){context.renders++;},renders:0,streamChat(v,options){context.streams.push({v,options});v.run={};},streams:[],rt:zh=>zh,$:id=>({'#chat-messages':box,'#chat-prompt':prompt,'#chat-send':send,'#chat-steer':steer,'#chat-model':{value:'codex'},'#chat-status':{textContent:''}}[id])};
+ const context={updateChatMonitors(){},expandedWindow:null,state:{type:'sessions'},chatView:{sessionId:'a',messages:[],lastReplayJobId:'same-job'},document:{querySelector:()=>null},api,renderChat(){context.renders++;},renders:0,streamChat(v,options){context.streams.push({v,options});v.run={};},streams:[],rt:zh=>zh,$:id=>({'#chat-messages':box,'#chat-prompt':prompt,'#chat-send':send,'#chat-steer':steer,'#chat-model':{value:'codex'},'#chat-status':{textContent:''}}[id])};
  vm.createContext(context);vm.runInContext(html.slice(html.indexOf('function syncChatDraftButtons('),html.indexOf('function updateChatSendState('))+html.slice(html.indexOf('function captureChatPosition('), html.indexOf('const chatPageCache ='))+'const openChatRefreshes = new WeakSet();\n'+html.slice(html.indexOf('async function refreshOpenChat()'),html.indexOf('async function refreshRoutes()')),context);
  return context;
 }

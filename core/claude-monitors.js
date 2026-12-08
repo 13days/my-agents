@@ -8,6 +8,8 @@ const filters = {
   acceptLine: line => /"(?:Monitor|TaskStop|taskId|task_id|task-notification|task_notification)"/.test(line),
 };
 
+function monitorState(sessionId) { return { sessionId, calls: new Map(), items: new Map() }; }
+
 function consume(state, row) {
   if (row.isSidechain || row.parent_tool_use_id || (row.sessionId && row.sessionId !== state.sessionId)) return;
   const content = row.message?.content;
@@ -59,6 +61,10 @@ function consume(state, row) {
   }
 }
 
+function monitorAtTime(item, now) {
+  return item.state === 'started' && item.expiresAt && item.expiresAt <= now ? { ...item, state: 'deadline_passed' } : { ...item };
+}
+
 // Incrementally project native records on the history worker. A launch receipt proves
 // the start time only. The deadline alone cannot prove why or when the process exited.
 function createClaudeMonitorIndex() {
@@ -69,16 +75,13 @@ function createClaudeMonitorIndex() {
     for (const file of cache.keys()) if (!live.has(file)) cache.delete(file);
     for (const file of live) {
       const sessionId = path.basename(file, '.jsonl');
-      const state = updateJsonLines(file, cache.get(file), () => ({ sessionId, calls: new Map(), items: new Map() }), consume, filters);
+      const state = updateJsonLines(file, cache.get(file), () => monitorState(sessionId), consume, filters);
       if (!state) { cache.delete(file); continue; }
       cache.set(file, state);
-      for (const item of state.items.values()) {
-        const elapsed = item.expiresAt && item.expiresAt <= now && item.state === 'started';
-        monitors.push(elapsed ? { ...item, state: 'deadline_passed' } : { ...item });
-      }
+      for (const item of state.items.values()) monitors.push(monitorAtTime(item, now));
     }
     return monitors.sort((a, b) => b.createdAt - a.createdAt);
   };
 }
 
-module.exports = { createClaudeMonitorIndex };
+module.exports = { createClaudeMonitorIndex, monitorState, monitorAtTime, consumeMonitorRow: consume };

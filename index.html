@@ -775,6 +775,15 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
 }
 
 // The dialog reads the same session directory, transcripts and task records as the chat panel.
+const monitorStatus = {
+    recorded: ['active', '已收到启动回执', 'Launch recorded', '起動記録あり'],
+    started: ['active', '已启动', 'Started', '起動済み'],
+    deadline_passed: ['elapsed', '已过预计期限', 'Expected deadline passed', '終了予定時刻を経過'],
+    timed_out: ['elapsed', '已超时', 'Timed out', 'タイムアウト'],
+    stopped: ['cancelled', '已停止', 'Stopped', '停止済み'],
+    failed: ['attention', '失败', 'Failed', '失敗'],
+    completed: ['completed', '已完成', 'Completed', '完了'],
+  };
 function createConversationSearch() {
   const dialog = document.createElement('dialog');
   dialog.className = 'conversation-finder';
@@ -794,14 +803,6 @@ function createConversationSearch() {
   const states = () => [['',tr('全部状态','All states', 'すべての状態')],['active',tr('进行中','Active', '進行中')],['attention',tr('需要处理','Needs attention', '要対応')],['completed',tr('已完成','Completed', '完了')],['cancelled',tr('已停止','Stopped', '停止済み')],['elapsed',tr('已到期','Deadline passed','期限経過')]];
   const stateGroup = s => ['running','executing','queued','preparing','preparing_workspace'].includes(s) ? 'active' : ['failed','unknown','blocked','interrupted'].includes(s) ? 'attention' : s;
   const stateLabel = s => states().find(([id]) => id === stateGroup(s))?.[1] || s || '';
-  const monitorStatus = {
-    started: ['active', '已启动', 'Started', '起動済み'],
-    deadline_passed: ['elapsed', '已过预计期限', 'Expected deadline passed', '終了予定時刻を経過'],
-    timed_out: ['elapsed', '已超时', 'Timed out', 'タイムアウト'],
-    stopped: ['cancelled', '已停止', 'Stopped', '停止済み'],
-    failed: ['attention', '失败', 'Failed', '失敗'],
-    completed: ['completed', '已完成', 'Completed', '完了'],
-  };
   const monitorTitle = () => tr('会话监控', 'Session monitors', '会話モニター');
   const clean = value => ConversationState.titleText(String(value || '').replace(/!\[[^\]]*\]\([^)]*(?:\)|$)/g,' '));
   const basename = path => path.split(/[\\/]/).filter(Boolean).pop() || path;
@@ -853,7 +854,7 @@ function createConversationSearch() {
       const s = byId.get(sid);
       const place = (s && resolveWhere(s)) || resolveWhere({ cwd: t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd, node: t.jobMeta?.machineId || t.node });
       const monitor = t.kind === 'monitor';
-      const [group, ...labels] = monitorStatus[t.state] || [];
+      const [group, ...labels] = monitor && Object.hasOwn(monitorStatus,t.state) ? monitorStatus[t.state] : [];
       const label = monitor && labels.length ? tr(...labels) : stateLabel(t.state);
       const haystack = [t.prompt, t.error, t.reason, t.sessionTitle, s?.name, place?.name, place?.path, t.engine, t.node, label,
         ...(monitor ? [t.id, sid, t.description, resolveMachineLabel(t.machineId), monitorTitle(), '盯盘 monitor'] : [])].filter(Boolean).join(' ').toLowerCase();
@@ -1093,9 +1094,9 @@ function createConversationSearch() {
         notes.push(...taskNotes);
         section(monitorTitle(), found.filter(te => te.monitor), tab==='all'?3:limit, te => {
           const t = te.task, source = byId.get(te.sid);
-          const when = t.state === 'started' || t.state === 'deadline_passed'
+          const when = t.state === 'started' || t.state === 'deadline_passed' || t.state === 'recorded'
             ? t.expiresAt && tr('预计到期', 'Due', '終了予定') + ' ' + new Date(t.expiresAt).toLocaleString(document.documentElement.lang)
-            : new Date(t.updatedAt).toLocaleString(document.documentElement.lang);
+            : t.updatedAt && new Date(t.updatedAt).toLocaleString(document.documentElement.lang);
           row('monitor-'+t.machineId+'-'+te.sid+'-'+t.id, 'inspector', t.description || tr('后台监控','Background monitor','バックグラウンドモニター'),
             [te.label, when, t.id, idx.resolveMachineLabel(t.machineId), source?.name || te.sid].filter(Boolean).join(' · '), () => go(te.sid));
         }, 'tasks');
@@ -1113,15 +1114,56 @@ function createConversationSearch() {
     get('.finder-note').textContent=notes.join(' · ');
     const ix=options.findIndex(o=>o.key===previous);highlight(ix>=0?ix:0);
   }
+  let taskSnapshot;
+  const recentMonitorReads = new Map();
+  let monitorSearchAbort;
   function applyTasks(v) {
-    tasks = [...(v.items || []), ...(v.monitors || []).map(t => ({ ...t, kind: 'monitor' }))];
-    if (!Array.isArray(v.monitors)) { taskNotes = [tr('面板服务更新后可查看会话监控','Session monitors are available after the panel service updates','パネルの更新後に会話モニターを表示できます')]; return; }
+    taskSnapshot = v;
+    const monitors = [...(v.monitors || [])];
+    if (!Array.isArray(v.monitors) || v.monitorsUnavailable?.length || v.unavailable?.length) {
+      const known = new Set(monitors.map(row => JSON.stringify([row.sessionId,row.id])));
+      for (const view of [chatView, ...Array.from(chatPageCache.values(), item => item.view), ...recentMonitorReads.values()]) {
+        for (const item of view.monitorRows || []) {
+          const key = JSON.stringify([view.sessionId,item.id]);
+          if (known.has(key)) continue;
+          known.add(key);
+          monitors.push({ ...item, sessionId:view.sessionId, machineId:view.monitorMachineId || view.machineId, engine:'claude' });
+        }
+      }
+    }
+    tasks = [...(v.items || []), ...monitors.map(t => ({ ...t, kind:'monitor' }))];
+    if (!Array.isArray(v.monitors)) { taskNotes = [tr('面板更新期间，仅显示已读取的会话监控','Showing available session receipts while the panel updates','更新中は取得済みの会話モニターを表示します')]; return; }
     const missing = [...new Set([...(v.unavailable || []), ...(v.monitorsUnavailable || [])])];
     taskNotes = missing.length ? [tr('部分任务记录暂不可读','Some task records are unavailable','一部のタスク履歴を取得できません')+' · '+missing.join('、')] : [];
+  }
+  async function readLegacyMonitors(rev) {
+    if (loading || !taskSnapshot || tab !== 'tasks' || !dialog.open || monitorSearchAbort) return;
+    const missing = new Set(taskSnapshot.monitorsUnavailable || []);
+    if (Array.isArray(taskSnapshot.monitors) && !missing.size) return;
+    const controller = monitorSearchAbort = new AbortController();
+    try {
+      // While upgrading, the old panel can still serve the recent tool receipts of active chats.
+      const active = sessions.filter(s => s.running && s.engine === 'claude' && (!missing.size || missing.has(s.machineId) || missing.has(machineLabel(s.machineId))));
+      for (const session of active.slice(0,8)) {
+        const cached = recentMonitorReads.get(session.key);
+        if (cached && Date.now() - cached.at < 60000) continue;
+        if (controller.signal.aborted || rev !== version || tab !== 'tasks') break;
+        try {
+          const page = await api('GET', 'sessions/'+encodeURIComponent(session.key)+'/messages?source=transcript&limit=12', null, {signal:controller.signal});
+          if (controller.signal.aborted || rev !== version) break;
+          const monitorRows = ConversationState.chatMonitors(cached?.monitorRows, page);
+          recentMonitorReads.delete(session.key);
+          recentMonitorReads.set(session.key, { sessionId:session.key, machineId:session.machineId, monitorRows, at:Date.now() });
+          while (recentMonitorReads.size > 8) recentMonitorReads.delete(recentMonitorReads.keys().next().value);
+          if (tab === 'tasks') { applyTasks(taskSnapshot); paint(); }
+        } catch { /* Partial results stay visible, and a later refresh retries. */ }
+      }
+    } finally { if (monitorSearchAbort === controller) monitorSearchAbort = null; }
   }
   function scheduleTaskRefresh(rev) {
     clearTimeout(taskTimer);
     if (rev !== version || !dialog.open || tab !== 'tasks' || loading) return;
+    readLegacyMonitors(rev);
     taskTimer = setTimeout(async () => {
       if (!document.hidden) {
         try {
@@ -1152,7 +1194,7 @@ function createConversationSearch() {
     if (dialog.open && rev===version) {loading=false;paint();scheduleTaskRefresh(rev);}
   }
   function close() { if(dialog.open) dialog.close(); }
-  dialog.addEventListener('close',()=>{++version;++queryVersion;clearTimeout(taskTimer);clearTimeout(timer);searchAbort?.abort();searchAbort=null;});
+  dialog.addEventListener('close',()=>{monitorSearchAbort?.abort();monitorSearchAbort=null;++version;++queryVersion;clearTimeout(taskTimer);clearTimeout(timer);searchAbort?.abort();searchAbort=null;});
   dialog.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   dialog.addEventListener('click',e=>{ if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();} });
   input.oninput=e=>{ if (!e.isComposing) { detail=null;active=0;options=[];limit=40;query(); } };
@@ -1178,7 +1220,7 @@ function createConversationSearch() {
     if (splitFrame) parent.splitWorkspaceView.search();
     else if (dialog.open) close(); else open();
   });
-  return {open,close,matchesProject,syncTrigger,draftLocation, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
+  return {open,close,matchesProject,syncTrigger,draftLocation, refreshMonitors() { if (dialog.open && taskSnapshot) { applyTasks(taskSnapshot); paint(); } }, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
 }
 </script>
 <script src="/panel-wallpaper.js"></script>
@@ -4392,6 +4434,7 @@ async function refreshOpenChat() {
   try {
     const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?limit=${Math.max(30, v.messages.length)}${v.revision ? '&since=' + encodeURIComponent(v.revision) : ''}`, null, controller ? { signal: controller.signal } : undefined);
     if (chatView !== v || state.type !== 'sessions' || v.run || !$('#chat-messages')) return;
+    if (!d.unchanged && !d.liveReplay) updateChatMonitors(v, d);
     if (d.transcriptModel) v.transcriptModel = d.transcriptModel;
     if (d.unchanged) {
       if (Array.isArray(d.detachedInputs)) { v.detachedInputs = d.detachedInputs; paintNativeQueue(v, null, v.messages); }
@@ -4724,6 +4767,13 @@ async function openSessionChat(id, { fresh=false } = {}) {
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
     if (!Array.isArray(d.messages)) throw new Error(rt('会话数据暂未就绪，请稍后重试', 'Session data is not ready. Please try again.', '会話データを準備中です。しばらくしてから再試行してください'));
     chatView = { sessionId: id, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', workspaceId:d.workspaceId, worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
+    const opened = chatView;
+    updateChatMonitors(opened, d);
+    // An active run can return its launch-time history; read the terminal's current receipts once.
+    if (d.liveReplay && opened.engine === 'claude') {
+      api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=${Array.isArray(d.monitors) ? 1 : 30}`, null, controller ? { signal:controller.signal } : undefined)
+        .then(page => { if (chatView === opened) updateChatMonitors(opened, page); }).catch(() => {});
+    }
     const first = d.messages.find(m => m.role === 'user');
     chatChrome(listedConversation(id)?.name || (first ? ConversationState.preferredTitle(first.text).slice(0, 60) || rt('图片对话','Image conversation', '画像を含む会話') : id.slice(0, 8)), (d.project || '').replace(/^\/Users\/[^/]+/, '~'));
     renderChat();
@@ -4786,6 +4836,34 @@ async function loadChatExecution(v) {
     machine.onchange = change; project.onchange = change; renderExecutionLabels();
 
   } catch { if ($('#chat-execution-hint')) $('#chat-execution-hint').textContent = rt('执行机器信息暂不可用；已有会话保持原执行位置。', 'Machine details are unavailable; existing sessions keep their execution location.', '実行マシンの情報を取得できません。既存の会話は元のマシンで続行します。'); }
+}
+function updateChatMonitors(v, page) {
+  if (v.engine !== 'claude') return;
+  const rows = ConversationState.chatMonitors(v.monitorRows, page);
+  if (!rows.length && !v.monitorRows?.length) return;
+  if (JSON.stringify(rows) === JSON.stringify(v.monitorRows)) return;
+  v.monitorRows = rows;
+  if (page.machineId) v.monitorMachineId = page.machineId;
+  if (chatView === v) paintChatMonitors(v);
+  conversationSearch.refreshMonitors();
+}
+function paintChatMonitors(v) {
+  const menu = $('#chat-monitors'), rows = v.monitorRows || [];
+  if (!menu || menu.dataset.session !== v.sessionId) return;
+  menu.hidden = !rows.length;
+  if (!rows.length) return;
+  const fallback = rt('后台监控','Background monitor','バックグラウンドモニター');
+  const stateOf = row => row.state === 'started' && row.expiresAt && row.expiresAt <= Date.now() ? 'deadline_passed' : row.state;
+  const label = row => monitorStatus[stateOf(row)] ? rt(...monitorStatus[stateOf(row)].slice(1)) : rt('状态未知','Status unknown','状態不明');
+  menu.querySelector('summary strong').textContent = rt('会话监控','Session monitors','会話モニター');
+  menu.querySelector('summary .monitor-name').textContent = rows[0].description || fallback;
+  menu.querySelector('summary small').textContent = label(rows[0]);
+  menu.querySelector('ul').innerHTML = rows.map(row => {
+    const time = row.expiresAt && ['started','deadline_passed'].includes(stateOf(row))
+      ? rt('预计到期','Due','終了予定') + ' ' + new Date(row.expiresAt).toLocaleTimeString(document.documentElement.lang)
+      : '';
+    return '<li tabindex="-1" data-monitor-id="'+esc(row.id)+'"><strong>'+esc(row.description || fallback)+'</strong><small>'+esc([label(row), row.id, time].filter(Boolean).join(' · '))+'</small></li>';
+  }).join('');
 }
 function paintChatLinks(v) {
   const menu = $('#chat-links');
@@ -4937,6 +5015,7 @@ function refreshChatLanguage(v, position = null) {
     else if (!model.options[0].value) model.options[0].textContent = rt('跟随默认设置', 'Use default settings', '既定の設定に従う');
   }
   paintChatModel(v);
+  paintChatMonitors(v);
   paintChatLinks(v);
   const route = $('#chat-route');
   if (route?.options.length) {
@@ -4987,6 +5066,7 @@ function renderChat(position = null) {
       <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
       <small id="chat-execution-hint"></small>
     </div></header>
+    <details class="chat-monitors" id="chat-monitors" data-session="${esc(v.sessionId || '')}" hidden><summary>${icon('inspector')}<strong></strong><span class="monitor-name"></span><small></small>${icon('chevron')}</summary><ul></ul></details>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"><div class="chat-transcript"></div></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" data-i18n-title="top" data-i18n-aria-label="top">↑</button><button type="button" id="chat-scroll-bottom" data-i18n-title="bottom" data-i18n-aria-label="bottom">↓</button></div></div>
     <form class="chat-compose${launch ? '' : ' chat-dock'}" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" data-i18n-aria-label="resize" aria-controls="chat-prompt" data-i18n-title="resizeHint"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending data-i18n="clearPending"></button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p data-i18n="clearExplanation"></p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel data-i18n="cancel"></button><button type="button" class="btn" data-queue-accept data-i18n="confirmClear"></button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div>${launch ? '' : '<div class="composer-line">'}<textarea data-i18n-aria-label="message" data-i18n-title="keyboard" autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" data-i18n-placeholder="${existing ? 'continuePrompt' : 'newPrompt'}"></textarea>${launch ? '' : chatStatus}
       <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${launch ? '＋' : icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}${launch ? chatStatus : ''}${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden data-i18n="stop"></button><button class="btn" type="button" id="chat-steer" data-i18n-title="interruptTitle" hidden data-i18n="interrupt"></button><button class="btn primary" type="submit" id="chat-send" data-i18n-aria-label="send">${launch ? '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>' : esc(rt('发送', 'Send', '送信'))}</button></div>
@@ -5029,6 +5109,9 @@ function renderChat(position = null) {
     v.worktreeEnabled = button.dataset.workspace === 'isolated';
     document.querySelectorAll('[data-workspace]').forEach(option => option.setAttribute('aria-pressed', String((option.dataset.workspace === 'isolated') === v.worktreeEnabled)));
   });
+  const monitorsMenu = $('#chat-monitors');
+  monitorsMenu.open = !!v.monitorsOpen; monitorsMenu.ontoggle = () => { v.monitorsOpen = monitorsMenu.open; };
+  paintChatMonitors(v);
   const box = $('#chat-messages'), transcript = box.firstElementChild;
   if (!v.messages.length && existing) transcript.innerHTML = `<div class="chat-welcome"><span class="empty-icon">${icon('sessions')}</span><h3>${esc(existing ? rt('这个会话里还没有可显示的对话', 'No messages to show in this session', '表示できるメッセージはまだありません') : rt(`和 ${engineName} 开始一段新会话`, `Start a new ${engineName} session`, `${engineName} で新しい会話を開始`))}</h3><p>${esc(engineCopy(v.engine, 'welcome') || rt(`由本机 ${engineName} CLI 执行；发出后会出现在左侧会话列表，之后可随时回来接续。`, `Runs on the local ${engineName} CLI. It appears in the session list so you can come back and continue.`, `ローカルの ${engineName} CLI で実行されます。送信後はセッション一覧に表示され、いつでも続きから再開できます。`))}</p></div>`;
   else {
@@ -5272,6 +5355,7 @@ function startChatHistoryFollow(v) {
       if (!v.sessionId || document.hidden || (splitFrame && !parent.splitWorkspaceView.visible()) || expandedWindow || busy() || (selection && !selection.isCollapsed)) return;
       const id = v.sessionId, run = v.run, seq = run?.lastSeq;
       const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=${Math.max(30, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`);
+      if (!stopped && visible() && v.sessionId === id && !data.unchanged) updateChatMonitors(v, data);
       if (stopped || !visible() || v.sessionId !== id || v.run !== run || busy() || (!native() && run?.lastSeq !== seq) || data.unchanged || !Array.isArray(data.messages)) return;
       // A CLI may flush its transcript after its completion event. Never let
       // that lag erase a just-submitted web message or its completed answer.
@@ -5335,6 +5419,7 @@ async function loadOlderChat(v) {
   try {
     const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?before=${v.historyBefore}`);
     if (chatView !== v || !button.isConnected) return;
+    updateChatMonitors(v, Array.isArray(d.monitors) ? d : { messages:[...d.messages, ...v.messages] });
     const box = $('#chat-messages'), position = captureChatPosition(box, false), height = box.scrollHeight;
     const older = document.createElement('div');
     d.messages.forEach(m => { const body = appendChatMessage(older, m.role, m.text, m); paintChatImages(body, m.images || []); paintChatReasoning(body, m.reasoning || []); (m.tools || []).forEach(tool => paintChatTool(body, tool)); });
@@ -5806,7 +5891,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       }
       if (kind === 'tool') { tool.name = payload.name; tool.input = payload.input; if (!payload.partial) delete tool.partialInput; }
       if (kind === 'tool_input') tool.partialInput = (tool.partialInput || '') + payload.text;
-      if (kind === 'tool_result') { tool.output = payload.output; tool.state = payload.isError ? 'error' : 'done'; }
+      if (kind === 'tool_result') {
+        tool.output = payload.output; tool.state = payload.isError ? 'error' : 'done';
+        if (tool.name === 'Monitor' || tool.name === 'TaskStop') updateChatMonitors(v, { messages:[{ role:'assistant', tools:[tool], timestamp:payload.timestamp || new Date().toISOString() }] });
+      }
       current.phaseCopy = ['正在执行工具', 'Running tools', 'ツールを実行中']; current.label.textContent = current.phase;
       if (current.node.isConnected) { updateChatContent(current.box, () => paintChatTool(current.node, tool)); if (kind === 'tool_result' && run.replayed) current.box.refreshLinks?.(); }
     }
@@ -5985,6 +6073,21 @@ function paintChatTool(body, tool) {
     localizeToolCount(trace);
   }
   if (detail.open) detail.populateForSearch();
+  const receipt = tool.name === 'Monitor' && ConversationState.monitorReceipt(tool);
+  if (receipt && article.classList.contains('assistant')) {
+    let shortcut = article.querySelector('.chat-monitor-shortcut');
+    if (!shortcut) {
+      shortcut = document.createElement('button'); shortcut.type = 'button'; shortcut.className = 'chat-monitor-shortcut'; article.append(shortcut);
+      shortcut.onclick = () => {
+        const menu = $('#chat-monitors');
+        if (!menu || menu.hidden) return;
+        menu.open = true;
+        menu.querySelector('[data-monitor-id="'+CSS.escape(shortcut.dataset.monitorId)+'"]')?.focus({preventScroll:true});
+      };
+    }
+    shortcut.dataset.monitorId = receipt.id;
+    shortcut.textContent = rt('查看监控任务','View monitor','監視タスクを表示')+' ↗';
+  }
 }
 function paintChatTiming(body, message) {
   body.timing = message;

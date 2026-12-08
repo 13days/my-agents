@@ -47,6 +47,7 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { messageTimestamp, annotateMessageTimings } = require('./message-timing');
 const { forEachLine, detachString } = require('./core/incremental-jsonl');
+const { monitorState, monitorAtTime, consumeMonitorRow } = require('./core/claude-monitors');
 const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
 const { noResponseMarker } = require('./engines/claude/result');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
@@ -818,10 +819,12 @@ function sessionMessages(id, options = {}) {
   const cached = sessionMessageCache.get(fp);
   if (cached?.revision === revision) return pageSessionMessages(cached.value, options);
   const messages = [];
+  const monitors = monitorState(id);
   const toolsById = new Map(), nativeUsers = new Set(), dropped = new Set();
   let previousInterrupted, transcriptModel;
   const ok = forEachLine(fp, line => {
     let d; try { d = JSON.parse(line); } catch { return; }
+    consumeMonitorRow(monitors, d);
     const relay = claudeRelayMessage(d);
     if (d.isSidechain || (d.isMeta && !relay)) return;
     if (d.type === 'system' && d.subtype === 'turn_duration') {
@@ -887,7 +890,7 @@ function sessionMessages(id, options = {}) {
     visible = messages.filter(m => !m.interrupted || !nativeUsers.has(m.id));
     visible = restoreInterruptedInputs(id, visible);
   }
-  const value = { id, project, ...(transcriptModel && { transcriptModel }), messages: annotateMessageTimings(visible) };
+  const value = { id, project, monitors: [...monitors.items.values()], ...(transcriptModel && { transcriptModel }), messages: annotateMessageTimings(visible) };
   sessionMessageCache.delete(fp);
   sessionMessageCache.set(fp, { revision, value });
   while (sessionMessageCache.size > 2) sessionMessageCache.delete(sessionMessageCache.keys().next().value);
@@ -900,6 +903,10 @@ function sessionHistoryPage(id, options = {}) {
   const revision = stat ? `${stat.mtimeMs}:${stat.size}` : '';
   if (options.before === undefined && revision && options.since === revision) return {unchanged:true, revision};
   const result = sessionMessages(id, options);
+  if (result?.monitors?.length) {
+    const now = Date.now();
+    return { ...result, monitors: result.monitors.map(item => monitorAtTime(item, now)), revision };
+  }
   return result && { ...result, revision };
 }
 

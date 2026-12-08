@@ -126,7 +126,7 @@ group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
   ['list','GET','sessions','列出会话名称、标签和运行状态。自动名称取用户正文或任务主题；等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要','','read'],
-  ['messages','GET','sessions/:id/messages','读取对话消息及各次工具调用的模型和来源','?source=transcript, before, since, limit','project'],
+  ['messages','GET','sessions/:id/messages','读取对话消息、工具调用模型及来源；Claude 原生历史附本会话的 monitors','?source=transcript, before, since, limit','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
   ['replay','GET','sessions/:id/replay','从执行机器读取逐轮执行轨迹、系统提示词原文、按原始消息归组的 Codex 指令内容块（含块名与技能清单）、系统提醒（SR）、技能正文、模型输出、工具调用、返回及跨机器的 Inspector 抓包索引，网页支持折叠轮次和按轮号跳转'],
   ['rename','PATCH','sessions/:id','重命名对话；接续阶段沿用手动名称','title'], ['delete','DELETE','sessions/:id','删除会话'],
