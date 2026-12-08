@@ -2393,6 +2393,8 @@ function renderReplay(wrap, r) {
   const seconds = ms => Number.isFinite(ms) ? Number((ms / 1000).toFixed(2)) + ' s' : '';
   const code = text => el('pre', 'trace-body', text);
   const compact = text => String(text || '').slice(0, 220).replace(/\s+/g, ' ').trim();
+  // Older peers may still include the delivery envelope in the prompt.
+  const userPrompt = turn => (turn.text || '').replace(/\[(?:my-agents|Claude Panel) 飞书发送上下文，本轮有效\][\s\S]*?(?:\[\/(?:my-agents|Claude Panel) 飞书发送上下文\]|$)/g, '').trim();
   function disclosure(parent, title, populate) {
     const d = el('details', 'trace-disclosure');
     d.append(el('summary', '', title));
@@ -2408,29 +2410,9 @@ function renderReplay(wrap, r) {
     return a;
   }
   const turns = r.turns || [];
-  const tools = new Map();
-  let number = 0;
-  const contextsOf = turn => (turn.contexts || []).flatMap(ctx => ConversationState.replayContextParts(r.engine, ctx));
-  function instructionRole(turn) {
-    if (r.engine !== 'codex' || turn.role !== 'context') return '';
-    if (turn.messageRole) return turn.messageRole;
-    // Older nodes preserve the message boundary but only label the individual sections.
-    return turn.contexts?.find(ctx => ctx.source === 'transcript' && ['developer', 'system'].includes(ctx.kind))?.kind;
-  }
-  const rows = turns.map(turn => {
-    if (turn.role === 'user') number++;
-    for (const tool of turn.tools || []) if (tool.id) tools.set(tool.id, tool);
-    return { turn, number, contexts: contextsOf(turn), instructionRole: instructionRole(turn) };
-  });
-  for (const capture of r.captures || []) if (capture.contexts?.length) rows.push({ capture, contexts: contextsOf(capture) });
-  const srRows = rows.flatMap(row => {
-    const contexts = row.contexts.filter(ConversationState.isReplayReminder);
-    return contexts.length ? [{ ...row, contexts }] : [];
-  });
-  const srCount = srRows.reduce((n, row) => n + row.contexts.length, 0);
+  const { rounds, tools, count, srCount } = ConversationState.replayRounds(r);
   const head = el('header', 'trace-head'), title = el('div');
   title.append(el('h2', '', ui('执行轨迹', 'Execution trace', '実行トレース')));
-  const count = turns.filter(tr => tr.role === 'user').length;
   title.append(el('small', '', [engineLabel(r.engine || 'claude'), ui(count + ' 轮输入', count + ' user turns', count + ' ターン'), r.clientVersion].filter(Boolean).join(' · ')));
   head.append(title); wrap.append(head);
   const filter = el('button', 'btn trace-filter', ui('只看 SR', 'SR only', 'SR のみ') + ' · ' + srCount);
@@ -2467,16 +2449,18 @@ function renderReplay(wrap, r) {
       d.append(code(cmd), copy);
     }
   });
-  const nav = el('nav', 'trace-pages'), previous = el('button', 'btn', ui('上一页', 'Previous', '前へ'));
-  const next = el('button', 'btn', ui('下一页', 'Next', '次へ')), pageLabel = el('small');
-  previous.type = next.type = 'button'; nav.append(previous, pageLabel, next);
+  const nav = el('nav', 'trace-nav'), jump = el('form', 'trace-jump');
+  nav.setAttribute('aria-label', ui('轮次导航', 'Turn navigation', 'ターン移動'));
+  const previous = el('button', 'btn', ui('上一轮', 'Previous turn', '前のターン'));
+  const next = el('button', 'btn', ui('下一轮', 'Next turn', '次のターン')), first = el('button', 'btn trace-first');
+  previous.type = next.type = first.type = 'button';
+  const field = el('input'), submit = el('button', 'btn', ui('跳转', 'Go', '移動'));
+  field.type = 'number'; field.min = '1'; field.max = String(count); field.required = true;
+  field.inputMode = 'numeric'; field.setAttribute('aria-label', ui('跳转到第几轮', 'Go to turn number', '移動先のターン番号'));
+  submit.type = 'submit'; jump.append(field, el('small', '', '/ ' + count), submit);
+  nav.append(previous, next, jump, first);
   const list = el('div', 'trace-list'); wrap.append(nav, list);
   let group;
-  function startGroup(heading) {
-    group = el('section', 'trace-group');
-    if (heading) group.append(el('h3', '', heading));
-    list.append(group);
-  }
   function event(kind, badge, preview, meta, populate) {
     const node = el(populate ? 'details' : 'div', 'trace-event');
     node.dataset.kind = kind;
@@ -2538,8 +2522,7 @@ function renderReplay(wrap, r) {
     if (row.instructionRole) { renderInstructions(row, false); return; }
     const stamp = time(turn.ts);
     if (turn.role === 'user') {
-      // Older peers may still include the delivery envelope in the prompt.
-      const prompt = (turn.text || '').replace(/\[(?:my-agents|Claude Panel) 飞书发送上下文，本轮有效\][\s\S]*?(?:\[\/(?:my-agents|Claude Panel) 飞书发送上下文\]|$)/g, '').trim();
+      const prompt = userPrompt(turn);
       const attachment = turn.images ? ui('图片', 'Images', '画像') + ' × ' + turn.images : '';
       event('user', labels.user, compact(prompt) || attachment, [stamp, prompt && attachment].filter(Boolean).join(' · '), prompt ? b => b.append(code(prompt)) : null);
       for (const rd of turn.rounds || []) if (!linkedCaptures.has(rd.id)) event('request', labels.capture, rd.model || '#' + rd.id, seconds(rd.durationMs), b => b.append(captureLink(rd)));
@@ -2572,41 +2555,148 @@ function renderReplay(wrap, r) {
       });
     }
   }
-  const empty = el('p', 'trace-empty', rows.length ? ui('这段记录中没有 SR。', 'No system reminders in this trace.', 'この記録には SR がありません。') : ui('暂无执行事件。', 'No execution events recorded.', '実行イベントがありません。'));
-  wrap.append(empty);
-  const pageSize = 100;
-  let page = 0, srOnly = false, fullPage = 0;
-  function draw() {
-    const visible = srOnly ? srRows : rows, pages = Math.ceil(visible.length / pageSize);
-    list.replaceChildren(); empty.hidden = !!visible.length;
-    nav.hidden = pages < 2; previous.disabled = !page; next.disabled = page + 1 >= pages;
-    pageLabel.textContent = (page + 1) + ' / ' + pages;
-    let last;
-    for (const row of visible.slice(page * pageSize, (page + 1) * pageSize)) {
-      if (row.capture) {
-        startGroup(labels.capture + ' #' + row.capture.id + ' · ' + ui('未关联到具体轮次', 'Turn not identified', 'ターン未特定'));
-        row.contexts.forEach(context);
-        group.append(captureLink(row.capture));
-      } else {
-        const n = row.number;
-        if (n !== last) startGroup(n ? ui('第 ' + n + ' 轮', 'Turn ' + n, 'ターン ' + n) : '');
-        last = n;
-        if (!srOnly) renderTurn(row);
+  const empty = el('p', 'trace-empty'); wrap.append(empty);
+  const roundName = n => ui('第 ' + n + ' 轮', 'Turn ' + n, '第 ' + n + ' ターン');
+  const numbers = [...rounds.keys()].filter(n => n > 0);
+  function navigation(keys) {
+    return { keys, current: keys[0], expanded: new Set([0, null, keys[0]]) };
+  }
+  const full = navigation(numbers), reminders = navigation(numbers.filter(n => rounds.get(n).reminders.length));
+  let view = full, firstOnly = false, firstExpanded = true;
+  const mounted = new Map();
+
+  function updateNav() {
+    const index = view.keys.indexOf(view.current);
+    nav.hidden = !count; previous.hidden = next.hidden = jump.hidden = firstOnly;
+    previous.disabled = index <= 0; next.disabled = index < 0 || index + 1 >= view.keys.length;
+    field.disabled = submit.disabled = !view.keys.length;
+    field.value = String((firstOnly ? 1 : view.current) || '');
+    field.setCustomValidity('');
+    first.setAttribute('aria-pressed', String(firstOnly));
+    first.textContent = firstOnly ? ui('返回全部轮次', 'Back to all turns', '全ターンに戻る') : ui('只看首轮', 'First turn only', '最初のターンのみ');
+  }
+  function selectRound(n) {
+    if (firstOnly || !n || n === view.current) return;
+    mounted.get(view.current)?.removeAttribute('data-current');
+    view.current = n;
+    mounted.get(n)?.setAttribute('data-current', '');
+    updateNav();
+  }
+  function locate(n, expand) {
+    const item = mounted.get(n);
+    if (!item) return;
+    if (expand) item.open = true;
+    list.style.setProperty('--trace-nav-offset', (nav.offsetHeight + 6) + 'px');
+    item.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
+
+  function drawRound(round, visible) {
+    const key = round.key, item = el('details', 'trace-round'), heading = el('summary', 'trace-round-heading');
+    const sr = view === reminders;
+    const name = key === null ? ui('未关联轮次的抓包', 'Captures without a turn', 'ターン未特定のリクエスト')
+      : key === 0 ? ui('会话起始记录', 'Session start', 'セッション開始時の記録') : roundName(key);
+    heading.append(el('strong', '', name));
+    if (key > 0) {
+      const prompt = !sr && compact(userPrompt(round.rows[0].turn));
+      if (prompt) heading.append(el('span', 'trace-round-preview', prompt));
+      item.dataset.turn = String(key);
+      if (key === (firstOnly ? 1 : view.current)) item.setAttribute('data-current', '');
+      heading.addEventListener('click', () => selectRound(key));
+    }
+    item.append(heading); list.append(item); mounted.set(key, item);
+    let body, loaded = 0;
+    function appendChunk() {
+      group = body;
+      const end = Math.min(loaded + 100, visible.length);
+      for (; loaded < end; loaded++) {
+        const row = visible[loaded];
+        if (row.capture) {
+          body.append(captureLink(row.capture));
+          row.contexts.forEach(context);
+        } else if (!sr) renderTurn(row);
         else if (row.instructionRole) renderInstructions(row, true);
         else row.contexts.forEach(context);
       }
+      if (loaded < visible.length) {
+        const more = el('button', 'btn trace-more', ui('继续显示本轮记录', 'Show more records', '続きを表示'));
+        more.type = 'button'; more.onclick = () => { more.remove(); appendChunk(); }; body.append(more);
+      }
     }
+    function populate() {
+      if (body) return;
+      body = el('div', 'trace-round-body'); item.append(body); appendChunk();
+    }
+    item.open = firstOnly ? firstExpanded : view.expanded.has(key);
+    if (item.open) populate();
+    item.addEventListener('toggle', () => {
+      if (!list.contains(item)) return;
+      if (firstOnly) firstExpanded = item.open;
+      else if (item.open) view.expanded.add(key);
+      else view.expanded.delete(key);
+      if (item.open) populate();
+      else { body?.remove(); body = null; loaded = 0; }
+    });
   }
-  previous.onclick = () => { page--; draw(); };
-  next.onclick = () => { page++; draw(); };
+  function draw() {
+    mounted.clear(); list.replaceChildren();
+    for (const round of rounds.values()) {
+      if (firstOnly && round.key !== 1) continue;
+      const visible = view === reminders ? round.reminders : round.rows;
+      if (visible.length) drawRound(round, visible);
+    }
+    setup.hidden = firstOnly || view === reminders; empty.hidden = mounted.size > 0;
+    empty.textContent = view === full ? ui('暂无执行事件。', 'No execution events recorded.', '実行イベントがありません。')
+      : firstOnly ? ui('首轮没有 SR。', 'No system reminders in the first turn.', '最初のターンには SR がありません。')
+      : ui('这段记录中没有 SR。', 'No system reminders in this trace.', 'この記録には SR がありません。');
+    updateNav();
+  }
+  function navigate(n) {
+    selectRound(n); locate(n, true);
+  }
+  previous.onclick = () => navigate(view.keys[view.keys.indexOf(view.current) - 1]);
+  next.onclick = () => navigate(view.keys[view.keys.indexOf(view.current) + 1]);
+  field.oninput = () => field.setCustomValidity('');
+  jump.onsubmit = e => {
+    e.preventDefault();
+    const n = field.valueAsNumber;
+    if (!mounted.has(n)) {
+      field.setCustomValidity(ui('这一轮没有 SR。', 'This turn has no system reminders.', 'このターンには SR がありません。'));
+      field.reportValidity(); return;
+    }
+    navigate(n);
+  };
+  first.onclick = () => {
+    firstOnly = !firstOnly; firstExpanded = true; draw();
+    locate(firstOnly ? 1 : view.current, false);
+  };
   filter.onclick = () => {
-    if (!srOnly) fullPage = page;
-    srOnly = !srOnly; page = srOnly ? 0 : fullPage;
-    filter.setAttribute('aria-pressed', String(srOnly)); setup.hidden = srOnly;
-    draw();
+    view = view === full ? reminders : full;
+    filter.setAttribute('aria-pressed', String(view === reminders)); draw();
+  };
+  // Follow the heading beneath the sticky toolbar without moving the reading position.
+  let frame = 0;
+  wrap.syncReplayScroll = () => {
+    if (frame || firstOnly || !view.keys.length || document.activeElement === field) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!wrap.isConnected || firstOnly || !view.keys.length || document.activeElement === field) return;
+      const bar = nav.getBoundingClientRect(), viewport = $('#content').getBoundingClientRect();
+      if (bar.top > viewport.top + 2) return;
+      const top = bar.bottom + 8, currentTop = mounted.get(view.current).getBoundingClientRect().top;
+      if (currentTop >= top - 2 && currentTop < viewport.bottom) return;
+      let lo = 0, hi = view.keys.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (mounted.get(view.keys[mid]).getBoundingClientRect().top <= top) lo = mid + 1;
+        else hi = mid;
+      }
+      selectRound(view.keys[Math.max(0, lo - 1)]);
+    });
   };
   draw();
 }
+
+$('#content').addEventListener('scroll', () => $('#replayWrap')?.syncReplayScroll(), { passive: true });
 
 async function loadReplay(id) {
   closeExpandedWindow();

@@ -315,6 +315,35 @@
     return parts;
   }
 
+  function replayRounds(replay) {
+    const tools = new Map();
+    let number = 0;
+    const contextsOf = turn => (turn.contexts || []).flatMap(ctx => replayContextParts(replay.engine, ctx));
+    function instructionRole(turn) {
+      if (replay.engine !== 'codex' || turn.role !== 'context') return '';
+      if (turn.messageRole) return turn.messageRole;
+      // Older nodes preserve the message boundary but only label the individual sections.
+      return turn.contexts?.find(ctx => ctx.source === 'transcript' && ['developer', 'system'].includes(ctx.kind))?.kind;
+    }
+    const rounds = new Map();
+    let srCount = 0;
+    function addRow(key, row) {
+      if (!rounds.has(key)) rounds.set(key, { key, rows: [], reminders: [] });
+      const round = rounds.get(key);
+      round.rows.push(row);
+      const contexts = row.contexts.filter(isReplayReminder);
+      if (contexts.length) round.reminders.push({ ...row, contexts });
+      srCount += contexts.length;
+    }
+    for (const turn of replay.turns || []) {
+      if (turn.role === 'user') number++;
+      for (const tool of turn.tools || []) if (tool.id) tools.set(tool.id, tool);
+      addRow(number, { turn, contexts: contextsOf(turn), instructionRole: instructionRole(turn) });
+    }
+    for (const capture of replay.captures || []) if (capture.contexts?.length) addRow(null, { capture, contexts: contextsOf(capture) });
+    return { rounds, tools, count: number, srCount };
+  }
+
   // Capture IDs are assigned by each proxy. A transcript may live on another
   // computer, and a subscription bridge may use a second request protocol.
   async function linkReplayCaptures(replay, inventory, read) {
@@ -372,5 +401,5 @@
     return replay;
   }
 
-  return { isReplayReminder, replayBlockName, replayContextParts, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, titleText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

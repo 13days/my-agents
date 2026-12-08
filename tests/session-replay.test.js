@@ -180,3 +180,22 @@ test('instruction block names use the original tag or leading heading', () => {
   assert.equal(replayBlockName('Plain text\n## Later heading'), '');
   assert.equal(replayBlockName('~~~xml\n<tools>\n~~~'), '');
 });
+
+test('round navigation keeps the original user boundaries across long turns and SR filtering', () => {
+  const { replayRounds } = require('../conversation-state');
+  const reminder = text => ({ kind: 'sr', text, source: 'transcript' });
+  const before = { role: 'context', contexts: [reminder('startup')] };
+  const first = { role: 'user', images: 1 }, second = { role: 'user', text: 'next' };
+  const calls = Array.from({ length: 135 }, (_, i) => ({ role: 'assistant', tools: [{ id: 'call-' + i }] }));
+  const after = { role: 'result', toolId: 'call-134', contexts: [reminder('late in first turn')] };
+  const capture = { id: 7, contexts: [reminder('outside transcript')] };
+  const { rounds, count, srCount, tools } = replayRounds({ turns: [before, first, ...calls, after, second], captures: [capture] });
+  assert.equal(count, 2); assert.equal(srCount, 3);
+  assert.deepEqual([...rounds.keys()], [0, 1, 2, null]);
+  assert.equal(rounds.get(0).rows[0].turn, before);
+  assert.deepEqual(rounds.get(1).rows.map(r => r.turn), [first, ...calls, after]);
+  assert.deepEqual(rounds.get(1).reminders.map(r => r.turn), [after]);
+  assert.equal(rounds.get(2).reminders.length, 0);
+  assert.equal(rounds.get(null).rows[0].capture, capture);
+  assert.equal(tools.get(after.toolId), calls.at(-1).tools[0]);
+});
