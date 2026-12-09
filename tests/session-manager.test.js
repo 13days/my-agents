@@ -430,4 +430,7 @@ test('a session held by another panel is refused before any engine is opened, na
   const { run } = await manager.start({ sessionId: 'existing-thread', prompt: '换机', cwd: os.tmpdir(), switchMachine: true });
   assert.ok(run);
   assert.ok(manager.liveSessions().includes(run.id));
+  // Once the turn finishes and the kept-alive session becomes idle, it must not block other panels.
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(manager.liveSessions().includes(run.id), false);
 });
