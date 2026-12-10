@@ -2,20 +2,56 @@
 
 **把 Mac 和 Linux 服务器上的 Codex、Claude Code、DeepSeek Harness 接成一个自托管工作台，让人和外部 Agent 都能在同一条会话里推进任务。**
 
-人可以从终端、网页、飞书或企微开始。外部 Agent（例如具备命令执行能力的飞书 AI 员工）通过 **my-agents skill** 接入同一项目。代码在选定的机器上执行，模型使用面板配置的账号或代理。
+团队在飞书里讨论需求，AI 同事把复现步骤交给你 Mac 上的 Claude Code，你出门后用手机网页补一句「320 px 的窄屏也测一下」。三个入口共享项目里的同一条对话。一个面板可以调度多台机器，每条会话独立选择引擎、账号或模型代理。
 
-[搭建面板](#快速开始) · [给我的 Agent 安装 skill](#从另一个-agent-调度) · [找回盯盘任务](#查看盯盘任务和执行轨迹) · [观看演示](#完整演示与文档) · [English](https://github.com/13days/my-agents/blob/main/README.en.md)
+[快速开始](#快速开始) · [网页](#网页) · [飞书](#飞书) · [AI 同事](#外部-agent) · [企业微信](#企业微信) · [终端](#终端) · [观看演示](#完整演示与文档) · [English](https://github.com/13days/my-agents/blob/main/README.en.md)
 
 ![从飞书、企微、网页、终端或外部 Agent（如飞书 AI 员工）的 skill 发起，经过 my-agents 到达执行机器、引擎和模型代理](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview-zh.gif)
 
-## 它能帮你做什么
+## 各端怎么用
 
-- **一个终端调度多台机器，多个终端也能接手同一台。** 在笔记本的 CLI 上，让 Mac 改界面、Linux 服务器跑测试。换到另一台已授权电脑，可以查进度，也可以接着给原会话发任务。[多机执行](#让不同机器和模型各做一件事)
-- **让外部 Agent 跨电脑找会话，回到原机器接着做。** 例如，对飞书 AI 员工说「找到上周讨论移动端回归的 Codex 会话，接着跑测试」。它能在授权范围内按项目、标签找会话，核对最近几轮，在原机器上续跑。有全文搜索权限时，还能凭记得的一句原话找回问答。[安装 skill 并配对](#从另一个-agent-调度)
-- **换入口，继续同一条对话。** 在终端开始代码审查，出门用飞书追问，也可以在已授权的手机浏览器里看进度、接着发消息。[聊天软件接手](#用聊天软件接手终端会话) · [手机网页续聊](#用手机浏览器续聊)
-- **同一个引擎接多个模型。** 在 Linux 上用 Claude Code 读写项目，每个会话可以选网关提供的模型，也可以通过 Codex 订阅代理使用 GPT。[模型选择与代理](#让不同机器和模型各做一件事)
-- **多台电脑组成集群，聊天接入可以自动接管。** 用三台完整面板组网时，即使当前接收消息的电脑离线，其余两台保持互通就能选出新的接收电脑。已经运行的 CLI 任务仍在原机器上执行。[集群搭建与接管](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
-- **让助理跟上聊天里的变化。** 把飞书群聊和私聊里的相关消息合在一起，结合后续回复判断是否还有事要做，再由你确认。[助理与审批](#让助理留意飞书里的后续)
+下面用 `design-kit` 的小屏结算问题演示一次跨端协作。网页和终端取自示例会话，飞书与企微展示消息预览，AI 同事一节展示远程 CLI 在示例项目中的实际输出。
+
+### 网页
+
+在电脑或手机浏览器打开面板，点放大镜搜项目、标签或记得的一句原话，进入任一有权访问的对话。电脑上也可以按 **⌘K / Ctrl+K**。终端刚跑完哪些测试、飞书里又补了什么要求，都能在原会话查看。直接在输入框追问、补充运行中的任务，或处理待确认的工具调用，执行仍留在原机器。
+
+桌面可以拖出最多四个分屏，并排看实现和测试。手机在同一局域网或连上可访问面板的 VPN 后，用面板生成的一次性登录链接接手。下图是同一个示例会话在两种屏幕上的样子。[手机登录步骤](#用手机浏览器续聊) · [搜索、标签与产物](#在网页找回进度)
+
+<picture>
+  <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/web-mobile-zh.webp">
+  <img src="https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/web-zh.webp" alt="手绘主题下，电脑和手机都打开 design-kit 的结算回归会话，可查看测试结果并继续输入">
+</picture>
+
+### 飞书
+
+群里有人发了截图，又补了一句「375 px 宽度才会挡住结算按钮」。在同一话题 **@机器人** 说「按上面的反馈修复，再测一下 320 px」。机器人会把它有权读取的话题消息、发送人和可用图片一起交给执行引擎，并在话题里回复。打开网页「对话」就能沿着同一份记录继续。
+
+在「聊天软件 → 飞书」接入机器人。私聊可直接开始，已授权的话题可用 `/sessions design-kit` 找回终端或网页中已有的会话，点「切换」继续。任务完成卡也可以生成只读分享卡发给同事。[飞书命令与群权限](https://github.com/13days/my-agents/blob/main/docs/feishu-interaction.md) · [跨端接手动图](#用聊天软件接手终端会话)
+
+![飞书话题消息与任务卡预览，QA 报告窄屏问题，用户引用上文交办，机器人返回两种宽度的测试结果](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/feishu-zh.webp)
+
+### 外部 Agent
+
+QA 在飞书群里报了结算问题，设计师随后确认「桌面保持原样」。接入具备命令执行能力的飞书 AI 员工后，你可以像给同事交接工作一样把任务交给它。
+
+> 把这个话题整理成验收条件，找回 design-kit 的结算会话，交给我 Mac 上的 Claude Code 跑回归，完成后把结果发到这里。
+
+AI 同事通过它已有的飞书授权读取讨论，结合谁提了问题、谁补了条件，再用 **my-agents skill** 把相关上下文和验收要求交给你机器上的 Agent。它可以查找并续接已授权项目的原会话，也可以新建任务交给指定机器上的 Codex 或 Claude Code。拿到任务 ID 后，它能查进度、取结果和产物，再通过自己的聊天入口回复。你随时可以从网页打开这条会话继续。[安装 skill 并授权](#从另一个-agent-调度)
+
+![AI 同事使用远程 CLI 的运行记录，确认 design-kit 项目授权、查会话、派发回归并取回两项测试通过的结果](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/agent-zh.webp)
+
+### 企业微信
+
+私聊智能机器人可以发文字、语音，也可以引用同事的消息再追问。在「聊天软件 → 企业微信」接入 API 模式长连接后，由要担任 Owner 的成员先私聊发送 `/whoami`。在面板允许该 Owner 私聊接手历史会话，就能用下面两条消息从手机找回已有的工作。另起任务用 `/new`，网页会保留执行记录。[企微接入与命令](https://github.com/13days/my-agents/blob/main/docs/im-channels.md) · [默认执行机器与项目](https://raw.githubusercontent.com/13days/my-agents/main/docs/wecom-defaults.png)
+
+![企业微信私聊消息预览，发送 /sessions design-kit 查到结算回归，发送 /use 1 切回 Studio Mac 上的原会话](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/wecom.webp)
+
+### 终端
+
+在项目目录运行 `codex` 或 `claude` 开始工作，稍后可以从飞书或网页接手。要回到命令行，在原执行机器上用原账号运行 `codex resume` 从列表中选择，或用 `codex resume <会话ID>`、`claude --resume <会话ID>` 直接打开。若想从一台终端调度其他电脑，可以使用同一套远程 CLI 查会话、派任务。[终端接续说明](https://github.com/13days/my-agents/blob/main/docs/user-guide.md) · [多机调度命令](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+
+![Codex CLI 的恢复会话选择器，选中 Mobile checkout regression 后按回车即可续聊](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/terminal.webp)
 
 ## 快速开始
 
@@ -37,10 +73,6 @@ npx --yes @13days/my-agents@latest
 
 ### 从另一个 Agent 调度
 
-> 用 my-agents 找到「移动端」项目里带「产品需求」标签的对话，在原机器上跑回归测试。告诉我现在卡在哪一步，完成后把结论和报告链接给我。
-
-你的 Agent 可以读回飞书或终端开始的对话，沿用原项目和引擎，也可以在另一个已配置项目里新建任务。它拿到任务 ID 后可以查当前工具、待确认项和最近输出，中途追加要求或停止任务，稍后取回最终答复和产物。持有面板管理权限的 Agent 还可以管理机器、模型代理、聊天渠道和工作流。每次连接实际开放的命令由 `my-agents remote catalog` 列出。
-
 在运行外部 Agent 的电脑上安装客户端。第二条命令会把随包提供的 skill 装入当前用户的 Codex 和 Claude Code 技能目录。把示例地址换成这台电脑能访问的面板地址。
 
 ```sh
@@ -49,9 +81,11 @@ my-agents skill install both
 my-agents remote login https://panel.example.com --name review-agent
 ```
 
-打开命令给出的授权链接，核对短码。只想让 Agent 读历史可选「只读」，要执行上面的回归任务就选「单项目协作」并指定已配置的项目。批准后命令会自动完成。重新加载 skill，让 Agent 用 `my-agents remote whoami` 核对权限，再把上面的任务交给它。
+打开命令给出的授权链接，核对短码。只想让 Agent 读历史可选「只读」，要执行上面的结算回归任务就选「单项目协作」并指定已配置的项目。批准后命令会自动完成。重新加载 skill，让 Agent 用 `my-agents remote whoami` 核对权限，再把飞书话题里的验收要求交给它。
 
-飞书 AI 员工、OpenClaw 等能运行命令的 Agent 也可以主动发来授权链接。配对后，客户端会记住同一集群的备用入口，首选入口恢复后下次优先用它。[外部 Agent 的授权步骤](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#第一次连接) · [SKILL.md](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md) · [ClawHub](https://clawhub.ai/13days/skills/my-agents)
+![面板授权列表显示飞书 AI 同事已接入，权限限定为 design-kit 单项目协作](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/grant-zh.webp)
+
+飞书 AI 员工、OpenClaw 等能运行命令的 Agent 也可以主动发来授权链接。用 `my-agents remote catalog` 查看这份授权能做哪些操作。管理权限还可配置模型代理、聊天渠道和工作流。配对后，客户端会记住集群的备用入口，首选入口恢复后优先使用。[外部 Agent 的授权步骤](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#第一次连接) · [SKILL.md](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md) · [ClawHub](https://clawhub.ai/13days/skills/my-agents)
 
 ## 日常使用
 
@@ -60,12 +94,6 @@ my-agents remote login https://panel.example.com --name review-agent
 [![终端生成三条更新，飞书找到原会话并追问第二条，网页显示同一轮回答](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-handoff.gif)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4)
 
 *点击播放 30 秒有声演示，含中英字幕。演示使用手绘纸张主题和示例项目。*
-
-**飞书 / Lark。** 在「聊天软件 → 飞书」扫码创建机器人，或填入已有应用凭据并配对。私聊发 `/sessions design-kit`，把示例名换成自己的项目，点结果右侧的「切换」即可追问。要把结果发给同事，可以从自己的完成卡生成只读分享卡。[飞书命令](https://github.com/13days/my-agents/blob/main/docs/feishu-interaction.md) · [只读分享卡动图](https://raw.githubusercontent.com/13days/my-agents/main/docs/feishu-share.gif)
-
-**企业微信。** 创建智能机器人，选「API 模式 → 长连接」，在「聊天软件 → 企业微信」填入 Bot ID 和 Secret。由要担任 Owner 的成员先私聊发 `/whoami`。在接入页允许已配对的 Owner 私聊接手面板和终端会话，再发 `/sessions design-kit`，用 `/use 1` 选第一条。要另起任务可发 `/new`，默认机器、文件夹、引擎和模型都在接入页设置。[企业微信权限与命令](https://github.com/13days/my-agents/blob/main/docs/im-channels.md) · [查看配置界面](https://raw.githubusercontent.com/13days/my-agents/main/docs/wecom-defaults.png)
-
-**回到终端。** 在原机器上，使用原会话的 CLI 和账号，运行 `codex resume <会话ID>` 或 `claude --resume <会话ID>`，就能继续处理同一个项目。[终端接续条件](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 
 ### 在网页找回进度
 

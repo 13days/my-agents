@@ -2,20 +2,56 @@
 
 **A self-hosted workspace where you and your agents can run Codex, Claude Code and DeepSeek Harness on your Macs and Linux servers.**
 
-People can start from a terminal, the web, Feishu / Lark or WeCom. An external agent, such as a Feishu AI Employee with shell access, uses the **my-agents skill** to join the same project and conversation. The selected machine runs the tools with the model account or proxy configured on the panel.
+Your team discusses a checkout bug in Feishu. An AI colleague hands the reproduction steps to Claude Code on your Mac. On your way home, you open the same conversation on your phone and add “test at 320 px too.” One panel can dispatch work to several machines, with an engine, account or model proxy chosen for each conversation.
 
-[Set up a panel](#quick-start) · [Install the skill for my agent](#dispatch-work-from-another-agent) · [Find a background monitor](#track-background-work) · [Watch the tour](#tour-and-guides) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
+[Quick start](#quick-start) · [Web](#web) · [Feishu](#feishu-and-lark) · [AI colleagues](#external-agents) · [WeCom](#wecom) · [Terminal](#terminal) · [Product tour](#tour-and-guides) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
 
 ![Chat, web, terminal and external agents such as a Feishu AI Employee using the skill route through my-agents to execution machines, engines and model proxies](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview.gif)
 
-## What you can do
+## Choose your entry point
 
-- **Control several machines from one terminal, or the same machine from several terminals.** From your laptop CLI, have your Mac edit the frontend and your Linux server run tests. A second authorized computer can check progress and continue the original session. [Multi-machine execution](#choose-where-the-work-runs)
-- **Give your agent a way to find and continue work across computers.** Ask a Feishu AI Employee to “find last week’s Codex conversation about mobile regressions and run the tests we discussed.” Within its grant, the agent can find sessions by project or tag, read the last few turns and continue on the original machine. With full-text search access, it can also find an exchange from a phrase you remember. [Install and pair the skill](#dispatch-work-from-another-agent)
-- **Continue the same conversation across apps.** Start a code review in a terminal. When you head out, follow up in Feishu or use your signed-in phone browser to check progress and send another message. [Chat handoff](#pick-up-a-terminal-session-in-chat) · [Mobile web](#continue-in-your-phone-browser)
-- **Use multiple models with one engine.** Run Claude Code on Linux and choose a model from your gateway for each conversation, or use GPT through the Codex subscription proxy. [Model selection and gateways](#choose-where-the-work-runs)
-- **Keep chat connected when a machine goes offline.** In a three-panel cluster, if the chat receiver goes offline, the other two panels can elect a new receiver while they can reach each other. A running CLI task still depends on its original machine. [Cluster setup and takeover](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
-- **Follow up on chat with context.** The assistant groups related Feishu messages, checks later replies and proposes work for your review. [Assistant and approvals](#let-the-assistant-follow-up-in-feishu)
+Follow a mobile checkout issue in the sample `design-kit` project. The web and terminal views show sample sessions. The Feishu and WeCom images preview chat messages, and the external agent example shows CLI output from a run against the sample project.
+
+### Web
+
+Open the panel in a desktop or phone browser. Tap the search icon, or press **⌘K / Ctrl+K** on a keyboard, to find a conversation by project, tag or a phrase you remember. Open any session you can access to see the tests run in the terminal and the follow-up from Feishu. Ask another question, add instructions during a run or handle a pending tool approval. The original machine continues the work.
+
+On a desktop, drag conversations into up to four panes to watch implementation and tests side by side. On your phone, redeem a one-time sign-in link on the same LAN or over a VPN that reaches the panel. Both screens below show the same sample session. [Sign in on your phone](#continue-in-your-phone-browser) · [Search, tags and artifacts](#find-the-work-again)
+
+<picture>
+  <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/web-mobile-en.webp">
+  <img src="https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/web-en.webp" alt="Desktop and mobile Sketchbook views of the same design-kit checkout conversation, its test results and the input for a follow-up">
+</picture>
+
+### Feishu and Lark
+
+A teammate posts a screenshot and adds “the bottom bar only covers Checkout at 375 px.” In that thread, **mention the bot** and ask it to fix the issue and check 320 px too. The bot passes the thread messages it can read, their senders and available images to the execution engine, then replies in the thread. Open **Sessions** on the web to continue from the same history.
+
+Connect the bot under **Chat apps → Feishu**. Start in a DM, or run `/sessions design-kit` in an authorized chat and choose **Switch** to pick up an existing terminal or web session. You can generate a read-only share card from the completion card. [Feishu commands and group access](https://github.com/13days/my-agents/blob/main/docs/feishu-interaction.md) · [Watch a handoff](#pick-up-a-terminal-session-in-chat)
+
+![Sample Feishu thread and task card showing the QA report, a request referring to that report and results for both viewport widths](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/feishu-en.webp)
+
+### External agents
+
+QA reports the checkout bug in Feishu and a designer adds “keep desktop as it is.” Once a Feishu AI Employee with shell access is paired, you can hand it the task as you would a teammate.
+
+> Turn this thread into acceptance criteria. Find the existing design-kit checkout session, have Claude Code on my Mac run the regression tests, and post the results here.
+
+The colleague uses its own Feishu access to read the discussion and identify who reported the problem and who clarified the requirements. With the **my-agents skill**, it can pass that context into an existing project session or start a new job with Codex or Claude Code on a configured machine. It gets a job ID, can check progress, collect the result and artifacts, and reply through its own chat integration. You can open the same session on the web at any point. [Install the skill and grant access](#dispatch-work-from-another-agent)
+
+![Remote CLI output showing the design-kit project grant, session lookup, job submission and two passing checkout tests](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/agent-en.webp)
+
+### WeCom
+
+DM the intelligent bot with text or voice, or quote a colleague’s message and ask a follow-up. Connect the bot in **API mode → Long connection** under **Chat apps → WeCom**, then have the intended owner DM `/whoami` first. Enable owner access to panel and terminal sessions in DMs. Send `/sessions design-kit`, then `/use 1` to continue the first match, as in the exchange below. Use `/new` for a new task. The web panel keeps the execution history. [WeCom setup and commands](https://github.com/13days/my-agents/blob/main/docs/im-channels.md) · [Machine and project defaults](https://raw.githubusercontent.com/13days/my-agents/main/docs/wecom-defaults.png)
+
+![Sample WeCom DM in Chinese showing a session search and the confirmation that the next message will continue the original session on Studio Mac](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/wecom.webp)
+
+### Terminal
+
+Run `codex` or `claude` in your project directory. Pick up the session later in Feishu or on the web. Back on the original machine and account, use `codex resume` to select a conversation, or open it directly with `codex resume <session-id>` or `claude --resume <session-id>`. To dispatch work from one terminal to other computers, use the remote CLI. [Terminal handoff](https://github.com/13days/my-agents/blob/main/docs/user-guide.md) · [Multi-machine CLI](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+
+![The Codex CLI resume picker with Mobile checkout regression selected, ready to open with Enter](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/terminal.webp)
 
 ## Quick start
 
@@ -37,10 +73,6 @@ Sign in to Codex or Claude Code on the execution machine, or configure your mode
 
 ### Dispatch work from another agent
 
-> Use my-agents to find the Mobile conversation tagged “Product requirements” and run the regression tests on its original machine. Tell me what it’s waiting on, then send me the result and report link.
-
-Your agent can resume work started in chat or a terminal with the original project and engine, or submit a new task in another configured project. With the job ID it can inspect active tools, pending approvals and recent output, send follow-ups, stop work and retrieve the final answer and artifacts. A panel-management grant also covers machines, model proxies, chat channels and workflows. Run `my-agents remote catalog` to discover what the current connection allows.
-
 Install the client on the machine where your external agent runs. The second command installs the bundled skill in your user-level Codex and Claude Code skill directories. Replace the example URL with a panel address this machine can reach.
 
 ```sh
@@ -51,7 +83,9 @@ my-agents remote login https://panel.example.com --name review-agent
 
 Open the approval link and match the short code. Choose read-only access to look up history, or grant access to one configured project to run the regression tests above. The command finishes once you approve. Reload the skill and have your agent run `my-agents remote whoami` to check its grant before giving it the task.
 
-Agents with shell access, including a Feishu AI Employee or OpenClaw, can send you the approval link themselves. A paired client remembers other panels in the cluster and tries its preferred address first on each call. [Pairing from a non-interactive client](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#第一次连接) · [SKILL.md](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md) · [ClawHub](https://clawhub.ai/13days/skills/my-agents)
+![The panel lists the paired Feishu AI colleague, its one-project grant for design-kit and the revoke control](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/grant-en.webp)
+
+Agents with shell access, including a Feishu AI Employee or OpenClaw, can send you the approval link themselves. Run `my-agents remote catalog` to see what the grant allows. A management grant also covers model proxies, chat channels and workflows. A paired client remembers other panels in the cluster and tries its preferred address first on each call. [Pairing from a non-interactive client](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#第一次连接) · [SKILL.md](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md) · [ClawHub](https://clawhub.ai/13days/skills/my-agents)
 
 ## Everyday workflows
 
@@ -60,12 +94,6 @@ Agents with shell access, including a Feishu AI Employee or OpenClaw, can send y
 [![A terminal produces three release notes, Feishu opens the same session, and the web panel shows the follow-up about the second note](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-handoff-en.gif)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4)
 
 *Click for the 30-second narrated clip with English and Chinese captions. The demo uses a sample project and the Sketchbook theme.*
-
-**Feishu / Lark.** Open **Chat apps → Feishu**. Scan the setup code to create a bot, or pair an existing app with its credentials. DM the bot `/sessions design-kit`, replacing the example with your project name. Choose **Switch** next to the result and ask your follow-up. To share the result with a colleague, generate a read-only card from your completion card. [Feishu commands](https://github.com/13days/my-agents/blob/main/docs/feishu-interaction.md) · [Share card demo](https://raw.githubusercontent.com/13days/my-agents/main/docs/feishu-share.gif)
-
-**WeCom.** Create an intelligent bot in **API mode → Long connection**, then enter its Bot ID and Secret under **Chat apps → WeCom**. Have the intended owner DM `/whoami` first. In the connection settings, allow the paired owner to find and take over panel and terminal sessions in DMs. Send `/sessions design-kit` and use `/use 1` to select the first result. To start fresh, send `/new`. The connection page sets the default machine, folder, engine and model for new chats. [WeCom permissions and commands](https://github.com/13days/my-agents/blob/main/docs/im-channels.md) · [Connection settings preview](https://raw.githubusercontent.com/13days/my-agents/main/docs/wecom-defaults.png)
-
-**Back at your terminal.** On the original machine, use the CLI and account that own the session. Run `codex resume <session-id>` or `claude --resume <session-id>` to continue working in the same project. [Terminal handoff](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 
 ### Find the work again
 
