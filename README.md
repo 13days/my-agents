@@ -2,9 +2,9 @@
 
 **把 Mac 和 Linux 服务器上的 Codex、Claude Code、DeepSeek Harness 接成一个自托管工作台，让人和外部 Agent 都能在同一条会话里推进任务。**
 
-团队在飞书里讨论需求，AI 同事把复现步骤交给你 Mac 上的 Claude Code，你出门后用手机网页补一句「320 px 的窄屏也测一下」。三个入口共享项目里的同一条对话。一个面板可以调度多台机器，每条会话独立选择引擎、账号或模型代理。
+在飞书里把需求交给 AI 同事，它能读懂话题里的复现步骤和补充要求，通过 my-agents 派给你电脑上的 Claude Code 或 Codex。你可以留在飞书里继续追问，也可以从手机网页接手同一条会话。一个面板可以调度多台机器，每条会话独立选择引擎、账号或模型代理。
 
-[快速开始](#快速开始) · [网页](#网页) · [飞书](#飞书) · [AI 同事](#外部-agent) · [企业微信](#企业微信) · [终端](#终端) · [观看演示](#完整演示与文档) · [English](https://github.com/13days/my-agents/blob/main/README.en.md)
+[快速开始](#快速开始) · [网页](#网页) · [飞书](#飞书) · [AI 同事](#ai-同事) · [企业微信](#企业微信) · [终端](#终端) · [观看演示](#完整演示与文档) · [English](https://github.com/13days/my-agents/blob/main/README.en.md)
 
 ![从飞书、企微、网页、终端或外部 Agent（如飞书 AI 员工）的 skill 发起，经过 my-agents 到达执行机器、引擎和模型代理](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview-zh.gif)
 
@@ -31,15 +31,23 @@
 
 ![飞书话题消息与任务卡预览，QA 报告窄屏问题，用户引用上文交办，机器人返回两种宽度的测试结果](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/feishu-zh.webp)
 
-### 外部 Agent
+<a name="外部-agent"></a>
 
-QA 在飞书群里报了结算问题，设计师随后确认「桌面保持原样」。接入具备命令执行能力的飞书 AI 员工后，你可以像给同事交接工作一样把任务交给它。
+### AI 同事
 
-> 把这个话题整理成验收条件，找回 design-kit 的结算会话，交给我 Mac 上的 Claude Code 跑回归，完成后把结果发到这里。
+QA 在飞书话题里发了截图，说「375 px 宽时底栏挡住了结算按钮」。设计师接着说「只改移动端，桌面保持原样」。接入飞书 AI 员工后，你可以像和同事对话一样直接说「按上面说的做」。它通过自己的飞书授权读取讨论，知道要修哪个问题，也知道要保留哪部分行为。
 
-AI 同事通过它已有的飞书授权读取讨论，结合谁提了问题、谁补了条件，再用 **my-agents skill** 把相关上下文和验收要求交给你机器上的 Agent。它可以查找并续接已授权项目的原会话，也可以新建任务交给指定机器上的 Codex 或 Claude Code。拿到任务 ID 后，它能查进度、取结果和产物，再通过自己的聊天入口回复。你随时可以从网页打开这条会话继续。[安装 skill 并授权](#从另一个-agent-调度)
+> **你**　@AI 同事 按上面说的改，交给我 Mac 上的 Claude Code，320 px 也测一下。
+>
+> **AI 同事**　我找到了 `design-kit` 里原来的结算会话。320 px 和 375 px 两项回归都通过了。
+>
+> **你**　刚才跑的是哪个测试文件？
+>
+> **AI 同事**　是 `checkout.test.cjs`，里面有这两种宽度的用例。
 
-![AI 同事使用远程 CLI 的运行记录，确认 design-kit 项目授权、查会话、派发回归并取回两项测试通过的结果](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/agent-zh.webp)
+AI 同事用 **my-agents skill** 找到已授权的项目，把话题里的要求交给你本机或已连接服务器上的 Claude Code、Codex 等 Agent 执行。已有相关会话就接着做，也可以按需新建。之后你在飞书里补充条件，它能追加到运行中的任务。任务结束后再追问，它可以沿用原会话开启下一轮，把答复带回当前话题。[安装 skill 并授权](#从另一个-agent-调度)
+
+![示例项目的远程 CLI 实录，两轮请求使用同一条结算会话，先运行回归测试，再追问测试文件](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/agent-zh.webp)
 
 ### 企业微信
 

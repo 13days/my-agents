@@ -2,9 +2,9 @@
 
 **A self-hosted workspace where you and your agents can run Codex, Claude Code and DeepSeek Harness on your Macs and Linux servers.**
 
-Your team discusses a checkout bug in Feishu. An AI colleague hands the reproduction steps to Claude Code on your Mac. On your way home, you open the same conversation on your phone and add “test at 320 px too.” One panel can dispatch work to several machines, with an engine, account or model proxy chosen for each conversation.
+Hand a request to an AI colleague in Feishu. It can read the reproduction steps and follow-up requirements in the thread, then use my-agents to dispatch the work to Claude Code or Codex on your computer. Keep talking in Feishu or pick up the same session in your phone browser. One panel can dispatch work to several machines, with an engine, account or model proxy chosen for each conversation.
 
-[Quick start](#quick-start) · [Web](#web) · [Feishu](#feishu-and-lark) · [AI colleagues](#external-agents) · [WeCom](#wecom) · [Terminal](#terminal) · [Product tour](#tour-and-guides) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
+[Quick start](#quick-start) · [Web](#web) · [Feishu](#feishu-and-lark) · [AI colleagues](#ai-colleagues) · [WeCom](#wecom) · [Terminal](#terminal) · [Product tour](#tour-and-guides) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
 
 ![Chat, web, terminal and external agents such as a Feishu AI Employee using the skill route through my-agents to execution machines, engines and model proxies](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview.gif)
 
@@ -31,15 +31,23 @@ Connect the bot under **Chat apps → Feishu**. Start in a DM, or run `/sessions
 
 ![Sample Feishu thread and task card showing the QA report, a request referring to that report and results for both viewport widths](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/feishu-en.webp)
 
-### External agents
+<a name="external-agents"></a>
 
-QA reports the checkout bug in Feishu and a designer adds “keep desktop as it is.” Once a Feishu AI Employee with shell access is paired, you can hand it the task as you would a teammate.
+### AI colleagues
 
-> Turn this thread into acceptance criteria. Find the existing design-kit checkout session, have Claude Code on my Mac run the regression tests, and post the results here.
+QA posts a screenshot in Feishu and writes, “At 375 px the bottom bar covers Checkout.” A designer replies, “Change mobile only. Keep desktop as it is.” Once a Feishu AI Employee is connected, you can refer to that exchange just as you would with a teammate. It reads the thread through its own Feishu access and carries both the bug report and the design constraint into the task.
 
-The colleague uses its own Feishu access to read the discussion and identify who reported the problem and who clarified the requirements. With the **my-agents skill**, it can pass that context into an existing project session or start a new job with Codex or Claude Code on a configured machine. It gets a job ID, can check progress, collect the result and artifacts, and reply through its own chat integration. You can open the same session on the web at any point. [Install the skill and grant access](#dispatch-work-from-another-agent)
+> **You**　@AI colleague Fix this with Claude Code on my Mac. Check 320 px too.
+>
+> **AI colleague**　I found the existing checkout session in `design-kit`. Both regression tests passed, at 320 px and 375 px.
+>
+> **You**　Which test file did you just run?
+>
+> **AI colleague**　`checkout.test.cjs`. It covers both widths.
 
-![Remote CLI output showing the design-kit project grant, session lookup, job submission and two passing checkout tests](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/agent-en.webp)
+Through the **my-agents skill**, the colleague can find an authorized project, continue a related session or start a new one with Claude Code, Codex or another agent on your computer or a connected server. Add a requirement in Feishu while the job is running and the colleague can pass it along. Ask a question after it finishes and the colleague can start the next turn in the same session and bring the answer back to the thread. [Install the skill and grant access](#dispatch-work-from-another-agent)
+
+![Remote CLI output from the sample project showing two turns in the same checkout session, first running its regression tests and then identifying the test file](https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/agent-en.webp)
 
 ### WeCom
 
