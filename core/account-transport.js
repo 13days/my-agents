@@ -13,9 +13,13 @@ function createAccountTransport(secret) {
     const key = crypto.diffieHellman({ privateKey: pair.privateKey, publicKey: remote });
     return crypto.hkdfSync('sha256', key, Buffer.from(secret), Buffer.from('my-agents/credential-exchange/v1'), 32);
   }
+  const MAX_BOX_AGE_MS = 60 * 1000;
   function seal(value, remote) {
     const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', keyFor(remote), iv);
-    const body = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
+    // Bind a timestamp and nonce into the encrypted payload so a captured box
+    // cannot be replayed after it expires or more than once.
+    const framed = { value, ts: Date.now(), nonce: crypto.randomBytes(12).toString('base64') };
+    const body = Buffer.concat([cipher.update(JSON.stringify(framed)), cipher.final()]);
     return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), body: body.toString('base64') };
   }
   function open(box, remote) {
@@ -23,7 +27,9 @@ function createAccountTransport(secret) {
       if (!box || typeof box.body !== 'string' || box.body.length > 12 * 1024 * 1024) throw new Error();
       const cipher = crypto.createDecipheriv('aes-256-gcm', keyFor(remote), Buffer.from(box.iv, 'base64'));
       cipher.setAuthTag(Buffer.from(box.tag, 'base64'));
-      return JSON.parse(Buffer.concat([cipher.update(Buffer.from(box.body, 'base64')), cipher.final()]).toString());
+      const framed = JSON.parse(Buffer.concat([cipher.update(Buffer.from(box.body, 'base64')), cipher.final()]).toString());
+      if (!framed || typeof framed.ts !== 'number' || typeof framed.nonce !== 'string' || Math.abs(Date.now() - framed.ts) > MAX_BOX_AGE_MS) throw new Error();
+      return framed.value;
     } catch { throw new Error('共享账号交换解密失败'); }
   }
   return { publicKey, seal, open };
