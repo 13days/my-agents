@@ -4,7 +4,7 @@
 
 人可以从终端、网页、飞书或企微开始。外部 Agent（例如具备命令执行能力的飞书 AI 员工）通过 **my-agents skill** 接入同一项目。代码在选定的机器上执行，模型使用面板配置的账号或代理。
 
-[搭建面板](#快速开始) · [给我的 Agent 安装 skill](#从另一个-agent-调度) · [观看演示](#完整演示与文档) · [English](https://github.com/13days/my-agents/blob/main/README.en.md)
+[搭建面板](#快速开始) · [给我的 Agent 安装 skill](#从另一个-agent-调度) · [找回盯盘任务](#查看盯盘任务和执行轨迹) · [观看演示](#完整演示与文档) · [English](https://github.com/13days/my-agents/blob/main/README.en.md)
 
 ![从飞书、企微、网页、终端或外部 Agent（如飞书 AI 员工）的 skill 发起，经过 my-agents 到达执行机器、引擎和模型代理](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview-zh.gif)
 
@@ -41,16 +41,17 @@ npx --yes @13days/my-agents@latest
 
 你的 Agent 可以读回飞书或终端开始的对话，沿用原项目和引擎，也可以在另一个已配置项目里新建任务。它拿到任务 ID 后可以查当前工具、待确认项和最近输出，中途追加要求或停止任务，稍后取回最终答复和产物。持有面板管理权限的 Agent 还可以管理机器、模型代理、聊天渠道和工作流。每次连接实际开放的命令由 `my-agents remote catalog` 列出。
 
-**已有面板？在运行外部 Agent 的电脑上安装客户端和 skill。** 下面的示例通过 skills.sh CLI（Node.js 22.20+）把最新版 skill 装进当前项目的 Codex 和 Claude Code。具备命令执行能力的飞书 AI 员工、OpenClaw 等 Agent 也可使用同一客户端。[最新版 SKILL.md 原文](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md) · [ClawHub 发布页](https://clawhub.ai/13days/skills/my-agents) · [其他 Agent 的安装方式](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+在运行外部 Agent 的电脑上安装客户端。第二条命令会把随包提供的 skill 装入当前用户的 Codex 和 Claude Code 技能目录。把示例地址换成这台电脑能访问的面板地址。
 
 ```sh
 npm install --global --ignore-scripts @13days/my-agents
-npx skills add 13days/my-agents --skill my-agents -a codex claude-code
+my-agents skill install both
+my-agents remote login https://panel.example.com --name review-agent
 ```
 
-在面板的 **电脑与 AI 账号 → 连接外部 Agent** 点「新增连接」，选好接入电脑。要让 Agent 在指定项目执行任务，选「单项目协作」。点「生成配对命令」，复制并在调用方终端执行。重新加载 skill 后，就可以在自己的 Agent 里说上面那句话。[配对、授权和命令示例](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+打开命令给出的授权链接，核对短码。只想让 Agent 读历史可选「只读」，要执行上面的回归任务就选「单项目协作」并指定已配置的项目。批准后命令会自动完成。重新加载 skill，让 Agent 用 `my-agents remote whoami` 核对权限，再把上面的任务交给它。
 
-集群配对后，Skill 会记住其他面板入口。首选地址离线时会自动切换，恢复后下次调用优先回到原地址。运行 `my-agents remote whoami` 可查看本次实际使用的面板。
+飞书 AI 员工、OpenClaw 等能运行命令的 Agent 也可以主动发来授权链接。配对后，客户端会记住同一集群的备用入口，首选入口恢复后下次优先用它。[外部 Agent 的授权步骤](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#第一次连接) · [SKILL.md](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md) · [ClawHub](https://clawhub.ai/13days/skills/my-agents)
 
 ## 日常使用
 
@@ -70,12 +71,21 @@ npx skills add 13days/my-agents --skill my-agents -a codex claude-code
 
 同事从飞书设计群提了一个需求。过几天只记得是移动端的问题，你仍然可以找到原话。
 
-1. **按标签找。** 从飞书新建会话并成功发送首条消息后，会话会带上「飞书 · 群名简称」或「飞书 · 私聊」。在会话的「··· → 编辑标签」里再加一个「产品需求」。
-2. **在对话里搜。** 按 **⌘K / Ctrl+K**，在「标签」页同时选中两个标签，就能看到两者都匹配的会话。切到「问答」输入“移动端”可搜原话，切到「任务」可查关联的执行记录。「管理标签」支持新建、改名和删除。
+1. **按项目习惯整理。** 常用对话可拖进「收藏」或自建文件夹。一条对话也能有多个标签，例如「产品需求」、执行机器名和「飞书 · 设计组」。跨机器接续后仍可按原来的手动名称找到它。
+2. **按主题或原话找。** 按 **⌘K / Ctrl+K**，在「标签」同时选两个标签可缩小范围，在「问答」输入“移动端”可搜原话。在「管理标签」开启「AI 自动标签」后，系统会按用户提问归类，优先复用已有的简短标签，也能创建新主题。
 3. **并排跟进。** 从列表把另一条会话拖到对话区边缘，或点「分屏」，最多同时看四条会话。右上角的「产物」保存当前主对话最终答复中的链接，下次回来还能找到。
 4. **看工作花了多少。** 打开「更多 → 工作报告」，选项目和时间，按费用或 Token 排序，点一条对话就能接着做。使用订阅或自定义代理时，也可以给模型设置参考单价。
 
 ![手绘主题下，同时选择“产品需求”和“飞书 · 设计组”，找到两条符合条件的对话](https://raw.githubusercontent.com/13days/my-agents/main/docs/tag-search-zh.png)
+
+### 查看盯盘任务和执行轨迹
+
+让 Claude Code 帮你盯一条 PR 后，点启动回复下的「查看监控任务」，或打开原对话顶部的「会话监控」。忘了在哪条对话？按 **⌘K / Ctrl+K → 任务**，搜 PR 编号、描述或监控任务 ID，点结果回到原会话。状态来自引擎回执。「已启动」表示引擎确认过启动，超过预计时间仍无结束回执时会单独标出。这个入口已在 GitHub 主分支提供，npm 0.20.0 尚未包含。
+
+![手绘主题的任务搜索中，搜索 PR 42 显示两次会话监控的状态，可打开原会话](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-monitors-zh.png)
+
+- **看某一轮怎么执行。** 打开「查看执行轨迹」，跳到对应轮次，展开工具调用、系统提醒（SR）或当时的技能清单查看原文。有对应的代理抓包时，可以从轨迹打开请求。工具旁的模型名称会注明来源，例如模型响应或路由记录。[执行轨迹与模型来源](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#按电脑查看用量对话和代理请求)
+- **安排周期任务。** 想每天定时跑一次检查，可以在「设置 → 定时任务」创建并启用计划，由集群主节点触发。[定时任务命令](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#安全策略定时任务skill-校验与-acp)
 
 ### 用手机浏览器续聊
 
@@ -83,12 +93,12 @@ npx skills add 13days/my-agents --skill my-agents -a codex claude-code
 
 ### 让不同机器和模型各做一件事
 
-例如，让 Mac 上的 Claude Code 改界面，同时让 Linux 服务器上的 Codex 跑测试。每条会话都记得自己的执行机器、引擎和项目目录。
+例如，让 Mac 上的 Claude Code 改界面，同时让 Linux 服务器上的 Codex 跑测试。每条会话都保留自己的执行机器、引擎和项目目录。装有 `agy` 的机器还可以使用实验性的 Antigravity CLI 引擎运行文本会话。
 
 - **查看每台电脑的工作。** 在「更多」选择电脑，看 Claude Code 或 Codex 用了多少 Token，按项目找回最近对话，或在承接流量的电脑上排查某次代理请求。[使用指南](https://github.com/13days/my-agents/blob/main/docs/user-guide.md)
 - **查看各台电脑的工具。** 在「工具箱」选电脑和引擎，搜索技能、命令或扩展，点开就能阅读目标机器上的内容。外部 Agent 也可通过 `my-agents remote toolbox` 查询。[远程 CLI 手册](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
 - **加一台 Linux 服务器。** 在「电脑与 AI 账号 → 连接电脑」选择 SSH 主机并浏览项目文件夹。免密 SSH 可以直接接入，远端无需预装 my-agents。密码或多因素登录可先自行登录，再运行面板生成的命令。[机器、项目目录与独立工作区](https://github.com/13days/my-agents/blob/main/docs/execution-workspaces.md)
-- **为不同会话选不同模型。** 在「电脑与 AI 账号 → AI 账号 → Claude Code」连接兼容 Anthropic Messages 的自定义网关。点账号行里的「首选模型」为每个网关分别设置默认值。也可以在新对话中单独选模型；有固定映射的代理可在「固定映射」中调整规则。装有 `dsh` 的机器也可以在 DeepSeek Harness 里复用这个网关。[模型与账号设置](https://github.com/13days/my-agents/blob/main/docs/user-guide.md#claude-代理账号的模型列表) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)
+- **为不同会话选不同模型。** 在「电脑与 AI 账号 → AI 账号 → Claude Code」连接兼容 Anthropic Messages 的自定义网关。点账号行里的「首选模型」为每个网关分别设置默认值。新对话可以单独选模型，有固定映射的代理可在「固定映射」中调整规则。如果 Claude Code 卡在上游排队，可在会话里切换「首选代理」触发重试。装有 `dsh` 的机器也可以在 DeepSeek Harness 里复用这个网关。[模型与账号设置](https://github.com/13days/my-agents/blob/main/docs/user-guide.md#claude-代理账号的模型列表) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)
 - **用 Codex 订阅给 Claude Code 提供 GPT。** 在「AI 账号」登录带 Codex 权限的 ChatGPT 订阅，在 Claude Code 中选「添加账号 → Codex 订阅代理 → 填入 Claude Code 账号」。订阅提供可用的 GPT 模型，读写文件和执行命令仍由所选机器上的 Claude Code 完成。[Codex 订阅代理](https://github.com/13days/my-agents/blob/main/docs/codex-subscription-proxy.md)
 - **让机器人持续在线。** Mac 支持防闲置睡眠和登录自启。部署三台完整面板时，两台在线即可选出新的消息接收节点。已经启动的 CLI 任务继续依赖原执行机器。[集群部署与接管](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
 

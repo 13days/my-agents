@@ -16,22 +16,29 @@ MACHINE 使用第一步返回的 id，RESOURCE_KEY 使用列表的 key。省略 
 
 ## 第一次连接
 
-**安装到当前 Agent。** 在调用方用 Node.js 18+ 安装 CLI，再选择技能的安装目录。下面的 skills CLI 命令需要 Node.js 22.20+，默认安装到当前项目。
+在调用方机器上用 Node.js 18+ 安装客户端，再安装随包提供的 skill。下面的命令安装到当前用户的 Codex 和 Claude Code 技能目录。只需要一种引擎时，将 `both` 换成 `codex` 或 `claude`。
 
 ```sh
 npm install --global --ignore-scripts @13days/my-agents
-npx skills add 13days/my-agents --skill my-agents -a codex claude-code
+my-agents skill install both
 ```
 
-- **安装到用户技能目录**：`my-agents skill install both` 安装客户端自带的版本，单独安装可把 `both` 换成 `codex` 或 `claude`。
-- **OpenClaw 或其他兼容 Agent**：向该 Agent 使用的技能目录运行 `my-agents skill install --dir <skills-directory>`。重新加载调用方的技能列表，再请它使用 `my-agents`。只有 shell 工具的 Agent 也可以直接调用 CLI。
-- **跟随主分支**：面板使用 GitHub main 时，可用 `npm install --global --ignore-scripts github:13days/my-agents#main` 获取同版本客户端及内置 skill。已有源码也可直接调用 `node /源码目录/server.js remote`。
+OpenClaw 等其他 Agent 可以用 `my-agents skill install --dir <skills-directory>` 指定技能目录，然后重新加载技能。需要与 GitHub 主分支同步时，使用 `npm install --global --ignore-scripts github:13days/my-agents#main` 安装对应的客户端和内置 skill。也可以用 skills.sh 将主分支 skill 装入当前项目，命令为 `npx skills add 13days/my-agents --skill my-agents -a codex claude-code`（Node.js 22.20+）。
 
-**连接到已有面板。** 配对后，Agent 发起的任务会在授权的执行机器上运行。
+**有人在终端操作时**，把 `https://panel.example.com` 换成调用方可达的面板地址，执行以下命令。已登录面板的所有者打开输出中的授权链接、核对短码并选择权限。要让 Agent 在某个项目执行，选「单项目协作」并指定一个已配置的项目。批准后 CLI 自动保存连接。
 
-1. 所有者在远端网页打开「电脑与 AI 账号 → 连接外部 Agent」，点「新增连接」，填写名称并选择接入电脑。选择只读、单项目协作或面板管理后，点「生成配对命令」。项目模式使用已配置的项目和机器目录映射。
-2. 在调用方终端执行窗口中复制的完整配对命令，配对码在十分钟内可用一次。网页确认接入后会返回授权列表，调用方在私有配置文件内保存连接地址与凭证。
-3. 执行 `my-agents remote whoami` 核对地址和权限。用 `my-agents remote catalog` 查看远端实际支持的命令。每个操作都可以用 `describe` 查看参数、路径和方法。
+```sh
+my-agents remote login https://panel.example.com --name review-agent
+my-agents remote whoami
+my-agents remote catalog
+```
+
+**从外部 Agent 发起时**，可以分两次调用，让 Agent 在等待人确认时结束当前命令。
+
+1. 调用 `my-agents remote login https://panel.example.com --name review-agent --no-wait`。把响应里的 `verificationUrl` 和 `userCode` 发给所有者核对，将 `deviceCode` 留在调用方。
+2. 所有者批准后，在同一客户端运行 `my-agents remote login https://panel.example.com --complete "$DEVICE_CODE"`，其中 `DEVICE_CODE` 取第一步响应的 `deviceCode`。成功后用 `my-agents remote whoami` 查看实际连接地址和权限，用 `my-agents remote catalog` 发现可用操作。
+
+所有者也可以在「电脑与 AI 账号 → 连接外部 Agent → 新增连接」选择权限并生成配对命令，交给调用方执行。该配对码在十分钟内可用一次。
 
 ### 配对地址离线时
 
@@ -51,7 +58,7 @@ npx skills add 13days/my-agents --skill my-agents -a codex claude-code
 
 在「电脑与 AI 账号 → 连接电脑」中，每张机器卡片列出实际通过该面板配对或访问过的外部 Agent。所有者也可用 `my-agents remote access list` 查看每份授权的 `machineIds`。旧版授权会根据接收面板的历史任务或下一次凭证访问补齐归属。任务实际在哪台机器运行，可在任务详情中查看。
 
-只监听本机的面板可通过 SSH 转发接入，例如在调用方运行 `ssh -N -L 14321:127.0.0.1:4321 user@server`，再连接 `http://127.0.0.1:14321`。跨不可信网络使用 HTTPS 或 SSH 隧道。面板现有的 10 分钟网页登录链接用于浏览器，Agent 使用单独签发的配对码。
+只监听本机的面板可通过 SSH 转发接入，例如在调用方运行 `ssh -N -L 14321:127.0.0.1:4321 user@server`，再连接 `http://127.0.0.1:14321`。跨不可信网络使用 HTTPS 或 SSH 隧道。面板的 10 分钟网页登录链接用于让浏览器登录。Agent 通过上述授权链接或面板生成的配对命令取得独立授权。
 
 自动化环境可以通过密钥管理器注入 `MY_AGENTS_PANEL_URL` 和 `MY_AGENTS_TOKEN`。可信的所有者客户端也可用 `connect <url> --token-stdin` 接受原有面板凭证。需要独立配置时设置 `MY_AGENTS_CLIENT_DIR`。运行 `remote logout` 移除本机保存的信息，在签发面板撤销授权会拒绝后续 API 请求，已经启动的任务继续由面板管理。
 
@@ -149,7 +156,7 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 
 用 `my-agents remote proxy models --engine claude --accountId ACCOUNT_ID` 查看这个账号的模型，再用 `my-agents remote proxy account-model --engine claude --accountId ACCOUNT_ID --model MODEL_ID` 保存首选。Codex 使用 `--engine codex`。传 `--data '{"engine":"claude","accountId":"ACCOUNT_ID","model":""}'` 可清除该账号的首选模型。使用 `remote accounts claude` 或 `remote accounts codex` 检查返回的 `preferredModel`。
 
-Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine claude --accountId <accountId>` 设置首选代理（Harness 使用 `--engine deepseek`）。下一次模型请求优先走所选账号。使用 `remote proxy sessions` 查看实际请求账号与备用路由；切换时已经发出的请求会在原账号上结束。
+Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine claude --accountId <accountId>` 设置首选代理（Harness 使用 `--engine deepseek`）。下一次模型请求优先走所选账号。Claude Code 请求在兼容代理上等待时，切换首选账号可立即改走新代理，已开始返回数据的连接会断开以便 CLI 重试。使用 `remote proxy sessions` 查看实际请求账号与备用路由。
 
 `remote sessions list` 中的 `running` 表示集群目前观察到该会话在运行。管理这一轮的面板收到上游重试事件时，会附上 `upstreamWait`，知道状态码时可读 `upstreamWait.httpStatus`。网页在输入框旁显示同一状态。该轮继续输出或结束后，等待提示随下一次状态同步清除。
 

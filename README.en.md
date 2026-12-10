@@ -4,7 +4,7 @@
 
 People can start from a terminal, the web, Feishu / Lark or WeCom. An external agent, such as a Feishu AI Employee with shell access, uses the **my-agents skill** to join the same project and conversation. The selected machine runs the tools with the model account or proxy configured on the panel.
 
-[Set up a panel](#quick-start) · [Install the skill for my agent](#dispatch-work-from-another-agent) · [Watch the tour](#tour-and-guides) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
+[Set up a panel](#quick-start) · [Install the skill for my agent](#dispatch-work-from-another-agent) · [Find a background monitor](#track-background-work) · [Watch the tour](#tour-and-guides) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
 
 ![Chat, web, terminal and external agents such as a Feishu AI Employee using the skill route through my-agents to execution machines, engines and model proxies](https://raw.githubusercontent.com/13days/my-agents/main/docs/my-agents-overview.gif)
 
@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/13days/my-agents/main/install.sh | 
 npx --yes @13days/my-agents@latest
 ```
 
-Sign in to Codex or Claude Code on the execution machine, or configure your model gateway in the panel. Open **[localhost:4321](http://localhost:4321)**, choose **Conversations → New conversation**, pick an engine and a Git project, and ask “Summarize the last few commits in three bullets.” Once the reply arrives, you can pick up your phone and ask about the second bullet. [Engine installation and startup services](https://github.com/13days/my-agents/blob/main/docs/agent-install.md)
+Sign in to Codex or Claude Code on the execution machine, or configure your model gateway in the panel. Open **[localhost:4321](http://localhost:4321)**, choose **Sessions → New chat**, pick an engine and a Git project, and ask “Summarize the last few commits in three bullets.” Once the reply arrives, you can pick up your phone and ask about the second bullet. [Engine installation and startup services](https://github.com/13days/my-agents/blob/main/docs/agent-install.md)
 
 ### Dispatch work from another agent
 
@@ -41,14 +41,17 @@ Sign in to Codex or Claude Code on the execution machine, or configure your mode
 
 Your agent can resume work started in chat or a terminal with the original project and engine, or submit a new task in another configured project. With the job ID it can inspect active tools, pending approvals and recent output, send follow-ups, stop work and retrieve the final answer and artifacts. A panel-management grant also covers machines, model proxies, chat channels and workflows. Run `my-agents remote catalog` to discover what the current connection allows.
 
-**Already have a panel? Install the client and skill on the machine running your external agent.** This example uses the skills.sh CLI (Node.js 22.20+) to install the latest skill for Codex and Claude Code in the current project. A Feishu AI Employee, OpenClaw or another agent with shell access can use the same client. [Raw SKILL.md](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md) · [ClawHub releases](https://clawhub.ai/13days/skills/my-agents) · [Installation for other agents](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+Install the client on the machine where your external agent runs. The second command installs the bundled skill in your user-level Codex and Claude Code skill directories. Replace the example URL with a panel address this machine can reach.
 
 ```sh
 npm install --global --ignore-scripts @13days/my-agents
-npx skills add 13days/my-agents --skill my-agents -a codex claude-code
+my-agents skill install both
+my-agents remote login https://panel.example.com --name review-agent
 ```
 
-In **Computers & AI accounts → Connect an agent**, choose **Run tasks in one project** to dispatch work. Run the displayed `my-agents remote connect` command on the client and enter the single-use pairing code at the terminal prompt. Reload the skill in your agent and try the request above. [Pairing, permissions and command examples](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md)
+Open the approval link and match the short code. Choose read-only access to look up history, or grant access to one configured project to run the regression tests above. The command finishes once you approve. Reload the skill and have your agent run `my-agents remote whoami` to check its grant before giving it the task.
+
+Agents with shell access, including a Feishu AI Employee or OpenClaw, can send you the approval link themselves. A paired client remembers other panels in the cluster and tries its preferred address first on each call. [Pairing from a non-interactive client](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#第一次连接) · [SKILL.md](https://raw.githubusercontent.com/13days/my-agents/main/skills/my-agents/SKILL.md) · [ClawHub](https://clawhub.ai/13days/skills/my-agents)
 
 ## Everyday workflows
 
@@ -68,12 +71,21 @@ In **Computers & AI accounts → Connect an agent**, choose **Run tasks in one p
 
 Suppose the design group asked for a change last week. You remember it was about mobile, but have forgotten the conversation title.
 
-1. **Label the conversation.** A session started from Feishu gets a source tag after its first successful send. The tag includes the group’s short name or identifies a DM. Open the conversation’s **··· → Edit tags** menu and add your own *Product* tag.
-2. **Search inside that group of chats.** Press **⌘K / Ctrl+K** and choose both tags under **Tags**. The results include conversations with both labels. Switch to **Messages** and search “mobile” to find the original wording, or open **Tasks** to check related runs. **Manage tags** lets you create, rename and delete labels.
+1. **Organize conversations.** Drag a chat into Favorites or a folder you create. One conversation can have several tags, such as *Product requirements*, the execution machine’s name and the Feishu group it came from. A title you set follows the conversation across machines.
+2. **Find a topic or a phrase.** Press **⌘K / Ctrl+K** and select two tags under **Tags** to see their intersection. Search “mobile” under **Messages** to find the original wording. For automatic grouping, turn on **AI topic tags** in **Manage tags**. The classifier uses your questions, reuses short labels where possible and creates a topic when needed.
 3. **Keep two conversations in view.** Drag another chat from the list to the edge of a conversation, or choose **Split**. Open up to four panes. **Artifacts** in the top-right corner saves links from the main conversation’s final replies so you can reopen them later.
 4. **Review what the work cost.** In **More → Work report**, choose a project and period, sort conversations by estimated cost or token usage, and open one to continue. Set reference prices for models used through a subscription or custom proxy.
 
 ![Sketchbook search with the Product and Feishu Design tags selected, showing two matching conversations](https://raw.githubusercontent.com/13days/my-agents/main/docs/tag-search-en.png)
+
+### Track background work
+
+After asking Claude Code to watch a pull request, choose **View monitor** under its reply or **Session monitors** at the top of the conversation. To find it later, press **⌘K / Ctrl+K → Tasks** and search by PR number, description or monitor ID. Open a result to return to the original conversation. *Started* records the engine’s acknowledgment. A monitor that passes its expected end time without a final receipt is marked separately. This view is available on GitHub main and is newer than npm 0.20.0.
+
+![Sketchbook task search for PR 42 showing the status of two monitors and links back to their conversations](https://raw.githubusercontent.com/13days/my-agents/main/docs/session-monitors-en.png)
+
+- **Inspect a turn.** Open **View execution trace**, jump to a turn and expand its tool calls, system reminders (SR) or skill list to read the original text. When a proxy has retained a matching request, open it from the trace. A tool’s model label includes its source, such as the model response or routing record. [Execution traces and model attribution](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#按电脑查看用量对话和代理请求)
+- **Schedule recurring work.** For a daily check, create and enable a schedule under **Settings → Schedules**. The cluster leader triggers it. [Scheduling commands](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#安全策略定时任务skill-校验与-acp)
 
 ### Continue in your phone browser
 
@@ -81,10 +93,11 @@ Keep the Mac or Linux server hosting the panel online. Connect your phone to the
 
 ### Choose where the work runs
 
-Let Claude Code edit the frontend on your Mac while Codex runs tests on Linux. Each conversation keeps its own execution machine, engine and project directory.
+Let Claude Code edit the frontend on your Mac while Codex runs tests on Linux. Each conversation keeps its execution machine, engine and project directory. Machines with `agy` installed can also run text sessions with the experimental Antigravity CLI engine.
 
+- **Browse tools on each machine.** In **Toolbox**, choose a machine and engine to browse its skills, commands and extensions. An authorized external agent can read the same catalog with `my-agents remote toolbox`. [Remote CLI guide](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md#查看一台电脑上的-agent-工具)
 - **Connect a Linux server.** Under **Computers & AI accounts → Computers**, choose an SSH host and browse its project folders. Passwordless SSH can install the runner for you. For password or MFA logins, sign in yourself and run the connection command from the panel. [Project folders and worktrees](https://github.com/13days/my-agents/blob/main/docs/execution-workspaces.md)
-- **Choose a model for each conversation.** Under **Computers & AI accounts → AI accounts → Claude Code**, connect an Anthropic Messages-compatible gateway. Use **Preferred model** on each account to choose its default. You can also select a model for a single conversation or edit a proxy’s fixed routing rules under **Model mapping**. DeepSeek Harness can reuse the gateway on machines with `dsh` installed. [Model and account settings](https://github.com/13days/my-agents/blob/main/docs/user-guide.md#claude-代理账号的模型列表) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)
+- **Choose a model for each conversation.** Under **Computers & AI accounts → AI accounts → Claude Code**, connect an Anthropic Messages-compatible gateway. Use **Preferred model** on each account to choose its default. You can also select a model for a single conversation or edit a proxy’s fixed routing rules under **Model mapping**. If Claude Code is waiting on an upstream proxy, switch the conversation’s **Preferred proxy** to trigger a retry. DeepSeek Harness can reuse the gateway on machines with `dsh` installed. [Model and account settings](https://github.com/13days/my-agents/blob/main/docs/user-guide.md#claude-代理账号的模型列表) · [DeepSeek Harness](https://github.com/13days/my-agents/blob/main/docs/deepseek-harness.md)
 - **Use your Codex subscription to run GPT with Claude Code.** Under **AI accounts**, sign in with a ChatGPT subscription that includes Codex, then open Claude Code and choose **Add account → Codex subscription proxy → Set up a Claude Code account**. Your subscription supplies the GPT models. Claude Code reads files and runs commands on the machine you selected. [Codex subscription proxy](https://github.com/13days/my-agents/blob/main/docs/codex-subscription-proxy.md)
 - **Keep receiving messages.** macOS supports idle-sleep prevention and login startup. With three full panels deployed, two online members can elect a new chat receiver. An existing CLI task still depends on the computer that started it. [Cluster setup and takeover](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
 
