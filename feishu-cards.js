@@ -291,7 +291,7 @@ function task({ binding, title, view, elapsed, nodeLabel = '', defaultNodeLabel 
   const timing = `${seconds} 秒${tools.length ? ` · 工具 ${tools.filter(tool => tool.state === '已完成').length}/${tools.length}` : ''}`;
   const elements = [], details = [];
   if (disconnected) elements.push(markdown('执行结果尚未确认。请先查看最近对话，确认结果后再继续。'));
-  if (detailed && !view.done && (view.warning || view.waitNote)) elements.push({ ...muted([view.warning && clip(view.warning, 500), view.waitNote].filter(Boolean).join(' · ')), element_id: 'task_warning' });
+  if (detailed && !view.done && view.warning) elements.push({ ...muted(clip(view.warning, 500)), element_id: 'task_warning' });
   if (detailed) elements.push(...permissions(context, binding, requests));
   if (answer) elements.push({ ...markdown(clip(answer, REPLY_PREVIEW)), element_id: TASK_REPLY });
   else if (!attention || (!detailed && requests.length)) {

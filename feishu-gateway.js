@@ -762,12 +762,15 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     const progress = () => {
       const node = nodeOf(binding);
       const preferredNode = defaultNode();
+      const elapsed = now() - startedAt;
+      const canFork = elapsed >= 3 * 60000 && !view.text && !view.reasoning.size &&
+        !view.tools.size && !view.permissions.size && !view.subtasks?.size;
       const card = cards.task({
         signature: signatureFor(msg, turn), replyFormat: replyFormat(msg), nodeLabel: nodeLabel(node),
         defaultNodeLabel: preferredNode !== node ? nodeLabel(preferredNode) : '',
         engines: catalog(), owner: msg.senderId, key, location: contextLabel(msg), detailed: detailed(msg), binding,
-        title: prompt || '图片对话', view: { ...view, modelRoute: turn.route, reportedModel: turn.reportedModel },
-        taskMessageId: id, elapsed: now() - startedAt,
+        title: prompt || '图片对话', view: { ...view, canFork, modelRoute: turn.route, reportedModel: turn.reportedModel },
+        taskMessageId: id, elapsed,
       });
       return widen(msg, { card }).card;
     };
@@ -837,19 +840,9 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       } catch (error) { rememberError(error); }
       finally { finish(); }
     };
-    // Every wait states its reason and how long it has lasted; after 3 minutes without any output
-    // the user may abandon the wait and have the question answered in a fresh session at once.
     waiting.set(binding.id, { msg, taskMessageId: id });
     heartbeat = setInterval(() => {
-      if (view.done || closed) return;
-      const waited = now() - startedAt, quiet = !view.text && !view.tools.size;
-      if (quiet && waited >= 30000 && !view.warning) {
-        view.phase = '等待引擎响应';
-        view.warning = '引擎尚未返回内容，可能正在连接或重试。';
-      }
-      if (quiet && waited >= 30000) view.waitNote = `已等待 ${Math.floor(waited / 60000)} 分 ${Math.floor(waited / 1000) % 60} 秒`;
-      if (quiet && waited >= 3 * 60000) view.canFork = true;
-      schedule(true);
+      if (!view.done && !closed) schedule(true);
     }, 15000);
     heartbeat.unref?.();
     monitors.add(shutdownMonitor);

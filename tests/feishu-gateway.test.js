@@ -1356,6 +1356,47 @@ test('messages sent while the bot was disconnected are fetched and answered afte
   assert.ok(f.calls.length >= before);
 });
 
+test('a quiet Feishu card keeps its phase until the engine reports a retry or new progress', { timeout: 10000 }, async t => {
+  const f = await fixture(t); await f.pair();
+  const interval = global.setInterval;
+  let heartbeat, emit;
+  t.mock.method(global, 'setInterval', (callback, ms, ...args) => {
+    if (ms === 15000) heartbeat = callback;
+    return interval(callback, ms, ...args);
+  });
+  f.panel.submit = async input => { f.calls.push(input); };
+  f.panel.watch = (_, listener) => {
+    const messageId = f.calls.at(-1).messageId;
+    emit = (event, data = {}) => listener(event, { messageId, ...data });
+    emit('turn', { id: messageId });
+    return () => {};
+  };
+  await f.gateway.receive(f.msg('Review this change'));
+  async function refresh() {
+    const next = new Promise(resolve => { f.channel.updateCard = async (_, card) => resolve(card); });
+    heartbeat();
+    const card = await next;
+    await new Promise(resolve => setImmediate(resolve));
+    return card;
+  }
+  f.advance(34000);
+  const quiet = await refresh();
+  assert.ok(!quiet.header);
+  assert.match(JSON.stringify(quiet), /正在思考 · 34 秒/);
+  assert.doesNotMatch(JSON.stringify(quiet), /task_warning|已等待|fork_now/);
+  f.advance(3 * 60000);
+  assert.match(JSON.stringify(await refresh()), /fork_now/);
+  emit('warning', { kind: 'upstream_retry', warning: 'HTTP 503，正在重试' });
+  const retry = await refresh();
+  assert.equal(retry.header.title.content, '等待模型响应');
+  assert.match(JSON.stringify(retry), /HTTP 503/);
+  emit('reasoning', { id: 'r1', text: 'Reviewing' });
+  const thinking = await refresh();
+  assert.ok(!thinking.header);
+  assert.match(JSON.stringify(thinking), /正在思考/);
+  assert.doesNotMatch(JSON.stringify(thinking), /task_warning|已等待|fork_now/);
+});
+
 test('a question stuck waiting can be answered at once in a new session on the same project', async t => {
   const f = await fixture(t); await f.pair();
   await f.gateway.receive(f.msg('/new'));

@@ -137,20 +137,26 @@
       return ids.every(match => +match[1] > 0 && +match[1] <= images.length) ? '' : prefix;
     });
   }
-  // Only retain an upstream warning until this same turn makes progress or ends.
+  // A retry remains current until this turn makes progress or ends.
+  const progressEvents = new Set(['turn','text','reasoning','tool','tool_input','tool_result','permission','permission_resolved','subtask_started','subtask_finished','done','error','stopped','end']);
   function upstreamWait(previous, event, data) {
     if (event === 'warning' && data.kind === 'upstream_retry') {
       const code = Number(data.httpStatus || /(?:HTTP\s+|[（(])([45]\d\d)\b/i.exec(data.warning || '')?.[1]);
       return Number.isInteger(code) && code >= 400 && code < 600 ? { httpStatus: code } : {};
     }
-    if (previous && ['turn','text','reasoning','tool','tool_input','tool_result','permission','permission_resolved','subtask_started','subtask_finished','done','error','stopped','end'].includes(event)) return null;
+    if (previous && progressEvents.has(event)) return null;
     return previous;
   }
-  const warningPhases = { storage_error: '存储异常', native_handoff: '等待原会话接续', native_attachment: '已连接原终端', native_background: '等待后台任务', native_summary: '等待原会话汇总', native_approval: '等待原窗口确认', native_delivery_pending: '投递待确认', node_reconnecting: '等待节点重连', recovery_unknown: '结果待核对', recovery: '结果待核对', waiting_children: '等待后台任务' };
+  const warningPhases = { upstream_retry: '等待模型响应', storage_error: '存储异常', native_handoff: '等待原会话接续', native_attachment: '已连接原终端', native_background: '等待后台任务', native_summary: '等待原会话汇总', native_approval: '等待原窗口确认', native_delivery_pending: '投递待确认', node_reconnecting: '等待节点重连', recovery_unknown: '结果待核对', recovery: '结果待核对', waiting_children: '等待后台任务' };
   function create() { return { text: '', tools: new Map(), reasoning: new Map(), permissions: new Map(), subtasks: new Map(), phase: '正在处理', done: false, nativeAttached: false }; }
   function apply(view, event, data = {}) {
     if (!view.subtasks) view.subtasks = new Map();
     if (view.done && event !== 'input' && event !== 'subtask_finished') return view;
+    if (view.retryWarning && (event === 'input' || progressEvents.has(event))) {
+      view.retryWarning = false;
+      view.warning = '';
+      view.phase = event === 'tool' || event === 'tool_input' ? '正在执行工具' : '正在处理';
+    }
     if (event === 'input') { view.done = false; view.phase = '正在处理'; view.subtasks.clear(); }
     if (event === 'turn') { view.phase = '正在思考'; if (view.nativeAttached) view.warning = ''; }
     if (event === 'subtask_started') {
@@ -168,7 +174,14 @@
         view.done = true;
       }
     }
-    if (event === 'warning' && !codexNotice(data.warning)) { view.nativeAttached ||= data.kind === 'native_attachment'; if (data.kind === 'native_attachment' && data.nativeSession) view.nativeSession = data.nativeSession; view.phase = warningPhases[data.kind] || (data.kind === 'connection_retry' || connectionRetry(data.warning) ? '连接重试中' : view.phase); view.warning = String(data.warning || '引擎正在重试，请稍候').slice(0, 500); }
+    if (event === 'warning' && !codexNotice(data.warning)) {
+      const reconnecting = data.kind === 'connection_retry' || connectionRetry(data.warning);
+      view.retryWarning = reconnecting || data.kind === 'upstream_retry';
+      view.nativeAttached ||= data.kind === 'native_attachment';
+      if (data.kind === 'native_attachment' && data.nativeSession) view.nativeSession = data.nativeSession;
+      view.phase = warningPhases[data.kind] || (reconnecting ? '连接重试中' : view.phase);
+      view.warning = String(data.warning || warningPhases[data.kind] || (reconnecting ? view.phase : '')).slice(0, 500);
+    }
     if (event === 'permission') { view.permissions.set(data.id, data); view.phase = '等待你的授权'; }
     if (event === 'permission_resolved') { view.permissions.delete(data.id); view.phase = data.behavior === 'allow' ? '正在处理' : '授权已结束'; }
     if (event === 'text') { view.text += data.text || ''; view.phase = '正在输出'; }
