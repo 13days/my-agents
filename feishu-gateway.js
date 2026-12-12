@@ -1007,15 +1007,20 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (command === 'merge') {
       if (!panel.mergePreview) throw new Error('当前节点尚未支持会话合并，请同步升级');
       if (!binding) return sessionsCard(msg);
-      const [queryPart, ...noteParts] = arg.split('::');
+      const full = /(?:^|\s)--full(?:\s|$)/.test(arg);
+      const cleanArg = arg.replace(/(?:^|\s)--full(?=\s|$)/g, ' ').trim();
+      const [queryPart, ...noteParts] = cleanArg.split('::');
       const query = (queryPart || '').trim(), note = noteParts.join('::').trim();
       const rows = (panel.sessionCatalog ? (await panel.sessionCatalog({ refresh: true })).sessions : panel.sessions()).filter(item => item.id !== binding.id);
       const matches = query ? require('./core/session-directory').searchSessions(rows, query) : rows.slice(0, 8);
       if (!matches.length) return send(msg, { text: query ? `没有找到匹配「${query}」的其他会话，可发送 /merge 查看最近会话列表。` : '当前没有其他可合入的会话。' });
       if (query && matches.length === 1) {
-        const prepared = await panel.mergePreview({ targetId: binding.id, sourceId: matches[0].id, note });
-        const modeText = prepared.stats.mode === 'windowed' ? `已按 36k 窗口三段式压缩（保留首轮 + 最近对话 + 中间 ${prepared.stats.omittedMiddle} 条索引）` : '完整原文合入';
-        await send(msg, { text: `正在将「${prepared.source.title}」（共 ${prepared.stats.totalMessages} 条 · ${prepared.stats.mergedChars} 字 · ${modeText}）合入当前会话…` });
+        const prepared = await panel.mergePreview({ targetId: binding.id, sourceId: matches[0].id, note, full });
+        if (prepared.empty) return send(msg, { text: `源会话「${prepared.source.title}」暂无新增消息（前 ${prepared.stats.alreadyMerged} 条已合入），未重复合入。如需强制全量合入请发送：/merge ${query} --full` });
+        const incText = prepared.stats.incremental ? `增量新增 ${prepared.stats.newMessages} 条（前 ${prepared.stats.alreadyMerged} 条已合入）` : `共 ${prepared.stats.totalMessages} 条`;
+        const modeText = prepared.stats.mode === 'windowed' ? `三段式压缩（中间 ${prepared.stats.omittedMiddle} 条索引）` : '完整原文';
+        await send(msg, { text: `正在将「${prepared.source.title}」（${incText} · ${prepared.stats.mergedChars} 字 · ${modeText}）合入当前会话…` });
+        await panel.recordSessionMerge?.({ targetId: binding.id, sourceId: matches[0].id, mergedCount: prepared.stats.totalMessages, sourceTitle: prepared.source.title }).catch(() => {});
         return run({ ...msg, mergeContext: prepared.context, turnId: crypto.randomUUID() }, prepared.prompt, 'queue');
       }
       const list = matches.slice(0, 8);
@@ -1154,9 +1159,12 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
         if (!panel.mergePreview) throw new Error('当前节点尚未支持会话合并，请同步升级');
         const target = state.bindings[key];
         if (!target) throw new Error('当前位置尚未绑定会话，请先打开目标会话');
-        const prepared = await panel.mergePreview({ targetId: target.id, sourceId: value.sourceId, note: value.note || '' });
-        const modeText = prepared.stats.mode === 'windowed' ? `已按 36k 窗口三段式压缩（保留首轮 + 最近对话 + 中间 ${prepared.stats.omittedMiddle} 条索引）` : '完整原文合入';
-        await send(msg, { text: `正在将「${prepared.source.title}」（共 ${prepared.stats.totalMessages} 条 · ${prepared.stats.mergedChars} 字 · ${modeText}）合入当前会话…` });
+        const prepared = await panel.mergePreview({ targetId: target.id, sourceId: value.sourceId, note: value.note || '', full: !!value.full });
+        if (prepared.empty) return send(msg, { text: `源会话「${prepared.source.title}」暂无新增消息（前 ${prepared.stats.alreadyMerged} 条已合入），未重复合入。` });
+        const incText = prepared.stats.incremental ? `增量新增 ${prepared.stats.newMessages} 条（前 ${prepared.stats.alreadyMerged} 条已合入）` : `共 ${prepared.stats.totalMessages} 条`;
+        const modeText = prepared.stats.mode === 'windowed' ? `三段式压缩（中间 ${prepared.stats.omittedMiddle} 条索引）` : '完整原文';
+        await send(msg, { text: `正在将「${prepared.source.title}」（${incText} · ${prepared.stats.mergedChars} 字 · ${modeText}）合入当前会话…` });
+        await panel.recordSessionMerge?.({ targetId: target.id, sourceId: value.sourceId, mergedCount: prepared.stats.totalMessages, sourceTitle: prepared.source.title }).catch(() => {});
         return run({ ...msg, mergeContext: prepared.context, turnId: crypto.randomUUID() }, prepared.prompt, 'queue');
       }
       if (value.action === 'fork_now') return forkNow(msg, key);

@@ -50,3 +50,37 @@ test('oversized source session switches to 3-part window preserving head, middle
   assert.match(out.context, /FINAL_DECISION_KEEP_ME/);
   assert.match(out.context, /src-long/);
 });
+
+test('incremental repeated merges deliver only new turns and return empty when nothing changed', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { createSessionMergeStore } = require('../core/session-merge');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-store-'));
+  const store = createSessionMergeStore(dir);
+  const initial = [
+    { role: 'user', text: '第一轮问题' },
+    { role: 'assistant', text: '第一轮结论' },
+  ];
+  const first = buildMergePayload({ source: { id: 's1', title: '讨论' }, messages: initial, sinceIndex: 0 });
+  assert.equal(first.empty, false);
+  assert.equal(first.stats.incremental, false);
+  store.record('t1', 's1', { mergedCount: first.stats.totalMessages, sourceTitle: '讨论' });
+
+  // No new messages -> empty
+  const prev = store.get('t1', 's1');
+  const dup = buildMergePayload({ source: { id: 's1', title: '讨论' }, messages: initial, sinceIndex: prev.mergedCount });
+  assert.equal(dup.empty, true);
+  assert.equal(dup.stats.newMessages, 0);
+  assert.equal(dup.stats.alreadyMerged, 2);
+
+  // Two new messages added -> only #3 and #4 included
+  const grown = [...initial, { role: 'user', text: '第二轮补充' }, { role: 'assistant', text: '第二轮新结论' }];
+  const second = buildMergePayload({ source: { id: 's1', title: '讨论' }, messages: grown, sinceIndex: prev.mergedCount });
+  assert.equal(second.empty, false);
+  assert.equal(second.stats.incremental, true);
+  assert.equal(second.stats.newMessages, 2);
+  assert.equal(second.stats.alreadyMerged, 2);
+  assert.doesNotMatch(second.context, /第一轮问题/);
+  assert.match(second.context, /【#3 用户】/);
+  assert.match(second.context, /第二轮新结论/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

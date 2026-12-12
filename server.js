@@ -2200,7 +2200,8 @@ async function listPanelSessions() {
 }
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
 const { createSessionLinks, validId: validLinkSession } = require('./core/session-links');
-const { buildMergePayload } = require('./core/session-merge');
+const { buildMergePayload, createSessionMergeStore } = require('./core/session-merge');
+const sessionMerges = HISTORY_WORKER ? null : createSessionMergeStore(DATA_DIR);
 const replyLinks = require('./conversation-state').links;
 let runStore = null;
 const linkArchive = HISTORY_WORKER && createSessionLinks(DATA_DIR, require('./core/session-replies').createReplyReader(
@@ -2630,6 +2631,7 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     panelUrls: () => panelEndpointsList(),
     mergeSession: input => executeSessionMerge(input),
     mergePreview: input => prepareSessionMerge(input),
+    recordSessionMerge: input => recordSessionMergeCluster(input),
     heartflowReview: async (value,sender) => {
       if(value.coordinator !== machineId()) return clusterNetwork.call(value.coordinator,'heartflow.review',{value,sender},{timeout:20000});
       if(heartflowStore.snapshot().config.notifyUserId!==sender)throw new Error('此建议不属于当前用户');
@@ -2783,7 +2785,16 @@ function codexLoginSource(run) {
   }
   return source;
 }
-async function prepareSessionMerge({ targetId, sourceId, note = '', maxChars } = {}) {
+async function recordSessionMergeCluster({ targetId, sourceId, mergedCount, sourceTitle } = {}) {
+  if (!sessionMerges) return null;
+  if (!cluster?.status?.().enabled || cluster.canStart()) return sessionMerges.record(targetId, sourceId, { mergedCount, sourceTitle });
+  const leader = cluster.status().leader;
+  if (leader && clusterNetwork) {
+    try { return await clusterNetwork.call(leader, 'sessions.mergeRecord', { targetId, sourceId, mergedCount, sourceTitle }, { timeout: 5000 }); } catch {}
+  }
+  return sessionMerges.record(targetId, sourceId, { mergedCount, sourceTitle });
+}
+async function prepareSessionMerge({ targetId, sourceId, note = '', maxChars, full = false } = {}) {
   if (!validLinkSession(targetId) || !validLinkSession(sourceId)) throw Object.assign(new Error('无效的会话 ID'), { status: 400 });
   if (targetId.toLowerCase() === sourceId.toLowerCase()) throw Object.assign(new Error('不能把会话合并到自己'), { status: 400 });
   let directory = sessionDirectory.snapshot();
@@ -2813,22 +2824,28 @@ async function prepareSessionMerge({ targetId, sourceId, note = '', maxChars } =
     engine: tgtMeta?.engine || '',
     machineId: tgtMeta?.machineId || '',
   };
-  const built = buildMergePayload({ source, target, messages: history.messages, links: linkRes?.items || [], note, maxChars });
+  const prev = full ? null : sessionMerges?.get(targetId, sourceId);
+  const built = buildMergePayload({ source, target, messages: history.messages, links: linkRes?.items || [], note, maxChars, sinceIndex: prev?.mergedCount || 0 });
   return { source, target, ...built };
 }
-async function executeSessionMerge({ targetId, sourceId, note = '', messageId, maxChars } = {}) {
-  const prepared = await prepareSessionMerge({ targetId, sourceId, note, maxChars });
+async function executeSessionMerge({ targetId, sourceId, note = '', messageId, maxChars, full = false } = {}) {
+  const prepared = await prepareSessionMerge({ targetId, sourceId, note, maxChars, full });
+  if (prepared.empty) throw Object.assign(new Error(`源会话「${prepared.source.title}」暂无新增消息（前 ${prepared.stats.alreadyMerged} 条已合入），未重复合入；如需重新完整合入请勾选强制全量`), { status: 409, code: 'MERGE_UP_TO_DATE', stats: prepared.stats });
   const mid = typeof messageId === 'string' && /^[\w-]{8,100}$/.test(messageId) ? messageId : crypto.randomUUID();
+  const markDone = async finalTargetId => { await recordSessionMergeCluster({ targetId: finalTargetId, sourceId, mergedCount: prepared.stats.totalMessages, sourceTitle: prepared.source.title }).catch(() => {}); };
   const localRun = manager.get(targetId);
   if (localRun && !localRun.stopped && !localRun.job.closed) {
     manager.send(targetId, { prompt: prepared.prompt, context: prepared.context, messageId: mid, mode: 'queue' });
+    await markDone(targetId);
     return { ok: true, targetId, sourceId, source: prepared.source, stats: prepared.stats, messageId: mid, jobId: localRun.job.meta.jobId, forwarded: false };
   }
   const forwarded = await remoteIMTurns.submit({ sessionId: targetId, prompt: prepared.prompt, context: prepared.context, messageId: mid, mode: 'queue' }).catch(error => { if (error.status === 410 || /原会话已结束/.test(error.message)) return null; throw error; });
   if (forwarded) {
+    await markDone(targetId);
     return { ok: true, targetId, sourceId, source: prepared.source, stats: prepared.stats, messageId: mid, jobId: forwarded.jobId || '', forwarded: true };
   }
   const { run, sessionId } = await manager.start({ sessionId: targetId, prompt: prepared.prompt, context: prepared.context, messageId: mid });
+  await markDone(sessionId);
   return { ok: true, targetId: sessionId, sourceId, source: prepared.source, stats: prepared.stats, messageId: mid, jobId: run.job.meta.jobId, forwarded: false };
 }
 function subscribeChat(run, req, res, url) {
@@ -3983,8 +4000,8 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         const targetId = decodeURIComponent(parts[2]), sourceId = url.searchParams.get('source') || '';
         try {
-          const { source, target, stats } = await prepareSessionMerge({ targetId, sourceId, maxChars: url.searchParams.get('maxChars') });
-          return sendJSON(res, 200, { source, target, stats });
+          const { source, target, stats, empty } = await prepareSessionMerge({ targetId, sourceId, maxChars: url.searchParams.get('maxChars'), full: url.searchParams.get('full') === '1' });
+          return sendJSON(res, 200, { source, target, stats, empty: !!empty });
         } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
       }
       if (req.method === 'POST' && parts.length === 4 && parts[3] === 'merge') {
@@ -3992,7 +4009,7 @@ const server = http.createServer(async (req, res) => {
         const targetId = decodeURIComponent(parts[2]);
         let input;
         try { input = JSON.parse(await readBody(req, 64 * 1024) || '{}'); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效' }); }
-        try { return sendJSON(res, 202, await executeSessionMerge({ targetId, sourceId: input.sourceId || '', note: input.note || '', messageId: input.messageId, maxChars: input.maxChars })); }
+        try { return sendJSON(res, 202, await executeSessionMerge({ targetId, sourceId: input.sourceId || '', note: input.note || '', messageId: input.messageId, maxChars: input.maxChars, full: !!input.full })); }
         catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'links') {
@@ -4326,6 +4343,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
     return sessionFolders.edit(input);
   });
+  clusterNetwork.handle('sessions.mergeRecord', (_, input) => sessionMerges.record(input.targetId, input.sourceId, input));
   clusterNetwork.handle('sessions.tags', (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
     return editSessionTags(input);

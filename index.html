@@ -4251,6 +4251,7 @@ function openMergeSessionDialog(v) {
     <input type="search" id="merge-search" placeholder="${esc(rt('搜索源会话标题、ID、机器或项目…', 'Search source session title, ID, machine…', '統合元の会話を検索…'))}" autocomplete="off">
     <select id="merge-source" size="6" style="width:100%;min-height:130px"></select>
     <div id="merge-preview" class="route-muted" style="min-height:20px;font-size:13px"></div>
+    <label id="merge-full-wrap" style="display:none;align-items:center;gap:6px;font-size:13px"><input type="checkbox" id="merge-full"> <span>${esc(rt('忽略已合入记录，重新完整合入', 'Ignore previous merge watermark and merge full history', '過去の統合記録を無視して全文を再統合'))}</span></label>
     <textarea id="merge-note" rows="2" placeholder="${esc(rt('可选：合入后希望立刻执行的指令（留空则仅确认吸收要点）', 'Optional instruction after merge (leave blank to summarize & confirm)', '任意：統合後に実行する指示'))}"></textarea>
     <p id="merge-error" class="session-dialog-error" role="alert" hidden></p>
     <div class="session-dialog-footer">
@@ -4259,7 +4260,7 @@ function openMergeSessionDialog(v) {
     </div>
   </form>`;
   document.body.append(dialog);
-  const search = dialog.querySelector('#merge-search'), select = dialog.querySelector('#merge-source'), preview = dialog.querySelector('#merge-preview'), note = dialog.querySelector('#merge-note'), errEl = dialog.querySelector('#merge-error'), submitBtn = dialog.querySelector('#merge-submit');
+  const search = dialog.querySelector('#merge-search'), select = dialog.querySelector('#merge-source'), preview = dialog.querySelector('#merge-preview'), fullWrap = dialog.querySelector('#merge-full-wrap'), fullBox = dialog.querySelector('#merge-full'), note = dialog.querySelector('#merge-note'), errEl = dialog.querySelector('#merge-error'), submitBtn = dialog.querySelector('#merge-submit');
   const candidates = (state.items || []).filter(it => it.key && it.key !== v.sessionId);
   let previewSeq = 0;
   function renderOptions() {
@@ -4279,19 +4280,30 @@ function openMergeSessionDialog(v) {
     const seq = ++previewSeq;
     preview.textContent = rt('正在读取源会话规模…', 'Checking source session size…', 'サイズを確認中…');
     try {
-      const data = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/merge-preview?source=${encodeURIComponent(srcId)}`);
+      const data = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/merge-preview?source=${encodeURIComponent(srcId)}${fullBox.checked ? '&full=1' : ''}`);
       if (seq !== previewSeq || !dialog.open) return;
       const st = data.stats || {};
+      fullWrap.style.display = (st.alreadyMerged > 0 || fullBox.checked) ? 'flex' : 'none';
+      if (data.empty) {
+        preview.textContent = rt(`暂无新增消息（前 ${st.alreadyMerged} 条已合入，不会重复合入）`, `No new messages (${st.alreadyMerged} already merged)`, `新規メッセージはありません（${st.alreadyMerged} 件統合済み）`);
+        submitBtn.disabled = true;
+        return;
+      }
+      submitBtn.disabled = false;
+      const incText = st.incremental
+        ? rt(`增量合入：新增 ${st.newMessages} 条（前 ${st.alreadyMerged} 条已合入）`, `Incremental: +${st.newMessages} new (${st.alreadyMerged} already merged)`, `差分統合：新規 ${st.newMessages} 件（${st.alreadyMerged} 件済み）`)
+        : `${rt('共', 'Total', '計')} ${st.totalMessages || 0} ${rt('条消息', 'messages', '件')}`;
       const modeText = st.mode === 'windowed'
-        ? rt(`超出 ${st.maxChars} 字预算 → 三段式压缩（首轮 + 最近对话 + 中间 ${st.omittedMiddle} 条索引，合入 ${st.mergedChars} 字）`, `Exceeds ${st.maxChars} chars → 3-part window (${st.mergedChars} chars, ${st.omittedMiddle} middle turns indexed)`, `上限超過のため3部構成で圧縮（${st.mergedChars} 文字）`)
-        : rt(`完整原文合入（${st.mergedChars} 字）`, `Full transcript (${st.mergedChars} chars)`, `全文を統合（${st.mergedChars} 文字）`);
-      preview.textContent = `${rt('共', 'Total', '計')} ${st.totalMessages || 0} ${rt('条消息', 'messages', '件')} · ${modeText}`;
+        ? rt(`超出 ${st.maxChars} 字预算 → 三段式压缩（合入 ${st.mergedChars} 字，中间 ${st.omittedMiddle} 条索引）`, `3-part window (${st.mergedChars} chars, ${st.omittedMiddle} indexed)`, `3部構成で圧縮（${st.mergedChars} 文字）`)
+        : rt(`完整原文（${st.mergedChars} 字）`, `Full (${st.mergedChars} chars)`, `全文（${st.mergedChars} 文字）`);
+      preview.textContent = `${incText} · ${modeText}`;
     } catch (e) {
       if (seq === previewSeq && dialog.open) { preview.textContent = ''; errEl.textContent = e.message; errEl.hidden = false; submitBtn.disabled = true; }
     }
   }
   search.oninput = renderOptions;
-  select.onchange = loadPreview;
+  select.onchange = () => { fullBox.checked = false; loadPreview(); };
+  fullBox.onchange = loadPreview;
   dialog.querySelector('#merge-cancel').onclick = () => dialog.close();
   dialog.querySelector('form').onsubmit = async e => {
     e.preventDefault();
@@ -4299,7 +4311,7 @@ function openMergeSessionDialog(v) {
     if (!sourceId) return;
     submitBtn.disabled = true; errEl.hidden = true;
     try {
-      await api('POST', `sessions/${encodeURIComponent(v.sessionId)}/merge`, { sourceId, note: note.value.trim() });
+      await api('POST', `sessions/${encodeURIComponent(v.sessionId)}/merge`, { sourceId, note: note.value.trim(), full: fullBox.checked });
       dialog.close();
       toast(rt('已合入源会话上下文，正在吸收…', 'Merged source context; processing…', '統合コンテキストを送信しました'));
       openSessionChat(v.sessionId, { fresh: true });
