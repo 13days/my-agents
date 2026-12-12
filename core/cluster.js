@@ -7,7 +7,7 @@ const { atomicWriteFile, atomicWriteJson } = require('./safe-fs');
 
 const load = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 function atomic(file, value) { atomicWriteJson(file, value, { spaces: 2, trailingNewline: true, mode: 0o600, dirMode: 0o700 }); }
-function createCluster({ dir, config, network, gateway = { start: async () => {}, stop: async () => {} }, canTransfer = () => true, ownedSessions = () => [], now = Date.now, monotonicNow = () => performance.now(), random = Math.random, heartbeatMs = 500, electionMinMs = 2500, leaseMs = 4000, log = console }) {
+function createCluster({ dir, config, network, gateway = { start: async () => {}, stop: async () => {} }, canTransfer = () => true, ownedSessions = () => [], now = Date.now, monotonicNow = () => performance.now(), random = Math.random, heartbeatMs = 1000, electionMinMs = 6000, leaseMs = 12000, log = console }) {
   const stateFile = path.join(dir, 'panel-cluster-state.json');
   const members = config.members || [], self = members.find(item => item.id === config.nodeId);
   if (!self) throw new Error('本机不在集群成员列表中');

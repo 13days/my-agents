@@ -2565,8 +2565,28 @@ const imWatchHost = require('./core/remote-im-turn').createWatchHost({
 const imWatch = (id, listener) => !manager.get(id) && remoteIMTurns.owner(id) ? remoteIMTurns.watch(id, listener) : manager.watch(id, listener);
 function sendLocalIMTurn(input, context) {
   const run = manager.get(input.sessionId);
-  manager.send(input.sessionId, { ...input, context });
-  return { sessionId: run.id, engine: run.job.meta.engine, machineId: run.job.meta.machineId };
+  const receipt = manager.send(input.sessionId, { ...input, context });
+  return { sessionId: run.id, engine: run.job.meta.engine, machineId: run.job.meta.machineId, jobId: run.job.meta.jobId, meta: run.job.meta, messageId: receipt?.messageId || input.messageId };
+}
+function subscribeRemoteChat(forwarded, req, res) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  const write = (event, data) => { if (!res.destroyed && !res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  const meta = forwarded.meta || { sessionId: forwarded.sessionId, engine: forwarded.engine, machineId: forwarded.machineId, jobId: forwarded.jobId };
+  write('meta', meta);
+  let ended = false;
+  const close = () => {
+    if (ended) return; ended = true;
+    clearInterval(hb);
+    try { unsub?.(); } catch {}
+    if (!res.destroyed && !res.writableEnded) { write('end', {}); res.end(); }
+  };
+  const hb = setInterval(() => { if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n'); }, 15000);
+  hb.unref?.();
+  const unsub = remoteIMTurns.watch(forwarded.sessionId, (event, data) => {
+    write(event, data);
+    if (event === 'end') close();
+  }, { onEnd: close });
+  req.on('close', close);
 }
 async function submitIMTurn({ gatewayContext, ...input }) {
   const existingSession = !!input.sessionId;
@@ -3482,7 +3502,9 @@ const server = http.createServer(async (req, res) => {
       if (parts.length === 4 && parts[3] === 'stop') {
         try {
           const input = JSON.parse(await readBody(req, 4096) || '{}');
-          return sendJSON(res, 200, { ok: true, stopped: manager.stop(id, input) });
+          let stopped = manager.stop(id, input);
+          if (!stopped) stopped = await remoteIMTurns.stop(id, input).catch(() => false);
+          return sendJSON(res, 200, { ok: true, stopped });
         } catch (error) { return sendJSON(res, 400, { error: error.message }); }
       }
       pendingChatInputs++;
@@ -3497,8 +3519,22 @@ const server = http.createServer(async (req, res) => {
           manager.respondPermission(id, input.id, input.behavior);
           return sendJSON(res, 200, { ok: true });
         }
-        if (parts.length === 4 && parts[3] === 'input') return sendJSON(res, 202, { ok: true, ...await manager.continueInput(id, input) });
+        if (parts.length === 4 && parts[3] === 'input') {
+          const localRun = manager.get(id);
+          if (!localRun || localRun.stopped || localRun.job.closed) {
+            const forwarded = await remoteIMTurns.submit({ ...input, sessionId: id }).catch(error => { if (error.status === 410 || /原会话已结束/.test(error.message)) return null; throw error; });
+            if (forwarded) return sendJSON(res, 202, { ok: true, messageId: forwarded.messageId || input.messageId, jobId: forwarded.jobId, forwarded: true });
+          }
+          return sendJSON(res, 202, { ok: true, ...await manager.continueInput(id, input) });
+        }
         if (parts.length !== 2) return sendJSON(res, 404, { error: '接口不存在' });
+        if (input.sessionId && input.switchMachine !== true) {
+          const localRun = manager.get(input.sessionId);
+          if (!localRun || localRun.stopped || localRun.job.closed) {
+            const forwarded = await remoteIMTurns.submit(input).catch(error => { if (error.status === 410 || /原会话已结束/.test(error.message)) return null; throw error; });
+            if (forwarded) return subscribeRemoteChat(forwarded, req, res);
+          }
+        }
         const { run } = await manager.start(input);
         return subscribeChat(run, req, res, url);
       } catch (e) {
@@ -4262,6 +4298,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   clusterNetwork.handle('sessions.watchOpen', (_, { sessionId }) => imWatchHost.open(sessionId));
   clusterNetwork.handle('sessions.watchPoll', (_, { id }) => imWatchHost.poll(id));
   clusterNetwork.handle('sessions.watchClose', (_, { id }) => imWatchHost.close(id));
+  clusterNetwork.handle('sessions.imStop', (_, { sessionId, input }) => ({ stopped: manager.stop(sessionId, input || {}) }));
   clusterNetwork.handle('panel.monitors', () => historyWorker.read('monitors'));
   clusterNetwork.handle('panel.tasks', () => ({ items: manager.tasks(), preparing: manager.preparing(), machineId: machineId() }));
   clusterNetwork.handle('agentAccess.pair', (_, input) => {

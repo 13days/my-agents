@@ -58,7 +58,14 @@ function createRemoteIMTurns({ peers, call, ownerOf = () => '', intervalMs = 100
       return result;
     },
     owner: sessionId => owners.get(sessionId) || null,
-    watch(sessionId, listener) {
+    async stop(sessionId, input = {}) {
+      if (!sessionId) return false;
+      const owner = await findOwner(sessionId);
+      if (!owner) return false;
+      const res = await call(owner, 'sessions.imStop', { sessionId, input }, { timeout: 8000 }).catch(() => null);
+      return !!res?.stopped;
+    },
+    watch(sessionId, listener, { onEnd } = {}) {
       const owner = owners.get(sessionId);
       if (!owner) throw new Error('任务未启动或已结束');
       let stopped = false, subId = null, timer = null, failures = 0;
@@ -69,15 +76,15 @@ function createRemoteIMTurns({ peers, call, ownerOf = () => '', intervalMs = 100
           const { events = [], closed } = await call(owner, 'sessions.watchPoll', { id: subId }, { timeout: 10000 });
           failures = 0;
           for (const [event, data] of events) { if (stopped) return; try { listener(event, data); } catch (error) { log.warn?.(error.message); } }
-          if (closed) { stopped = true; owners.delete(sessionId); return; }
+          if (closed) { stopped = true; owners.delete(sessionId); try { onEnd?.(); } catch {} return; }
         } catch (error) {
-          if (++failures >= 30) { log.warn?.(`远程任务事件同步中断：${error.message}`); stopped = true; return; }
+          if (++failures >= 30) { log.warn?.(`远程任务事件同步中断：${error.message}`); stopped = true; try { onEnd?.(); } catch {} return; }
         }
         timer = setTimeout(tick, intervalMs); timer.unref?.();
       };
       call(owner, 'sessions.watchOpen', { sessionId }, { timeout: 10000 })
         .then(({ id }) => { subId = id; if (stopped) finish(); else tick(); })
-        .catch(error => log.warn?.(`无法同步远程任务事件：${error.message}`));
+        .catch(error => { log.warn?.(`无法同步远程任务事件：${error.message}`); try { onEnd?.(); } catch {} });
       return finish;
     },
   };

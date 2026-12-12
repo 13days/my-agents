@@ -61,3 +61,26 @@ test('the replicated ownership table routes a follow-up without probing every pa
   assert.equal(turns.owner('s'), 'b');
   assert.deepEqual(probed, []);
 });
+
+test('cross-panel stop forwards to the owning panel and watch fires onEnd when the run closes', async () => {
+  let closed = false, stoppedByPeer = null;
+  const host = createWatchHost({ watch: (_id, l) => { l('turn', { id: 'm1' }); return () => {}; }, isClosed: () => closed });
+  const call = async (peer, method, input) => {
+    if (method === 'sessions.imSend') return { sessionId: 's1', jobId: 'j1', machineId: 'devbox' };
+    if (method === 'sessions.imStop') { stoppedByPeer = [peer, input.sessionId]; return { stopped: true }; }
+    if (method === 'sessions.watchOpen') return host.open(input.sessionId);
+    if (method === 'sessions.watchPoll') return host.poll(input.id);
+    if (method === 'sessions.watchClose') return host.close(input.id);
+    return { busy: false };
+  };
+  const turns = createRemoteIMTurns({ peers: () => ['devbox'], call, ownerOf: id => id === 's1' ? 'devbox' : '', intervalMs: 5 });
+  await turns.submit({ sessionId: 's1', prompt: 'hi' });
+  let ended = false;
+  turns.watch('s1', () => {}, { onEnd: () => { ended = true; } });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(await turns.stop('s1', {}), true);
+  assert.deepEqual(stoppedByPeer, ['devbox', 's1']);
+  closed = true;
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(ended, true);
+});
