@@ -4241,6 +4241,77 @@ async function loadChatModels(force = false) {
     if (select.isConnected && select.modelsRequest === request) hint.textContent = rt('模型列表加载失败，可刷新或手动输入', 'Unable to load models. Refresh or enter a model ID.', '一覧の読み込みに失敗しました。再読み込みするか、手動で入力してください');
   }
 }
+function openMergeSessionDialog(v) {
+  if (!v?.sessionId) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'session-dialog';
+  dialog.innerHTML = `<form method="dialog" style="display:grid;gap:12px;min-width:min(520px,88vw)">
+    <h3 style="margin:0">${esc(rt('合入其他会话的上下文', 'Merge another conversation', '別の会話を統合'))}</h3>
+    <p class="route-muted" style="margin:0">${esc(rt('把另一个会话的讨论内容作为结构化上下文合入当前会话（源会话保留不删除，支持跨机器/跨引擎）。超 36,000 字自动保留首轮 + 最近完整对话 + 中间索引。', 'Merge another session as structured context into this chat (source stays intact; works across machines and engines). Over 36,000 chars automatically uses a 3-part window.', '別の会話を構造化コンテキストとして現在の会話に統合します。'))}</p>
+    <input type="search" id="merge-search" placeholder="${esc(rt('搜索源会话标题、ID、机器或项目…', 'Search source session title, ID, machine…', '統合元の会話を検索…'))}" autocomplete="off">
+    <select id="merge-source" size="6" style="width:100%;min-height:130px"></select>
+    <div id="merge-preview" class="route-muted" style="min-height:20px;font-size:13px"></div>
+    <textarea id="merge-note" rows="2" placeholder="${esc(rt('可选：合入后希望立刻执行的指令（留空则仅确认吸收要点）', 'Optional instruction after merge (leave blank to summarize & confirm)', '任意：統合後に実行する指示'))}"></textarea>
+    <p id="merge-error" class="session-dialog-error" role="alert" hidden></p>
+    <div class="session-dialog-footer">
+      <button type="button" class="btn" id="merge-cancel">${esc(rt('取消', 'Cancel', 'キャンセル'))}</button>
+      <button type="submit" class="btn primary" id="merge-submit" disabled>${esc(rt('确认合入', 'Merge into this chat', '統合を実行'))}</button>
+    </div>
+  </form>`;
+  document.body.append(dialog);
+  const search = dialog.querySelector('#merge-search'), select = dialog.querySelector('#merge-source'), preview = dialog.querySelector('#merge-preview'), note = dialog.querySelector('#merge-note'), errEl = dialog.querySelector('#merge-error'), submitBtn = dialog.querySelector('#merge-submit');
+  const candidates = (state.items || []).filter(it => it.key && it.key !== v.sessionId);
+  let previewSeq = 0;
+  function renderOptions() {
+    const q = search.value.trim().toLowerCase();
+    const list = candidates.filter(it => !q || [it.name, it.key, it.machineId, it.engine, it.cwd].filter(Boolean).join(' ').toLowerCase().includes(q)).slice(0, 80);
+    const prevVal = select.value;
+    select.innerHTML = list.map(it => `<option value="${esc(it.key)}">${esc(it.name || it.key.slice(0, 8))} · ${esc([it.machineId, it.engine].filter(Boolean).join(' / '))}</option>`).join('');
+    if (list.some(it => it.key === prevVal)) select.value = prevVal;
+    else if (list.length) select.selectedIndex = 0;
+    loadPreview();
+  }
+  async function loadPreview() {
+    const srcId = select.value;
+    submitBtn.disabled = !srcId;
+    errEl.hidden = true;
+    if (!srcId) { preview.textContent = rt('请选择要合入的源会话', 'Choose a source session', '統合元を選択してください'); return; }
+    const seq = ++previewSeq;
+    preview.textContent = rt('正在读取源会话规模…', 'Checking source session size…', 'サイズを確認中…');
+    try {
+      const data = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/merge-preview?source=${encodeURIComponent(srcId)}`);
+      if (seq !== previewSeq || !dialog.open) return;
+      const st = data.stats || {};
+      const modeText = st.mode === 'windowed'
+        ? rt(`超出 ${st.maxChars} 字预算 → 三段式压缩（首轮 + 最近对话 + 中间 ${st.omittedMiddle} 条索引，合入 ${st.mergedChars} 字）`, `Exceeds ${st.maxChars} chars → 3-part window (${st.mergedChars} chars, ${st.omittedMiddle} middle turns indexed)`, `上限超過のため3部構成で圧縮（${st.mergedChars} 文字）`)
+        : rt(`完整原文合入（${st.mergedChars} 字）`, `Full transcript (${st.mergedChars} chars)`, `全文を統合（${st.mergedChars} 文字）`);
+      preview.textContent = `${rt('共', 'Total', '計')} ${st.totalMessages || 0} ${rt('条消息', 'messages', '件')} · ${modeText}`;
+    } catch (e) {
+      if (seq === previewSeq && dialog.open) { preview.textContent = ''; errEl.textContent = e.message; errEl.hidden = false; submitBtn.disabled = true; }
+    }
+  }
+  search.oninput = renderOptions;
+  select.onchange = loadPreview;
+  dialog.querySelector('#merge-cancel').onclick = () => dialog.close();
+  dialog.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const sourceId = select.value;
+    if (!sourceId) return;
+    submitBtn.disabled = true; errEl.hidden = true;
+    try {
+      await api('POST', `sessions/${encodeURIComponent(v.sessionId)}/merge`, { sourceId, note: note.value.trim() });
+      dialog.close();
+      toast(rt('已合入源会话上下文，正在吸收…', 'Merged source context; processing…', '統合コンテキストを送信しました'));
+      openSessionChat(v.sessionId, { fresh: true });
+    } catch (err) {
+      errEl.textContent = err.message; errEl.hidden = false; submitBtn.disabled = false;
+    }
+  };
+  dialog.onclose = () => dialog.remove();
+  renderOptions();
+  dialog.showModal();
+  search.focus();
+}
 function replayLabel() { return rt('查看执行轨迹', 'View execution trace', '実行トレースを表示'); }
 let chatScrollObserver = null;
 function captureChatPosition(box, follow = chatFollowsTail(box)) {
@@ -5053,7 +5124,7 @@ function renderChat(position = null) {
   const engine = ENGINES.length > 1 ? enginePicker : `<span class="chat-engine-badge ${engineClass(v.engine)}" style="${esc(engineStyle(v.engine))}">${esc(engineName)}</span>`;
   const routeLabel = v.engine === 'codex' ? 'proxyAccount' : 'preferredProxy';
   const routeHint = v.engine === 'codex' ? 'sessionProxy' : 'preferredProxyHint';
-  const detail = existing ? `<button type="button" class="btn" id="chat-detail" data-i18n="details"></button>` : '';
+  const detail = existing ? `<button type="button" class="btn" id="chat-detail" data-i18n="details"></button><button type="button" class="btn" id="chat-merge">${esc(rt('合入会话', 'Merge chat', '会話を統合'))}</button>` : '';
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel())}</button>` : '';
   const chatStatus = `${launch ? '' : '<span id="chat-observed" role="status" hidden></span>'}<span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
@@ -5156,6 +5227,7 @@ function renderChat(position = null) {
   observeChatLayout(box); updateScrollControls();
   if (existing) {
     $('#chat-detail').onclick = () => { state.sessionDetail = true; openItem(v.sessionId); };
+    $('#chat-merge').onclick = () => openMergeSessionDialog(v);
     $('#chat-replay').onclick = () => loadReplay(v.sessionId);
   }
   $('#chat-route').onchange = async e => {

@@ -2200,6 +2200,7 @@ async function listPanelSessions() {
 }
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
 const { createSessionLinks, validId: validLinkSession } = require('./core/session-links');
+const { buildMergePayload } = require('./core/session-merge');
 const replyLinks = require('./conversation-state').links;
 let runStore = null;
 const linkArchive = HISTORY_WORKER && createSessionLinks(DATA_DIR, require('./core/session-replies').createReplyReader(
@@ -2627,6 +2628,8 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
       return pairLeaderCall(value.decision === 'approve' ? 'approve' : 'deny', { userCode: value.userCode, role: value.role || 'read' });
     },
     panelUrls: () => panelEndpointsList(),
+    mergeSession: input => executeSessionMerge(input),
+    mergePreview: input => prepareSessionMerge(input),
     heartflowReview: async (value,sender) => {
       if(value.coordinator !== machineId()) return clusterNetwork.call(value.coordinator,'heartflow.review',{value,sender},{timeout:20000});
       if(heartflowStore.snapshot().config.notifyUserId!==sender)throw new Error('此建议不属于当前用户');
@@ -2779,6 +2782,54 @@ function codexLoginSource(run) {
     } catch { /* The CLI can also use OS credential storage. */ }
   }
   return source;
+}
+async function prepareSessionMerge({ targetId, sourceId, note = '', maxChars } = {}) {
+  if (!validLinkSession(targetId) || !validLinkSession(sourceId)) throw Object.assign(new Error('无效的会话 ID'), { status: 400 });
+  if (targetId.toLowerCase() === sourceId.toLowerCase()) throw Object.assign(new Error('不能把会话合并到自己'), { status: 400 });
+  let directory = sessionDirectory.snapshot();
+  let srcMeta = directory.find(item => item.id === sourceId);
+  let tgtMeta = directory.find(item => item.id === targetId);
+  if (!srcMeta || !tgtMeta) {
+    directory = (await sessionDirectory.list()).sessions;
+    srcMeta ||= directory.find(item => item.id === sourceId);
+    tgtMeta ||= directory.find(item => item.id === targetId);
+  }
+  const srcStored = sessionStore.read()[sourceId];
+  const srcOwner = srcStored?.machineId || srcStored?.node || conversations.get(sourceId)?.machineId || srcMeta?.machineId || machineId();
+  const history = await conversationHistory(sourceId, srcOwner, { cachedDirectory: true, limit: 0 });
+  if (!history || !Array.isArray(history.messages)) throw Object.assign(new Error('无法读取源会话历史，请确认源会话所在机器在线'), { status: 404 });
+  const linkRes = await conversationLinks(sourceId).catch(() => ({ items: [] }));
+  const source = {
+    id: sourceId,
+    title: sessionNames.read()[sourceId] || srcMeta?.title || srcStored?.title || sourceId.slice(0, 8),
+    engine: history.engine || srcMeta?.engine || srcStored?.engine || '',
+    machineId: srcOwner,
+    cwd: history.project || srcMeta?.project || srcStored?.project || '',
+    gitBranch: srcMeta?.gitBranch || '',
+  };
+  const target = {
+    id: targetId,
+    title: sessionNames.read()[targetId] || tgtMeta?.title || targetId.slice(0, 8),
+    engine: tgtMeta?.engine || '',
+    machineId: tgtMeta?.machineId || '',
+  };
+  const built = buildMergePayload({ source, target, messages: history.messages, links: linkRes?.items || [], note, maxChars });
+  return { source, target, ...built };
+}
+async function executeSessionMerge({ targetId, sourceId, note = '', messageId, maxChars } = {}) {
+  const prepared = await prepareSessionMerge({ targetId, sourceId, note, maxChars });
+  const mid = typeof messageId === 'string' && /^[\w-]{8,100}$/.test(messageId) ? messageId : crypto.randomUUID();
+  const localRun = manager.get(targetId);
+  if (localRun && !localRun.stopped && !localRun.job.closed) {
+    manager.send(targetId, { prompt: prepared.prompt, context: prepared.context, messageId: mid, mode: 'queue' });
+    return { ok: true, targetId, sourceId, source: prepared.source, stats: prepared.stats, messageId: mid, jobId: localRun.job.meta.jobId, forwarded: false };
+  }
+  const forwarded = await remoteIMTurns.submit({ sessionId: targetId, prompt: prepared.prompt, context: prepared.context, messageId: mid, mode: 'queue' }).catch(error => { if (error.status === 410 || /原会话已结束/.test(error.message)) return null; throw error; });
+  if (forwarded) {
+    return { ok: true, targetId, sourceId, source: prepared.source, stats: prepared.stats, messageId: mid, jobId: forwarded.jobId || '', forwarded: true };
+  }
+  const { run, sessionId } = await manager.start({ sessionId: targetId, prompt: prepared.prompt, context: prepared.context, messageId: mid });
+  return { ok: true, targetId: sessionId, sourceId, source: prepared.source, stats: prepared.stats, messageId: mid, jobId: run.job.meta.jobId, forwarded: false };
 }
 function subscribeChat(run, req, res, url) {
   const meta = run.job.meta;
@@ -3927,6 +3978,22 @@ const server = http.createServer(async (req, res) => {
         if (!validLinkSession(id)) return sendJSON(res, 400, { error: '无效的会话 ID' });
         const result = await sessionModelState(id);
         return result ? sendJSON(res, 200, result) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
+      }
+      if (req.method === 'GET' && parts.length === 4 && parts[3] === 'merge-preview') {
+        res.setHeader('Cache-Control', 'no-store');
+        const targetId = decodeURIComponent(parts[2]), sourceId = url.searchParams.get('source') || '';
+        try {
+          const { source, target, stats } = await prepareSessionMerge({ targetId, sourceId, maxChars: url.searchParams.get('maxChars') });
+          return sendJSON(res, 200, { source, target, stats });
+        } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
+      }
+      if (req.method === 'POST' && parts.length === 4 && parts[3] === 'merge') {
+        res.setHeader('Cache-Control', 'no-store');
+        const targetId = decodeURIComponent(parts[2]);
+        let input;
+        try { input = JSON.parse(await readBody(req, 64 * 1024) || '{}'); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效' }); }
+        try { return sendJSON(res, 202, await executeSessionMerge({ targetId, sourceId: input.sourceId || '', note: input.note || '', messageId: input.messageId, maxChars: input.maxChars })); }
+        catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'links') {
         res.setHeader('Cache-Control', 'no-store');

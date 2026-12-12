@@ -721,7 +721,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       }
     }
     const markTopic = () => { if (topic.latest) { topicMarks.delete(topicKey); topicMarks.set(topicKey, topic.latest); while (topicMarks.size > 500) topicMarks.delete(topicMarks.keys().next().value); } };
-    const context = turn => deliveryContext(msg, turn) + (topic.text ? '\n' + topic.text : '') + (msg.redelivered ? '\n[my-agents] 这条消息原本排在上一轮之后，上一轮因连接中断没有正常结束，现在重新投递。先查看已有对话、工具结果和工作区现状，核对上一轮已经完成的操作，不要重复执行已经成功的修改或外部操作。' : '');
+    const context = turn => deliveryContext(msg, turn) + (topic.text ? '\n' + topic.text : '') + (msg.mergeContext ? '\n' + msg.mergeContext : '') + (msg.redelivered ? '\n[my-agents] 这条消息原本排在上一轮之后，上一轮因连接中断没有正常结束，现在重新投递。先查看已有对话、工具结果和工作区现状，核对上一轮已经完成的操作，不要重复执行已经成功的修改或外部操作。' : '');
     const id = msg.turnId || messageUUID(msg.messageId), view ={ text: '', tools: new Map(), reasoning: new Map(), permissions: new Map(), phase: mode === 'queue' ? '已排队' : '正在处理', done: false, accepted: false };
     const startedAt = now();
     const turn = { sessionId: binding.id, node: nodeOf(binding), engine: engineOf(binding), requestedModel: selectedModel(binding), since: mode === 'queue' ? null : startedAt };
@@ -1004,6 +1004,30 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (!cwd) throw new Error('未找到该项目。请用 /projects 列出可选项目，或用 /new 绝对路径 指定本机已有目录');
       bind(key, freshBinding({ cwd, engine: newEngine })); return currentCard(msg, state.bindings[key]);
     }
+    if (command === 'merge') {
+      if (!panel.mergePreview) throw new Error('当前节点尚未支持会话合并，请同步升级');
+      if (!binding) return sessionsCard(msg);
+      const [queryPart, ...noteParts] = arg.split('::');
+      const query = (queryPart || '').trim(), note = noteParts.join('::').trim();
+      const rows = (panel.sessionCatalog ? (await panel.sessionCatalog({ refresh: true })).sessions : panel.sessions()).filter(item => item.id !== binding.id);
+      const matches = query ? require('./core/session-directory').searchSessions(rows, query) : rows.slice(0, 8);
+      if (!matches.length) return send(msg, { text: query ? `没有找到匹配「${query}」的其他会话，可发送 /merge 查看最近会话列表。` : '当前没有其他可合入的会话。' });
+      if (query && matches.length === 1) {
+        const prepared = await panel.mergePreview({ targetId: binding.id, sourceId: matches[0].id, note });
+        const modeText = prepared.stats.mode === 'windowed' ? `已按 36k 窗口三段式压缩（保留首轮 + 最近对话 + 中间 ${prepared.stats.omittedMiddle} 条索引）` : '完整原文合入';
+        await send(msg, { text: `正在将「${prepared.source.title}」（共 ${prepared.stats.totalMessages} 条 · ${prepared.stats.mergedChars} 字 · ${modeText}）合入当前会话…` });
+        return run({ ...msg, mergeContext: prepared.context, turnId: crypto.randomUUID() }, prepared.prompt, 'queue');
+      }
+      const list = matches.slice(0, 8);
+      const elements = [{ tag: 'div', text: { tag: 'plain_text', content: `选择要合入当前会话（${session(binding.id)?.title || binding.id.slice(0, 8)}）的源会话${note ? '（附带指令：' + note + '）' : ''}：` } }];
+      for (const item of list) {
+        const title = String(item.title || item.id.slice(0, 8)).slice(0, 48);
+        const sub = [item.machineId, item.engine].filter(Boolean).join(' · ');
+        elements.push({ tag: 'div', text: { tag: 'plain_text', content: `• ${title}${sub ? '（' + sub + '）' : ''}` } });
+        elements.push(cards.buttons([cards.button('合入此会话', { action: 'merge_session', key, owner: msg.senderId, sourceId: item.id, expectedSessionId: binding.id, ...(note ? { note: note.slice(0, 300) } : {}) }, 'primary')]));
+      }
+      return send(msg, { card: cards.card('合入其他会话', elements, { template: 'blue' }) });
+    }
     if (command === 'switch') {
       const rows = panel.sessionCatalog ? (await panel.sessionCatalog({ refresh: true })).sessions : panel.sessions(), ids = state.listings[key] || [];
       const matches = /^\d+$/.test(arg) ? rows.filter(item => item.id === ids[Number(arg) - 1]) : arg ? require('./core/session-directory').searchSessions(rows, arg) : [];
@@ -1126,6 +1150,15 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (['models','engine','nodes','route'].includes(value.action) && value.id && referenceId(state.bindings[key]?.id) !== referenceId(value.id)) throw new Error('此卡片不是当前会话，请先切换到该会话再修改设置');
       if (['models','engine','nodes','route','use_node','use_engine','set_model','stop','permission','continue_task'].includes(value.action) && value.expectedSessionId && referenceId(state.bindings[key]?.id) !== referenceId(value.expectedSessionId)) throw new Error('会话已切换，请发送 /current 获取最新操作卡片');
       if (value.action === 'reply_format') return setReplyFormat(msg, value.format);
+      if (value.action === 'merge_session') {
+        if (!panel.mergePreview) throw new Error('当前节点尚未支持会话合并，请同步升级');
+        const target = state.bindings[key];
+        if (!target) throw new Error('当前位置尚未绑定会话，请先打开目标会话');
+        const prepared = await panel.mergePreview({ targetId: target.id, sourceId: value.sourceId, note: value.note || '' });
+        const modeText = prepared.stats.mode === 'windowed' ? `已按 36k 窗口三段式压缩（保留首轮 + 最近对话 + 中间 ${prepared.stats.omittedMiddle} 条索引）` : '完整原文合入';
+        await send(msg, { text: `正在将「${prepared.source.title}」（共 ${prepared.stats.totalMessages} 条 · ${prepared.stats.mergedChars} 字 · ${modeText}）合入当前会话…` });
+        return run({ ...msg, mergeContext: prepared.context, turnId: crypto.randomUUID() }, prepared.prompt, 'queue');
+      }
       if (value.action === 'fork_now') return forkNow(msg, key);
       if (value.action === 'new_submit') return submitNewForm(msg, key, value);
       if (value.action === 'new_form') return panel.workspaces ? newForm(msg, '', catalog().fallback(value.engine, defaultEngine()), value) : projectsCard(msg, 0, value.engine);
