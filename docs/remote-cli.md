@@ -95,6 +95,8 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 `jobs submit` 提交后即返回 `jobId`。首次提交时未提供 `messageId`，CLI 会生成一个并先写到标准错误。网络中断后，带相同凭证、相同参数和原 `messageId` 再提交，可取回原任务。执行阶段遇到的错误保存在任务记录里。
 
+新会话启动时，先用 `jobId` 跟踪任务。等引擎确认 `sessionId` 后，再用它读取或续接对话。已知 ID 时可直接用 `sessions messages SESSION_ID --source transcript` 读取执行机器的记录，无需先列出会话。网页发送首条消息后可以直接切换会话，切回时会接上进度，无需重发。
+
 执行期间用 `my-agents remote jobs show JOB_ID` 查看任务，或用 `my-agents remote jobs follow JOB_ID --format compact` 实时流式跟踪标准进度事件（`init` / `step_update` / `result`，支持 `--only phase,tool,permission,final`、`--after`、`--timeout`）。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、阻塞子任务数、最近输出或待确认项。跨集群查看全部机器的任务与准备中执行可用 `my-agents remote jobs list`（`?localOnly=1` 仅查当前入口面板）。
 
 Claude Code 在对话里启动的盯盘会出现在 `jobs list` 的 `monitors` 中。按名称或原生任务 ID 查找，用 `sessionId` 回到原会话。在原对话顶部点击「会话监控」，或在启动监控的回复下点击「查看监控任务」。跨对话查找可用「⌘K / Ctrl K → 任务」。读取 `sessions messages SESSION_ID --source transcript --limit 1` 也能从 `monitors` 拿到该会话的监控回执，包括更早消息启动的任务。`started` 表示引擎确认启动，`expiresAt` 为预计到期时间。超过期限且没有结束回执时显示 `deadline_passed`。已完成、失败和主动停止分别显示 `completed`、`failed` 和 `stopped`。部分机器离线或读不到监控时，查看 `unavailable` 和 `monitorsUnavailable`。

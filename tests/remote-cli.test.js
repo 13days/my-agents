@@ -73,11 +73,14 @@ test('installed client pairs, submits once, resumes a journal and loses access a
   assert.equal((await call('GET','nodes',null,token)).status,403);
   assert.equal((await call('GET','sessions',null,token)).status,403);
   assert.equal((await call('POST','agent-jobs',{cwd:os.tmpdir(),prompt:'test',messageId:'outside-0001'},token)).status,403);
+  assert.deepEqual((await call('GET','sessions')).data.items, [], 'warm the empty directory cache');
   const args=['jobs','submit','--prompt','hello','--engine','claude','--message-id','same-request-0001','--worktree','true'];
   const [first,again]=await Promise.all([cli(...args),cli(...args)]);
   assert.equal(first.jobId,again.jobId);
   const final=await cli('wait',first.jobId,'--timeout','12');
   assert.equal(final.state,'completed');assert.ok(final.sessionPath);
+  assert.ok((await call('GET','sessions')).data.items.some(item => item.key === final.sessionId),
+    'a short first turn must not restore the empty directory snapshot after completion');
   const answer=await cli('jobs','result',first.jobId);assert.equal(answer.text,'fixture reply');assert.equal(answer.finished,true);
   const page=await cli('jobs','events',first.jobId,'--limit','1');
   const rest=await cli('jobs','events',first.jobId,'--after',String(page.next));

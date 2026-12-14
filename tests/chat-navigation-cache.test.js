@@ -25,14 +25,123 @@ test('caching a long transcript keeps block heights and batches layout reads bef
 test('conversation cache is bounded and does not restore a missing or evicted view',()=>{
  const {context,run}=setup();for(let i=0;i<10;i++){context.chatView={sessionId:'session-'+i};run('rememberChatPage()');}assert.equal(run('chatPageCache.size'),8);assert.equal(run("restoreChatPage('session-0')"),false);assert.equal(run("restoreChatPage('session-9')"),true);
 });
+function startingChat() {
+  const {context,run} = setup();
+  const row = { key:'a', name:'First question', engine:'codex', last:1 };
+  const view = context.chatView;
+  const visits = [], routes = [];
+  Object.assign(context, {
+    sessionListRevision:0, sessionVisitHistory:{updateId:(...ids)=>visits.push(ids)},
+    renderList(){}, writeRoute:mode=>routes.push(mode),
+  });
+  Object.assign(view, {engine:'codex', optimisticItem:row, run:{
+    abort:new AbortController(), turns:new Map([['first',{finished:false}]]), metaSeen:false,
+    finished:Promise.resolve(),
+  }});
+  context.state.items = [row];
+  context.state.current = 'a';
+  return {context, run, view, row, visits, routes};
+}
+test('an unacknowledged first POST survives navigation and releases its stream once the hidden chat has a real ID', async () => {
+  const {context:c,run,view,row,visits,routes} = startingChat();
+  const status = {dataset:{}}, select = c.$, requests = [];
+  let reply;
+  Object.assign(c, {
+    $:id => id === '#chat-status' ? status : select(id),
+    AbortController, TextDecoder, setInterval, clearInterval, setTimeout,
+    rt:zh=>zh, engineLabel:id=>id, can:()=>false, localStorage:{getItem:()=>null},
+    updateChatSendState(){}, refreshRoutes(){}, friendlyError:e=>e,
+    fetch:(url, options) => new Promise(resolve => {
+      requests.push([url,options.method]);
+      reply = () => resolve(new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(new TextEncoder().encode('event: meta\ndata: {"jobId":"job","sessionId":"real","engine":"codex"}\n\n'));
+        options.signal.addEventListener('abort', () => controller.error(options.signal.reason));
+      }})));
+    }),
+  });
+  run(html.slice(html.indexOf('function pendingChatTurn('),html.indexOf('function upstreamWaitLabel(')) +
+    html.slice(html.indexOf('async function streamChat('),html.indexOf('function updateChatContent(')));
+  const turn = {id:'first',phase:'waiting',startedAt:Date.now(),finish(){this.finished=true;}};
+  const completed = c.streamChat(view,{turn,prompt:'First question',model:''});
+  const pending = view.run;
+  run('rememberChatPage()');
+  c.chatView = {sessionId:'other'};
+  c.state.current = 'other';
+  c.state.items = [{key:'other'}];
+  c.retainStartingChats(c.state.items);
+  assert.equal(c.state.items[0],row);
+  assert.equal(row.running,true);
+  assert.equal(pending.abort.signal.aborted,false);
+  reply();
+  await pending.ready;
+  await completed;
+  assert.equal(pending.abort.signal.aborted,true);
+  assert.equal(c.state.current,'other');
+  assert.deepEqual(requests,[['/api/chat','POST']]);
+  assert.deepEqual(routes,[]);
+  assert.deepEqual(visits,[['a','real']]);
+  assert.equal(run("sessionIdAliases.get('a')"),'real');
+  assert.equal(row.key,'real');
+  assert.equal(run("restoreChatPage('a')"),false);
+  assert.equal(run("restoreChatPage('real')"),true);
+  assert.equal(c.chatView,view);
+  assert.equal(c.refreshes,1);
+  const confirmed = [{key:'real'}];
+  c.retainStartingChats(confirmed);
+  assert.equal(confirmed.length,1);
+  assert.equal(view.optimisticItem,null);
+});
+test('a directory result arriving before confirmation is merged without replacing another tab', () => {
+  const {context:c,run,view,routes} = startingChat();
+  const published = {key:'real',name:'Saved name'};
+  c.state.items.push(published);
+  run("rememberChatPage(); sessionNavigation={items:state.items,current:'a'}");
+  c.state = {type:'guide',current:'a',items:[]};
+  c.adoptChatSessionId(view,{sessionId:'real',engine:'codex'});
+  assert.deepEqual(run('sessionNavigation.items'),[published]);
+  assert.equal(run('sessionNavigation.current'),'real');
+  assert.equal(c.state.current,'a');
+  assert.deepEqual(c.state.items,[]);
+  assert.deepEqual(routes,[]);
+});
+test('returning early preserves the pending chat across unrelated cache evictions and replaces its URL', () => {
+  const {context:c,run,view,routes} = startingChat();
+  run('rememberChatPage()');
+  for(let i=0;i<10;i++){c.chatView={sessionId:'other-'+i};run('rememberChatPage()');}
+  assert.equal(run('chatPageCache.size'),8);
+  assert.equal(run("restoreChatPage('a')"),true);
+  view.run.metaSeen=true;
+  c.adoptChatSessionId(view,{sessionId:'real',engine:'codex'});
+  assert.equal(c.state.current,'real');
+  assert.deepEqual(routes,['replace']);
+  run('rememberChatPage()');
+  assert.equal(view.run.abort.signal.aborted,true);
+});
 function setupRefresh(api){
  const box={style:{},scrollTop:20,scrollHeight:200,clientHeight:100,querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0})};
  const send={disabled:true}, steer={disabled:true};
  const prompt={value:'draft',selectionStart:2,selectionEnd:2,setSelectionRange(){}};
  const context={updateChatMonitors(){},expandedWindow:null,state:{type:'sessions'},chatView:{sessionId:'a',messages:[],lastReplayJobId:'same-job'},document:{querySelector:()=>null},api,renderChat(){context.renders++;},renders:0,streamChat(v,options){context.streams.push({v,options});v.run={};},streams:[],rt:zh=>zh,$:id=>({'#chat-messages':box,'#chat-prompt':prompt,'#chat-send':send,'#chat-steer':steer,'#chat-model':{value:'codex'},'#chat-status':{textContent:''}}[id])};
- vm.createContext(context);vm.runInContext(html.slice(html.indexOf('function syncChatDraftButtons('),html.indexOf('function updateChatSendState('))+html.slice(html.indexOf('function captureChatPosition('), html.indexOf('const chatPageCache ='))+'const openChatRefreshes = new WeakSet();\n'+html.slice(html.indexOf('async function refreshOpenChat()'),html.indexOf('async function refreshRoutes()')),context);
+ vm.createContext(context);
+ vm.runInContext(html.slice(html.indexOf('function chatHistoryCaughtUp('),html.indexOf('function startChatHistoryFollow(')),context);
+ vm.runInContext(html.slice(html.indexOf('function syncChatDraftButtons('),html.indexOf('function updateChatSendState('))+html.slice(html.indexOf('function captureChatPosition('), html.indexOf('const chatPageCache ='))+'const openChatRefreshes = new WeakSet();\n'+html.slice(html.indexOf('async function refreshOpenChat()'),html.indexOf('async function refreshRoutes()')),context);
  return context;
 }
+test('returning to a just-finished first turn ignores a stale transcript until it includes the answer', async () => {
+  const user = {role:'user',text:'first'}, answer = {role:'assistant',text:'answer'};
+  const history = {messages:[],revision:'old'};
+  const c = setupRefresh(async()=>history);
+  Object.assign(c.chatView,{messages:[user,answer],historyPendingTurn:{user,answer,finished:true},needsReconcile:true});
+  await c.refreshOpenChat();
+  history.messages = [user];
+  await c.refreshOpenChat();
+  assert.equal(c.renders,0);
+  assert.deepEqual(c.chatView.messages,[user,answer]);
+  history.messages = [user,answer];
+  await c.refreshOpenChat();
+  assert.equal(c.renders,1);
+  assert.equal(c.chatView.historyPendingTurn,null);
+});
 test('returning to the same running job reconnects once without submitting a prompt',async()=>{
  const c=setupRefresh(async()=>({messages:[],liveReplay:true,jobId:'same-job'}));
  await c.refreshOpenChat();await c.refreshOpenChat();

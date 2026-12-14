@@ -58,6 +58,10 @@ test('three real isolated server processes expose build identity and connect the
    countEvent(100,52,55),countEvent(100,52,55),
  ].join('\n')+'\n');
  const viewer = `http://127.0.0.1:${ports[0]}/api/sessions`;
+ // A direct link can start transcript following before the sidebar has loaded the remote directory.
+ const firstRead = await fetch(viewer + '/' + sid + '/messages?source=transcript&limit=1');
+ assert.equal(firstRead.status, 200, 'resolve the remote session even with a cold directory');
+ assert.equal((await firstRead.json()).machineId, ids[1]);
  const renamed = await fetch(viewer + '/' + sid, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Remote title' }) });
  assert.equal(renamed.status, 200);
  for (const port of ports.slice(0, 2)) {
@@ -236,7 +240,9 @@ test('three real isolated server processes expose build identity and connect the
  const allTasks = await (await request(receiver, 'tasks')).json();
  assert.deepEqual(allTasks.monitors.map(m=>[m.id,m.machineId,m.panelMachineId,m.state]), [['monitor-1',ids[monitorOwner],ids[monitorOwner],'started']]);
  assert.deepEqual(allTasks.monitorsUnavailable, []);
- const tinyPage = await (await request(0, 'sessions/'+sid+'/messages?source=transcript&limit=1')).json();
+ const transcript = await request(0, 'sessions/'+sid+'/messages?source=transcript&limit=1');
+ assert.equal(transcript.status, 200, 'read the remote transcript after reconnecting ' + ids[receiver]);
+ const tinyPage = await transcript.json();
  assert.ok(tinyPage.messages.length <= 1);
  assert.deepEqual(tinyPage.monitors.map(m=>[m.id,m.sessionId,m.state]), [['monitor-1',sid,'started']]);
  assert.ok(Array.isArray(allTasks.items) && Array.isArray(allTasks.preparing) && Array.isArray(allTasks.unavailable));

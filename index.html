@@ -1815,6 +1815,11 @@ async function restoreRoute() {
   try {
     const savedSection = localStorage.getItem('panel-section');
     const target = readRoute() || { type: savedSection === 'voyage' ? 'stats' : Object.hasOwn(CAPS, savedSection) ? savedSection : 'sessions', key: null, scope: '', view: '', engine: state.resourceEngine };
+    // Back/forward may revisit a URL left before the engine assigned the real ID.
+    if (target.type === 'sessions' && sessionIdAliases.has(target.key)) {
+      target.key = sessionIdAliases.get(target.key);
+      history.replaceState({}, '', routePath('sessions', target.key, target.view));
+    }
     if (isResourceType(target.type)) { state.resourceEngine = knownEngine(target.engine, defaultResourceEngine()); localStorage.setItem('panel-resource-engine', state.resourceEngine); }
     if (CAPS[target.type].report) state.reportMachine = target.machine || (target.key ? 'local' : '');
     if (target.type === 'capabilities') { toolboxParams = target.toolbox; toolbox?.restore(toolboxParams); }
@@ -1987,7 +1992,6 @@ async function switchType(type, updateRoute = true, initialKey = '') {
   ++detailRevision;
   routeView = '';
   state.sessionDetail = false;
-  chatAbort?.abort();
   stopRoutePoll();
   accessPageController?.abort();
   stopFeishuPolling();
@@ -2091,11 +2095,11 @@ async function setSessionPin(item, enabled) {
 }
 let listPage = { key: '', index: 0 };
 const LIST_PAGE_SIZE = 80;
-function listedConversation(id) {
+function listedConversation(id, items = state.items) {
   if (!id) return null;
-  const row = state.items.find(item => item.key === id);
-  if (row && !row.previousSessionId && !state.items.some(item => item.previousSessionId === id)) return row;
-  return ConversationState.sessionGroups(state.items).find(group => group.key === id || group.stages?.some(stage => stage.key === id));
+  const row = items.find(item => item.key === id);
+  if (row && !row.previousSessionId && !items.some(item => item.previousSessionId === id)) return row;
+  return ConversationState.sessionGroups(items).find(group => group.key === id || group.stages?.some(stage => stage.key === id));
 }
 function renderList({ revealCurrent = false } = {}) {
   if (splitFrame) return;
@@ -2209,7 +2213,8 @@ function renderList({ revealCurrent = false } = {}) {
             if (action === 'pin') setSessionPin(it, !it.pinnedAt);
             else if (action === 'folder') sessionLibrary.choose(it);
             else if (action === 'tags') {
-              const view = chatView, starting = view.optimisticItem === it && !view.run?.metaSeen ? view.run?.ready : null;
+              const view = chatView.sessionId === key ? chatView : chatPageCache.get(key)?.view;
+              const starting = view?.optimisticItem === it && !view.run?.metaSeen ? view.run?.ready : null;
               sessionTagView.open(it, starting ? async () => { await starting; return view.sessionId; } : null);
             } else if (action === 'duplicate') openDuplicateSessionDialog(it);
             else if (action === 'merge') openMergeSessionDialog(it);
@@ -2294,7 +2299,7 @@ function showSessionStages(group) {
 function editSession(item, action) {
   const id = item.key;
   const removing = action === 'delete';
-  const view = chatView.sessionId === id || chatView.liveId === id ? chatView : null;
+  const view = chatView.sessionId === id || chatView.liveId === id ? chatView : chatPageCache.get(id)?.view;
   if (removing && view?.run?.activeId) { toast(rt('请先停止生成，再删除此会话', 'Stop generation before deleting this session', '会話を削除する前に生成を停止してください'), false); return; }
   const starting = !removing && view?.run && !view.run.metaSeen ? view.run.ready : null;
   const dialog = document.createElement('dialog'); dialog.className = 'session-dialog';
@@ -2326,7 +2331,7 @@ function editSession(item, action) {
         if (stored) Object.assign(stored, named);
       }
       if (state.type === 'sessions') {
-        if (state.current === target) { if (removing) { chatAbort?.abort(); state.current = null; showEmpty(); } else $('#title').firstChild.textContent = result.title; }
+        if (state.current === target) { if (removing) { view?.run?.abort.abort(); state.current = null; showEmpty(); } else $('#title').firstChild.textContent = result.title; }
         renderList(); document.querySelector('.tab[data-type="sessions"] .cnt').textContent = ConversationState.sessionGroups(state.items).length;
       }
       close();
@@ -2364,7 +2369,7 @@ async function openItem(key, displayName) {
     const type = state.type;
     const d = await api('GET', `${type}/${encodeURIComponent(key)}`);
     if (state.type !== type || revision !== detailRevision) return;
-    rememberChatPage(); chatAbort?.abort();
+    rememberChatPage();
     state.current = key;
     routeView = view; writeRoute();
     document.body.dataset.libraryOpen = 'false';
@@ -2894,7 +2899,7 @@ async function loadReplay(id) {
       } catch { r.captureLookup = { unavailable: true }; }
       if (state.type !== 'sessions' || revision !== detailRevision) return;
     }
-    rememberChatPage(); chatAbort?.abort();
+    rememberChatPage();
     state.current = id; routeView = 'replay'; writeRoute();
     const wrap = document.createElement('div');
     wrap.id = 'replayWrap';
@@ -4063,7 +4068,6 @@ $('#langSel').onchange = e => setLang(e.target.value);
 
 // ---------- 会话里的 Claude Code 对话 ----------
 // 新建对话（＋）或打开已有会话后在此接续；每条消息由本机 `claude -p [--resume]` 执行。
-let chatAbort = null;
 function modelPreference(engine) { const legacy = 'claude', id = engine || legacy; return localStorage.getItem('panel-chat-model-' + id) ?? (id === legacy ? localStorage.getItem('panel-chat-model') || '' : ''); } // the unsuffixed key predates multi-engine support and belonged to Claude
 function chatModelChoice(v) {
   if (!v.sessionId) return modelPreference(v.engine);
@@ -4662,7 +4666,56 @@ function observeChatLayout(box) {
   chatScrollObserver.observe(box.firstElementChild);
 }
 const chatPageCache = new Map();
+const sessionIdAliases = new Map();
 let sessionNavigation = null;
+function retainStartingChats(items) {
+  // The session directory may still be scanning when the user switches chats.
+  const views = new Set(Array.from(chatPageCache.values(), page => page.view));
+  views.add(chatView);
+  const pending = [];
+  for (const view of views) {
+    if (!view.optimisticItem) continue;
+    if (items.some(row => row.key === view.sessionId)) view.optimisticItem = null;
+    else pending.push(view.optimisticItem);
+  }
+  items.unshift(...pending.sort((a, b) => b.last - a.last));
+}
+function adoptChatSessionId(v, payload) {
+  const previous = v.sessionId;
+  const rows = state.type === 'sessions' ? state.items : sessionNavigation?.items || [];
+  const item = rows.find(row => row.key === previous);
+  const destination = rows.find(row => row.key === payload.sessionId);
+  v.sessionId = payload.sessionId; v.modelState = null; v.transcriptModel = null; v.modelChecked = 0;
+  if (item && payload.handoff) {
+    const named = listedConversation(previous, rows);
+    const stage = destination || { key:payload.sessionId, name:named.name, titleSource:named.titleSource, titleUpdatedAt:named.titleUpdatedAt, origin:'user' };
+    Object.assign(stage, { previousSessionId:payload.handoff.previousSessionId || previous, engine:payload.engine,
+      machineId:payload.machineId, cwd:payload.cwd, repository:payload.worktree?.repository || payload.cwd, running:true, last:Date.now() });
+    if (!destination) { rows.unshift(stage); v.optimisticItem = stage; }
+  } else if (!payload.handoff) {
+    sessionIdAliases.set(previous, v.sessionId);
+    if (sessionIdAliases.size > 50) sessionIdAliases.delete(sessionIdAliases.keys().next().value);
+    // The directory can publish the real row before the stream's first packet arrives.
+    if (item && !destination) {
+      item.key = v.sessionId;
+      item.engine = payload.engine;
+    } else if (destination && v.optimisticItem) {
+      if (item === v.optimisticItem) rows.splice(rows.indexOf(item), 1);
+      v.optimisticItem = null;
+    }
+  }
+  sessionListRevision++;
+  const cached = chatPageCache.get(previous);
+  if (cached?.view === v) {
+    chatPageCache.delete(previous);
+    if (!chatPageCache.has(v.sessionId)) chatPageCache.set(v.sessionId, cached);
+  }
+  if (sessionNavigation?.current === previous) sessionNavigation.current = v.sessionId;
+  sessionVisitHistory.updateId(previous, v.sessionId);
+  if (state.type !== 'sessions') return;
+  if (state.current === previous) { state.current = v.sessionId; writeRoute(payload.handoff ? 'push' : 'replace'); }
+  renderList();
+}
 function paintChatTrail(v) {
   const trail = $('#chat-trail');
   if (!trail) return;
@@ -4706,15 +4759,21 @@ function rememberChatPage() {
   const actions = $('#chat-toolbar > .chat-top-actions');
   if (actions) $('.chat-settings').prepend(actions);
   const key=chatView.sessionId||'__draft__',box=$('#chat-messages');
-  // Closing the stream to switch views leaves the accepted turn running on its machine.
-  if (chatView.run?.metaSeen && [...chatView.run.turns.values()].some(turn => !turn.finished)) {
+  // A POST must receive its session ID before we can detach and resume by GET.
+  const run = chatView.run;
+  if (run?.turns && [...run.turns.values()].some(turn => !turn.finished)) {
     const item = state.items.find(item => item.key === chatView.sessionId);
     if (item) item.running = true;
   }
+  if (run?.metaSeen || run?.reconnect) run.abort.abort();
   rememberChatMessageSizes(box);
   chatPageCache.delete(key);
   chatPageCache.set(key,{view:chatView,nodes:Array.from($('#render').childNodes),title:$('#title').firstChild.textContent,path:$('#fpath').textContent,position:captureChatPosition(box), reconcile:!!chatView.run || !!chatView.needsReconcile});
-  while(chatPageCache.size>8)chatPageCache.delete(chatPageCache.keys().next().value);
+  if (chatPageCache.size > 8) {
+    // A provisional ID cannot be restored from the server yet. Prefer evicting a replayable page.
+    const candidate = [...chatPageCache].find(([, page]) => !page.view.optimisticItem || !page.view.run || page.view.run.metaSeen);
+    chatPageCache.delete(candidate?.[0] ?? chatPageCache.keys().next().value);
+  }
 }
 function restoreChatPage(key) {
   const cached=chatPageCache.get(key);if(!cached)return false;
@@ -4773,10 +4832,9 @@ async function refreshSessionList() {
     const firstLoad = !!$('#list [role="status"]');
     const { items, sessionTags, sessionFavorites } = await api('GET', firstLoad ? 'sessions?cachedPeers=1' : 'sessions');
     if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open]')) return;
-    if (chatView.optimisticItem && !items.some(item => item.key === chatView.sessionId)) items.unshift(chatView.optimisticItem);
-    else if (items.some(item => item.key === chatView.sessionId)) chatView.optimisticItem = null;
-    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.titleUpdatedAt, item.machineId, item.engine, item.cwd, item.repository, item.gitBranch, item.pinnedAt, item.favoriteAt, item.running, item.upstreamWait, item.previousSessionId, item.last]));
     if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession) return;
+    retainStartingChats(items);
+    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.titleUpdatedAt, item.machineId, item.engine, item.cwd, item.repository, item.gitBranch, item.pinnedAt, item.favoriteAt, item.running, item.upstreamWait, item.previousSessionId, item.last]));
     const favoritesChanged = sessionLibrary.sync(sessionFavorites);
     const tagsChanged = sessionTagView.sync(sessionTags);
     if (tagsChanged) conversationSearch.refreshTags();
@@ -4822,6 +4880,7 @@ async function refreshOpenChat() {
     // The same job still needs a new subscription after navigation aborted its stream.
     // v.run above is the live-connection guard; lastReplayJobId is only identity.
     if (v.readingImages || v.loadingOlder || expandedWindow || document.querySelector('.panel-select-menu:popover-open')) return;
+    if (!d.liveReplay && !chatHistoryCaughtUp(v, d.messages)) return;
     v.revision = d.revision;
     if (!v.needsReconcile && !d.liveReplay && v.lastLoginFailure?.hint === d.lastLoginFailure?.hint && JSON.stringify(v.detachedInputs || []) === JSON.stringify(d.detachedInputs || []) && JSON.stringify(v.messages) === JSON.stringify(d.messages)) return;
     const paintHistory = () => {
@@ -5102,7 +5161,7 @@ function openNewChat() {
     $('#chat-prompt').focus(); return;
   }
   ++detailRevision;
-  rememberChatPage(); chatAbort?.abort();
+  rememberChatPage();
   state.current = null; routeView = ''; writeRoute();
   sessionEngine = 'all'; localStorage.setItem('panel-session-engine', 'all'); renderSessionEngines();
   renderList();
@@ -5127,7 +5186,6 @@ function selectSessionInList(id) {
 }
 async function openSessionChat(id, { fresh=false } = {}) {
   rememberChatPage();
-  chatAbort?.abort();
   openSessionChat.abort?.abort();
   refreshOpenChat.abort?.abort();
   closeExpandedWindow();
@@ -5718,6 +5776,18 @@ function paintNativeQueue(v, run, messages) {
     clear.hidden = true; panel.hidden = false; cancel.focus({ preventScroll: true });
   };
 }
+// Native history can lag behind both the completion event and a quick switch back.
+// Retain the submitted turn until history contains it or a later user turn.
+function chatHistoryCaughtUp(v, messages) {
+  const pending = v.historyPendingTurn;
+  if (!pending) return true;
+  const at = messages.findLastIndex(message => message.role === 'user' && String(message.text).trim().endsWith(pending.user.text.trim()));
+  const newerTurn = pending.finished && messages.some((message, index) => message.role === 'user' && (at >= 0 ? index > at : Date.parse(message.timestamp) > Date.parse(pending.user.timestamp)));
+  const expected = pending.transcriptText ?? pending.answer.text;
+  if (!newerTurn && (at < 0 || (expected && !messages.slice(at + 1).some(message => message.role === 'assistant' && message.text.includes(expected))))) return false;
+  v.historyPendingTurn = null;
+  return true;
+}
 function startChatHistoryFollow(v) {
   stopChatHistoryFollow();
   let stopped = false, timer;
@@ -5737,16 +5807,7 @@ function startChatHistoryFollow(v) {
       const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=${Math.max(30, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`, null, { signal: controller.signal });
       if (!stopped && visible() && v.sessionId === id && !data.unchanged) updateChatMonitors(v, data);
       if (stopped || !visible() || v.sessionId !== id || v.run !== run || busy() || (!native() && run?.lastSeq !== seq) || data.unchanged || !Array.isArray(data.messages)) return;
-      // A CLI may flush its transcript after its completion event. Never let
-      // that lag erase a just-submitted web message or its completed answer.
-      const pending = v.historyPendingTurn;
-      if (pending && !native()) {
-        const at = data.messages.findLastIndex(message => message.role === 'user' && String(message.text).trim().endsWith(pending.user.text.trim()));
-        const newerTurn = pending.finished && data.messages.some((message, index) => message.role === 'user' && (at >= 0 ? index > at : Date.parse(message.timestamp) > Date.parse(pending.user.timestamp)));
-        const expected = pending.transcriptText ?? pending.answer.text;
-        if (!newerTurn && (at < 0 || (expected && !data.messages.slice(at + 1).some(message => message.role === 'assistant' && message.text.includes(expected))))) return;
-        v.historyPendingTurn = null;
-      }
+      if (!native() && !chatHistoryCaughtUp(v, data.messages)) return;
       if (v.lastLoginFailure && data.messages.some(message => Date.parse(message.timestamp) > Date.parse(v.lastLoginFailure.at))) {
         v.lastLoginFailure = null;
         $('#chat-login-failure')?.remove();
@@ -5870,8 +5931,9 @@ function registerChatInSidebar(v, prompt) {
   if (!v.sessionId) v.sessionId = ConversationState.createChatId();
   if (!state.items.some(item => item.key === v.sessionId)) {
     const name = ConversationState.preferredTitle(prompt).slice(0, 80) || rt('图片对话', 'Image conversation', '画像を含む会話');
-    v.optimisticItem = { key: v.sessionId, name, description: `${v.cwd.split('/').filter(Boolean).pop() || '/'} · ${new Date().toLocaleDateString('sv-SE')}`, origin: 'user', titleSource: 'auto', engine: v.engine };
+    v.optimisticItem = { key: v.sessionId, name, description: `${v.cwd.split('/').filter(Boolean).pop() || '/'} · ${new Date().toLocaleDateString('sv-SE')}`, origin: 'user', titleSource: 'auto', engine: v.engine, machineId: v.machineId, cwd: v.cwd, last: Date.now() };
     state.items.unshift(v.optimisticItem);
+    sessionListRevision++;
     $('#title').firstChild.textContent = name;
   }
   else {
@@ -5916,7 +5978,8 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     answer.tools.forEach(tool => { if (tool.state === 'running') { tool.state = 'interrupted'; paintChatTool(node, tool); } });
     if (reason) answer.text += (answer.text ? '\n\n' : '') + reason;
     else if (!answer.text && !answer.tools.length && !answer.noResponse) answer.text = rt('本轮已结束', 'Turn ended', 'ターンが終了しました');
-    paintNow();
+    if (!node.isConnected && reason) node.innerHTML = md(answer.text);
+    else paintNow();
   };
   return turn;
 }
@@ -6063,12 +6126,12 @@ async function sendChat(mode = 'auto') {
   return streamChat(v, { turn, prompt, images, model });
 }
 async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), reconnect = false, paintHistory }) {
-  const abort = new AbortController(); chatAbort = abort;
+  const abort = new AbortController();
   let resolveReady, rejectReady;
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; }); ready.catch(() => {});
   let resolveFinished;
   const finished = new Promise(resolve => { resolveFinished = resolve; });
-  const run = v.run = { abort, model, finished, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', ready, inputChain: Promise.resolve(), statusCopy: [''], get lastStatus() { return rt(...this.statusCopy); }, permissions: new Map(), metaSeen: false, ended: false };
+  const run = v.run = { abort, model, reconnect, finished, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', ready, inputChain: Promise.resolve(), statusCopy: [''], get lastStatus() { return rt(...this.statusCopy); }, permissions: new Map(), metaSeen: false, ended: false };
   let status = $('#chat-status');
   let replay = paintHistory ? [] : null;
   run.restoring = !!paintHistory;
@@ -6137,25 +6200,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       run.nativeAttached = !!payload.nativeAttached;
       run.model = payload.requestedModel ?? run.model;
       // Engines may mint the thread id on the CLI side: replace the id the browser pre-allocated for a new chat.
-      if (payload.sessionId && v.sessionId !== payload.sessionId) {
-        const previous = v.sessionId, item = state.items.find(entry => entry.key === previous);
-        v.sessionId = payload.sessionId; v.modelState = null; v.transcriptModel = null; v.modelChecked = 0;
-        if (item && payload.handoff) {
-          const named = listedConversation(previous);
-          const destination = state.items.find(row => row.key === payload.sessionId);
-          const stage = destination || { key:payload.sessionId, name:named.name, titleSource:named.titleSource, titleUpdatedAt:named.titleUpdatedAt, origin:'user' };
-          Object.assign(stage, { previousSessionId:payload.handoff.previousSessionId || previous, engine:payload.engine,
-            machineId:payload.machineId, cwd:payload.cwd, repository:payload.worktree?.repository || payload.cwd, running:true, last:Date.now() });
-          if (!destination) { state.items.unshift(stage); v.optimisticItem = stage; }
-        } else if (item && !state.items.some(row => row.key === payload.sessionId)) {
-          item.key = payload.sessionId; item.engine = payload.engine;
-        }
-        sessionListRevision++;
-        const cached = chatPageCache.get(previous);
-        if (cached?.view === v) { chatPageCache.delete(previous); chatPageCache.set(payload.sessionId, cached); }
-        sessionVisitHistory.updateId(previous, payload.sessionId);
-        if (state.current === previous) { state.current = payload.sessionId; if (state.type === 'sessions') { writeRoute(); renderList(); } }
-      }
+      if (payload.sessionId && v.sessionId !== payload.sessionId) adoptChatSessionId(v, payload);
       if (payload.engine) v.engine = payload.engine;
       if (payload.cwd) v.cwd = payload.cwd;
       if (payload.machineId) v.machineId = payload.machineId;
@@ -6182,7 +6227,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         }
       }
       v.liveId = payload.sessionId; v.lastReplayJobId = payload.jobId; resolveReady(); updateChatSendState(v); refreshRoutes();
-      if (!shown) return;
+      if (!shown) { abort.abort(); return; }
       const picker = $('#chat-engine-picker');
       if (shown && picker) { picker.disabled = false; picker.value = v.engine; syncChatPicker(picker); }
       if (shown && !$('#chat-detail')) {
@@ -6372,8 +6417,11 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     }
     rejectReady(new Error(rt('会话连接已结束', 'Session connection ended', 'セッション接続が終了しました')));
     run.turns.forEach(item => { if (!item.finished) item.finish(rt('会话连接已结束', 'Session connection ended', 'セッション接続が終了しました')); });
+    if (!run.metaSeen && !reconnect && v.optimisticItem?.running) {
+      v.optimisticItem.running = false;
+      if (state.type === 'sessions') renderList();
+    }
     if (v.run === run) { v.run = null; if (run.nativeAttached && visible()) { v.followRevision = ''; paintNativeQueue(v, null, v.messages); } }
-    if (chatAbort === abort) chatAbort = null;
     delete status.dataset.activity;
     updateChatSendState(v); if (visible()) { status.finalCopy = run.lastStatus ? run.statusCopy : ['完成', 'Done', '完了']; status.textContent = rt(...status.finalCopy); }
   }

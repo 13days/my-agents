@@ -2472,6 +2472,9 @@ const manager = createSessionManager({
       const inherited = handoff && manualTitleOf(sessionDirectory.findCached(handoff.previousSessionId), sessionStore.read()[handoff.previousSessionId], previous);
       const named = manualTitleOf(meta, conversations.get(id), inherited);
       const saved = sessionStore.update(id, { ...autoTitlePatch(meta, prompt, fp ? transcriptHead(fp).title : ''), ...named, ...created, lastAt: Date.now() });
+      // A short turn can return to the same set of running IDs as before it started.
+      // Retire that older directory snapshot as soon as the input is recorded.
+      sessionTitleRevision++;
       conversations.put(id, { ...created, ...(handoff ? { messages:previous?.messages || [] } : {}), title:saved.title, titleSource:saved.titleSource, titleUpdatedAt:saved.titleUpdatedAt, lastAt:saved.lastAt });
     },
   },
@@ -4309,7 +4312,9 @@ const server = http.createServer(async (req, res) => {
         let directoryItem = sessionDirectory.findCached(id);
         const metadata = sessionStore.read()[id];
         const saved = conversations.get(id);
-        if (!following && !directoryItem && !metadata?.machineId && !metadata?.node && !saved?.machineId && !transcriptPathFor(id) && !codexSessions.pathFor(id)) {
+        // A transcript poll can beat the sidebar after reconnecting. Resolve an unknown
+        // owner just as for a normal history read, then reuse the cached location.
+        if (!directoryItem && !metadata?.machineId && !metadata?.node && !saved?.machineId && !transcriptPathFor(id) && !codexSessions.pathFor(id)) {
           directoryItem = (await sessionDirectory.list()).sessions.find(item => item.id === id);
         }
         const owner = metadata?.machineId || metadata?.node || saved?.machineId || directoryItem?.machineId || machineId();
