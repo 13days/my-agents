@@ -4644,6 +4644,9 @@ function chatFollowsTail(box) {
   return box.followingTail;
 }
 function settleChatScroll(box, follow = chatFollowsTail(box)) {
+  // Native scroll anchoring must not fight tail-follow as offscreen rows unlock.
+  // Readers browsing older messages still retain normal browser anchoring.
+  box.style.overflowAnchor = follow ? 'none' : '';
   if (follow) box.scrollTop = box.scrollHeight;
   box.followingTail = follow;
   box.lastChatScrollTop = box.scrollTop;
@@ -4681,7 +4684,22 @@ function mountChatToolbar() {
   $('#chat-toolbar').replaceChildren(...(actions ? [actions] : []));
   if (actions) paintChatTrail(chatView);
 }
+function rememberChatMessageSizes(box) {
+  // Detaching a cached page loses the browser's remembered intrinsic sizes.
+  // Batch reads before writes so six huge messages do not cause six layouts.
+  const rows = Array.from(box.querySelectorAll('.chat-transcript > .chat-message'));
+  const heights = rows.map(row => {
+    const style = getComputedStyle(row);
+    // Intrinsic sizes describe the content box, even with border-box sizing.
+    return row.getBoundingClientRect().height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+      - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
+  });
+  rows.forEach((row, i) => {
+    if (heights[i] > 0) row.style.containIntrinsicBlockSize = `auto ${heights[i]}px`;
+  });
+}
 function rememberChatPage() {
+  stopChatHistoryFollow();
   if(state.type!=='sessions'||!$('#chat-messages'))return;
   const confirmation = $('#chat-native-queue [data-queue-confirm]');
   if (confirmation && !confirmation.hidden) $('#chat-native-queue [data-queue-cancel]')?.click();
@@ -4693,6 +4711,7 @@ function rememberChatPage() {
     const item = state.items.find(item => item.key === chatView.sessionId);
     if (item) item.running = true;
   }
+  rememberChatMessageSizes(box);
   chatPageCache.delete(key);
   chatPageCache.set(key,{view:chatView,nodes:Array.from($('#render').childNodes),title:$('#title').firstChild.textContent,path:$('#fpath').textContent,position:captureChatPosition(box), reconcile:!!chatView.run || !!chatView.needsReconcile});
   while(chatPageCache.size>8)chatPageCache.delete(chatPageCache.keys().next().value);
@@ -5701,7 +5720,8 @@ function paintNativeQueue(v, run, messages) {
 function startChatHistoryFollow(v) {
   stopChatHistoryFollow();
   let stopped = false, timer;
-  stopChatHistoryFollow = () => { stopped = true; clearTimeout(timer); };
+  const controller = new AbortController();
+  stopChatHistoryFollow = () => { stopped = true; clearTimeout(timer); controller.abort(); };
   const native = () => v.run?.nativeAttached && v.run.engine === 'claude';
   const busy = () => v.loadingOlder || v.changingModel || v.run?.restoring || (native() ? !v.run.replayed : Array.from(v.run?.turns.values() || []).some(turn => !turn.finished));
   const visible = () => chatView === v && state.type === 'sessions' && !!$('#chat-messages');
@@ -5713,7 +5733,7 @@ function startChatHistoryFollow(v) {
       const selection = getSelection();
       if (!v.sessionId || document.hidden || (splitFrame && !parent.splitWorkspaceView.visible()) || expandedWindow || busy() || (selection && !selection.isCollapsed)) return;
       const id = v.sessionId, run = v.run, seq = run?.lastSeq;
-      const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=${Math.max(30, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`);
+      const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=${Math.max(30, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`, null, { signal: controller.signal });
       if (!stopped && visible() && v.sessionId === id && !data.unchanged) updateChatMonitors(v, data);
       if (stopped || !visible() || v.sessionId !== id || v.run !== run || busy() || (!native() && run?.lastSeq !== seq) || data.unchanged || !Array.isArray(data.messages)) return;
       // A CLI may flush its transcript after its completion event. Never let
@@ -5769,7 +5789,8 @@ function startChatHistoryFollow(v) {
     } catch { /* Read-only observation retries; it never replays input. */ }
     finally { if (!stopped && visible()) timer = setTimeout(tick, 500); }
   }
-  timer = setTimeout(tick, 0);
+  // Let the selected cached view paint first; rapid navigation need not start a read.
+  timer = setTimeout(tick, 500);
 }
 async function loadOlderChat(v) {
   const button = $('#chat-older');

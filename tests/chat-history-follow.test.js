@@ -10,7 +10,7 @@ function setup(messages = [user('first'), answer('first reply')]) {
     set textContent(value) { this.childNodes = [value]; },
     get textContent() { return this.childNodes.map(child => child.textContent ?? child).join(''); },
   });
-  const timers = [], calls = [], box = { scrollHeight: 300, scrollTop: 12, clientHeight: 30, paints: 0, querySelectorAll: () => [], getBoundingClientRect: () => ({top:0}), firstElementChild: { replaceChildren() { box.paints++; } } };
+  const timers = [], calls = [], box = { style: {}, scrollHeight: 300, scrollTop: 12, clientHeight: 30, paints: 0, querySelectorAll: () => [], getBoundingClientRect: () => ({top:0}), firstElementChild: { replaceChildren() { box.paints++; } } };
   const summary = {}, list = { replaceChildren(...items) { this.items = items; } };
   const control = () => ({ hidden:false, disabled:false, focus(){}, click(){ this.onclick?.(); } });
   const buttons = Object.fromEntries(['[data-clear-pending]', '[data-queue-accept]', '[data-queue-cancel]', '[data-queue-status]'].map(k => [k, control()]));
@@ -19,7 +19,7 @@ function setup(messages = [user('first'), answer('first reply')]) {
   const queue = { dataset: {}, isConnected:true, querySelector: selector => selector === 'ul' ? list : selector === 'summary' ? summary : buttons[selector] };
   const view = { sessionId: 'original-thread', messages };
   let incoming = { messages: [...messages, user('CLI second'), answer('CLI reply')], messageCount: 4, revision: 'next' };
-  const context = vm.createContext({ updateChatMonitors() {}, installWindowControls() {}, splitFrame: null, lang: 'zh', chatView: view, state: { type: 'sessions' }, expandedWindow: null,
+  const context = vm.createContext({ AbortController, updateChatMonitors() {}, installWindowControls() {}, splitFrame: null, lang: 'zh', chatView: view, state: { type: 'sessions' }, expandedWindow: null,
     getSelection: () => null, $: selector => selector === '#chat-native-queue' ? queue : box, document: { hidden: false, createElement: element },
     api: async (...args) => { calls.push(args); return typeof incoming === 'function' ? incoming() : incoming; },
     setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
@@ -34,6 +34,25 @@ test('an open web page follows later CLI turns without replacing the composer or
   assert.equal(s.box.scrollTop, 12); assert.equal(s.box.paints, 1);
   assert.equal(s.calls[0][0], 'GET'); assert.match(s.calls[0][1], /source=transcript/);
   s.incoming({ unchanged: true, revision: 'next' }); await s.next(); assert.equal(s.box.paints, 1);
+});
+test('leaving a conversation aborts its in-flight transcript read and cannot repaint later', async () => {
+  const s = setup(); let respond;
+  s.incoming(() => new Promise(resolve => { respond = resolve; }));
+  const reading = s.next();
+  const signal = s.calls[0][3].signal;
+  assert.equal(signal.aborted, false);
+  vm.runInContext('stopChatHistoryFollow()', s.context);
+  assert.equal(signal.aborted, true);
+  respond({ messages: [user('obsolete result')], revision: 'old-view' });
+  await reading;
+  assert.equal(s.box.paints, 0);
+  assert.equal(s.view.messages[0].text, 'first');
+});
+test('starting another follow loop aborts the previous one', async () => {
+  const s = setup(); await s.next();
+  const first = s.calls[0][3].signal;
+  s.context.startChatHistoryFollow(s.view);
+  assert.equal(first.aborted, true);
 });
 test('native follow never overwrites a pending web turn or a response arriving during a read', async () => {
   const s = setup(); s.view.run = { turns: new Map([['web', { finished: false }]]) };

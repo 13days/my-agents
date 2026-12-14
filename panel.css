@@ -457,6 +457,9 @@ body:has(.chat-shell) #toBottom { display: none !important; }
 .chat-welcome .empty-icon { width: 54px; height: 54px; margin: 0 0 6px; border-radius: 15px; }
 .chat-welcome h3 { margin: 12px 0 5px; color: var(--text); font-size: 1rem; font-weight: 550; }
 .chat-welcome p { max-width: 440px; font-size: 0.75rem; }
+/* Keep offscreen long transcripts searchable, without laying out every line on a session switch.
+   Only estimate the block axis: an inline-size placeholder would change bubble wrapping. */
+.chat-transcript > .chat-message { content-visibility: auto; contain-intrinsic-block-size: auto 150px; }
 .chat-message { max-width: 90%; padding: 12px 15px; border: 1px solid var(--border); border-radius: 10px; background: #1d2024; }
 .chat-message.user { align-self: flex-end; border-color: #8b8cf828; background: #8b8cf80b; }
 .chat-message.assistant { align-self: flex-start; }
