@@ -35,6 +35,8 @@ If `whoami` fails—or returns `http://127.0.0.1:4321` with empty `sessions` / `
 4. **Multi-endpoint failover**: Paired `ma_agent_*` profiles cache cluster member addresses from `redeem` and `capabilities`. `whoami` shows `preferredPanel`, active `panel`, and `endpoints`. The CLI tries `preferredPanel` first and verifies backup panels via HMAC challenge (`agent-access/endpoint-proof`) before sending credentials; HTTPS never downgrades to HTTP and non-loopback never switches to `127.0.0.1`. Local `owner` credentials stay pinned to one panel.
 5. **Failover does not migrate state**: Running jobs, worktrees, transcripts and proxy diagnostics remain on their original machine. Always preserve explicit `--machine-id` and `--message-id`.
 
+To open a connection in the web UI, use the path from `my-agents remote panel views`: `im.agents` for external agent authorizations or `im.devices` for browser sign-in on another device.
+
 ### Mode B — Deploy a new panel on the current machine
 Only when the user explicitly confirms they have no existing panel and want to host on this machine (warn first if inside an ephemeral sandbox).
 1. Install `@13days/my-agents` and start/install via `my-agents service install` (macOS LaunchAgent, Linux systemd, or PID fallback) or `docs/agent-install.md`.

@@ -105,9 +105,11 @@ test('cluster response renders health, membership, gateways, and transfer candid
   assert.match(section.innerHTML, /On standby/);
   assert.match(section.innerHTML, /data-cluster-transfer="linux"/);
   assert.doesNotMatch(section.innerHTML, /data-copy-panel-link/);
-  const header = html.slice(html.indexOf("viewHeading('proxy', `"), html.indexOf('<section id="cluster-panel"'));
-  assert.match(header, /<button[^>]* data-copy-panel-link/);
-  assert.match(header, /<button[^>]* data-agent-access/);
+  const proxy = html.slice(html.indexOf('async function renderProxyTab('));
+  assert.doesNotMatch(proxy, /data-copy-panel-link|data-agent-access/);
+  const access = html.slice(html.indexOf('async function renderIMAccess('), html.indexOf('const $ ='));
+  assert.match(access, /openAgentAccess\(\{api, rt, container/);
+  assert.match(access, /renderDeviceAccess\(container/);
   assert.doesNotMatch(section.innerHTML, /IM ingress|Agent runtime|Panel link/, 'no internal jargon');
 });
 

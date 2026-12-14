@@ -158,7 +158,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     return single;
   }
   const detailed = msg => msg.chatType === 'p2p' || config.allowedChatIds.includes(msg.chatId);
-  const managementNotice = msg => send(msg, { text: '此群使用普通文字回复，处理时显示思考表情。请在「IM 接入」逐项授权此群后使用会话管理功能。/new 在默认项目新建会话；/stop 停止当前任务。' });
+  const managementNotice = msg => send(msg, { text: '此群使用普通文字回复，处理时显示思考表情。请在「接入方式 → 飞书 / Lark」逐项授权此群后使用会话管理功能。/new 在默认项目新建会话；/stop 停止当前任务。' });
   // Detailed chats choose task cards (default) or plain Markdown messages, per chat.
   const replyFormat = msg => ['markdown', 'wide'].includes(state.replyFormats?.[msg.chatId]) ? state.replyFormats[msg.chatId] : 'card';
   const REPLY_FORMATS = { card: 'card', '卡片': 'card', wide: 'wide', fill: 'wide', '宽屏': 'wide', markdown: 'markdown', md: 'markdown', text: 'markdown', '文本': 'markdown' };
@@ -558,7 +558,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (now() - attempts.at > 60000) { attempts.count = 0; attempts.at = now(); }
     attempts.count++; pairAttempts.set(msg.senderId, attempts);
     const valid = msg.chatType === 'p2p' && attempts.count <= 5 && pairing && pairing.expires > now() && typeof code === 'string' && code.length === pairing.code.length && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(pairing.code));
-    if (!valid) { await send(msg, { text: '配对未成功。请在「IM 接入」生成配对码，再私聊发送 /pair 配对码。' }); return; }
+    if (!valid) { await send(msg, { text: '配对未成功。请在「接入方式 → 飞书 / Lark」生成配对码，再私聊发送 /pair 配对码。' }); return; }
     config.allowedUserIds = [...new Set([...config.allowedUserIds, msg.senderId])]; pairing = null; atomic(configFile, config);
     await send(msg, { text: '配对完成。发送 /sessions 查看会话，/new 选择项目，/help 查看命令。' });
   }
@@ -870,7 +870,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (config.disabledUserIds.includes(msg.senderId)) return;
     const text = commandText(msg, channel?.botIdentity), match = text.match(/^\/(\w+)(?:\s+([\s\S]*))?$/), name = match?.[1]?.toLowerCase(), command = name === 'session' ? 'sessions' : name, arg = match?.[2]?.trim() || '';
     if (command === 'pair') { await pair(msg, arg); return; }
-    if (!allowed(msg)) { if (msg.chatType === 'p2p') await send(msg, { text: '此账号尚未配对。请在「IM 接入」生成配对码，再发送 /pair 配对码。' }); return; }
+    if (!allowed(msg)) { if (msg.chatType === 'p2p') await send(msg, { text: '此账号尚未配对。请在「接入方式 → 飞书 / Lark」生成配对码，再发送 /pair 配对码。' }); return; }
     const key = scope(msg), binding = state.bindings[key];
     const engines = catalog();
     if (command === 'panel') {
@@ -1379,7 +1379,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
         `- \`/new\` 选择项目和引擎（${catalog().list.map(engine => engine.label).join(' / ')}）`,
         '- `/sessions` 查看并切换会话 · `/model` 切换模型 · `/help` 全部命令',
         '- 拉我进群后 @我，就能在群里或话题里使用'];
-      if (!callbacks) lines.push('', '卡片上的按钮暂未开通：点击按钮时如果飞书弹出「尚未配置卡片回调」，选「立即配置」即可；也可以在面板「IM 接入」里点「启用卡片按钮」。');
+      if (!callbacks) lines.push('', '卡片上的按钮暂未开通：点击按钮时如果飞书弹出「尚未配置卡片回调」，选「立即配置」即可；也可以在面板「接入方式 → 飞书 / Lark」里点「启用卡片按钮」。');
       return sendMarkdown(channel, { chatId: openId }, lines.join('\n'));
     },
     // Plain notice to a user from this bot (used by the watchdog); never throws on content.

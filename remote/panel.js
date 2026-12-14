@@ -105,7 +105,7 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
       if (!revoked) access.revoke(parts[2]);
       return display(200,{revoked:true});
     }
-    if (op.name === 'panel.views') return display(200,{views:views.map(name=>({name,path:'/'+name}))});
+    if (op.name === 'panel.views') return display(200,{views:[...views.map(name=>({name,path:'/'+name})), ...['feishu','wecom','agents','devices'].map(channel=>({name:'im.'+channel,path:'/im?channel='+channel}))]});
     if (op.name === 'sessions.find') {
       const {sessions,unavailable} = await directory.list({ cachedPeers: url.searchParams.get('cachedPeers') === '1' });
       const byId = new Map();

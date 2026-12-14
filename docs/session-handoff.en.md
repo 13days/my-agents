@@ -10,7 +10,7 @@ Ask Codex in the terminal to summarize the last three commits. On the way out, f
 
 In **Sessions**, tap the search icon or press **⌘K / Ctrl+K**. Search for a project, a tag or a phrase you remember. Open a result to see tool progress and send a follow-up. On desktop, drag another conversation to the edge of the current one to watch implementation and tests side by side. [Search and split view](workbench.en.md#find-a-previous-answer)
 
-To continue on your phone, keep the execution machine online and connect the phone to a LAN or VPN that reaches the panel. In your signed-in panel choose **Computers & AI accounts → Copy sign-in link** and open the link in your phone browser. Redeem it once within ten minutes. Bookmark the regular panel address for later visits in the same browser.
+To continue on your phone, keep the execution machine online and connect the phone to a LAN or VPN that reaches the panel. In your signed-in panel choose **Ways to connect → Other devices → Copy sign-in link** and open the link in your phone browser. Redeem it once within ten minutes. Bookmark the regular panel address for later visits in the same browser.
 
 <picture>
   <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/web-mobile-en.webp">
@@ -19,7 +19,7 @@ To continue on your phone, keep the execution machine online and connect the pho
 
 ## Feishu and Lark
 
-Connect a bot under **Chat apps → Feishu**. Suppose a teammate posts a screenshot of the checkout page, then adds “the button is covered at 375 px.” Mention the bot in that thread and ask it to fix the issue and test 320 px too. It passes the messages it can read, their senders and available images to the engine, then replies in the thread. Open **Sessions** on the web to see the same exchange.
+Connect a bot under **Ways to connect → Feishu**. Suppose a teammate posts a screenshot of the checkout page, then adds “the button is covered at 375 px.” Mention the bot in that thread and ask it to fix the issue and test 320 px too. It passes the messages it can read, their senders and available images to the engine, then replies in the thread. Open **Sessions** on the web to see the same exchange.
 
 In a DM you can ask directly. To continue terminal work, send `/sessions design-kit` in an authorized chat, choose **Switch** on the matching session and send your next question. [Feishu commands and group access (中文)](feishu-interaction.md) · [Dispatch through a Feishu AI colleague](ai-colleague.en.md)
 
@@ -27,7 +27,7 @@ In a DM you can ask directly. To continue terminal work, send `/sessions design-
 
 ## WeCom
 
-Connect the bot under **Chat apps → WeCom**, using **API mode → Long connection**. Have the intended owner send the first DM, `/whoami`. In the panel, enable owner access to panel and terminal sessions in DMs. You can now follow up with text, a voice message or a quote. [Setup and chat permissions (中文)](im-channels.md)
+Connect the bot under **Ways to connect → WeCom**, using **API mode → Long connection**. Have the intended owner send the first DM, `/whoami`. In the panel, enable owner access to panel and terminal sessions in DMs. You can now follow up with text, a voice message or a quote. [Setup and chat permissions (中文)](im-channels.md)
 
 1. Send `/sessions design-kit` in a DM and find the original checkout conversation.
 2. If it is the first result, send `/use 1`, then ask “Did the test at 375 px pass?” Use `/new` to start a separate task.

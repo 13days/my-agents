@@ -1,5 +1,5 @@
-// Owner-facing pairing and grant management. Only the issuing dialog holds the one-time command.
-window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGrantId, onClose }) {
+// Owner-facing pairing and grant management. The issuing view holds the one-time command until it closes.
+window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGrantId, onClose, container, signal }) {
   const existing = document.querySelector('.agent-access-dialog[open]');
   if (existing) { existing.focus(); return; }
 
@@ -9,12 +9,13 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     manage: [rt('面板管理', 'Manage panel', 'パネル管理'), rt('可跨项目执行任务，并管理机器、账号和聊天软件连接。', 'Run tasks across projects and manage machines, accounts and chat connections.', '複数のプロジェクトでタスクを実行し、マシン、アカウント、チャット接続を管理できます。')],
   };
   const install = 'npm install -g --ignore-scripts @13days/my-agents && my-agents skill install both';
-  const dialog = document.createElement('dialog');
-  dialog.className = 'session-dialog agent-access-dialog';
+  const dialog = document.createElement(container ? 'section' : 'dialog');
+  dialog.className = container ? 'agent-access-page' : 'session-dialog agent-access-dialog';
+  const isOpen = () => container ? dialog.isConnected && !signal.aborted : dialog.open;
   dialog.setAttribute('aria-labelledby', 'agent-access-title');
   dialog.innerHTML = `<header class="agent-access-head"><span class="agent-access-symbol">${icon('agents')}</span>
     <h3 id="agent-access-title">${esc(rt('外部 Agent', 'External agents', '外部 Agent'))}</h3>
-    <button type="button" class="btn agent-access-close" data-close aria-label="${esc(rt('关闭', 'Close', '閉じる'))}">×</button></header>
+    ${container ? '' : `<button type="button" class="btn agent-access-close" data-close aria-label="${esc(rt('关闭', 'Close', '閉じる'))}">×</button>`}</header>
     <div class="agent-switch" role="group" aria-label="${esc(rt('授权管理', 'Access management', '認可管理'))}">
       <button type="button" data-view="list" disabled>${esc(rt('授权列表', 'Authorizations', '認可一覧'))} <span data-count></span></button>
       <button type="button" data-view="new" disabled>${esc(rt('新增连接', 'New connection', '接続を追加'))}</button>
@@ -113,7 +114,7 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     const turn = ++revision;
     try {
       const data = await api('GET', 'agent-access?machineId=local&fresh=1', null, { signal: abort.signal });
-      if (turn !== revision || !dialog.open) return;
+      if (turn !== revision || !isOpen()) return;
       if (view && JSON.stringify(grants) !== JSON.stringify(data.grants)) changed = true;
       grants = data.grants;
       if (!get('[data-retry]').hidden) notice();
@@ -134,7 +135,7 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
       if (turn !== revision || abort.signal.aborted) return;
       notice(error.message, true); get('[data-retry]').hidden = false;
     } finally {
-      if (turn === revision && dialog.open && (issued || grants.some(g => !g.pairedAt))) timer = setTimeout(refresh, 2000);
+      if (turn === revision && isOpen() && (issued || grants.some(g => !g.pairedAt))) timer = setTimeout(refresh, 2000);
     }
   }
   dialog.querySelectorAll('[data-view]').forEach(button => button.onclick = () => {
@@ -153,11 +154,11 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     try {
       await api('DELETE', 'agent-access/' + encodeURIComponent(revoking)); changed = true;
       if (issued?.id === revoking) showIssued(null);
-      if (!dialog.open) { onClose?.(); return; }
+      if (!isOpen()) { onClose?.(); return; }
       notice(rt('授权已撤销。','Authorization revoked.', '認可を取り消しました。'));
       grants = grants.filter(g => g.id !== revoking);
-    } catch (error) { if (dialog.open) notice(error.message, true); }
-    finally { confirming = revoking = ''; if (dialog.open) { paintList(); await refresh(); } }
+    } catch (error) { if (isOpen()) notice(error.message, true); }
+    finally { confirming = revoking = ''; if (isOpen()) { paintList(); await refresh(); } }
   };
 
   get('[data-another]').onclick = () => { showIssued(null); fields.name.value = ''; notice(); fields.name.focus(); };
@@ -197,7 +198,7 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     notice();
     try {
       const info = await api('GET','agent-access?machineId=' + encodeURIComponent(target), null, { signal: abort.signal });
-      if (!dialog.open) return;
+      if (!isOpen()) return;
       if (info.unavailable || (target !== 'auto' && !info.lanOrigin)) throw Error(rt('接入电脑暂时离线，请重新选择或稍后重试。','The selected computer is unavailable. Choose another or retry.', '接続マシンがオフラインです。別のマシンを選ぶか、後で再試行してください。'));
       const url = new URL(info.lanOrigin || location.origin);
       if (!['https:', 'http:'].includes(url.protocol)) throw Error(rt('面板地址无效。','Invalid panel address.', '無効なパネルアドレスです。'));
@@ -214,33 +215,43 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
       if (fields.canSendIM && !fields.canSendIM.checked) payload.canSendIM = false;
       const row = await api('POST','agent-access/pair', payload);
       changed = true;
-      if (!dialog.open) { onClose?.(); return; }
+      if (!isOpen()) { onClose?.(); return; }
       showIssued({ id:row.id, name, expiresAt:row.expiresAt, target:machines.get(info.machineId) || url.host,
         command:`printf '%s\\n' '${row.code}' | my-agents remote connect '${address}' --code-stdin` });
       if (view === 'new') get('[data-copy="pair"]').focus();
       if (info.loopback) notice(rt('面板仅监听本机，跨设备连接需使用 SSH 隧道。','This panel listens on loopback. Use an SSH tunnel from another device.', 'パネルはローカル接続のみ許可しています。別の端末から接続するには SSH トンネルを使用してください。'));
       await refresh();
-    } catch (error) { if (dialog.open) notice(error.message,true); }
+    } catch (error) { if (isOpen()) notice(error.message,true); }
     finally {
       get('[data-fields]').disabled = false;
       get('[data-issue]').textContent = rt('生成配对命令','Create pairing command', 'ペアリングコマンドを生成');
     }
   };
 
-  get('[data-close]').onclick = () => dialog.close();
-  dialog.onclick = e => {
-    if (e.target !== dialog) return;
-    const r = dialog.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
-  };
-  dialog.addEventListener('close', () => { ++revision; abort.abort(); clearTimeout(timer); dialog.remove(); if (changed) onClose?.(); });
-  document.body.append(dialog); dialog.showModal();
+  function dispose() {
+    ++revision; abort.abort(); clearTimeout(timer); dialog.remove();
+    if (changed) onClose?.();
+  }
+  if (container) {
+    if (signal.aborted) return;
+    signal.addEventListener('abort', dispose, {once:true});
+    container.append(dialog);
+  } else {
+    get('[data-close]').onclick = () => dialog.close();
+    dialog.onclick = e => {
+      if (e.target !== dialog) return;
+      const r = dialog.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+    };
+    dialog.addEventListener('close', dispose, {once:true});
+    document.body.append(dialog); dialog.showModal();
+  }
   async function load() {
     get('[data-retry]').hidden = true; notice(rt('正在读取授权…','Loading authorizations…', '認可を読み込み中…'));
     try {
       const getData = path => api('GET', path, null, { signal:abort.signal });
       const [ws, cluster, eng] = await Promise.all([getData('workspaces').catch(() => ({})), getData('cluster').catch(() => ({})), getData('engines').catch(() => ({}))]);
-      if (!dialog.open) return;
+      if (!isOpen()) return;
       for (const m of cluster.members || []) machines.set(m.id, m.label || m.id);
       for (const m of ws.machines || []) machines.set(m.id, m.label || m.id);
       for (const p of ws.config?.projects || []) projects.set(p.id,p.name);
@@ -271,10 +282,10 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
       form.querySelector('[value="project"]').disabled = !projects.size;
       fields.role.value = projects.size ? 'project' : 'read';
       paintRole(); loading = false; notice(); await refresh();
-      if (!dialog.open) return;
+      if (!isOpen()) return;
       for (const button of dialog.querySelectorAll('[data-view]')) button.disabled = false;
       if (focusGrantId) list.querySelector(`[data-grant="${CSS.escape(focusGrantId)}"]`)?.focus();
-    } catch (error) { if (dialog.open) { notice(error.message,true); get('[data-retry]').hidden = false; } }
+    } catch (error) { if (isOpen()) { notice(error.message,true); get('[data-retry]').hidden = false; } }
   }
   get('[data-retry]').onclick = () => loading ? load() : refresh();
   await load();

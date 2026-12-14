@@ -60,7 +60,7 @@ async function secret(address = '') {
     return text;
   }
   if (isSSH() && address) {
-    process.stderr.write(`检测到 SSH 会话：请在本地浏览器打开 ${address}/settings 生成外部 Agent 配对码后粘贴到此处。\n`);
+    process.stderr.write(`检测到 SSH 会话：请在本地浏览器打开 ${address}/im?channel=agents 生成外部 Agent 配对码后粘贴到此处。\n`);
   }
   process.stderr.write('配对码或凭证（隐藏输入）：');
   const output=new Writable({write(_chunk,_encoding,callback){callback();}});

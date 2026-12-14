@@ -225,7 +225,7 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
     }
     if (!authorized()) {
       record('restricted');
-      if (!group) await answer('你的企业微信 UserID 是 ' + user + '。请让面板管理员在「聊天软件 → 企业微信」添加这个成员。');
+      if (!group) await answer('你的企业微信 UserID 是 ' + user + '。请让面板管理员在「接入方式 → 企业微信」添加这个成员。');
       return;
     }
     const source = body.msgtype === 'voice' ? body.voice?.content : body.text?.content;

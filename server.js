@@ -269,7 +269,7 @@ if (['help', '--help', '-h'].includes(CLI_CMD)) {
   console.log('my-agents install-proxy    add a smart `claude` wrapper to your shell rc');
   console.log('my-agents uninstall-proxy  remove it');
   console.log(`\nWeb help        http://127.0.0.1:${PORT}/guide`);
-  console.log(`Chat apps       http://127.0.0.1:${PORT}/im`);
+  console.log(`Ways to connect http://127.0.0.1:${PORT}/im`);
   console.log('Feishu / Lark   /help opens session and task shortcuts, with commands for the current chat');
   console.log('WeCom           /help lists text commands, /new starts a conversation, /whoami shows your UserID');
   process.exit(0);
@@ -3153,7 +3153,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" });
         return res.end(pairApprovalHtml({ info, workspaces, coldStart, relayOrigin }));
       }
-      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已打开的面板进入「电脑与 AI 账号」，点击页面顶部的「复制登录链接」，或使用启动日志中的登录链接。'); }
+      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已登录的面板进入「接入方式 → 其他设备」，点击「复制登录链接」，或使用启动日志中的登录链接。'); }
       // A missing script must never receive the SPA document during a rolling update.
       if (/\.(?:js|mjs|css|woff2?|png|svg|ico|map)$/i.test(url.pathname) && (parts.length === 1 || ['assets', 'vendor', 'themes'].includes(parts[0]))) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });

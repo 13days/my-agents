@@ -51,7 +51,7 @@ applyFontScale(savedFontScale);
 <button type="button" class="tab" data-type="heartflow" title="助理 (Beta)"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M4 5h16v11H9l-5 4V5Z"/><path d="M8 9h8M8 12h5"/></svg><span class="nav-label">助理 (Beta)</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="capabilities" title="工具箱"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M10 12v3h4v-3"/></svg><span class="nav-label">工具箱</span></button>
 <div class="nav-group-label" data-nav-group="连接">连接</div>
-<button type="button" class="tab" data-type="im" title="聊天软件"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H9l-5 4V4Z"/></svg><span class="nav-label">聊天软件</span><span class="cnt"></span></button>
+<button type="button" class="tab" data-type="im" title="接入方式"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 12h10M12 7v10M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z"/></svg><span class="nav-label">接入方式</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="proxy" title="电脑与 AI 账号"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M12 10v4"/></svg><span class="nav-label">电脑与 AI 账号</span><span class="cnt"></span></button>
 <div class="nav-group-label" data-nav-group="更多">更多</div>
 <button type="button" class="tab" data-type="stats" title="工作报告"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6"/></svg><span class="nav-label">工作报告</span><span class="cnt"></span></button>
@@ -178,13 +178,13 @@ function userGuideSections() {
       copy('先在执行机器安装需要的 CLI，再配置共享账号池或完成正常登录。面板不会替你创建模型服务账号。', 'Install and sign in to the CLIs on the execution machine. Confirm they work in a terminal; the panel does not create model-service accounts.', '実行マシンに必要な CLI をインストールし、共有アカウントプールを設定するかログインしてください。モデルサービスのアカウントはご自身で用意してください。'),
       copy('打开「电脑与 AI 账号 → 连接电脑」查看哪些电脑在线，在同页选择默认执行机器和项目文件夹。', 'Open Computers & AI accounts → Computers to see which computers are online. Choose the default execution machine and project folders on the same page.', '「マシンと AI アカウント → マシンを接続」でオンライン状態を確認し、既定の実行マシンとプロジェクトフォルダーを選んでください。'),
       copy('进入「会话 → 新对话」，确认执行机器、项目和引擎，再发送任务。并发修改同一仓库时，使用独立工作区。', 'Open Sessions → New chat. Check the execution machine, project and engine before sending. Use isolated workspaces for concurrent changes to one repository.', '「会話 → 新しいチャット」で実行マシン、プロジェクト、エンジンを確認してから送信します。同じリポジトリを並行して変更する場合は独立した作業ツリーを使ってください。'),
-      copy('需要从聊天工具使用时，再去「聊天软件」连接机器人、配置权限和默认执行机器。', 'To work from messaging tools, connect a bot under Messaging apps and configure access and the default execution machine.', 'チャットアプリを使うには「チャットアプリ」でボットに接続し、権限と既定の実行マシンを設定してください。'),
+      copy('需要从聊天工具使用时，再去「接入方式」连接机器人、配置权限和默认执行机器。', 'To work from messaging tools, connect a bot under Ways to connect and configure access and the default execution machine.', 'チャットアプリを使うには「接続方法」でボットに接続し、権限と既定の実行マシンを設定してください。'),
     ], target: 'sessions', action: copy('打开会话', 'Open sessions', '会話を開く') },
     { id: 'external-agent', title: copy('从外部 Agent 发起任务', 'Start work from an external agent', '外部 Agent からタスクを開始'), lead: copy('让能运行命令的飞书 AI 员工、OpenClaw、Codex 或 Claude Code 使用 my-agents skill，查找原会话、选择执行机器、跟进任务并取回结果。', 'Give a shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code the my-agents skill to find a conversation, choose an execution machine, track work and retrieve results.', 'コマンドを実行できる Feishu AI 従業員、OpenClaw、Codex、Claude Code は my-agents skill で会話の検索、実行先の選択、進捗確認、結果の取得ができます。'), steps: [
       copy('在调用方安装 CLI：npm install --global --ignore-scripts @13days/my-agents。', 'On the caller, install the CLI with npm install --global --ignore-scripts @13days/my-agents.', '呼び出し側に CLI をインストールします：npm install --global --ignore-scripts @13days/my-agents。'),
       copy('运行 my-agents skill install both 安装到 Codex 和 Claude Code。其他 Agent 用 my-agents skill install --dir <技能目录>，然后重新加载技能。', 'Run my-agents skill install both for Codex and Claude Code. For other agents use my-agents skill install --dir <skills-directory>, then reload skills.', 'Codex と Claude Code には my-agents skill install both、他の Agent には my-agents skill install --dir <スキルディレクトリ> を実行し、スキルを再読み込みしてください。'),
-      copy('打开下方配对窗口，点「新增连接」。要在指定项目执行任务，选「单项目协作」，再将生成的完整配对命令复制到调用方终端执行。', 'Open New connection in the pairing dialog below. Choose One project to run tasks in a specific project, then copy and run the generated pairing command in the caller’s terminal.', '下のペアリング画面で接続を追加します。特定のプロジェクトで実行するには単一プロジェクトの共同作業を選び、生成されたコマンドを呼び出し側の端末で実行してください。'),
-    ], target: 'agent-access', action: copy('连接外部 Agent', 'Connect an agent', '外部 Agent を接続') },
+      copy('打开「接入方式 → 外部 Agent」，点「新增连接」。要在指定项目执行任务，选「单项目协作」，再将生成的完整配对命令复制到调用方终端执行。', 'Choose Ways to connect → External agents → New connection. Choose One project to run tasks in a specific project, then copy and run the generated pairing command in the caller’s terminal.', '「接続方法 → 外部 Agent」で接続を追加します。特定のプロジェクトで実行するには単一プロジェクトの共同作業を選び、生成されたコマンドを呼び出し側の端末で実行してください。'),
+    ], target: 'im', channel: 'agents', action: copy('连接外部 Agent', 'Connect an agent', '外部 Agent を接続') },
     { id: 'roles', title: copy('面板、主节点、执行机器分别是什么', 'Panels, IM leaders and execution machines', 'パネル、IM リーダー、実行マシンについて'), lead: copy('看页面的机器、接收机器人消息的机器、实际运行代码的机器，可以各不相同。', 'The machine serving the page, the one receiving bot messages, and the one running your code can be different.', '画面を提供するマシン、ボットのメッセージを受信するマシン、コードを実行するマシンはそれぞれ異なる場合があります。'), rows: [
       [copy('当前面板', 'This panel', '現在のパネル'), copy('浏览器正在访问的 my-agents 服务。打开另一台面板，不等于把任务搬到另一台机器。', 'The my-agents service open in your browser. Opening another panel does not move tasks to it.', 'ブラウザーで開いている my-agents サービスです。別のパネルを開いてもタスクの実行先は変わりません。')],
       [copy('IM 主节点', 'IM leader', 'IM リーダー'), copy('集群中取得多数派租约、负责机器人连接与共享配置的面板。只有有效主节点接收机器人消息。', 'The panel holding a majority lease for the bot connection and shared configuration. Only a valid leader receives bot messages.', 'クラスターの過半数からリースを取得し、ボット接続と共有設定を担当するパネルです。有効なリーダーのみがボットのメッセージを受信します。')],
@@ -215,8 +215,8 @@ function userGuideSections() {
       ['DeepSeek Harness', copy('执行机器安装 dsh 后，可在新对话里选择 Harness，并复用 Claude Code 的代理和模型。独立 Harness 网页的连接参数在「AI 账号 → DeepSeek Harness」。', 'Install dsh on the execution machine and select Harness in a new conversation to reuse Claude Code proxies and models. Find standalone connection details under AI accounts → DeepSeek Harness.', '実行マシンに dsh をインストールすると、新しい会話で Harness を選び、Claude Code のプロキシとモデルを利用できます。単独の Harness の接続情報は「AI アカウント → DeepSeek Harness」にあります。')],
       [copy('代理账号', 'Proxy account', 'プロキシアカウント'), copy('Claude Code 和 Codex 各自一个账号池，都支持订阅与代理；订阅在任一已接入机器正常登录后自动收录，无需点击导入。账号池不能代替目标机器上的 CLI 环境。', 'Manage provider accounts and request routing under AI accounts. This is distinct from execution machines and does not replace their CLI environment.', 'Claude Code と Codex にそれぞれサブスクリプションとプロキシ対応のアカウントプールがあります。接続マシンでのログインは自動で登録されます。実行先には CLI が必要です。')],
     ], target: 'sessions', action: copy('查看会话', 'View sessions', '会話を見る') },
-    { id: 'im', title: copy('飞书与 Lark', 'Feishu and Lark', 'Feishu と Lark'), lead: copy('发送 /help 可打开「找会话」和「新建任务」。简洁群仅显示该群可用的文字命令。', 'Send /help for Find session and New task. Basic groups receive commands for their access level.', '/help から会話の検索と新規タスクを開けます。簡易モードのグループでは利用可能なテキストコマンドを表示します。'), groups: feishuHelp(ENGINES.map(engine => engine.id), { copy }), note: copy('首次连接时在面板生成配对码，再私聊机器人发送 /pair 配对码。权限和回复格式按聊天生效。', 'For first-time pairing, generate a code in the panel and DM /pair CODE to the bot. Chat access and reply format apply per chat.', '初回はパネルでペアリングコードを生成し、個別チャットでボットに /pair コード を送信します。権限と返信形式はチャット単位で適用されます。'), target: 'im', channel: 'feishu', action: copy('打开聊天软件', 'Open chat apps', 'チャットアプリを開く') },
-    { id: 'wecom', title: copy('企业微信', 'WeCom', 'WeCom'), lead: copy('在「聊天软件 → 企业微信」填写智能机器人的 Bot ID 和 Secret，保存并连接。成员可以私聊，或在群里 @机器人。', 'Enter the intelligent bot’s Bot ID and Secret in Chat apps → WeCom, then save and connect. Members can DM the bot or mention it in a group.', '「チャットアプリ → WeCom」で Bot ID と Secret を入力し、保存して接続します。個別チャットまたはグループの @メンションで利用できます。'), rows: [
+    { id: 'im', title: copy('飞书与 Lark', 'Feishu and Lark', 'Feishu と Lark'), lead: copy('发送 /help 可打开「找会话」和「新建任务」。简洁群仅显示该群可用的文字命令。', 'Send /help for Find session and New task. Basic groups receive commands for their access level.', '/help から会話の検索と新規タスクを開けます。簡易モードのグループでは利用可能なテキストコマンドを表示します。'), groups: feishuHelp(ENGINES.map(engine => engine.id), { copy }), note: copy('首次连接时在面板生成配对码，再私聊机器人发送 /pair 配对码。权限和回复格式按聊天生效。', 'For first-time pairing, generate a code in the panel and DM /pair CODE to the bot. Chat access and reply format apply per chat.', '初回はパネルでペアリングコードを生成し、個別チャットでボットに /pair コード を送信します。権限と返信形式はチャット単位で適用されます。'), target: 'im', channel: 'feishu', action: copy('打开企业微信', 'Open WeCom', 'WeCom を開く') },
+    { id: 'wecom', title: copy('企业微信', 'WeCom', 'WeCom'), lead: copy('在「接入方式 → 企业微信」填写智能机器人的 Bot ID 和 Secret，保存并连接。成员可以私聊，或在群里 @机器人。', 'Enter the intelligent bot’s Bot ID and Secret in Ways to connect → WeCom, then save and connect. Members can DM the bot or mention it in a group.', '「接続方法 → WeCom」で Bot ID と Secret を入力し、保存して接続します。個別チャットまたはグループの @メンションで利用できます。'), rows: [
       [copy('新对话设置', 'New conversation settings', '新しい会話の設定'), copy('选择默认执行机器，浏览该机的目录或使用已映射的项目，再选择引擎、可用模型和独立 Git 工作区。已有会话沿用原设置。', 'Choose the execution machine, browse its folders or select a mapped project, then choose an engine, available model and optional Git worktree. Existing conversations keep their settings.', '既定のマシン、ディレクトリまたは割り当て済みプロジェクト、エンジン、モデル、独立した作業ツリーを選びます。既存の会話は元の設定を使います。')],
       [copy('收信与运行', 'Deliveries and runtime', '受信と実行'), copy('最近收信与回复列出发送人、执行机器和投递结果。「运行与启动」注明终端自动接收、Mac 保活和登录自启各自生效的电脑。', 'Recent deliveries show the sender, execution machine and reply status. Runtime settings identify the computer affected by terminal acceptance, Mac wake and login startup.', '受信と返信の履歴には送信者、実行先、配信結果が表示されます。「実行と起動」には端末の自動受信、スリープ抑止、自動起動が適用されるマシンが表示されます。')],
       ['/whoami', copy('查看自己的 UserID 和身份。首位发消息的成员自动成为 Owner，其他成员可由管理员添加。', 'Get your UserID and role. The first sender becomes the owner. An administrator can add other members.', '自分の UserID と役割を確認します。最初にメッセージを送った人が Owner になります。他のメンバーは管理者が追加できます。')],
@@ -224,10 +224,10 @@ function userGuideSections() {
       ['/sessions [关键词] · /use 1', copy('查找本人在当前聊天用过的会话，按列表序号切换。面板可允许 Owner 在私聊里查找并接手终端和网页会话。', 'Find sessions you used in this chat and switch by list number. The panel can allow the owner to resume terminal and web sessions in a DM.', '現在のチャットで自分が使った会話を検索し、一覧の番号で切り替えます。パネルで許可すると Owner は個別チャットから端末や Web の会話を検索して引き継げます。')],
       ['/status', copy('查看当前会话、执行机器和面板记录的任务状态。', 'See the current session, execution machine and task status recorded by the panel.', '現在の会話、実行マシン、パネルに記録されたタスク状態を表示します。')],
       ['/help', copy('查看企业微信文字命令。完整执行记录和授权在网页对话中。', 'Show WeCom text commands. Open the web conversation for full output and approvals.', 'WeCom のテキストコマンドを表示します。詳細な実行履歴と承認は Web の会話で確認できます。')],
-    ], target: 'im', channel: 'wecom', action: copy('打开聊天软件', 'Open chat apps', 'チャットアプリを開く') },
+    ], target: 'im', channel: 'wecom', action: copy('打开企业微信', 'Open WeCom', 'WeCom を開く') },
     { id: 'diagnostics', title: copy('没有回应、目录报错和节点离线', 'Troubleshoot missing replies, paths and offline nodes', '応答がない場合、ディレクトリエラー、オフラインの診断'), lead: copy('先分清失败发生在哪一层，再决定是否需要切换。', 'Identify the failing layer before deciding what to switch.', '切り替える前に、どこで問題が発生したかを確認してください。'), rows: [
       [copy('页面打不开', 'The page will not open', 'ページが開かない'), copy('检查当前访问的那台面板服务和端口。localhost 只表示你当前这台电脑；它关闭后，需要访问另一台在线面板的地址。', 'Check the service and port of the panel you are visiting. localhost refers to your current computer; use another online panel’s address if it is off.', 'アクセス先のパネルのサービスとポートを確認してください。localhost は今使っているマシンを指します。停止中は別のオンラインパネルのアドレスを使ってください。')],
-      [copy('机器人没回', 'The bot does not reply', 'ボットが応答しない'), copy('在「连接电脑」查看是否有有效 IM 主节点，再检查「聊天软件」实际连接状态、权限和消息记录。成员可达不代表已经取得主节点租约。', 'Check for a valid IM leader under Computers, then inspect the actual IM connection, access rules and message records. Reachable peers do not by themselves imply a valid leader lease.', 'マシン接続画面で有効な IM リーダーを確認し、チャットアプリの接続状態、権限、メッセージ履歴を確認してください。マシン間で疎通できてもリースを取得済みとは限りません。')],
+      [copy('机器人没回', 'The bot does not reply', 'ボットが応答しない'), copy('在「连接电脑」查看是否有有效 IM 主节点，再检查「接入方式」实际连接状态、权限和消息记录。成员可达不代表已经取得主节点租约。', 'Check for a valid IM leader under Computers, then inspect the actual IM connection, access rules and message records. Reachable peers do not by themselves imply a valid leader lease.', 'マシン接続画面で有効な IM リーダーを確認し、チャットアプリの接続状態、権限、メッセージ履歴を確認してください。マシン間で疎通できてもリースを取得済みとは限りません。')],
       [copy('工作目录不存在', 'Working directory does not exist', '作業ディレクトリが存在しない'), copy('核对卡片上的执行机器，以及「项目文件夹」中这台机器的真实路径。不要在 Linux 上创建一个同名 Mac 路径来绕过检查。', 'Check the execution machine and its real path under Project folders. Do not create a Mac-shaped path on Linux just to bypass validation.', '実行マシンと、そのマシンのプロジェクトフォルダーの実際のパスを確認してください。Linux で同名の Mac 用パスを作る必要はありません。')],
       [copy('执行机器离线', 'Execution machine offline', '実行マシンがオフライン'), copy('下一轮会尝试转到有效 IM 主节点。检查目标机器的项目映射和 CLI；对话检查点可接续，但文件、未提交改动和原生会话不会自动复制。', 'Restore the machine’s node or panel service, network and CLI. Other machines can run new tasks but do not automatically acquire its files or native sessions.', '次のターンは有効な IM リーダーで再開を試みます。対象マシンのプロジェクト割り当てと CLI を確認してください。チェックポイントは引き継げますが、ファイルや未コミットの変更、CLI の会話は自動コピーされません。')],
       [copy('502 / 上游超时', '502 / upstream timeout', '502 / 上流のタイムアウト'), copy('检查代理账号、网络和上游服务，再到「抓包」查看请求状态与耗时。抓包需要请求经过代理；未接入的历史调用无法补抓。', 'Check the provider account, network and upstream service, then inspect request status and timing in Inspector. Only requests routed through the proxy can be captured; past uncaptured calls cannot be recovered.', 'プロキシアカウント、ネットワーク、上流サービスを調べ、リクエスト診断で状態と所要時間を確認してください。プロキシを経由したリクエストのみ記録されます。')],
@@ -278,9 +278,8 @@ function renderUserGuide() {
   };
   host.querySelectorAll('[data-guide-copy-install]').forEach(button => button.onclick = async () => { try { await copyText(agentInstallPrompt(),button); toast(rt('已复制安装要求', 'Installation request copied', 'インストール手順をコピーしました')); } catch { toast(rt('请选中上方安装要求手动复制', 'Select the installation request above and copy it', '上の手順を選択してコピーしてください'), false); } });
   host.querySelectorAll('[data-guide-target]').forEach(button => button.onclick = () => {
-    if (button.dataset.guideTarget === 'agent-access') return window.openAgentAccess({api,rt,machineId:()=>localStorage.getItem('panel-link-machine') || 'auto'});
     if (button.dataset.guideInfra) localStorage.setItem('panel-infra-tab', button.dataset.guideInfra);
-    if (button.dataset.guideChannel) imSelectedChannel = button.dataset.guideChannel;
+    if (button.dataset.guideChannel) { imSelectedChannel = button.dataset.guideChannel; localStorage.setItem('panel-im-channel', imSelectedChannel); }
     switchType(button.dataset.guideTarget);
   });
 }
@@ -1234,13 +1233,15 @@ function createConversationSearch() {
 <script src="/mermaid-ui.js"></script>
 <script src="/vendor/qr.js"></script>
 <script>
-// IM entry points. A planned channel never receives an active configuration form.
-const IM_CHANNELS = [
+// Keep existing /im bookmarks and the last selected entry point.
+const ACCESS_METHODS = [
   { id: 'feishu', name: ['飞书 / Lark', 'Feishu / Lark', 'Feishu / Lark'] },
   { id: 'wecom', name: ['企业微信', 'WeCom', 'WeCom'] },
+  { id: 'agents', name: ['外部 Agent', 'External agents', '外部 Agent'] },
+  { id: 'devices', name: ['其他设备', 'Other devices', '別の端末'] },
 ];
 let imSelectedChannel = localStorage.getItem('panel-im-channel') || 'feishu', imRenderRevision = 0;
-if (!IM_CHANNELS.some(channel => channel.id === imSelectedChannel)) imSelectedChannel = 'feishu';
+if (!ACCESS_METHODS.some(channel => channel.id === imSelectedChannel)) imSelectedChannel = 'feishu';
 if (localStorage.getItem('panel-section') === 'feishu') localStorage.setItem('panel-section', 'im');
 function isFeishuView() { return state.type === 'im' && imSelectedChannel === 'feishu'; }
 function imPhaseLabel(phase) {
@@ -1251,7 +1252,7 @@ function imPhaseLabel(phase) {
   return rt(...(labels[phase] || ['状态待确认','Status unknown', '状態を確認中']));
 }
 function imHeader(data) {
-  return viewHeading('im') + `<div class="im-channels" role="group" aria-label="${esc(rt('选择聊天软件', 'Choose a messaging app', 'チャットアプリを選択'))}">${IM_CHANNELS.map(channel => {
+  return viewHeading('im') + `<div class="im-channels" role="group" aria-label="${esc(t('tabs').im)}">${ACCESS_METHODS.map(channel => {
     const selected = channel.id === imSelectedChannel;
     const phase = selected && data?.phase;
     return `<button type="button" class="im-channel" data-im-channel="${channel.id}" aria-pressed="${selected}"><strong>${esc(rt(...channel.name))}</strong>${selected ? `<span class="im-channel-state" data-im-phase="${esc(phase || '')}" ${phase ? '' : 'hidden'}>${phase ? esc(imPhaseLabel(phase)) : ''}</span>` : ''}</button>`;
@@ -1275,7 +1276,7 @@ function bindIMChannelControls() {
 function prepareIMPage() {
   $('#empty').style.display = 'none'; $('#metabar').style.display = 'none';
   $('#render').classList.add('wide'); $('#render').style.display = 'block';
-  $('#title').firstChild.textContent = rt('聊天软件', 'Messaging apps', 'チャットアプリ'); $('#fpath').textContent = '';
+  $('#title').firstChild.textContent = t('tabs').im; $('#fpath').textContent = '';
   $('#editBtn').disabled = $('#delBtn').disabled = true;
 }
 function imChannelError(message) {
@@ -1308,7 +1309,9 @@ async function openHeartflow() {
     $('#heartflow-retry').onclick = openHeartflow;
   }
 }
+let accessPageController;
 async function renderIMAccess() {
+  accessPageController?.abort();
   const revision = ++imRenderRevision;
   stopFeishuPolling(); prepareIMPage();
   if (imSelectedChannel === 'feishu') {
@@ -1316,12 +1319,18 @@ async function renderIMAccess() {
     bindIMChannelControls();
     return renderFeishuGateway(revision);
   }
-  return renderWecom(revision);
+  if (imSelectedChannel === 'wecom') return renderWecom(revision);
+  const controller = accessPageController = new AbortController();
+  $('#render').innerHTML = imHeader() + '<section class="access-method-content"></section>';
+  bindIMChannelControls();
+  const container = $('.access-method-content');
+  if (imSelectedChannel === 'agents') return window.openAgentAccess({api, rt, container, signal:controller.signal});
+  return renderDeviceAccess(container, controller.signal);
 }
 
 const $ = s => document.querySelector(s);
 
-const ICONS = {im: '<path d="M4 4h16v12H9l-5 4V4Z"/>', "terminal": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "stats": "<path d=\"M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6\"/>", "proxy": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"6\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"18\" height=\"6\" rx=\"2\"/><path d=\"M7 7h.01M7 17h.01M12 10v4\"/>", "inspector": "<path d=\"M3 12h4l3-7 4 14 3-7h4\"/>", "sessions": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "voyage": "<path d=\"m3 17 9 4 9-4M5 15l7-3 7 3M12 3v9M12 3l7 6h-7M5 15v3m14-3v3\"/>", "commands": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "skills": "<path d=\"m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z\"/>", "agents": "<rect x=\"4\" y=\"7\" width=\"16\" height=\"14\" rx=\"3\"/><path d=\"M12 3v4M8 12h.01M16 12h.01M9 17h6M1 12v5m22-5v5\"/>", "plugins": "<path d=\"M9 3v4m6-4v4M7 7h10v5a5 5 0 0 1-10 0V7Zm5 10v4\"/>", "workflows": "<rect x=\"8\" y=\"2\" width=\"8\" height=\"5\" rx=\"1\"/><rect x=\"2\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><rect x=\"15\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><path d=\"M12 7v5M5.5 17v-5h13v5\"/>", "config": "<path d=\"M4 7h16M4 17h16M8 4v6m8 4v6\"/>", "chat": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "folder": "<path d=\"M3 8a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9H3V8Z\"/>", "arrow": "<path d=\"M5 12h14m-6-6 6 6-6 6\"/>"};
+const ICONS = {im: '<path d="M7 12h10M12 7v10M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z"/>', "terminal": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "stats": "<path d=\"M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6\"/>", "proxy": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"6\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"18\" height=\"6\" rx=\"2\"/><path d=\"M7 7h.01M7 17h.01M12 10v4\"/>", "inspector": "<path d=\"M3 12h4l3-7 4 14 3-7h4\"/>", "sessions": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "voyage": "<path d=\"m3 17 9 4 9-4M5 15l7-3 7 3M12 3v9M12 3l7 6h-7M5 15v3m14-3v3\"/>", "commands": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "skills": "<path d=\"m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z\"/>", "agents": "<rect x=\"4\" y=\"7\" width=\"16\" height=\"14\" rx=\"3\"/><path d=\"M12 3v4M8 12h.01M16 12h.01M9 17h6M1 12v5m22-5v5\"/>", "plugins": "<path d=\"M9 3v4m6-4v4M7 7h10v5a5 5 0 0 1-10 0V7Zm5 10v4\"/>", "workflows": "<rect x=\"8\" y=\"2\" width=\"8\" height=\"5\" rx=\"1\"/><rect x=\"2\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><rect x=\"15\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><path d=\"M12 7v5M5.5 17v-5h13v5\"/>", "config": "<path d=\"M4 7h16M4 17h16M8 4v6m8 4v6\"/>", "chat": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "folder": "<path d=\"M3 8a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9H3V8Z\"/>", "arrow": "<path d=\"M5 12h14m-6-6 6 6-6 6\"/>"};
 ICONS.attachmentImage = '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.4"/><path d="m4 17 5-5 4 4 3-3 5 5"/>';
 ICONS.folderPlus = '<path d="M3 8V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Z"/><path d="M9 13h6m-3-3v6"/>';
 ICONS.disclosure = '<path d="m9 6 6 6-6 6"/>';
@@ -1457,7 +1466,7 @@ function viewDescription(type) {
     capabilities:['查看每台电脑上 Agent 的技能、命令与扩展。','Browse agent tools by computer.', '各マシンの Agent のスキル、コマンド、拡張機能を確認します。'],
     settings:['管理偏好与高级工具。','Manage preferences and advanced tools.', '設定と詳細ツールを管理します。'],
     stats: ['按电脑和项目查看每条对话的用量与费用。', 'See usage and estimates for each conversation on a computer or project.', 'マシンやプロジェクトごとに各会話の使用量と推定費用を確認します。'],
-    im: ['连接飞书等聊天软件，接收通知、确认建议，并通过聊天发起和跟进任务。个人消息读取需单独授权。', 'Connect chat apps for notifications, approvals and task control. Reading personal messages requires separate authorization.', 'Feishu などのアプリを接続して通知の受信、提案の承認、タスクの開始と追跡を行います。個人メッセージの読み取りには個別の認可が必要です。'],
+    im: ['连接聊天机器人、授权外部 Agent，或用其他设备打开面板。', 'Connect a chat bot, authorize an external agent, or open the panel on another device.', 'チャットボットの接続、外部 Agent の認可、別の端末からのログインを管理します。'],
     guide: ['从第一次对话到多机器协作，按任务找到使用方法。', 'Find your way from a first chat to work across machines.', '最初の会話から複数のマシンでの共同作業まで、目的別に使い方を確認できます。'],
     proxy: ['管理执行任务的电脑，以及引擎使用的账号和模型。', 'Manage the computers that run your tasks and the accounts and models your engines use.', 'タスクを実行するコンピューターを接続し、プロジェクトフォルダーと AI ツールのアカウント、既定のモデルを設定します。'],
     inspector: ['还原每次模型调用，看清请求、上下文与响应。', 'Inspect every model request, context, and response.', '各モデル呼び出しのリクエスト、コンテキスト、応答を確認します。'],
@@ -1531,7 +1540,7 @@ const LANGS = [
 const DEFAULT_LANG = 'zh';
 const I18N = {
   zh: {
-    tabs: { heartflow: '助理 (Beta)', settings: '设置', capabilities: '工具箱', connections: '连接', tasks: '任务', today: '今日', guide: '帮助', im: '聊天软件', proxy: '电脑与 AI 账号', commands: '快捷操作', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求诊断', sessions: '对话', voyage: '工作回顾', stats: '工作报告', schedules: '定时任务', policy: '安全策略' },
+    tabs: { heartflow: '助理 (Beta)', settings: '设置', capabilities: '工具箱', connections: '连接', tasks: '任务', today: '今日', guide: '帮助', im: '接入方式', proxy: '电脑与 AI 账号', commands: '快捷操作', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求诊断', sessions: '对话', voyage: '工作回顾', stats: '工作报告', schedules: '定时任务', policy: '安全策略' },
     typeLabel: { commands: '命令', skills: '技能', agents: '专属助手', plugins: '扩展', config: '配置', workflows: '工作流', inspector: '请求', sessions: '对话', voyage: '工作回顾', stats: '工作报告' },
     search: '搜索名称 / 描述…', mineOnly: '仅自建', all: '全部',
     newBtn: '＋ 新建', edit: '编辑', save: '保存', cancel: '取消', del: '删除', uninstall: '卸载', create: '创建',
@@ -1585,7 +1594,7 @@ const I18N = {
     },
   },
   en: {
-    tabs: { heartflow: 'Assistant (Beta)', settings: 'Settings', capabilities: 'Toolbox', connections: 'Connections', tasks: 'Tasks', today: 'Today', guide: 'Help', im: 'Chat apps', proxy: 'Computers & AI accounts', commands: 'Quick actions', skills: 'Skills', agents: 'Agents', plugins: 'Plugins', config: 'Config', workflows: 'Workflows', inspector: 'Inspector', sessions: 'Sessions', voyage: 'Work history', stats: 'Work report', schedules: 'Schedules', policy: 'Tool policy' },
+    tabs: { heartflow: 'Assistant (Beta)', settings: 'Settings', capabilities: 'Toolbox', connections: 'Connections', tasks: 'Tasks', today: 'Today', guide: 'Help', im: 'Ways to connect', proxy: 'Computers & AI accounts', commands: 'Quick actions', skills: 'Skills', agents: 'Agents', plugins: 'Plugins', config: 'Config', workflows: 'Workflows', inspector: 'Inspector', sessions: 'Sessions', voyage: 'Work history', stats: 'Work report', schedules: 'Schedules', policy: 'Tool policy' },
     typeLabel: { commands: 'command', skills: 'skill', agents: 'agent', plugins: 'plugin', config: 'config', workflows: 'workflow', inspector: 'request', sessions: 'session', voyage: 'voyage', stats: 'stats' },
     search: 'Search name / description…', mineOnly: 'Mine', all: 'All',
     newBtn: '＋ New', edit: 'Edit', save: 'Save', cancel: 'Cancel', del: 'Delete', uninstall: 'Uninstall', create: 'Create',
@@ -1639,7 +1648,7 @@ const I18N = {
     },
   },
   ja: {
-    tabs: { heartflow: 'アシスタント (Beta)', settings: '設定', capabilities: 'ツールボックス', connections: '接続', tasks: 'タスク', today: '今日', guide: '使い方ガイド', im: 'IM 接続', proxy: 'コンピューターと AI アカウント', commands: '/ コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'キャプチャ', sessions: 'セッション', voyage: '航海', stats: '作業レポート', schedules: 'スケジュール', policy: '安全ポリシー' },
+    tabs: { heartflow: 'アシスタント (Beta)', settings: '設定', capabilities: 'ツールボックス', connections: '接続', tasks: 'タスク', today: '今日', guide: '使い方ガイド', im: '接続方法', proxy: 'コンピューターと AI アカウント', commands: '/ コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'キャプチャ', sessions: 'セッション', voyage: '航海', stats: '作業レポート', schedules: 'スケジュール', policy: '安全ポリシー' },
     typeLabel: { commands: 'コマンド', skills: 'スキル', agents: 'エージェント', plugins: 'プラグイン', config: '設定', workflows: 'ワークフロー', inspector: 'リクエスト', sessions: 'セッション', voyage: '航海', stats: '作業レポート' },
     search: '名前 / 説明を検索…', mineOnly: '自作のみ', all: 'すべて',
     newBtn: '＋ 新規', edit: '編集', save: '保存', cancel: 'キャンセル', del: '削除', uninstall: 'アンインストール', create: '作成',
@@ -1790,7 +1799,7 @@ function readRoute() {
   const query = new URLSearchParams(location.search);
   const view = query.get('view') || '';
   const channel = parts[0] === 'im' ? query.get('channel') || 'feishu' : '';
-  if (channel && !IM_CHANNELS.some(item => item.id === channel)) throw new Error(ui('渠道不存在', 'Channel not found', 'チャネルが見つかりません'));
+  if (channel && !ACCESS_METHODS.some(item => item.id === channel)) throw new Error(ui('渠道不存在', 'Channel not found', 'チャネルが見つかりません'));
   if (view && !['detail', 'replay'].includes(view)) throw new Error(ui('页面不存在', 'Page not found', 'ページが見つかりません'));
   const engine = query.get('engine');
   if (engine !== null && !hasEngine(engine)) throw new Error(ui('页面不存在', 'Page not found', 'ページが見つかりません'));
@@ -1942,14 +1951,14 @@ async function renderProductPage(type) {
   try {
     if (type === 'connections') {
       body = `<p class="product-muted">${ui('连接你的消息来源与执行环境。助理使用已授权的消息范围，任务使用可用的执行设备。','Connect message sources and execution machines. The assistant reads the chats you authorize.','メッセージの取得元と実行環境を接続します。アシスタントは認可されたチャットを読み取ります。')}</p><div class="product-grid">
-        ${tile('im', ui('接入飞书 / Lark 或企业微信智能机器人。','Connect Feishu, Lark or a WeCom bot.','Feishu、Lark、WeCom のボットを接続します。'))}
+        ${tile('im', viewDescription('im'))}
         ${tile('proxy', ui('连接电脑，设置项目文件夹和 AI 账号。','Connect computers and configure project folders and AI accounts.','マシンを接続し、プロジェクトフォルダーと AI アカウントを設定します。'))}
         ${tile('heartflow', ui('选择助理关注的聊天，以及通知与确认方式。','Choose chats, notifications and approval settings.','対象のチャット、通知、確認方法を選びます。'))}</div>
         <p class="product-note">${ui('机器人连接与个人聊天读取需分别授权。','Reading personal chats requires separate authorization from connecting a bot.','ボットの接続と個人チャットの読み取りには個別の認可が必要です。')}</p>`;
     } else {
       body = `<div class="product-grid">
         ${tile('config', ui('管理个人偏好及项目约定。','Manage preferences and project instructions.','個人設定とプロジェクトの指示を管理します。'), ui('偏好与指令','Preferences and instructions','設定と指示'))}
-        ${tile('connections', ui('聊天软件、电脑和 AI 账号。','Chat apps, computers and AI accounts.','チャットアプリ、マシン、AI アカウント。'))}
+        ${tile('connections', ui('接入方式、电脑与 AI 账号。','Ways to connect, computers and AI accounts.','接続方法、マシン、AI アカウント。'))}
         ${tile('schedules', ui('配置按 Cron 定时触发的后台任务。','Schedule background work with Cron.','Cron でバックグラウンドタスクを設定します。'))}
         ${tile('policy', ui('配置危险命令拦截与飞书/面板审批规则。','Set command restrictions and approval rules for Feishu and the panel.','コマンドの制限と Feishu・パネルでの承認ルールを設定します。'))}
         ${tile('guide', ui('了解如何开始对话和协作。','Learn how to start a conversation and collaborate.','会話の始め方や共同作業の手順を確認します。'))}</div>
@@ -1980,6 +1989,7 @@ async function switchType(type, updateRoute = true, initialKey = '') {
   state.sessionDetail = false;
   chatAbort?.abort();
   stopRoutePoll();
+  accessPageController?.abort();
   stopFeishuPolling();
   reports?.stop();
   state.items = [];
@@ -6640,7 +6650,7 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
       <select id="execution-default" aria-describedby="execution-default-hint"><option value="">${esc(automatic)}</option>${preferred && !machines.some(m => m.id === preferred) ? `<option selected disabled value="${esc(preferred)}">${esc(preferred)} · ${esc(rt('未连接','Disconnected', '未接続'))}</option>` : ''}${machines.map(m => `<option value="${esc(m.id)}"${m.id === preferred ? ' selected' : ''}${m.online ? '' : ' disabled'}>${esc(m.label || m.id)}${m.online ? '' : ' · ' + esc(rt('离线','Offline', 'オフライン'))}</option>`).join('')}</select>
       <small id="execution-default-hint">${esc(rt('自动模式下，网页任务在当前面板执行，聊天任务在接收电脑执行。会话和机器人可单独指定。', 'Automatic runs web tasks here and chat tasks on the receiver. A conversation or bot can override this.', '自動の場合、Web タスクは現在のパネル、チャットタスクは受信マシンで実行します。会話やボットごとにも指定できます。'))}</small></div>` : '';
     const connectedCount = rows.filter(member => member.online || member.id === selfId).length;
-    const availability = !data.enabled ? rt('在「聊天软件」中管理飞书、企业微信等连接。', 'Manage Feishu and WeCom connections in Chat apps.', 'Feishu や WeCom の接続は「チャットアプリ」で管理できます。')
+    const availability = !data.enabled ? rt('在「接入方式」中管理飞书、企业微信等连接。', 'Manage Feishu and WeCom connections in Ways to connect.', 'Feishu や WeCom の接続は「接続方法」で管理できます。')
       : healthy ? rt(`${connectedCount} 台电脑在线。接收电脑离线时，集群会尝试由其他成员接管。`, `${connectedCount} machines online. If the receiver goes offline, the cluster attempts to hand over to another member.`, `${connectedCount} 台がオンラインです。受信マシンがオフラインになると、クラスターの別のメンバーが引き継ぎを試みます。`) : reason;
     section.hidden = false;
     section.innerHTML = `<div class="machine-routing">${selector}
@@ -6651,20 +6661,6 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
     ${unassigned.length ? `<p class="machine-association-note">${esc(rt('接入电脑待确认', 'Receiving computer unconfirmed', '接続マシンを確認中'))} · ${unassigned.map(g => `<button type="button" data-unassigned-grant="${esc(g.id)}">${esc(g.name)}</button>`).join('、')}<br>${esc(rt('这些 Agent 已配对，从原客户端再次访问即可显示在对应电脑下。', 'These agents are paired. Their next request will identify the receiving computer.', 'これらの Agent はペアリング済みです。元のクライアントから再度アクセスすると対応するマシンに表示されます。'))}</p>` : ''}
     ${!access ? `<p class="machine-association-note">${esc(rt('暂时无法读取外部 Agent 接入记录。', 'External agent connections are temporarily unavailable.', '外部 Agent の接続履歴を取得できません。'))}</p>` : ''}
     <div class="machine-grid">${cards}</div>`;
-    const linkMachine = $('[data-panel-link-machine]');
-    if (linkMachine) {
-      const currentChoice = linkMachine.value || localStorage.getItem('panel-link-machine') || 'auto';
-      const panelMembers = members.filter(item => !item.witness);
-      const leaderMember = panelMembers.find(item => item.id === leaderId);
-      const opts = [
-        `<option value="auto">${esc(rt('跟随接收机器', 'Follow receiver', '受信マシンに従う') + (leaderMember ? `（${leaderMember.label || leaderMember.id}）` : ''))}</option>`,
-        ...panelMembers.map(item => `<option value="${esc(item.id)}"${item.online || item.id === data.nodeId ? '' : ' disabled'}>${esc((item.label || item.id) + (item.online || item.id === data.nodeId ? '' : ' · ' + rt('离线', 'Offline', 'オフライン')))}</option>`),
-      ];
-      linkMachine.innerHTML = opts.join('');
-      linkMachine.value = panelMembers.length > 1 && panelMembers.some(item => item.id === currentChoice) ? currentChoice : 'auto';
-      linkMachine.hidden = panelMembers.length <= 1;
-      linkMachine.closest('.panel-link-field').hidden = linkMachine.hidden;
-    }
     $('#cluster-refresh').onclick = renderClusterPanel;
     const addNode = $('#machine-add-node'); if (addNode) addNode.onclick = openNodeAccess;
     section.querySelectorAll('[data-copy-directory]').forEach(button => button.onclick = async () => { try { await navigator.clipboard.writeText(button.dataset.copyDirectory); toast(rt('已复制完整目录', 'Full path copied', 'フルパスをコピーしました')); } catch { toast(rt('请选中下方完整路径手动复制', 'Select the full path below to copy it', '下のパスを選択してコピーしてください'), false); } });
@@ -6694,11 +6690,41 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
     section.querySelectorAll('[data-cluster-transfer]').forEach(button => button.onclick = async () => { button.disabled = true; try { await api('POST', 'cluster/transfer', { target: button.dataset.clusterTransfer }); toast(rt('已请求移交聊天软件连接', 'Chat connection transfer requested', 'チャット接続の引き継ぎを要求しました')); await renderClusterPanel(); } catch (error) { toast(error.message, false); } finally { if (button.isConnected) button.disabled = false; } });
   } catch (error) { if (section.isConnected) { section.hidden = false; section.innerHTML = `<p class="cluster-warning" role="alert">${esc(error.message)}</p>`; } }
 }
-async function copyPanelAccessLink(button) {
+async function renderDeviceAccess(container, signal) {
+  container.innerHTML = `<h2>${esc(rt('在其他设备打开', 'Open on another device', '別の端末で開く'))}</h2>
+    <p class="route-muted" id="panel-access-hint">${esc(rt('在能访问面板的手机或电脑上打开登录链接。链接在 10 分钟内可用一次。', 'Open the sign-in link on a phone or computer that can reach the panel. It works once within 10 minutes.', 'パネルに接続できるスマートフォンやパソコンでリンクを開いてください。リンクは 10 分以内に一度だけ使えます。'))}</p>
+    <label class="panel-link-field" hidden>${esc(rt('目标电脑', 'Target computer', '対象マシン'))}<select data-panel-link-machine></select></label>
+    <button type="button" class="btn primary" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
+    <p data-machine-status class="route-muted" role="status"></p>`;
+  const select = container.querySelector('select'), button = container.querySelector('[data-copy-panel-link]');
+  const status = container.querySelector('[data-machine-status]');
+  const preferred = localStorage.getItem('panel-link-machine') || 'auto';
+  button.onclick = () => copyPanelAccessLink(button, select.value || preferred);
+  select.onchange = () => {
+    localStorage.setItem('panel-link-machine', select.value);
+    button.disabled = !!select.selectedOptions[0]?.disabled;
+  };
+  try {
+    const cluster = await api('GET', 'cluster', null, {signal});
+    if (signal.aborted) return;
+    const targets = (cluster.members || []).filter(m => !m.witness);
+    const leader = targets.find(m => m.id === cluster.leader);
+    const auto = rt('跟随接收电脑','Follow receiver','受信マシンに従う');
+    select.add(new Option(leader ? auto + ' · ' + (leader.label || leader.id) : auto, 'auto'));
+    for (const member of targets) {
+      const offline = !member.online && member.id !== cluster.nodeId;
+      const option = new Option((member.label || member.id) + (offline ? ' · ' + rt('离线','Offline','オフライン') : ''), member.id);
+      option.disabled = offline;
+      select.add(option);
+    }
+    if (targets.length > 1 && targets.some(m => m.id === preferred)) select.value = preferred;
+    container.querySelector('.panel-link-field').hidden = targets.length < 2;
+    if (select.selectedOptions[0]?.disabled) button.disabled = true;
+  } catch (error) { if (!signal.aborted) status.textContent = error.message; }
+}
+async function copyPanelAccessLink(button, machineId) {
   button.disabled = true;
   try {
-    const picker = button.closest('.panel-access-action')?.querySelector('[data-panel-link-machine]');
-    const machineId = picker?.options.length ? picker.value : localStorage.getItem('panel-link-machine') || 'auto';
     const { path, lanOrigin } = await api('POST', 'panel-access-link', { machineId });
     const localAddress = /^(?:localhost\.?|127\.[\d.]+|0\.0\.0\.0|\[::1?\])$/i.test(location.hostname);
     const origin = lanOrigin || (localAddress ? '' : location.origin);
@@ -7263,18 +7289,7 @@ async function renderProxyTab(initialView) {
     $('#list').innerHTML = '';
     $('#route-dialog')?.remove();
     $('#render').innerHTML = `
-      ${viewHeading('proxy', `<div class="panel-access-buttons">
-        <button type="button" class="btn" data-agent-access>${icon('agents')}${esc(rt('连接外部 Agent','Connect an agent', '外部 Agent を接続'))}</button>
-        <div class="panel-access-action" role="group" aria-label="${esc(rt('跨设备登录', 'Cross-device sign-in', '他の端末でログイン'))}">
-          <button type="button" class="btn" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
-          <button type="button" class="btn" data-panel-link-settings aria-haspopup="dialog" aria-controls="panel-link-options" aria-label="${esc(rt('登录链接选项', 'Sign-in link options', 'ログインリンクの設定'))}" title="${esc(rt('登录链接选项', 'Sign-in link options', 'ログインリンクの設定'))}">${icon('chevron')}</button>
-          <dialog id="panel-link-options" class="session-dialog" aria-labelledby="panel-link-title"><form method="dialog">
-            <h3 id="panel-link-title">${esc(rt('登录链接选项', 'Sign-in link options', 'ログインリンクの設定'))}</h3>
-            <p id="panel-access-hint">${esc(rt('在另一台设备的浏览器中打开。链接可在 10 分钟内使用一次。', 'Open the link in a browser on your other device. It can be used once within 10 minutes.', '別の端末のブラウザーで開きます。リンクは 10 分以内に一度だけ使えます。'))}</p>
-            <label class="panel-link-field" hidden>${esc(rt('目标电脑', 'Target computer', '対象マシン'))}<select data-panel-link-machine hidden></select></label>
-            <div class="session-dialog-footer"><button class="btn">${esc(rt('完成', 'Done', '完了'))}</button></div>
-          </form></dialog>
-        </div></div>`)}
+      ${viewHeading('proxy')}
       <section id="cluster-panel" class="cluster-panel" aria-labelledby="computers-title" hidden></section>
       <div class="connection-workspace">
         <div class="connection-tools" role="group" aria-labelledby="account-tool-label"${ENGINES.length < 2 ? ' hidden' : ''}>
@@ -7283,12 +7298,6 @@ async function renderProxyTab(initialView) {
         </div>
         ${ENGINES.map(engineConnectionPanel).join('')}
       </div>`;
-    $('[data-agent-access]').onclick = () => window.openAgentAccess({api,rt,onClose:() => renderClusterPanel(null, true),machineId:()=> $('[data-panel-link-machine]')?.value || localStorage.getItem('panel-link-machine') || 'auto'});
-    $('[data-panel-link-settings]').onclick = () => $('#panel-link-options').showModal();
-    const copyLink = $('[data-copy-panel-link]');
-    copyLink.onclick = () => copyPanelAccessLink(copyLink);
-    const linkMachineSelect = $('[data-panel-link-machine]');
-    if (linkMachineSelect) linkMachineSelect.onchange = () => localStorage.setItem('panel-link-machine', linkMachineSelect.value);
     const workspace = $('.connection-workspace');
     const panels = [...workspace.querySelectorAll('[data-connection-panel]')];
     const engineButtons = [...workspace.querySelectorAll('[data-connection-engine]')];

@@ -38,7 +38,7 @@ my-agents remote catalog
 1. 调用 `my-agents remote login https://panel.example.com --name review-agent --no-wait`。把响应里的 `verificationUrl` 和 `userCode` 发给所有者核对，将 `deviceCode` 留在调用方。
 2. 所有者批准后，在同一客户端运行 `my-agents remote login https://panel.example.com --complete "$DEVICE_CODE"`，其中 `DEVICE_CODE` 取第一步响应的 `deviceCode`。成功后用 `my-agents remote whoami` 查看实际连接地址和权限，用 `my-agents remote catalog` 发现可用操作。
 
-所有者也可以在「电脑与 AI 账号 → 连接外部 Agent → 新增连接」选择权限并生成配对命令，交给调用方执行。该配对码在十分钟内可用一次。
+所有者也可以在「接入方式 → 外部 Agent → 新增连接」选择权限并生成配对命令，交给调用方执行。该配对码在十分钟内可用一次。
 
 ### 配对地址离线时
 
@@ -104,7 +104,7 @@ my-agents remote sessions artifacts SESSION_ID
 
 例如 `my-agents remote catalog tags`，再运行 `my-agents remote describe tags.edit`。GET 命令把命名参数作为查询条件，其他命令作为 JSON 字段。复杂对象或数组可通过 `--data @request.json` 或 `--data -` 传入。写操作中的查询参数用 `--query engine=codex`。JSON 默认输出到 stdout，流式订阅使用原生 SSE。
 
-`remote panel views` 返回可打开的网页路径，可与 `whoami` 的面板地址组合。运行 `my-agents remote panel themes` 可查看该面板实际安装的主题、各语言名称和明暗模式。分屏布局、字号、所选主题、自选背景图和草稿属于各浏览器。用户可在网页的「显示 → 背景图」上传静态或动态图片、调整背景透明度或恢复默认，同一面板地址的标签页同步设置，各分屏共用整页背景。执行机器上的服务安装、节点接入和首次集群初始化使用已有的 `my-agents service`、`node`、`cluster` 等本机命令。
+`remote panel views` 返回可打开的网页路径，包括接入方式下的 `im.feishu`、`im.wecom`、`im.agents` 和 `im.devices`。这些路径可与 `whoami` 的面板地址组合。运行 `my-agents remote panel themes` 可查看该面板实际安装的主题、各语言名称和明暗模式。分屏布局、字号、所选主题、自选背景图和草稿属于各浏览器。用户可在网页的「显示 → 背景图」上传静态或动态图片、调整背景透明度或恢复默认，同一面板地址的标签页同步设置，各分屏共用整页背景。执行机器上的服务安装、节点接入和首次集群初始化使用已有的 `my-agents service`、`node`、`cluster` 等本机命令。
 
 ### 对话文件夹与收藏
 

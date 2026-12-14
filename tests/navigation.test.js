@@ -11,13 +11,13 @@ function fixture() {
   const changes = [];
   const context = vm.createContext({ URLSearchParams, location, splitFrame: null, splitWorkspace: null, state: { type: 'stats', current: null, scope: '' },
     CAPS: { stats: {report:true}, inspector: {report:true}, commands: {}, sessions: {}, im: {} }, SCOPED: ['commands'], ui: (_zh, en) => en,
-    IM_CHANNELS: [{ id: 'feishu' }, { id: 'wecom' }], imSelectedChannel: 'feishu',
+    imSelectedChannel: 'feishu',
     history: Object.fromEntries(['pushState', 'replaceState'].map(method => [method, (_state, _title, url) => {
       changes.push({ method, url });
       const parsed = new URL(url, 'http://localhost'); location.pathname = parsed.pathname; location.search = parsed.search;
     }])),
   });
-  vm.runInContext(source, context);
+  vm.runInContext(html.slice(html.indexOf('const ACCESS_METHODS ='), html.indexOf('let imSelectedChannel =')) + source, context);
   return { context, location, changes };
 }
 
@@ -54,10 +54,13 @@ test('IM routes identify channels and keep existing Feishu bookmarks working', (
   location.pathname = '/feishu';
   const legacy = JSON.parse(JSON.stringify(vm.runInContext('readRoute()', context)));
   assert.equal(legacy.type, 'im'); assert.equal(legacy.channel, 'feishu');
-  context.state.type = 'im'; context.imSelectedChannel = 'wecom';
-  assert.equal(vm.runInContext('routePath()', context), '/im?channel=wecom');
-  location.pathname = '/im'; location.search = '?channel=wecom';
-  assert.equal(vm.runInContext('readRoute().channel', context), 'wecom');
+  context.state.type = 'im'; location.pathname = '/im';
+  for (const channel of ['wecom','agents','devices']) {
+    context.imSelectedChannel = channel;
+    assert.equal(vm.runInContext('routePath()', context), '/im?channel=' + channel);
+    location.search = '?channel=' + channel;
+    assert.equal(vm.runInContext('readRoute().channel', context), channel);
+  }
   location.search = '?channel=unknown';
   assert.throws(() => vm.runInContext('readRoute()', context), /Channel not found/);
 });
