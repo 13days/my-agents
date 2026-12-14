@@ -57,7 +57,7 @@ const { manualTitleOf, visiblePromptText } = require('./conversation-state');
 const { createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch } = require('./session-store');
 const { createCaptureStore } = require('./capture-store');
 const { TRACE_HEADER, createProxyObservation, findTurnObservation, streamOutcome } = require('./core/proxy-observation');
-const { resolveCodex } = require('./engines/codex/cli');
+const { resolveCodex, codexEnvironment } = require('./engines/codex/cli');
 const { resolveClaude } = require('./engines/claude/cli');
 const { codexReplay, claudeReplay } = require('./core/session-replay');
 const { createCodexSessions } = require('./engines/codex/sessions');
@@ -2201,6 +2201,7 @@ async function listPanelSessions() {
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
 const { createSessionLinks, validId: validLinkSession } = require('./core/session-links');
 const { buildMergePayload, buildDuplicatePayload, createSessionMergeStore } = require('./core/session-merge');
+const { cloneClaudeTranscriptFile, importClaudeTranscriptText, cloneCodexSession, MAX_RAW_CLONE_BYTES } = require('./core/session-clone');
 const sessionMerges = HISTORY_WORKER ? null : createSessionMergeStore(DATA_DIR);
 const replyLinks = require('./conversation-state').links;
 let runStore = null;
@@ -2214,6 +2215,12 @@ if (HISTORY_WORKER) {
         sessionList: ({ running, proxyRuns }) => {
           const active = new Set(running);
           return collectSessionRows(id => active.has(id), new Set(proxyRuns));
+        },
+        invalidate: () => {
+          transcriptPaths.clear();
+          transcriptPathsAt = 0;
+          codexSessions.invalidate();
+          return true;
         },
         monitors: () => {
           const metadata = sessionStore.read();
@@ -2830,7 +2837,103 @@ async function prepareSessionMerge({ targetId, sourceId, note = '', maxChars, fu
   const built = buildMergePayload({ source, target, messages: history.messages, links: linkRes?.items || [], note, maxChars, sinceIndex: prev?.mergedCount || 0 });
   return { source, target, ...built };
 }
-async function prepareSessionDuplicate({ sourceId, note = '', maxChars } = {}) {
+async function invalidateSessionCaches() {
+  transcriptPaths.clear();
+  transcriptPathsAt = 0;
+  codexSessions.invalidate();
+  sessionTitleRevision++;
+  await historyWorker?.read('invalidate', {}, { cache: false }).catch(() => {});
+}
+async function registerClonedSessionMetadata({ sessionId, engine, cwd, title, workspaceId }) {
+  const copyTitle = (String(title || '').trim() || sessionId.slice(0, 8)).slice(0, 80);
+  const now = Date.now();
+  const entry = {
+    engine,
+    project: cwd || '',
+    machineId: machineId(),
+    title: copyTitle,
+    titleSource: 'manual',
+    titleUpdatedAt: now,
+    ...(workspaceId ? { workspaceId } : {}),
+  };
+  sessionStore.update(sessionId, entry);
+  if (conversations.get(sessionId)) conversations.put(sessionId, entry);
+  await invalidateSessionCaches();
+  return { title: copyTitle, titleUpdatedAt: now };
+}
+async function cloneLocalSession({ sourceId, engine = '', title = '', cwd = '', workspaceId = '' } = {}) {
+  if (!validLinkSession(sourceId)) throw Object.assign(new Error('无效的会话 ID'), { status: 400 });
+  const claudePath = transcriptPathFor(sourceId);
+  const codexPath = codexSessions.pathFor(sourceId);
+  const detectedEngine = engine || (claudePath ? 'claude' : codexPath ? 'codex' : '');
+  let cloned;
+  if (detectedEngine === 'claude') {
+    if (!claudePath) throw Object.assign(new Error('本机未找到源 Claude 会话文件'), { status: 404 });
+    cloned = cloneClaudeTranscriptFile({
+      sourcePath: claudePath,
+      projectsDir: path.join(CLAUDE_DIR, 'projects'),
+      sourceId,
+      targetCwd: cwd || '',
+    });
+  } else if (detectedEngine === 'codex') {
+    if (!codexPath) throw Object.assign(new Error('本机未找到源 Codex 会话文件'), { status: 404 });
+    const provider = codexSessions.provider(sourceId);
+    const info = resolveCodex();
+    const config = provider === 'panel'
+      ? [
+          'model_provider="panel"',
+          'model_providers.panel.name="my-agents"',
+          `model_providers.panel.base_url="http://127.0.0.1:${PROXY_PORT}${codexAuthMode() === 'apikey' ? '/codex-openai/v1' : '/backend-api/codex'}"`,
+          'model_providers.panel.wire_api="responses"',
+        ]
+      : (provider ? [`model_provider=${JSON.stringify(provider)}`] : []);
+    cloned = await cloneCodexSession({
+      sourceId,
+      sourcePath: codexPath,
+      sessionsDir: path.join(CODEX_HOME, 'sessions'),
+      cli: info.path || '',
+      env: codexEnvironment(process.env, info),
+      provider,
+      config,
+      targetCwd: cwd || '',
+    });
+  } else {
+    throw Object.assign(new Error(`当前引擎（${detectedEngine || 'unknown'}）暂不支持原生工程拷贝`), { status: 400 });
+  }
+  const meta = await registerClonedSessionMetadata({
+    sessionId: cloned.sessionId,
+    engine: cloned.engine,
+    cwd: cloned.cwd || cwd || '',
+    title,
+    workspaceId,
+  });
+  return { ...cloned, title: meta.title, machineId: machineId() };
+}
+function exportLocalClaudeRaw({ sourceId } = {}) {
+  if (!validLinkSession(sourceId)) throw Object.assign(new Error('无效的会话 ID'), { status: 400 });
+  const fp = transcriptPathFor(sourceId);
+  if (!fp || !fs.existsSync(fp)) throw Object.assign(new Error('本机未找到源 Claude 会话文件'), { status: 404 });
+  const stat = fs.statSync(fp);
+  if (stat.size > MAX_RAW_CLONE_BYTES) throw Object.assign(new Error(`源会话文件过大（${Math.round(stat.size / (1024 * 1024))}MB），超过跨机拷贝上限`), { status: 413 });
+  return { rawText: fs.readFileSync(fp, 'utf8'), size: stat.size };
+}
+async function importLocalClaudeClone({ rawText, sourceId = '', title = '', cwd = '', workspaceId = '' } = {}) {
+  const cloned = importClaudeTranscriptText({
+    rawText,
+    projectsDir: path.join(CLAUDE_DIR, 'projects'),
+    sourceId,
+    targetCwd: cwd || '',
+  });
+  const meta = await registerClonedSessionMetadata({
+    sessionId: cloned.sessionId,
+    engine: 'claude',
+    cwd: cloned.cwd || cwd || '',
+    title,
+    workspaceId,
+  });
+  return { ...cloned, title: meta.title, machineId: machineId() };
+}
+async function prepareSessionDuplicate({ sourceId, engine, machineId: targetMachine, note = '', maxChars } = {}) {
   if (!validLinkSession(sourceId)) throw Object.assign(new Error('无效的会话 ID'), { status: 400 });
   let directory = sessionDirectory.snapshot();
   let srcMeta = directory.find(item => item.id === sourceId);
@@ -2853,19 +2956,96 @@ async function prepareSessionDuplicate({ sourceId, note = '', maxChars } = {}) {
     workspaceId: srcStored?.workspaceId || srcConv?.workspaceId || srcMeta?.workspaceId || '',
     gitBranch: srcMeta?.gitBranch || '',
   };
+  const targetEngine = engine || source.engine || 'claude';
+  const targetNode = targetMachine || source.machineId || machineId();
+  const nativeSupported = (source.engine === 'claude' && targetEngine === 'claude')
+    || (source.engine === 'codex' && targetEngine === 'codex' && targetNode === source.machineId);
+  const nativeMethod = !nativeSupported ? '' : (source.engine === 'claude' ? 'native-jsonl' : 'native-codex-fork');
   const built = buildDuplicatePayload({ source, messages: history.messages, links: linkRes?.items || [], note, maxChars });
-  return { source, ...built };
+  return { source, mode: nativeSupported ? 'native' : 'summary', nativeSupported, nativeMethod, ...built };
 }
 async function executeSessionDuplicate({ sourceId, title = '', note = '', engine, machineId: targetMachine, cwd, model, maxChars, messageId } = {}) {
-  const prepared = await prepareSessionDuplicate({ sourceId, note, maxChars });
+  const prepared = await prepareSessionDuplicate({ sourceId, engine, machineId: targetMachine, note, maxChars });
   const mid = typeof messageId === 'string' && /^[\w-]{8,100}$/.test(messageId) ? messageId : crypto.randomUUID();
   const rawTitle = String(title || '').trim() || `${prepared.source.title} (副本)`;
   const copyTitle = rawTitle.slice(0, 80);
+  const targetEngine = engine || prepared.source.engine || 'claude';
+  const srcOwner = prepared.source.machineId || machineId();
+  const targetNode = targetMachine || srcOwner;
+  const selfId = machineId();
+  const workspaceId = (!cwd && targetNode === srcOwner && prepared.source.workspaceId) ? prepared.source.workspaceId : '';
+
+  if (prepared.nativeSupported) {
+    let cloned;
+    if (targetNode === srcOwner) {
+      const payload = { sourceId, engine: targetEngine, title: copyTitle, cwd: cwd || '', workspaceId };
+      cloned = srcOwner === selfId
+        ? await cloneLocalSession(payload)
+        : await clusterNetwork.call(srcOwner, 'sessions.cloneLocal', payload, { timeout: 25000 });
+    } else if (prepared.source.engine === 'claude' && targetEngine === 'claude') {
+      const exported = srcOwner === selfId
+        ? exportLocalClaudeRaw({ sourceId })
+        : await clusterNetwork.call(srcOwner, 'sessions.exportClaudeRaw', { sourceId }, { timeout: 25000 });
+      const importPayload = { rawText: exported.rawText, sourceId, title: copyTitle, cwd: cwd || prepared.source.cwd || '', workspaceId };
+      cloned = targetNode === selfId
+        ? await importLocalClaudeClone(importPayload)
+        : await clusterNetwork.call(targetNode, 'sessions.importClaudeClone', importPayload, { timeout: 25000 });
+    }
+    if (cloned?.sessionId) {
+      // Ensure local panel and directory see the cloned session immediately.
+      if (cloned.machineId !== selfId) {
+        sessionStore.update(cloned.sessionId, {
+          engine: cloned.engine,
+          project: cloned.cwd || prepared.source.cwd || '',
+          machineId: cloned.machineId,
+          title: copyTitle,
+          titleSource: 'manual',
+          titleUpdatedAt: Date.now(),
+          ...(workspaceId ? { workspaceId } : {}),
+        });
+      }
+      await sessionDirectory.list({ refresh: true }).catch(() => {});
+      await recordSessionMergeCluster({ targetId: cloned.sessionId, sourceId, mergedCount: prepared.stats.totalMessages, sourceTitle: prepared.source.title }).catch(() => {});
+
+      const firstPrompt = String(note || '').trim();
+      let started = false;
+      let jobId = '';
+      if (firstPrompt) {
+        const { run } = await manager.start({
+          sessionId: cloned.sessionId,
+          engine: cloned.engine,
+          machineId: cloned.machineId,
+          cwd: cloned.cwd || cwd || prepared.source.cwd || undefined,
+          model: model || undefined,
+          prompt: firstPrompt,
+          messageId: mid,
+        });
+        started = true;
+        jobId = run.job.meta.jobId;
+      }
+      return {
+        ok: true,
+        sessionId: cloned.sessionId,
+        sourceId,
+        title: copyTitle,
+        engine: cloned.engine,
+        machineId: cloned.machineId,
+        cwd: cloned.cwd || cwd || prepared.source.cwd || '',
+        method: cloned.method,
+        native: true,
+        started,
+        source: prepared.source,
+        stats: prepared.stats,
+        ...(started ? { messageId: mid, jobId } : {}),
+      };
+    }
+  }
+
   const startInput = {
-    engine: engine || prepared.source.engine || 'claude',
-    machineId: targetMachine || prepared.source.machineId || undefined,
+    engine: targetEngine,
+    machineId: targetNode || undefined,
     cwd: cwd || prepared.source.cwd || undefined,
-    workspaceId: (!cwd && !targetMachine && prepared.source.workspaceId) ? prepared.source.workspaceId : undefined,
+    workspaceId: workspaceId || undefined,
     model: model || undefined,
     prompt: prepared.prompt,
     context: prepared.context,
@@ -2881,6 +3061,9 @@ async function executeSessionDuplicate({ sourceId, title = '', note = '', engine
     title: copyTitle,
     engine: run.job.meta.engine || startInput.engine,
     machineId: run.job.meta.machineId || startInput.machineId || machineId(),
+    method: 'summary',
+    native: false,
+    started: true,
     source: prepared.source,
     stats: prepared.stats,
     messageId: mid,
@@ -4075,8 +4258,13 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         const sourceId = decodeURIComponent(parts[2]);
         try {
-          const { source, stats } = await prepareSessionDuplicate({ sourceId, maxChars: url.searchParams.get('maxChars') });
-          return sendJSON(res, 200, { source, stats });
+          const { source, stats, mode, nativeSupported, nativeMethod } = await prepareSessionDuplicate({
+            sourceId,
+            engine: url.searchParams.get('engine') || undefined,
+            machineId: url.searchParams.get('machineId') || undefined,
+            maxChars: url.searchParams.get('maxChars'),
+          });
+          return sendJSON(res, 200, { source, stats, mode, nativeSupported, nativeMethod });
         } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
       }
       if (req.method === 'POST' && parts.length === 4 && parts[3] === 'duplicate') {
@@ -4084,8 +4272,10 @@ const server = http.createServer(async (req, res) => {
         const sourceId = decodeURIComponent(parts[2]);
         let input;
         try { input = JSON.parse(await readBody(req, 64 * 1024) || '{}'); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效' }); }
-        try { return sendJSON(res, 202, await executeSessionDuplicate({ sourceId, title: input.title || '', note: input.note || '', engine: input.engine, machineId: input.machineId, cwd: input.cwd, model: input.model, maxChars: input.maxChars, messageId: input.messageId })); }
-        catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
+        try {
+          const result = await executeSessionDuplicate({ sourceId, title: input.title || '', note: input.note || '', engine: input.engine, machineId: input.machineId, cwd: input.cwd, model: input.model, maxChars: input.maxChars, messageId: input.messageId });
+          return sendJSON(res, result.started ? 202 : 200, result);
+        } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'links') {
         res.setHeader('Cache-Control', 'no-store');
@@ -4419,6 +4609,9 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     return sessionFolders.edit(input);
   });
   clusterNetwork.handle('sessions.mergeRecord', (_, input) => sessionMerges.record(input.targetId, input.sourceId, input));
+  clusterNetwork.handle('sessions.cloneLocal', (_, input) => cloneLocalSession(input));
+  clusterNetwork.handle('sessions.exportClaudeRaw', (_, input) => exportLocalClaudeRaw(input));
+  clusterNetwork.handle('sessions.importClaudeClone', (_, input) => importLocalClaudeClone(input));
   clusterNetwork.handle('sessions.tags', (_, input) => {
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
     return editSessionTags(input);

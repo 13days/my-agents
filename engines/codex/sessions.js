@@ -276,6 +276,7 @@ function createCodexSessions({ home } = {}) {
     const fp = pathFor(id);
     return fp ? fileStats(fp)?.work || [] : [];
   }
-  return { list, messages, pathFor, provider, stats, files, usageDays };
+  const invalidate = () => { fileCache = { at: 0, files: new Map() }; };
+  return { list, messages, pathFor, provider, stats, files, usageDays, invalidate };
 }
 module.exports = { createCodexSessions, codexRecord, codexUserText, codexAssistantText, toolOutput, SKIP_MESSAGES, stripGatewayContext, SKIP_SEARCH, codexSkipFor };

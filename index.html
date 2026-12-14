@@ -4490,7 +4490,7 @@ function openDuplicateSessionDialog(source) {
     <header class="sad-head">
       <div class="sad-head-text">
         <h3>${esc(rt('创建会话副本', 'Duplicate session', '会話の複製を作成'))}</h3>
-        <p>${esc(rt('带着原会话的上下文开启一条独立新会话，原会话保持不变。', 'Start an independent new conversation carrying this session’s context. The original stays unchanged.', '元の会話のコンテキストを引き継ぐ新しい会話を作成します。'))}</p>
+        <p>${esc(rt('直接从底层复制完整会话历史与上下文，生成一条独立的新会话；原会话不受任何影响。', 'Clone the full underlying conversation history into an independent session. The original stays untouched.', '元の会話履歴とコンテキストを下層から完全複製し、独立した新しい会話を作成します。'))}</p>
       </div>
       <button type="button" class="sad-close" id="dup-close" aria-label="${esc(rt('关闭', 'Close', '閉じる'))}">×</button>
     </header>
@@ -4508,7 +4508,7 @@ function openDuplicateSessionDialog(source) {
       <div class="sad-preview-card">
         <div class="sad-preview-row" id="dup-preview">
           <span class="sad-pill">${esc(rt('读取中', 'Loading', '読込中'))}</span>
-          <span class="sad-preview-detail">${esc(rt('正在读取原会话上下文规模…', 'Checking original session size…', '元の会話サイズを確認中…'))}</span>
+          <span class="sad-preview-detail">${esc(rt('正在检查原会话状态…', 'Checking original session…', '元の会話を確認中…'))}</span>
         </div>
       </div>
       <div class="sad-field">
@@ -4516,13 +4516,13 @@ function openDuplicateSessionDialog(source) {
         <input type="text" id="dup-title" maxlength="80" value="${esc(defaultCopyTitle)}" required>
       </div>
       <div class="sad-field">
-        <label for="dup-note">${esc(rt('副本首轮指令', 'Opening instruction', '最初の指示'))}<small>${esc(rt('可选 · 留空则仅承接背景待命', 'Optional · leave blank to load context and wait', '任意 · 空欄なら引き継ぎ確認のみ'))}</small></label>
-        <textarea id="dup-note" rows="2" placeholder="${esc(rt('例如：沿着备选方案 B 继续验证…', 'e.g. Explore alternative approach B from here…', '例：別案 B で検証を続ける…'))}"></textarea>
+        <label for="dup-note">${esc(rt('副本首条指令', 'Optional first message', '最初の指示（任意）'))}<small>${esc(rt('留空则仅拷贝完整历史，不消耗模型额度', 'Leave blank to clone only (zero tokens)', '空欄なら履歴複製のみ（トークン消費なし）'))}</small></label>
+        <textarea id="dup-note" rows="2" placeholder="${esc(rt('留空即可直接创建并打开副本；如需顺便开始分支任务，可在此输入指令…', 'Leave blank to open the cloned session immediately, or enter an instruction to run right away…', '空欄のまま複製して開くか、続けて実行したい指示を入力…'))}"></textarea>
       </div>
       <p id="dup-error" class="session-dialog-error" role="alert" hidden></p>
     </div>
     <footer class="sad-foot">
-      <span class="sad-foot-hint">${esc(rt('副本后续仍可增量合并原会话的新进展', 'You can incrementally merge future updates later', '後から元の会話の差分統合も可能'))}</span>
+      <span class="sad-foot-hint">${esc(rt('支持后续随时从原会话增量合入新进展', 'Can still incrementally merge later updates from the original', '後から元の会話の差分統合も可能'))}</span>
       <div class="sad-foot-actions">
         <button type="button" class="btn" id="dup-cancel">${esc(rt('取消', 'Cancel', 'キャンセル'))}</button>
         <button type="submit" class="btn primary" id="dup-submit">${esc(rt('创建副本', 'Create copy', '複製を作成'))}</button>
@@ -4542,13 +4542,23 @@ function openDuplicateSessionDialog(source) {
       const data = await api('GET', `sessions/${encodeURIComponent(sourceId)}/duplicate-preview`);
       if (!dialog.open) return;
       const st = data.stats || {};
-      const modePill = st.mode === 'windowed'
-        ? `<span class="sad-pill is-windowed">${esc(rt('三段式保真压缩', '3-part window', '3部圧縮'))}</span>`
-        : `<span class="sad-pill is-full">${esc(rt('完整原文', 'Full verbatim', '全文'))}</span>`;
-      const detail = st.mode === 'windowed'
-        ? rt(`共 ${st.totalMessages || 0} 条消息 · 合入 ${(st.mergedChars || 0).toLocaleString()} 字（中间 ${st.omittedMiddle} 条索引）`, `${st.totalMessages || 0} messages · ${(st.mergedChars || 0).toLocaleString()} chars`, `計 ${st.totalMessages || 0} 件・${(st.mergedChars || 0).toLocaleString()} 文字`)
-        : rt(`共 ${st.totalMessages || 0} 条消息 · ${(st.mergedChars || 0).toLocaleString()} 字`, `${st.totalMessages || 0} messages · ${(st.mergedChars || 0).toLocaleString()} chars`, `計 ${st.totalMessages || 0} 件・${(st.mergedChars || 0).toLocaleString()} 文字`);
-      preview.innerHTML = `${modePill}<span class="sad-preview-detail">${esc(detail)}</span>`;
+      if (data.nativeSupported) {
+        const badge = `<span class="sad-pill is-full">${esc(rt('原生工程拷贝 · 零消耗', 'Native clone · 0 tokens', 'ネイティブ複製・消費ゼロ'))}</span>`;
+        const detail = rt(
+          `完整拷贝 ${st.totalMessages || 0} 条历史消息与工具调用上下文，不发起额外对话`,
+          `Clones all ${st.totalMessages || 0} messages and tool history directly without an extra turn`,
+          `${st.totalMessages || 0} 件の履歴とツール呼び出しをそのまま複製（追加ターンなし）`
+        );
+        preview.innerHTML = `${badge}<span class="sad-preview-detail">${esc(detail)}</span>`;
+      } else {
+        const modePill = st.mode === 'windowed'
+          ? `<span class="sad-pill is-windowed">${esc(rt('三段式保真压缩', '3-part window', '3部圧縮'))}</span>`
+          : `<span class="sad-pill is-full">${esc(rt('完整原文迁移', 'Full verbatim', '全文移行'))}</span>`;
+        const detail = st.mode === 'windowed'
+          ? rt(`共 ${st.totalMessages || 0} 条消息 · 合入 ${(st.mergedChars || 0).toLocaleString()} 字（中间 ${st.omittedMiddle} 条索引）`, `${st.totalMessages || 0} messages · ${(st.mergedChars || 0).toLocaleString()} chars`, `計 ${st.totalMessages || 0} 件・${(st.mergedChars || 0).toLocaleString()} 文字`)
+          : rt(`共 ${st.totalMessages || 0} 条消息 · ${(st.mergedChars || 0).toLocaleString()} 字`, `${st.totalMessages || 0} messages · ${(st.mergedChars || 0).toLocaleString()} chars`, `計 ${st.totalMessages || 0} 件・${(st.mergedChars || 0).toLocaleString()} 文字`);
+        preview.innerHTML = `${modePill}<span class="sad-preview-detail">${esc(detail)}</span>`;
+      }
     } catch (e) {
       if (dialog.open) {
         preview.innerHTML = `<span class="sad-preview-detail">${esc(rt('预览读取失败', 'Preview unavailable', 'プレビュー失敗'))}</span>`;
@@ -4559,7 +4569,7 @@ function openDuplicateSessionDialog(source) {
   dialog.querySelector('form').onsubmit = async e => {
     e.preventDefault();
     submitBtn.disabled = true;
-    submitBtn.textContent = rt('正在创建…', 'Creating…', '作成中…');
+    submitBtn.textContent = rt('正在拷贝…', 'Cloning…', '複製中…');
     errEl.hidden = true;
     try {
       const res = await api('POST', `sessions/${encodeURIComponent(sourceId)}/duplicate`, {
@@ -4567,10 +4577,18 @@ function openDuplicateSessionDialog(source) {
         note: noteInput.value.trim(),
       });
       dialog.close();
-      toast(rt('已创建会话副本，正在承接上下文…', 'Session copy created; loading context…', '会話の複製を作成しました'));
-      if (res?.sessionId) {
-        openSessionChat(res.sessionId, { fresh: true });
-        setTimeout(() => refreshSessionList(), 400);
+      if (res?.native && !res?.started) {
+        toast(rt('已从底层拷贝会话副本，完整历史已就绪', 'Session cloned with full native history', 'ネイティブ複製が完了しました'));
+        if (res.sessionId) {
+          await refreshSessionList().catch(() => {});
+          openSessionChat(res.sessionId);
+        }
+      } else {
+        toast(rt(res?.native ? '已拷贝会话副本并发送首条指令…' : '已创建会话副本，正在承接上下文…', res?.native ? 'Session cloned; running first instruction…' : 'Session copy created; loading context…', '会話の複製を作成しました'));
+        if (res?.sessionId) {
+          openSessionChat(res.sessionId, res?.native ? {} : { fresh: true });
+          setTimeout(() => refreshSessionList(), 400);
+        }
       }
     } catch (err) {
       errEl.textContent = err.message; errEl.hidden = false;
