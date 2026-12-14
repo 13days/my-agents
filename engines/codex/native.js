@@ -63,8 +63,19 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
     const owner = process.getuid?.();
     // The official daemon publishes a symlink in its private control directory
     // to a short socket path (Unix socket paths have a small length limit).
-    const parent = fs.lstatSync(path.dirname(socketPath)), target = fs.realpathSync(socketPath);
-    const targetParent = fs.lstatSync(path.dirname(target)), targetStat = fs.lstatSync(target);
+    // When the daemon exits or the machine restarts, that symlink can become
+    // dangling; treat ENOENT/ENOTDIR on resolution as "no daemon running" so
+    // the panel falls back to spawning Codex directly.
+    let parent, target, targetParent, targetStat;
+    try {
+      parent = fs.lstatSync(path.dirname(socketPath));
+      target = fs.realpathSync(socketPath);
+      targetParent = fs.lstatSync(path.dirname(target));
+      targetStat = fs.lstatSync(target);
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
+      throw error;
+    }
     if (stat.uid !== owner || !parent.isDirectory() || parent.uid !== owner || (parent.mode & 0o077)
         || !targetParent.isDirectory() || targetParent.uid !== owner || (targetParent.mode & 0o077)
         || !targetStat.isSocket() || targetStat.uid !== owner) throw new Error('Codex daemon 本地入口权限不安全，未发送');
@@ -80,6 +91,7 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
       return thread;
     } catch (error) {
       if (error.rpcError && /not found|no thread|does not exist/i.test(error.message)) return null;
+      if (error.code === 'ENOENT' || error.code === 'ECONNREFUSED') return null;
       throw error;
     } finally { client.close(); }
   }

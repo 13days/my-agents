@@ -127,3 +127,28 @@ test('official private socket symlinks are allowed, shared control directories a
   fs.chmodSync(path.dirname(source), 0o755);
   await assert.rejects(d.native.find('original-thread'), /权限不安全/);
 });
+
+test('dangling socket symlink and stale dead socket gracefully fall back instead of throwing ENOENT', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-cn-dangling-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, 'app-server-control'); fs.mkdirSync(dir, { mode: 0o700 });
+  const sock = path.join(dir, 'app-server-control.sock');
+  fs.symlinkSync(path.join(home, 'gone', 'daemon.sock'), sock);
+  const native = createCodexNativeSessions({ home });
+  assert.equal(await native.find('original-thread'), null);
+
+  // Stale socket file with no listening daemon -> ECONNREFUSED -> returns null
+  fs.unlinkSync(sock);
+  const server = http.createServer();
+  await new Promise(resolve => server.listen(sock, resolve));
+  fs.chmodSync(sock, 0o600);
+  const staleNative = createCodexNativeSessions({
+    home,
+    clientFactory: () => ({
+      async call() { const e = new Error('connect ECONNREFUSED'); e.code = 'ECONNREFUSED'; throw e; },
+      close() {},
+    }),
+  });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  assert.equal(await staleNative.find('original-thread'), null);
+});

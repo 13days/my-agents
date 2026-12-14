@@ -225,4 +225,21 @@ function createSessionMergeStore(dir, { now = Date.now } = {}) {
   return { read, get, record };
 }
 
-module.exports = { buildMergePayload, createSessionMergeStore, DEFAULT_MAX_CHARS };
+function buildDuplicatePayload({ source = {}, messages = [], links = [], note = '', maxChars = DEFAULT_MAX_CHARS } = {}) {
+  const built = buildMergePayload({ source, messages, links, note, maxChars, sinceIndex: 0 });
+  const title = source.title || source.name || (source.id ? source.id.slice(0, 8) : '原会话');
+  const trimmedNote = String(note || '').trim();
+  const context = built.context
+    .replace('[my-agents 会话合入上下文]', '[my-agents 会话副本上下文]')
+    .replace(
+      '用户请求将以下另一个会话的讨论上下文合入当前会话。请将其视为当前会话的已知背景，不要重复执行源会话中已经完成的写操作或外部提交，除非用户明确要求。',
+      '当前会话是从下方原会话创建的独立副本。请直接承接原会话的全部背景与最新进展继续工作；原会话保留不动，不要重复执行原会话中已经完成的写操作或外部提交，除非用户明确要求。'
+    )
+    .replace('[/my-agents 会话合入上下文]', '[/my-agents 会话副本上下文]');
+  const prompt = trimmedNote
+    ? `这是从会话「${title}」（${source.id || ''}）创建的独立副本。请承接上方上下文，并直接按以下要求继续：\n\n${trimmedNote}`
+    : `这是从会话「${title}」（${source.id || ''}）创建的独立副本。请先承接上方上下文，简明确认当前所处阶段与待办，等待我下一步指令。`;
+  return { ...built, context, prompt };
+}
+
+module.exports = { buildMergePayload, buildDuplicatePayload, createSessionMergeStore, DEFAULT_MAX_CHARS };

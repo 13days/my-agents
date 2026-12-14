@@ -2200,7 +2200,7 @@ async function listPanelSessions() {
 }
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
 const { createSessionLinks, validId: validLinkSession } = require('./core/session-links');
-const { buildMergePayload, createSessionMergeStore } = require('./core/session-merge');
+const { buildMergePayload, buildDuplicatePayload, createSessionMergeStore } = require('./core/session-merge');
 const sessionMerges = HISTORY_WORKER ? null : createSessionMergeStore(DATA_DIR);
 const replyLinks = require('./conversation-state').links;
 let runStore = null;
@@ -2805,14 +2805,16 @@ async function prepareSessionMerge({ targetId, sourceId, note = '', maxChars, fu
     srcMeta ||= directory.find(item => item.id === sourceId);
     tgtMeta ||= directory.find(item => item.id === targetId);
   }
-  const srcStored = sessionStore.read()[sourceId];
+  const storedMap = sessionStore.read();
+  const srcStored = storedMap[sourceId];
+  const tgtStored = storedMap[targetId];
   const srcOwner = srcStored?.machineId || srcStored?.node || conversations.get(sourceId)?.machineId || srcMeta?.machineId || machineId();
   const history = await conversationHistory(sourceId, srcOwner, { cachedDirectory: true, limit: 0 });
   if (!history || !Array.isArray(history.messages)) throw Object.assign(new Error('无法读取源会话历史，请确认源会话所在机器在线'), { status: 404 });
   const linkRes = await conversationLinks(sourceId).catch(() => ({ items: [] }));
   const source = {
     id: sourceId,
-    title: sessionNames.read()[sourceId] || srcMeta?.title || srcStored?.title || sourceId.slice(0, 8),
+    title: srcStored?.title || srcMeta?.title || sourceId.slice(0, 8),
     engine: history.engine || srcMeta?.engine || srcStored?.engine || '',
     machineId: srcOwner,
     cwd: history.project || srcMeta?.project || srcStored?.project || '',
@@ -2820,13 +2822,70 @@ async function prepareSessionMerge({ targetId, sourceId, note = '', maxChars, fu
   };
   const target = {
     id: targetId,
-    title: sessionNames.read()[targetId] || tgtMeta?.title || targetId.slice(0, 8),
-    engine: tgtMeta?.engine || '',
-    machineId: tgtMeta?.machineId || '',
+    title: tgtStored?.title || tgtMeta?.title || targetId.slice(0, 8),
+    engine: tgtMeta?.engine || tgtStored?.engine || '',
+    machineId: tgtMeta?.machineId || tgtStored?.machineId || '',
   };
   const prev = full ? null : sessionMerges?.get(targetId, sourceId);
   const built = buildMergePayload({ source, target, messages: history.messages, links: linkRes?.items || [], note, maxChars, sinceIndex: prev?.mergedCount || 0 });
   return { source, target, ...built };
+}
+async function prepareSessionDuplicate({ sourceId, note = '', maxChars } = {}) {
+  if (!validLinkSession(sourceId)) throw Object.assign(new Error('无效的会话 ID'), { status: 400 });
+  let directory = sessionDirectory.snapshot();
+  let srcMeta = directory.find(item => item.id === sourceId);
+  if (!srcMeta) {
+    directory = (await sessionDirectory.list()).sessions;
+    srcMeta ||= directory.find(item => item.id === sourceId);
+  }
+  const srcStored = sessionStore.read()[sourceId];
+  const srcConv = conversations.get(sourceId);
+  const srcOwner = srcStored?.machineId || srcStored?.node || srcConv?.machineId || srcMeta?.machineId || machineId();
+  const history = await conversationHistory(sourceId, srcOwner, { cachedDirectory: true, limit: 0 });
+  if (!history || !Array.isArray(history.messages)) throw Object.assign(new Error('无法读取源会话历史，请确认源会话所在机器在线'), { status: 404 });
+  const linkRes = await conversationLinks(sourceId).catch(() => ({ items: [] }));
+  const source = {
+    id: sourceId,
+    title: srcStored?.title || srcMeta?.title || sourceId.slice(0, 8),
+    engine: history.engine || srcMeta?.engine || srcStored?.engine || 'claude',
+    machineId: srcOwner,
+    cwd: history.project || srcMeta?.project || srcStored?.project || srcConv?.project || '',
+    workspaceId: srcStored?.workspaceId || srcConv?.workspaceId || srcMeta?.workspaceId || '',
+    gitBranch: srcMeta?.gitBranch || '',
+  };
+  const built = buildDuplicatePayload({ source, messages: history.messages, links: linkRes?.items || [], note, maxChars });
+  return { source, ...built };
+}
+async function executeSessionDuplicate({ sourceId, title = '', note = '', engine, machineId: targetMachine, cwd, model, maxChars, messageId } = {}) {
+  const prepared = await prepareSessionDuplicate({ sourceId, note, maxChars });
+  const mid = typeof messageId === 'string' && /^[\w-]{8,100}$/.test(messageId) ? messageId : crypto.randomUUID();
+  const rawTitle = String(title || '').trim() || `${prepared.source.title} (副本)`;
+  const copyTitle = rawTitle.slice(0, 80);
+  const startInput = {
+    engine: engine || prepared.source.engine || 'claude',
+    machineId: targetMachine || prepared.source.machineId || undefined,
+    cwd: cwd || prepared.source.cwd || undefined,
+    workspaceId: (!cwd && !targetMachine && prepared.source.workspaceId) ? prepared.source.workspaceId : undefined,
+    model: model || undefined,
+    prompt: prepared.prompt,
+    context: prepared.context,
+    messageId: mid,
+  };
+  const { run, sessionId } = await manager.start(startInput);
+  try { await renameSession(sessionId, copyTitle); } catch { try { saveSessionName(sessionId, copyTitle); } catch {} }
+  await recordSessionMergeCluster({ targetId: sessionId, sourceId, mergedCount: prepared.stats.totalMessages, sourceTitle: prepared.source.title }).catch(() => {});
+  return {
+    ok: true,
+    sessionId,
+    sourceId,
+    title: copyTitle,
+    engine: run.job.meta.engine || startInput.engine,
+    machineId: run.job.meta.machineId || startInput.machineId || machineId(),
+    source: prepared.source,
+    stats: prepared.stats,
+    messageId: mid,
+    jobId: run.job.meta.jobId,
+  };
 }
 async function executeSessionMerge({ targetId, sourceId, note = '', messageId, maxChars, full = false } = {}) {
   const prepared = await prepareSessionMerge({ targetId, sourceId, note, maxChars, full });
@@ -4010,6 +4069,22 @@ const server = http.createServer(async (req, res) => {
         let input;
         try { input = JSON.parse(await readBody(req, 64 * 1024) || '{}'); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效' }); }
         try { return sendJSON(res, 202, await executeSessionMerge({ targetId, sourceId: input.sourceId || '', note: input.note || '', messageId: input.messageId, maxChars: input.maxChars, full: !!input.full })); }
+        catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
+      }
+      if (req.method === 'GET' && parts.length === 4 && parts[3] === 'duplicate-preview') {
+        res.setHeader('Cache-Control', 'no-store');
+        const sourceId = decodeURIComponent(parts[2]);
+        try {
+          const { source, stats } = await prepareSessionDuplicate({ sourceId, maxChars: url.searchParams.get('maxChars') });
+          return sendJSON(res, 200, { source, stats });
+        } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
+      }
+      if (req.method === 'POST' && parts.length === 4 && parts[3] === 'duplicate') {
+        res.setHeader('Cache-Control', 'no-store');
+        const sourceId = decodeURIComponent(parts[2]);
+        let input;
+        try { input = JSON.parse(await readBody(req, 64 * 1024) || '{}'); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效' }); }
+        try { return sendJSON(res, 202, await executeSessionDuplicate({ sourceId, title: input.title || '', note: input.note || '', engine: input.engine, machineId: input.machineId, cwd: input.cwd, model: input.model, maxChars: input.maxChars, messageId: input.messageId })); }
         catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'links') {

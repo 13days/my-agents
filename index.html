@@ -2179,7 +2179,19 @@ function renderList({ revealCurrent = false } = {}) {
         const summary = document.createElement('summary'); summary.innerHTML = icon('more');
         summary.title = rt('会话操作', 'Session actions', '会話の操作'); summary.setAttribute('aria-label', summary.title);
         const actions = document.createElement('div'); actions.className = 'session-menu-actions';
-        for (const [action, label] of [['pin', it.pinnedAt ? rt('取消置顶', 'Unpin', '固定を解除') : rt('置顶', 'Pin', '固定')], ['folder', rt('移到文件夹…','Move to folder…','フォルダーに移動…')], ['tags', rt('编辑标签', 'Edit tags', 'タグを編集')], ...(it.stages ? [['history', rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`)]] : []), ['rename', rt('重命名', 'Rename', '名前を変更')], ['delete', rt('删除会话', 'Delete session', '会話を削除')]]) {
+        for (const [action, label] of [
+          ['pin', it.pinnedAt ? rt('取消置顶', 'Unpin', '固定を解除') : rt('置顶', 'Pin', '固定')],
+          ['folder', rt('移到文件夹…','Move to folder…','フォルダーに移動…')],
+          ['tags', rt('编辑标签', 'Edit tags', 'タグを編集')],
+          ['sep'],
+          ['duplicate', rt('创建会话副本', 'Duplicate session', '会話の複製を作成')],
+          ['merge', rt('合并其他会话', 'Merge another session', '別の会話を統合')],
+          ...(it.stages ? [['history', rt(`历史 · ${it.stages.length} 段`, `History · ${it.stages.length}`, `履歴 · ${it.stages.length} 件`)]] : []),
+          ['sep'],
+          ['rename', rt('重命名', 'Rename', '名前を変更')],
+          ['delete', rt('删除会话', 'Delete session', '会話を削除')],
+        ]) {
+          if (action === 'sep') { const sep = document.createElement('div'); sep.className = 'session-menu-sep'; actions.append(sep); continue; }
           const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
           if (action === 'delete') button.className = 'danger';
           button.onclick = () => {
@@ -2189,7 +2201,9 @@ function renderList({ revealCurrent = false } = {}) {
             else if (action === 'tags') {
               const view = chatView, starting = view.optimisticItem === it && !view.run?.metaSeen ? view.run?.ready : null;
               sessionTagView.open(it, starting ? async () => { await starting; return view.sessionId; } : null);
-            } else if (action === 'history') showSessionStages(it);
+            } else if (action === 'duplicate') openDuplicateSessionDialog(it);
+            else if (action === 'merge') openMergeSessionDialog(it);
+            else if (action === 'history') showSessionStages(it);
             else editSession(it, action);
           };
           actions.append(button);
@@ -4241,88 +4255,322 @@ async function loadChatModels(force = false) {
     if (select.isConnected && select.modelsRequest === request) hint.textContent = rt('模型列表加载失败，可刷新或手动输入', 'Unable to load models. Refresh or enter a model ID.', '一覧の読み込みに失敗しました。再読み込みするか、手動で入力してください');
   }
 }
-function openMergeSessionDialog(v) {
-  if (!v?.sessionId) return;
+function sessionEnginePill(engine) {
+  const id = String(engine || '').toLowerCase();
+  if (!id) return '';
+  const cls = id === 'codex' ? 'is-codex' : id === 'claude' ? 'is-claude' : '';
+  return `<span class="sad-pill ${cls}">${esc(engineLabel(id, true))}</span>`;
+}
+function formatSessionSub(it) {
+  const shortId = (it.key || '').slice(0, 8);
+  const repo = it.repository || (it.cwd ? it.cwd.split('/').filter(Boolean).slice(-2).join('/') : '');
+  return [shortId, repo, it.gitBranch].filter(Boolean).join(' · ');
+}
+function openMergeSessionDialog(target) {
+  const targetId = target?.key || target?.sessionId;
+  if (!targetId) return;
+  const targetMeta = (state.items || []).find(it => it.key === targetId) || target;
+  const targetName = targetMeta?.name || targetId.slice(0, 8);
   const dialog = document.createElement('dialog');
-  dialog.className = 'session-dialog';
-  dialog.innerHTML = `<form method="dialog" style="display:grid;gap:12px;min-width:min(520px,88vw)">
-    <h3 style="margin:0">${esc(rt('合入其他会话的上下文', 'Merge another conversation', '別の会話を統合'))}</h3>
-    <p class="route-muted" style="margin:0">${esc(rt('把另一个会话的讨论内容作为结构化上下文合入当前会话（源会话保留不删除，支持跨机器/跨引擎）。超 36,000 字自动保留首轮 + 最近完整对话 + 中间索引。', 'Merge another session as structured context into this chat (source stays intact; works across machines and engines). Over 36,000 chars automatically uses a 3-part window.', '別の会話を構造化コンテキストとして現在の会話に統合します。'))}</p>
-    <input type="search" id="merge-search" placeholder="${esc(rt('搜索源会话标题、ID、机器或项目…', 'Search source session title, ID, machine…', '統合元の会話を検索…'))}" autocomplete="off">
-    <select id="merge-source" size="6" style="width:100%;min-height:130px"></select>
-    <div id="merge-preview" class="route-muted" style="min-height:20px;font-size:13px"></div>
-    <label id="merge-full-wrap" style="display:none;align-items:center;gap:6px;font-size:13px"><input type="checkbox" id="merge-full"> <span>${esc(rt('忽略已合入记录，重新完整合入', 'Ignore previous merge watermark and merge full history', '過去の統合記録を無視して全文を再統合'))}</span></label>
-    <textarea id="merge-note" rows="2" placeholder="${esc(rt('可选：合入后希望立刻执行的指令（留空则仅确认吸收要点）', 'Optional instruction after merge (leave blank to summarize & confirm)', '任意：統合後に実行する指示'))}"></textarea>
-    <p id="merge-error" class="session-dialog-error" role="alert" hidden></p>
-    <div class="session-dialog-footer">
-      <button type="button" class="btn" id="merge-cancel">${esc(rt('取消', 'Cancel', 'キャンセル'))}</button>
-      <button type="submit" class="btn primary" id="merge-submit" disabled>${esc(rt('确认合入', 'Merge into this chat', '統合を実行'))}</button>
+  dialog.className = 'session-dialog session-action-dialog merge-dialog';
+  dialog.innerHTML = `<form method="dialog">
+    <header class="sad-head">
+      <div class="sad-head-text">
+        <h3>${esc(rt('合并其他会话', 'Merge another session', '別の会話を統合'))}</h3>
+        <p>${esc(rt('把所选会话的讨论上下文结构化合入目标会话，源会话保留不删除。', 'Merge structured context from another session into this chat. The source stays intact.', '選択した会話のコンテキストを対象会話に統合します。元の会話は保持されます。'))}</p>
+      </div>
+      <button type="button" class="sad-close" id="merge-close" aria-label="${esc(rt('关闭', 'Close', '閉じる'))}">×</button>
+    </header>
+    <div class="sad-body">
+      <div class="merge-flow" aria-live="polite">
+        <div class="merge-flow-node is-empty" id="merge-flow-source">
+          <small>${esc(rt('源会话', 'Source', '統合元'))}</small>
+          <strong>${esc(rt('请选择源会话', 'Choose a source session', '統合元を選択'))}</strong>
+        </div>
+        <span class="merge-flow-arrow" aria-hidden="true">→</span>
+        <div class="merge-flow-node is-target">
+          <small>${esc(rt('目标会话', 'Target', '統合先'))}</small>
+          <strong title="${esc(targetName)}">${esc(targetName)}</strong>
+        </div>
+      </div>
+      <div class="merge-search-wrap">
+        <input type="search" id="merge-search" placeholder="${esc(rt('搜索源会话标题、ID、机器、引擎或项目…', 'Search by title, ID, machine, engine, or project…', 'タイトル、ID、マシン、プロジェクトで検索…'))}" autocomplete="off">
+        <span class="merge-search-count" id="merge-count"></span>
+      </div>
+      <div class="merge-list" id="merge-list" role="listbox" aria-label="${esc(rt('选择源会话', 'Select source session', '統合元の会話を選択'))}"></div>
+      <div class="sad-preview-card" id="merge-preview-card">
+        <div class="sad-preview-row" id="merge-preview"></div>
+        <label class="sad-preview-check" id="merge-full-wrap" hidden>
+          <input type="checkbox" id="merge-full">
+          <span>${esc(rt('忽略已合入记录，重新完整合入全部历史', 'Ignore previous watermark and merge full history', '過去の統合記録を無視して全文を再統合'))}</span>
+        </label>
+      </div>
+      <div class="sad-field">
+        <label for="merge-note">${esc(rt('合入后指令', 'Follow-up instruction', '統合後の指示'))}<small>${esc(rt('可选 · 留空则仅确认吸收要点', 'Optional · leave blank to summarize & confirm', '任意 · 空欄なら要点確認のみ'))}</small></label>
+        <textarea id="merge-note" rows="2" placeholder="${esc(rt('例如：结合刚合入的排查结论，直接开始改代码…', 'e.g. Apply the merged findings and start implementing…', '例：統合した結論をもとに修正を開始…'))}"></textarea>
+      </div>
+      <p id="merge-error" class="session-dialog-error" role="alert" hidden></p>
     </div>
+    <footer class="sad-foot">
+      <span class="sad-foot-hint">${esc(rt('支持跨机器 · 跨引擎 · 连续增量不重复', 'Cross-machine · Cross-engine · Incremental', 'クロスノード・差分統合対応'))}</span>
+      <div class="sad-foot-actions">
+        <button type="button" class="btn" id="merge-cancel">${esc(rt('取消', 'Cancel', 'キャンセル'))}</button>
+        <button type="submit" class="btn primary" id="merge-submit" disabled>${esc(rt('确认合并', 'Merge session', '統合を実行'))}</button>
+      </div>
+    </footer>
   </form>`;
   document.body.append(dialog);
-  const search = dialog.querySelector('#merge-search'), select = dialog.querySelector('#merge-source'), preview = dialog.querySelector('#merge-preview'), fullWrap = dialog.querySelector('#merge-full-wrap'), fullBox = dialog.querySelector('#merge-full'), note = dialog.querySelector('#merge-note'), errEl = dialog.querySelector('#merge-error'), submitBtn = dialog.querySelector('#merge-submit');
-  const candidates = (state.items || []).filter(it => it.key && it.key !== v.sessionId);
+  const search = dialog.querySelector('#merge-search');
+  const countEl = dialog.querySelector('#merge-count');
+  const listEl = dialog.querySelector('#merge-list');
+  const flowSource = dialog.querySelector('#merge-flow-source');
+  const preview = dialog.querySelector('#merge-preview');
+  const fullWrap = dialog.querySelector('#merge-full-wrap');
+  const fullBox = dialog.querySelector('#merge-full');
+  const note = dialog.querySelector('#merge-note');
+  const errEl = dialog.querySelector('#merge-error');
+  const submitBtn = dialog.querySelector('#merge-submit');
+  const candidates = (state.items || []).filter(it => it.key && it.key !== targetId);
+  let filtered = [];
+  let selectedId = '';
   let previewSeq = 0;
+
+  function updateFlowSource() {
+    const picked = filtered.find(it => it.key === selectedId) || candidates.find(it => it.key === selectedId);
+    const strong = flowSource.querySelector('strong');
+    if (picked) {
+      flowSource.classList.remove('is-empty');
+      strong.textContent = picked.name || picked.key.slice(0, 8);
+      strong.title = picked.name || picked.key;
+    } else {
+      flowSource.classList.add('is-empty');
+      strong.textContent = rt('请选择源会话', 'Choose a source session', '統合元を選択');
+      strong.title = '';
+    }
+  }
+  function selectSource(id, { reload = true } = {}) {
+    if (selectedId !== id) fullBox.checked = false;
+    selectedId = id;
+    listEl.querySelectorAll('.merge-item').forEach(btn => {
+      const active = btn.dataset.key === selectedId;
+      btn.setAttribute('aria-selected', String(active));
+      if (active) btn.scrollIntoView({ block: 'nearest' });
+    });
+    updateFlowSource();
+    if (reload) loadPreview();
+  }
   function renderOptions() {
     const q = search.value.trim().toLowerCase();
-    const list = candidates.filter(it => !q || [it.name, it.key, it.machineId, it.engine, it.cwd].filter(Boolean).join(' ').toLowerCase().includes(q)).slice(0, 80);
-    const prevVal = select.value;
-    select.innerHTML = list.map(it => `<option value="${esc(it.key)}">${esc(it.name || it.key.slice(0, 8))} · ${esc([it.machineId, it.engine].filter(Boolean).join(' / '))}</option>`).join('');
-    if (list.some(it => it.key === prevVal)) select.value = prevVal;
-    else if (list.length) select.selectedIndex = 0;
+    filtered = candidates.filter(it => !q || [it.name, it.key, it.machineId, it.engine, it.repository, it.cwd, it.gitBranch].filter(Boolean).join(' ').toLowerCase().includes(q)).slice(0, 80);
+    countEl.textContent = q ? `${filtered.length} / ${candidates.length}` : rt(`${candidates.length} 个会话`, `${candidates.length} sessions`, `${candidates.length} 件`);
+    if (!filtered.length) {
+      selectedId = '';
+      listEl.innerHTML = `<div class="merge-empty">${esc(q ? rt('没有匹配的会话', 'No matching sessions', '一致する会話がありません') : rt('暂无其他可合并的会话', 'No other sessions available', '統合できる他の会話がありません'))}</div>`;
+      updateFlowSource();
+      loadPreview();
+      return;
+    }
+    if (!filtered.some(it => it.key === selectedId)) selectedId = filtered[0].key;
+    listEl.innerHTML = filtered.map(it => {
+      const title = it.name || it.key.slice(0, 8);
+      const sub = formatSessionSub(it);
+      const selected = it.key === selectedId;
+      return `<button type="button" class="merge-item" role="option" data-key="${esc(it.key)}" aria-selected="${selected}">
+        <span class="merge-item-radio" aria-hidden="true"></span>
+        <span class="merge-item-main">
+          <span class="merge-item-title" title="${esc(title)}">${esc(title)}</span>
+          ${sub ? `<span class="merge-item-sub" title="${esc(sub)}">${esc(sub)}</span>` : ''}
+        </span>
+        <span class="merge-item-badges">
+          ${it.machineId ? `<span class="sad-pill">${esc(it.machineId)}</span>` : ''}
+          ${sessionEnginePill(it.engine)}
+        </span>
+      </button>`;
+    }).join('');
+    listEl.querySelectorAll('.merge-item').forEach(btn => {
+      btn.onclick = () => selectSource(btn.dataset.key);
+    });
+    updateFlowSource();
     loadPreview();
   }
   async function loadPreview() {
-    const srcId = select.value;
+    const srcId = selectedId;
     submitBtn.disabled = !srcId;
     errEl.hidden = true;
-    if (!srcId) { preview.textContent = rt('请选择要合入的源会话', 'Choose a source session', '統合元を選択してください'); return; }
+    if (!srcId) {
+      fullWrap.hidden = true;
+      preview.innerHTML = `<span class="sad-preview-detail">${esc(rt('请选择要合入的源会话', 'Choose a source session to preview', '統合元を選択してください'))}</span>`;
+      return;
+    }
     const seq = ++previewSeq;
-    preview.textContent = rt('正在读取源会话规模…', 'Checking source session size…', 'サイズを確認中…');
+    preview.innerHTML = `<span class="sad-pill">${esc(rt('读取中', 'Loading', '読込中'))}</span><span class="sad-preview-detail">${esc(rt('正在检查源会话规模与增量水位线…', 'Checking source session size…', 'サイズと差分を確認中…'))}</span>`;
     try {
-      const data = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/merge-preview?source=${encodeURIComponent(srcId)}${fullBox.checked ? '&full=1' : ''}`);
+      const data = await api('GET', `sessions/${encodeURIComponent(targetId)}/merge-preview?source=${encodeURIComponent(srcId)}${fullBox.checked ? '&full=1' : ''}`);
       if (seq !== previewSeq || !dialog.open) return;
       const st = data.stats || {};
-      fullWrap.style.display = (st.alreadyMerged > 0 || fullBox.checked) ? 'flex' : 'none';
+      fullWrap.hidden = !(st.alreadyMerged > 0 || fullBox.checked);
       if (data.empty) {
-        preview.textContent = rt(`暂无新增消息（前 ${st.alreadyMerged} 条已合入，不会重复合入）`, `No new messages (${st.alreadyMerged} already merged)`, `新規メッセージはありません（${st.alreadyMerged} 件統合済み）`);
+        preview.innerHTML = `<span class="sad-pill">${esc(rt('已是最新', 'Up to date', '最新'))}</span><span class="sad-preview-detail">${esc(rt(`暂无新增消息（前 ${st.alreadyMerged} 条已合入，不会重复）`, `No new messages (${st.alreadyMerged} already merged)`, `新規メッセージなし（${st.alreadyMerged} 件統合済み）`))}</span>`;
         submitBtn.disabled = true;
         return;
       }
       submitBtn.disabled = false;
-      const incText = st.incremental
-        ? rt(`增量合入：新增 ${st.newMessages} 条（前 ${st.alreadyMerged} 条已合入）`, `Incremental: +${st.newMessages} new (${st.alreadyMerged} already merged)`, `差分統合：新規 ${st.newMessages} 件（${st.alreadyMerged} 件済み）`)
-        : `${rt('共', 'Total', '計')} ${st.totalMessages || 0} ${rt('条消息', 'messages', '件')}`;
-      const modeText = st.mode === 'windowed'
-        ? rt(`超出 ${st.maxChars} 字预算 → 三段式压缩（合入 ${st.mergedChars} 字，中间 ${st.omittedMiddle} 条索引）`, `3-part window (${st.mergedChars} chars, ${st.omittedMiddle} indexed)`, `3部構成で圧縮（${st.mergedChars} 文字）`)
-        : rt(`完整原文（${st.mergedChars} 字）`, `Full (${st.mergedChars} chars)`, `全文（${st.mergedChars} 文字）`);
-      preview.textContent = `${incText} · ${modeText}`;
+      const badges = [];
+      if (st.incremental) badges.push(`<span class="sad-pill is-inc">${esc(rt(`增量 +${st.newMessages} 条`, `Incremental +${st.newMessages}`, `差分 +${st.newMessages} 件`))}</span>`);
+      if (st.mode === 'windowed') badges.push(`<span class="sad-pill is-windowed">${esc(rt('三段式保真压缩', '3-part window', '3部圧縮'))}</span>`);
+      else badges.push(`<span class="sad-pill is-full">${esc(rt('完整原文', 'Full verbatim', '全文'))}</span>`);
+      const countText = st.incremental
+        ? rt(`共 ${st.totalMessages} 条（前 ${st.alreadyMerged} 条已合入）`, `${st.totalMessages} total (${st.alreadyMerged} merged)`, `計 ${st.totalMessages} 件（${st.alreadyMerged} 件済み）`)
+        : rt(`共 ${st.totalMessages || 0} 条消息`, `${st.totalMessages || 0} messages`, `計 ${st.totalMessages || 0} 件`);
+      const charsText = st.mode === 'windowed'
+        ? rt(`合入 ${(st.mergedChars || 0).toLocaleString()} 字（中间 ${st.omittedMiddle} 条保留索引）`, `${(st.mergedChars || 0).toLocaleString()} chars (${st.omittedMiddle} indexed)`, `${(st.mergedChars || 0).toLocaleString()} 文字（中間 ${st.omittedMiddle} 件索引）`)
+        : rt(`${(st.mergedChars || 0).toLocaleString()} / ${(st.maxChars || 36000).toLocaleString()} 字`, `${(st.mergedChars || 0).toLocaleString()} / ${(st.maxChars || 36000).toLocaleString()} chars`, `${(st.mergedChars || 0).toLocaleString()} / ${(st.maxChars || 36000).toLocaleString()} 文字`);
+      preview.innerHTML = `${badges.join('')}<span class="sad-preview-detail">${esc(countText)} · ${esc(charsText)}</span>`;
     } catch (e) {
-      if (seq === previewSeq && dialog.open) { preview.textContent = ''; errEl.textContent = e.message; errEl.hidden = false; submitBtn.disabled = true; }
+      if (seq === previewSeq && dialog.open) {
+        preview.innerHTML = `<span class="sad-preview-detail">${esc(rt('预览加载失败', 'Preview unavailable', 'プレビュー失敗'))}</span>`;
+        errEl.textContent = e.message; errEl.hidden = false; submitBtn.disabled = true;
+      }
     }
   }
   search.oninput = renderOptions;
-  select.onchange = () => { fullBox.checked = false; loadPreview(); };
+  search.onkeydown = e => {
+    if (!filtered.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const idx = filtered.findIndex(it => it.key === selectedId);
+      const next = e.key === 'ArrowDown' ? (idx + 1) % filtered.length : (idx - 1 + filtered.length) % filtered.length;
+      selectSource(filtered[next].key);
+    }
+  };
   fullBox.onchange = loadPreview;
+  dialog.querySelector('#merge-close').onclick = () => dialog.close();
   dialog.querySelector('#merge-cancel').onclick = () => dialog.close();
   dialog.querySelector('form').onsubmit = async e => {
     e.preventDefault();
-    const sourceId = select.value;
-    if (!sourceId) return;
-    submitBtn.disabled = true; errEl.hidden = true;
+    if (!selectedId) return;
+    submitBtn.disabled = true;
+    submitBtn.textContent = rt('正在合并…', 'Merging…', '統合中…');
+    errEl.hidden = true;
     try {
-      await api('POST', `sessions/${encodeURIComponent(v.sessionId)}/merge`, { sourceId, note: note.value.trim(), full: fullBox.checked });
+      await api('POST', `sessions/${encodeURIComponent(targetId)}/merge`, { sourceId: selectedId, note: note.value.trim(), full: fullBox.checked });
       dialog.close();
-      toast(rt('已合入源会话上下文，正在吸收…', 'Merged source context; processing…', '統合コンテキストを送信しました'));
-      openSessionChat(v.sessionId, { fresh: true });
+      toast(rt('已合并源会话上下文，正在吸收…', 'Merged source context; processing…', '統合コンテキストを送信しました'));
+      openSessionChat(targetId, { fresh: true });
     } catch (err) {
-      errEl.textContent = err.message; errEl.hidden = false; submitBtn.disabled = false;
+      errEl.textContent = err.message; errEl.hidden = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = rt('确认合并', 'Merge session', '統合を実行');
     }
   };
   dialog.onclose = () => dialog.remove();
   renderOptions();
   dialog.showModal();
   search.focus();
+}
+function openDuplicateSessionDialog(source) {
+  const sourceId = source?.key || source?.sessionId;
+  if (!sourceId) return;
+  const sourceMeta = (state.items || []).find(it => it.key === sourceId) || source;
+  const sourceName = sourceMeta?.name || sourceId.slice(0, 8);
+  const defaultCopyTitle = `${sourceName} (${rt('副本', 'Copy', 'コピー')})`.slice(0, 80);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'session-dialog session-action-dialog duplicate-dialog';
+  dialog.innerHTML = `<form method="dialog">
+    <header class="sad-head">
+      <div class="sad-head-text">
+        <h3>${esc(rt('创建会话副本', 'Duplicate session', '会話の複製を作成'))}</h3>
+        <p>${esc(rt('带着原会话的上下文开启一条独立新会话，原会话保持不变。', 'Start an independent new conversation carrying this session’s context. The original stays unchanged.', '元の会話のコンテキストを引き継ぐ新しい会話を作成します。'))}</p>
+      </div>
+      <button type="button" class="sad-close" id="dup-close" aria-label="${esc(rt('关闭', 'Close', '閉じる'))}">×</button>
+    </header>
+    <div class="sad-body">
+      <div class="dup-source-card">
+        <div class="dup-source-info">
+          <small>${esc(rt('原会话', 'Original session', '元の会話'))}</small>
+          <strong title="${esc(sourceName)}">${esc(sourceName)}</strong>
+        </div>
+        <div class="merge-item-badges">
+          ${sourceMeta?.machineId ? `<span class="sad-pill">${esc(sourceMeta.machineId)}</span>` : ''}
+          ${sessionEnginePill(sourceMeta?.engine)}
+        </div>
+      </div>
+      <div class="sad-preview-card">
+        <div class="sad-preview-row" id="dup-preview">
+          <span class="sad-pill">${esc(rt('读取中', 'Loading', '読込中'))}</span>
+          <span class="sad-preview-detail">${esc(rt('正在读取原会话上下文规模…', 'Checking original session size…', '元の会話サイズを確認中…'))}</span>
+        </div>
+      </div>
+      <div class="sad-field">
+        <label for="dup-title">${esc(rt('副本名称', 'Copy name', '複製名'))}</label>
+        <input type="text" id="dup-title" maxlength="80" value="${esc(defaultCopyTitle)}" required>
+      </div>
+      <div class="sad-field">
+        <label for="dup-note">${esc(rt('副本首轮指令', 'Opening instruction', '最初の指示'))}<small>${esc(rt('可选 · 留空则仅承接背景待命', 'Optional · leave blank to load context and wait', '任意 · 空欄なら引き継ぎ確認のみ'))}</small></label>
+        <textarea id="dup-note" rows="2" placeholder="${esc(rt('例如：沿着备选方案 B 继续验证…', 'e.g. Explore alternative approach B from here…', '例：別案 B で検証を続ける…'))}"></textarea>
+      </div>
+      <p id="dup-error" class="session-dialog-error" role="alert" hidden></p>
+    </div>
+    <footer class="sad-foot">
+      <span class="sad-foot-hint">${esc(rt('副本后续仍可增量合并原会话的新进展', 'You can incrementally merge future updates later', '後から元の会話の差分統合も可能'))}</span>
+      <div class="sad-foot-actions">
+        <button type="button" class="btn" id="dup-cancel">${esc(rt('取消', 'Cancel', 'キャンセル'))}</button>
+        <button type="submit" class="btn primary" id="dup-submit">${esc(rt('创建副本', 'Create copy', '複製を作成'))}</button>
+      </div>
+    </footer>
+  </form>`;
+  document.body.append(dialog);
+  const titleInput = dialog.querySelector('#dup-title');
+  const noteInput = dialog.querySelector('#dup-note');
+  const preview = dialog.querySelector('#dup-preview');
+  const errEl = dialog.querySelector('#dup-error');
+  const submitBtn = dialog.querySelector('#dup-submit');
+  dialog.querySelector('#dup-close').onclick = () => dialog.close();
+  dialog.querySelector('#dup-cancel').onclick = () => dialog.close();
+  (async () => {
+    try {
+      const data = await api('GET', `sessions/${encodeURIComponent(sourceId)}/duplicate-preview`);
+      if (!dialog.open) return;
+      const st = data.stats || {};
+      const modePill = st.mode === 'windowed'
+        ? `<span class="sad-pill is-windowed">${esc(rt('三段式保真压缩', '3-part window', '3部圧縮'))}</span>`
+        : `<span class="sad-pill is-full">${esc(rt('完整原文', 'Full verbatim', '全文'))}</span>`;
+      const detail = st.mode === 'windowed'
+        ? rt(`共 ${st.totalMessages || 0} 条消息 · 合入 ${(st.mergedChars || 0).toLocaleString()} 字（中间 ${st.omittedMiddle} 条索引）`, `${st.totalMessages || 0} messages · ${(st.mergedChars || 0).toLocaleString()} chars`, `計 ${st.totalMessages || 0} 件・${(st.mergedChars || 0).toLocaleString()} 文字`)
+        : rt(`共 ${st.totalMessages || 0} 条消息 · ${(st.mergedChars || 0).toLocaleString()} 字`, `${st.totalMessages || 0} messages · ${(st.mergedChars || 0).toLocaleString()} chars`, `計 ${st.totalMessages || 0} 件・${(st.mergedChars || 0).toLocaleString()} 文字`);
+      preview.innerHTML = `${modePill}<span class="sad-preview-detail">${esc(detail)}</span>`;
+    } catch (e) {
+      if (dialog.open) {
+        preview.innerHTML = `<span class="sad-preview-detail">${esc(rt('预览读取失败', 'Preview unavailable', 'プレビュー失敗'))}</span>`;
+        errEl.textContent = e.message; errEl.hidden = false;
+      }
+    }
+  })();
+  dialog.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    submitBtn.disabled = true;
+    submitBtn.textContent = rt('正在创建…', 'Creating…', '作成中…');
+    errEl.hidden = true;
+    try {
+      const res = await api('POST', `sessions/${encodeURIComponent(sourceId)}/duplicate`, {
+        title: titleInput.value.trim(),
+        note: noteInput.value.trim(),
+      });
+      dialog.close();
+      toast(rt('已创建会话副本，正在承接上下文…', 'Session copy created; loading context…', '会話の複製を作成しました'));
+      if (res?.sessionId) {
+        openSessionChat(res.sessionId, { fresh: true });
+        setTimeout(() => refreshSessionList(), 400);
+      }
+    } catch (err) {
+      errEl.textContent = err.message; errEl.hidden = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = rt('创建副本', 'Create copy', '複製を作成');
+    }
+  };
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+  titleInput.select();
 }
 function replayLabel() { return rt('查看执行轨迹', 'View execution trace', '実行トレースを表示'); }
 let chatScrollObserver = null;
@@ -5136,7 +5384,7 @@ function renderChat(position = null) {
   const engine = ENGINES.length > 1 ? enginePicker : `<span class="chat-engine-badge ${engineClass(v.engine)}" style="${esc(engineStyle(v.engine))}">${esc(engineName)}</span>`;
   const routeLabel = v.engine === 'codex' ? 'proxyAccount' : 'preferredProxy';
   const routeHint = v.engine === 'codex' ? 'sessionProxy' : 'preferredProxyHint';
-  const detail = existing ? `<button type="button" class="btn" id="chat-detail" data-i18n="details"></button><button type="button" class="btn" id="chat-merge">${esc(rt('合入会话', 'Merge chat', '会話を統合'))}</button>` : '';
+  const detail = existing ? `<button type="button" class="btn" id="chat-detail" data-i18n="details"></button>` : '';
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel())}</button>` : '';
   const chatStatus = `${launch ? '' : '<span id="chat-observed" role="status" hidden></span>'}<span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
@@ -5239,7 +5487,6 @@ function renderChat(position = null) {
   observeChatLayout(box); updateScrollControls();
   if (existing) {
     $('#chat-detail').onclick = () => { state.sessionDetail = true; openItem(v.sessionId); };
-    $('#chat-merge').onclick = () => openMergeSessionDialog(v);
     $('#chat-replay').onclick = () => loadReplay(v.sessionId);
   }
   $('#chat-route').onchange = async e => {

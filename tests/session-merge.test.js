@@ -84,3 +84,21 @@ test('incremental repeated merges deliver only new turns and return empty when n
   assert.match(second.context, /第二轮新结论/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('buildDuplicatePayload wraps source history as an independent forked session copy', () => {
+  const { buildDuplicatePayload } = require('../core/session-merge');
+  const out = buildDuplicatePayload({
+    source: { id: 'orig-999', title: '线上排查', engine: 'claude', machineId: 'sgdev', cwd: '/repo' },
+    messages: [
+      { role: 'user', text: '先查一下日志' },
+      { role: 'assistant', text: '已定位到上游超时。' },
+    ],
+    note: '沿着方案二验证一下',
+  });
+  assert.equal(out.stats.mode, 'full');
+  assert.equal(out.stats.totalMessages, 2);
+  assert.match(out.context, /\[my-agents 会话副本上下文\]/);
+  assert.match(out.context, /已定位到上游超时/);
+  assert.match(out.prompt, /创建的独立副本/);
+  assert.match(out.prompt, /沿着方案二验证一下/);
+});

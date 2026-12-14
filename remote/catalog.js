@@ -130,6 +130,8 @@ group('sessions', [
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
   ['merge-preview','GET','sessions/:id/merge-preview','预览将源会话合入目标会话的轮数、字数和窗口压缩方式（支持增量去重）','?source, maxChars?, full?','read'],
   ['merge','POST','sessions/:id/merge','将源会话的新增上下文增量合入目标会话（不重复）','sourceId, note?, messageId?, maxChars?, full?'],
+  ['duplicate-preview','GET','sessions/:id/duplicate-preview','预览基于当前会话创建独立副本时的上下文规模和压缩方式','?maxChars?','read'],
+  ['duplicate','POST','sessions/:id/duplicate','基于当前会话上下文创建独立的新会话副本（原会话保留不动）','title?, note?, engine?, machineId?, cwd?, model?, maxChars?, messageId?'],
   ['replay','GET','sessions/:id/replay','从执行机器读取逐轮执行轨迹、系统提示词原文、按原始消息归组的 Codex 指令内容块（含块名与技能清单）、系统提醒（SR）、技能正文、模型输出、工具调用、返回及跨机器的 Inspector 抓包索引，网页支持折叠轮次和按轮号跳转'],
   ['rename','PATCH','sessions/:id','重命名对话；接续阶段沿用手动名称','title'], ['delete','DELETE','sessions/:id','删除会话'],
   ['pin','PUT','sessions/:id/pin','置顶或取消','pinned:boolean'], ['favorite','PUT','sessions/:id/favorite','移入或移出默认收藏文件夹','favorite:boolean'],
