@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { GRANT_ROLES } = require('./catalog');
 const { atomicWriteJson } = require('../core/safe-fs');
 const { validatePolicyRules } = require('../core/permission-policy');
 
@@ -70,7 +71,8 @@ function createAgentAccess(dir, now = Date.now) {
       name, role, workspaceId = '', tokenTtlSeconds, operationGroups, allowedMachines, allowedEngines,
       maxConcurrentJobs, canReadTranscript, canReadToolOutput, canSendIM, rules,
     }) {
-      if (typeof name !== 'string' || !name.trim() || name.length > 80 || !['read','project','manage'].includes(role)) throw fail(400,'需要名称及有效授权类型');
+      if (typeof name !== 'string' || !name.trim() || name.length > 80 || !GRANT_ROLES.includes(role)) throw fail(400,'需要名称及有效授权类型');
+      if (role === 'projects' && workspaceId) throw fail(400,'所有项目授权无需指定 workspaceId');
       if (role === 'project' && !workspaceId) throw fail(400,'请选择授权项目');
       if (tokenTtlSeconds !== undefined && (!Number.isFinite(Number(tokenTtlSeconds)) || Number(tokenTtlSeconds) < 60)) throw fail(400,'tokenTtlSeconds 必须不小于 60 秒');
       if (maxConcurrentJobs !== undefined && (!Number.isInteger(Number(maxConcurrentJobs)) || Number(maxConcurrentJobs) < 1)) throw fail(400,'maxConcurrentJobs 必须为正整数');

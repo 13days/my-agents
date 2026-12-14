@@ -3177,7 +3177,7 @@ async function handleLocalPairAuth(action, payload = {}) {
   if (action === 'approve') {
     const info = pairRendezvous.inspect(payload.userCode);
     if (!info) throw Object.assign(new Error('配对码无效或已过期'), { status: 404 });
-    const role = ['read', 'project', 'manage'].includes(payload.role) ? payload.role : (info.requestedRole || 'read');
+    const role = payload.role ?? info.requestedRole ?? 'read';
     const workspaceId = role === 'project' ? String(payload.workspaceId || '') : '';
     const issued = agentPanel.access.issue({ name: info.name, role, ...(workspaceId ? { workspaceId } : {}) });
     const redeemed = agentPanel.access.redeem(issued.code, machineId());

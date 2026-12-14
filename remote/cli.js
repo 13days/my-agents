@@ -13,7 +13,7 @@ const { validateSkillDir } = require('../core/resource-validator');
 
 const help = `my-agents remote — use a running panel
   [--profile <name>]                              use a named client profile (default: remote.json)
-  login [<url>] [--name <label>] [--role read|manage] [--no-wait] [--complete <deviceCode>] [--relay <url>]
+  login [<url>] [--name <label>] [--role read|projects|project|manage] [--no-wait] [--complete <deviceCode>] [--relay <url>]
                                                    one-click link / Feishu card pairing (no copy-paste)
   connect <url> [--code-stdin | --token-stdin]     pair or sign in (secret is read on stdin)
   whoami | logout                                show active / preferred panel and backups, or forget this client
@@ -348,7 +348,7 @@ async function main(args) {
   const token=process.env.MY_AGENTS_TOKEN || storedToken;
   const client=createClient({file,primary:base,token});
   const info=await client.select();
-  if(command==='whoami'){emit({panel:client.active,preferredPanel:base,endpoints:client.origins,role:info.role,workspaceId:info.workspaceId,protocol:info.version,protocolDetail:info.protocol||null,tokenStorage:process.env.MY_AGENTS_TOKEN?'env':(config.tokenStorage||'file'),...(profileName&&{profile:profileName})});return;}
+  if(command==='whoami'){emit({panel:client.active,preferredPanel:base,endpoints:client.origins,role:info.role,workspaceId:info.workspaceId,...(info.projects && {projects:info.projects}),protocol:info.version,protocolDetail:info.protocol||null,tokenStorage:process.env.MY_AGENTS_TOKEN?'env':(config.tokenStorage||'file'),...(profileName&&{profile:profileName})});return;}
   if(command==='catalog'){
     const target = args[0];
     if (target === '--all') { emit(info.operations); return; }

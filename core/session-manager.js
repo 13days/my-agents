@@ -119,7 +119,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const owner = requested ? await history.ownerOf(requested) : null;
     const engineId = input.switchMachine === true ? input.engine || owner?.engine || registry.defaultId() : owner?.engine || input.engine || registry.defaultId();
     const location = resolveLocation ? await resolveLocation(input, owner) : null;
-    authorizeLocation?.(location, owner, requested);
+    authorizeLocation?.(location, owner, requested, engineId);
     const nodeId = location?.node || owner?.node || input.node || 'local';
     await ensureNode(nodeId);
     const engine = registry.adapter(engineId, nodeId);

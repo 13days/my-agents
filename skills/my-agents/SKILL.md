@@ -44,16 +44,17 @@ Only when the user explicitly confirms they have no existing panel and want to h
 
 ## Grant Boundaries & Capability Discovery
 
-Run `my-agents remote catalog` (compact groups), `my-agents remote catalog <group>`, and `my-agents remote describe <group.action>` (includes `inputSchema`). GET flags map to query params; write flags map to JSON body (`--data -` / `--data @file` for complex JSON, `--query k=v` for write query params).
+Discover permitted commands with `my-agents remote catalog [group]` and schemas with `my-agents remote describe <group.action>`. GET flags set query parameters. Writes accept JSON flags, `--data -` or `--data @file`, plus `--query k=v`.
 
-| Role | Allowed scope | Key exclusions |
-|---|---|---|
-| `read` | Global read: `sessions.{find,list,get,messages,artifacts}`, `search.messages`, `folders.list`, `tags.list`, `jobs.{list,show,result,events}`, `panel.{health,views}`, `engines.list`, `workspaces.projects`, `reports.{machines,live,work,activity}`, `usage.*`, `codex.stats`, `policy.get`, `schedules.{list,history}` | No writes, no `toolbox`, no `diagnostics`, no `workspaces.list` |
-| `project` | **Only 9 operations** scoped to bound `workspaceId`: `sessions.{find,messages,artifacts}` and `jobs.{submit,show,result,events,input,stop}` | Does **not** inherit `read`: no `panel.health`, `engines.list`, `workspaces.*`, `search.messages`, `jobs.list`, `chat.permission`; **never pass `--cwd`** (403) |
-| `manage` | All non-owner operations (`workspaces`, `toolbox`, `diagnostics`, `folders.edit`, `tags.edit`, `chat.permission`, `policy.save`, `schedules.*`, `reports.{rate,budget}`, `im`/`feishu`/`wecom`, `assistant`) | No `access.*`, `feishu.secret`, `machines.list`, `panel.{login-link,export,import}`, `remote api` |
-| `owner` | Full panel control including `access.*` and `my-agents remote api <METHOD> <path>` | Local panel only (no automatic cluster failover) |
+| Role | Scope |
+|---|---|
+| `read` | Global read of sessions, jobs, artifacts, folders, tags, search, reports, usage, engines, projects, policies and schedules. Excludes toolbox and diagnostics. |
+| `project` | One bound `workspaceId`. Only 9 operations: `sessions.{find,messages,artifacts}` and `jobs.{submit,show,result,events,input,stop}`. Use project IDs or existing sessions. Passing `--cwd` returns 403. |
+| `projects` | Same operations across all configured projects. Default for panel-created connections. Get project IDs from `my-agents remote whoami` → `projects`. With multiple projects, pass `--workspace-id` for a new job. Existing sessions use their project. |
+| `manage` | All non-owner operations, including machine settings, IM, tool policies and schedules. |
+| `owner` | All operations including `access.*`, `feishu.secret`, `machines.list`, `panel.{login-link,export,import}` and raw `remote api`. Credentials stay on one panel. |
 
-Fine-grained grants may further restrict `operationGroups`, `allowedMachines`, `allowedEngines`, `maxConcurrentJobs` (`429`), `tokenExpiresAt` (`401`), `canReadTranscript=false`, `canReadToolOutput=false` (`tool_result.output` redacted as `[redacted by grant scope]`), `canSendIM=false`, and `rules`. On `403`/`429`, report the missing grant or quota—never try to bypass it.
+Grants may limit `operationGroups`, `allowedMachines`, `allowedEngines`, `maxConcurrentJobs` (429), `tokenExpiresAt` (401), `canReadTranscript`, `canReadToolOutput`, `canSendIM` and `rules`. Restricted tool output reads `[redacted by grant scope]`. Report a 403 or 429 to the user.
 
 ## Find Tasks, Resume Sessions & Dispatch Jobs
 

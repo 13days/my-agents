@@ -57,8 +57,18 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     if (!root || !target) return false;
     return target === root || (root === '/' ? target.startsWith('/') : target.startsWith(root + '/'));
   }
-  async function ensureSession(p, id) {
-    if (!id || !within(p,await ownerOf(id))) throw fail(403,'会话不在授权项目');
+  function executionProject(scope, input, owner) {
+    if (input.workspaceId) {
+      const selected = scope.find(item => item.id === input.workspaceId);
+      if (!selected || (owner && !within(selected, owner))) throw fail(403,'请求超出授权项目');
+      return selected;
+    }
+    const candidates = owner ? scope.filter(item => within(item, owner)) : scope;
+    if (!candidates.length) throw fail(403, owner ? '会话不在授权项目' : '尚无已配置的授权项目');
+    if (candidates.length === 1) return candidates[0];
+    const original = candidates.find(item => item.id === owner?.workspaceId);
+    if (original) return original;
+    throw fail(400,'请选择一个授权项目并传入 workspaceId');
   }
   function authenticate(req) {
     const value = String(req.headers.authorization || '').match(/^Bearer\s+(ma_agent_\S*)$/i);
@@ -83,12 +93,14 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     if (grant?.pairedAt && !grant.machineIds.includes(machineId())) recordConnections([grant.id]);
     if (route === 'capabilities' && req.method === 'GET') {
       const extra = typeof capabilitiesContext === 'function' ? capabilitiesContext(grant) : {};
+      if (role === 'projects') extra.projects = workspaces.read().projects.map(({ id, name }) => ({ id, name }));
       return display(200, { version: 1, protocol: PROTOCOL, role, workspaceId: grant?.workspaceId || null, ...discovery(grant), operations: operations.filter(op => allowed(op, role, grant)), ...extra });
     }
     const op = match(req.method,route);
     if (grant && (!op || !allowed(op,role,grant))) throw fail(403,'当前授权不包含此操作');
     if (!op) return false;
-    const p = role === 'project' ? project(grant.workspaceId) : null;
+    const scope = role === 'projects' ? workspaces.read().projects : role === 'project' ? [project(grant.workspaceId)] : null;
+    const includesJob = row => !scope || scope.some(item => item.id === row.agentRequest?.workspaceId);
     if (op.name === 'access.list') {
       const fresh = url.searchParams.get('fresh') === '1';
       const grants = (fresh && forwardAccess ? await forwardAccess('list') : null) ?? access.list();
@@ -116,7 +128,7 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
       const wanted=url.searchParams.getAll('tag'), words=(url.searchParams.get('q')||'').toLowerCase().split(/\s+/).filter(Boolean);
       const engineFilter = (url.searchParams.get('engine') || '').trim().toLowerCase();
       const machineFilter = (url.searchParams.get('machineId') || '').trim();
-      const rows=sessions.filter(row=>!p||within(p,row)).map(row=>({...row,key:row.id,name:row.title||row.id}));
+      const rows=sessions.filter(row=>!scope || scope.some(item=>within(item,row))).map(row=>({...row,key:row.id,name:row.title||row.id}));
       const found=sessionGroups(rows).map(group=>{
         const labels=[...new Set((group.stages||[group]).flatMap(row=>byId.get(row.key)||[]))];
         const last = Number(group.last) || 0;
@@ -128,9 +140,12 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
         words.every(word=>[row.id,row.title,row.engine,row.project,...row.tags].join(' ').toLowerCase().includes(word))
       );
       const offset=Math.max(0,Number(url.searchParams.get('offset'))||0), limit=Math.max(1,Math.min(200,Number(url.searchParams.get('limit'))||40));
-      return display(200,{items:found.slice(offset,offset+limit),total:found.length,...(!p && {unavailable})});
+      return display(200,{items:found.slice(offset,offset+limit),total:found.length,...(!scope && {unavailable})});
     }
-    if (p && ['sessions.messages','sessions.artifacts'].includes(op.name)) await ensureSession(p,decodeURIComponent(parts[2]));
+    if (scope && ['sessions.messages','sessions.artifacts'].includes(op.name)) {
+      const owner = await ownerOf(decodeURIComponent(parts[2]));
+      if (!scope.some(item => within(item,owner))) throw fail(403,'会话不在授权项目');
+    }
     if (!op.name.startsWith('jobs.') || op.name==='jobs.list') return false;
     if (op.name==='jobs.submit') {
       const input=await body(req,30*1024*1024);
@@ -141,13 +156,15 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
       const hash=crypto.createHash('sha256').update(JSON.stringify(canonical(input))).digest('hex');
       function retry(row) {
         if (row.agentRequest?.principal!==principal || row.agentRequest.hash!==hash) throw fail(409,'messageId 已用于其他请求');
+        if (!includesJob(row)) throw fail(403,'任务不在授权项目');
         return display(200,receipt(row));
       }
       const previous=runs.byMessage(input.messageId);
       if (previous) return retry(previous);
-      if (input.sessionId) {
-        const existingOwner = await ownerOf(input.sessionId);
-        if (!existingOwner) throw fail(404, '目标会话不存在，未自动新建（如需新建请不要传 sessionId）');
+      const existingOwner = input.sessionId ? await ownerOf(input.sessionId) : null;
+      if (input.sessionId && !existingOwner) throw fail(404, '目标会话不存在，未自动新建（如需新建请不要传 sessionId）');
+      const p = scope && executionProject(scope, input, existingOwner);
+      if (existingOwner) {
         if (input.engine && existingOwner.engine && input.engine !== existingOwner.engine) throw fail(409, `会话引擎不匹配：原会话为 ${existingOwner.engine}，请求为 ${input.engine}`);
         if (input.machineId && existingOwner.machineId && input.machineId !== existingOwner.machineId && !(input.machineId === 'local' && existingOwner.machineId === machineId())) {
           throw fail(409, `会话所在机器不匹配：原会话在 ${existingOwner.machineId}，请求在 ${input.machineId}`);
@@ -165,8 +182,8 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
       }
       if (p) {
         const fields=['messageId','prompt','images','engine','model','sessionId','machineId','workspaceId','worktree','parentRunId','kind','blocksParentCompletion'];
-        if (Object.keys(input).some(k=>!fields.includes(k)) || (input.workspaceId && input.workspaceId!==p.id)) throw fail(403,'请求超出授权项目');
-        if (input.sessionId) await ensureSession(p,input.sessionId);
+        if (Object.keys(input).some(k=>!fields.includes(k))) throw fail(403,'请求超出授权项目');
+        if (input.parentRunId && runs.byId(input.parentRunId)?.agentRequest?.workspaceId !== p.id) throw fail(403,'父任务不在目标项目');
         input.workspaceId=p.id;
         input.allowFailover=false;
       }
@@ -174,9 +191,11 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
       const row=await new Promise((resolve,reject)=>{
         manager.start(input,{
           agentRequest:{principal,hash,workspaceId:p?.id}, prepared:resolve,
-          authorizeLocation: p ? (location,owner,requested) => {
+          authorizeLocation: p ? (location,owner,requested,engine) => {
             const current=project(p.id);
             if ((requested && !within(current,owner)) || !within(current,{...location,worktree:owner?.worktree}) || location.handoff) throw fail(403,'执行位置超出授权项目');
+            if (grant.allowedEngines?.length && !grant.allowedEngines.includes(engine)) throw fail(403,'执行引擎超出授权范围');
+            if (grant.allowedMachines?.length && !grant.allowedMachines.includes(location.machineId)) throw fail(403,'执行机器超出授权范围');
           } : undefined,
         }).catch(reject);
       }).catch(error=>{const existing=runs.byMessage(input.messageId);if(existing)return existing;throw error;});
@@ -184,7 +203,7 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
       return display(202,receipt(row));
     }
     const row=runs.byId(parts[2]);
-    if (!row || (p && row.agentRequest?.workspaceId!==p.id)) throw fail(404,'任务不存在或未授权');
+    if (!row || !includesJob(row)) throw fail(404,'任务不存在或未授权');
     async function summarizeProgress(jobRow) {
       const view = createView();
       let lastEventAt = null, lastEventSeq = 0;

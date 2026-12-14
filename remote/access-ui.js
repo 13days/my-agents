@@ -3,9 +3,10 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
   const existing = document.querySelector('.agent-access-dialog[open]');
   if (existing) { existing.focus(); return; }
 
+  const allProjects = rt('所有项目', 'All projects', 'すべてのプロジェクト');
   const roles = {
     read: [rt('只读查看', 'Read only', '閲覧専用'), rt('可搜索对话、查看产物与进度。', 'Search conversations and view artifacts and progress.', '会話を検索し、成果物と進捗を確認できます。')],
-    project: [rt('单项目协作', 'One project', '単一プロジェクトで共同作業'), rt('只在所选项目中读对话、发任务和取回结果。', 'Read conversations, run tasks and retrieve results within the selected project.', '選んだプロジェクトの会話を読み、タスクを送り、結果を受け取れます。')],
+    project: [rt('项目协作', 'Project access', 'プロジェクトでの共同作業'), rt('在授权项目中查看对话、派发任务和续聊。', 'Read conversations, run tasks and continue sessions in authorized projects.', '許可されたプロジェクトで会話の閲覧・継続、タスクの実行ができます。')],
     manage: [rt('面板管理', 'Manage panel', 'パネル管理'), rt('可跨项目执行任务，并管理机器、账号和聊天软件连接。', 'Run tasks across projects and manage machines, accounts and chat connections.', '複数のプロジェクトでタスクを実行し、マシン、アカウント、チャット接続を管理できます。')],
   };
   const install = 'npm install -g --ignore-scripts @13days/my-agents && my-agents skill install both';
@@ -24,7 +25,7 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     <div data-pane="list" hidden><div class="agent-grants-list" data-grants></div></div>
     <div data-pane="new" hidden>
       <form class="agent-access-form"><fieldset data-fields>
-        <div class="agent-fields"><label>${esc(rt('Agent 名称','Agent name', 'Agent 名'))}<input name="name" placeholder="${esc(rt('例如：代码审查助手','e.g. Code reviewer', '例：コードレビューアシスタント'))}" maxlength="80" required autocomplete="off"></label>
+        <div class="agent-fields"><label>${esc(rt('Agent 名称','Agent name', 'Agent 名'))}<input class="agent-input" type="text" name="name" placeholder="${esc(rt('例如：代码审查助手','e.g. Code reviewer', '例：コードレビューアシスタント'))}" maxlength="80" required autocomplete="off"></label>
           <label data-target-field hidden>${esc(rt('接入电脑','Receiving computer', '接続先マシン'))}<select name="target"></select></label></div>
         <fieldset class="agent-permissions"><legend>${esc(rt('访问权限','Permissions', 'アクセス権'))}</legend>
           <div class="agent-permission-options">${Object.entries(roles).map(([role, [name]]) => `<label><input type="radio" name="role" value="${role}"><span>${esc(name)}</span></label>`).join('')}</div>
@@ -39,7 +40,7 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
                 <option value="604800">${esc(rt('7 天', '7 days', '7 日間'))}</option>
                 <option value="2592000">${esc(rt('30 天', '30 days', '30 日間'))}</option>
               </select></label>
-              <label>${esc(rt('最大并发任务数', 'Max concurrent jobs', '同時実行タスクの上限'))}<input name="maxJobs" type="number" min="1" max="20" placeholder="${esc(rt('不限', 'Unlimited', '無制限'))}"></label>
+              <label>${esc(rt('最大并发任务数', 'Max concurrent jobs', '同時実行タスクの上限'))}<input class="agent-input" name="maxJobs" type="number" min="1" max="20" placeholder="${esc(rt('不限', 'Unlimited', '無制限'))}"></label>
             </div>
             <fieldset data-adv-machines hidden><legend>${esc(rt('限定执行电脑（不勾表示不限）', 'Allowed machines (empty = all)', '実行マシンを限定（未選択で制限なし）'))}</legend><div class="agent-checks" data-adv-machine-boxes></div></fieldset>
             <fieldset data-adv-engines hidden><legend>${esc(rt('限定可用引擎（不勾表示不限）', 'Allowed engines (empty = all)', '利用可能なエンジンを限定（未選択で制限なし）'))}</legend><div class="agent-checks" data-adv-engine-boxes></div></fieldset>
@@ -84,9 +85,10 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
   }
   function paintRole() {
     const role = fields.role.value;
-    get('[data-role-help]').textContent = roles[role][1];
+    get('[data-role-help]').textContent = role === 'project' && !fields.project.value
+      ? rt('可在所有已配置项目中查看对话、派发任务和续聊，也包括以后添加的项目。', 'Read conversations, run tasks and continue sessions in all configured projects, including projects added later.', '今後追加するものを含め、設定済みの全プロジェクトで会話の閲覧・継続とタスクの実行ができます。')
+      : roles[role][1];
     get('[data-project-wrap]').hidden = role !== 'project';
-    fields.project.required = role === 'project';
   }
   function paintList() {
     get('[data-count]').textContent = String(grants.length);
@@ -102,7 +104,8 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
         row.maxConcurrentJobs ? rt(`并发≤${row.maxConcurrentJobs}`, `Max ${row.maxConcurrentJobs} jobs`, `同時実行 ≤ ${row.maxConcurrentJobs}`) : '',
         row.canReadToolOutput === false ? rt('隐藏工具输出', 'No tool output', 'ツール出力を非表示') : '',
       ].filter(Boolean);
-      const meta = [roles[row.role]?.[0], projects.get(row.workspaceId) || row.workspaceId, locations ? rt('曾接入 ','Previously used ', '過去の接続先：') + locations : (row.pairedAt ? rt('接入电脑待确认', 'Receiving computer unconfirmed', '接続マシンを確認中') : ''), ...limits].filter(Boolean).join(' · ');
+      const all = row.role === 'projects';
+      const meta = [roles[all ? 'project' : row.role]?.[0], all ? allProjects : projects.get(row.workspaceId) || row.workspaceId, locations ? rt('曾接入 ','Previously used ', '過去の接続先：') + locations : (row.pairedAt ? rt('接入电脑待确认', 'Receiving computer unconfirmed', '接続マシンを確認中') : ''), ...limits].filter(Boolean).join(' · ');
       return `<div class="agent-grant-row" data-grant="${esc(row.id)}" tabindex="-1">
         <div class="agent-grant-info"><strong>${esc(row.name)}</strong><small>${esc(meta)}</small></div>
         <span class="agent-grant-state ${row.pairedAt ? 'is-paired' : ''}">${esc(row.pairedAt ? rt('已接入','Paired', '接続済み') : rt('待配对','Pending', 'ペアリング待ち'))}</span>
@@ -145,6 +148,7 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     if (view === 'new' && !issued) fields.name.focus();
   });
   dialog.querySelectorAll('[name=role]').forEach(radio => radio.onchange = paintRole);
+  fields.project.onchange = paintRole;
   list.onclick = async e => {
     const row = e.target.closest('[data-grant]'); if (!row || revoking) return;
     if (e.target.closest('[data-revoke]')) { confirming = row.dataset.grant; paintList(); list.querySelector('[data-confirm-revoke]').focus(); return; }
@@ -161,7 +165,7 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     finally { confirming = revoking = ''; if (isOpen()) { paintList(); await refresh(); } }
   };
 
-  get('[data-another]').onclick = () => { showIssued(null); fields.name.value = ''; notice(); fields.name.focus(); };
+  get('[data-another]').onclick = () => { showIssued(null); notice(); fields.name.focus(); };
   for (const button of dialog.querySelectorAll('[data-copy]')) button.onclick = async () => {
     const pair = button.dataset.copy === 'pair';
     const code = get(pair ? '[data-command]' : '[data-install-code]');
@@ -203,7 +207,9 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
       const url = new URL(info.lanOrigin || location.origin);
       if (!['https:', 'http:'].includes(url.protocol)) throw Error(rt('面板地址无效。','Invalid panel address.', '無効なパネルアドレスです。'));
       const address = url.origin.replace(/'/g, "'\\''");
-      const payload = { name, role, workspaceId: role === 'project' ? fields.project.value : '' };
+      const workspaceId = role === 'project' && fields.project.value;
+      const payload = { name, role: role === 'project' && !workspaceId ? 'projects' : role };
+      if (workspaceId) payload.workspaceId = workspaceId;
       if (fields.ttl?.value) payload.tokenTtlSeconds = Number(fields.ttl.value);
       if (fields.maxJobs?.value) payload.maxConcurrentJobs = Number(fields.maxJobs.value);
       const checkedMachines = [...dialog.querySelectorAll('[data-adv-machine]:checked')].map(el => el.value);
@@ -218,6 +224,8 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
       if (!isOpen()) { onClose?.(); return; }
       showIssued({ id:row.id, name, expiresAt:row.expiresAt, target:machines.get(info.machineId) || url.host,
         command:`printf '%s\\n' '${row.code}' | my-agents remote connect '${address}' --code-stdin` });
+      form.reset();
+      paintRole();
       if (view === 'new') get('[data-copy="pair"]').focus();
       if (info.loopback) notice(rt('面板仅监听本机，跨设备连接需使用 SSH 隧道。','This panel listens on loopback. Use an SSH tunnel from another device.', 'パネルはローカル接続のみ許可しています。別の端末から接続するには SSH トンネルを使用してください。'));
       await refresh();
@@ -250,7 +258,7 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
     get('[data-retry]').hidden = true; notice(rt('正在读取授权…','Loading authorizations…', '認可を読み込み中…'));
     try {
       const getData = path => api('GET', path, null, { signal:abort.signal });
-      const [ws, cluster, eng] = await Promise.all([getData('workspaces').catch(() => ({})), getData('cluster').catch(() => ({})), getData('engines').catch(() => ({}))]);
+      const [ws, cluster, eng] = await Promise.all([getData('workspaces'), getData('cluster').catch(() => ({})), getData('engines').catch(() => ({}))]);
       if (!isOpen()) return;
       for (const m of cluster.members || []) machines.set(m.id, m.label || m.id);
       for (const m of ws.machines || []) machines.set(m.id, m.label || m.id);
@@ -276,11 +284,12 @@ window.openAgentAccess = async function ({ api, rt, machineId = 'auto', focusGra
         fields.target.add(opt);
       }
       const preferred = typeof machineId === 'function' ? machineId() : machineId;
-      if (targets.some(m => m.id === preferred && (m.online || m.id === cluster.nodeId))) fields.target.value = preferred;
+      const preferredTarget = Array.from(fields.target.options).find(opt => opt.value === preferred && !opt.disabled);
+      if (preferredTarget) preferredTarget.defaultSelected = true;
       get('[data-target-field]').hidden = targets.length < 2;
-      fields.project.replaceChildren(...Array.from(projects, ([id,name]) => new Option(name,id)));
-      form.querySelector('[value="project"]').disabled = !projects.size;
-      fields.role.value = projects.size ? 'project' : 'read';
+      fields.project.replaceChildren(new Option(allProjects, '', true, true), ...Array.from(projects, ([id,name]) => new Option(name,id)));
+      form.querySelector('[name="role"][value="project"]').defaultChecked = true;
+      fields.role.value = 'project';
       paintRole(); loading = false; notice(); await refresh();
       if (!isOpen()) return;
       for (const button of dialog.querySelectorAll('[data-view]')) button.disabled = false;

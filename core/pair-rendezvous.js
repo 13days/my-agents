@@ -3,6 +3,7 @@
 // where the user's machine encrypts its reachable URLs and token to the agent's
 // ephemeral X25519 public key so the relay never sees any addresses or credentials.
 const crypto = require('node:crypto');
+const { GRANT_ROLES } = require('../remote/catalog');
 
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const HKDF_INFO = Buffer.from('my-agents-pair-v1');
@@ -97,7 +98,7 @@ function createPairRendezvous({ ttlMs = 10 * 60 * 1000, maxEntries = 200, maxPer
     if (byDevice.size >= maxEntries) throw Object.assign(new Error('待审批配对请求过多，请稍后再试'), { status: 429 });
     const cleanName = String(name || '').replace(/[\r\n\0]/g, '').trim().slice(0, 64) || '外部 Agent';
     const cleanHost = String(clientHost || '').replace(/[\r\n\0]/g, '').trim().slice(0, 128);
-    const requestedRole = ['read', 'project', 'manage'].includes(role) ? role : 'read';
+    const requestedRole = GRANT_ROLES.includes(role) ? role : 'read';
     if (publicKey) {
       try { crypto.createPublicKey({ key: Buffer.from(publicKey, 'base64url'), format: 'der', type: 'spki' }); }
       catch { throw Object.assign(new Error('配对公钥格式无效'), { status: 400 }); }

@@ -87,6 +87,7 @@ pre{margin:8px 0 0;padding:10px 12px;background:#0b0e14;border:1px solid #262d3b
     <label for="role">授权级别</label>
     <select id="role">
       <option value="read"${info.requestedRole === 'read' ? ' selected' : ''}>只读（查看任务与会话历史）</option>
+      <option value="projects"${info.requestedRole === 'projects' ? ' selected' : ''}>所有项目协作（可在已配置项目中发任务和续聊）</option>
       ${workspaces.length ? `<option value="project"${info.requestedRole === 'project' ? ' selected' : ''}>单项目协作（仅限指定项目发任务）</option>` : ''}
       <option value="manage"${info.requestedRole === 'manage' ? ' selected' : ''}>面板管理（发任务、切路由、查报告等）</option>
     </select>

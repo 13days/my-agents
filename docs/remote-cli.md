@@ -38,7 +38,9 @@ my-agents remote catalog
 1. 调用 `my-agents remote login https://panel.example.com --name review-agent --no-wait`。把响应里的 `verificationUrl` 和 `userCode` 发给所有者核对，将 `deviceCode` 留在调用方。
 2. 所有者批准后，在同一客户端运行 `my-agents remote login https://panel.example.com --complete "$DEVICE_CODE"`，其中 `DEVICE_CODE` 取第一步响应的 `deviceCode`。成功后用 `my-agents remote whoami` 查看实际连接地址和权限，用 `my-agents remote catalog` 发现可用操作。
 
-所有者也可以在「接入方式 → 外部 Agent → 新增连接」选择权限并生成配对命令，交给调用方执行。该配对码在十分钟内可用一次。
+所有者也可以从「接入方式 → 外部 Agent → 新增连接」生成配对命令。默认选择「项目协作 → 所有项目」，可在当前和以后配置的项目中查看对话、派发任务和续聊。要缩小范围，在「授权项目」选择一个具体项目。管理机器、账号或聊天渠道需另选「面板管理」。配对码十分钟内可用一次。
+
+全项目凭证的角色是 `projects`。运行 `my-agents remote whoami` 查看 `projects` 中的项目名称和 ID。有多个项目时，新任务通过 `--workspace-id` 指定目标；接续已有会话时会按原目录匹配项目。
 
 ### 配对地址离线时
 

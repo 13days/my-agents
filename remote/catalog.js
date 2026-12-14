@@ -2,6 +2,7 @@
 // Pairing transport is available before a bearer has been presented.
 const pairingRoutes = { redeem:'agent-access/redeem', proof:'agent-access/endpoint-proof' };
 const PROTOCOL = Object.freeze({ name: 'my-agents-remote', major: 1, minor: 1 });
+const GRANT_ROLES = Object.freeze(['read', 'projects', 'project', 'manage']);
 const operations = [];
 
 const SCHEMAS = {
@@ -9,7 +10,7 @@ const SCHEMAS = {
     type: 'object', required: ['name', 'role'],
     properties: {
       name: { type: 'string', maxLength: 80 },
-      role: { type: 'string', enum: ['read', 'project', 'manage'] },
+      role: { type: 'string', enum: GRANT_ROLES },
       workspaceId: { type: 'string' },
       tokenTtlSeconds: { type: 'integer', minimum: 60 },
       operationGroups: { type: 'array', items: { type: 'string' } },
@@ -119,7 +120,7 @@ group('panel', [
 ]);
 group('access', [
   ['list','GET','agent-access','列出 Agent 授权及历史接入面板 machineIds','?machineId（配对地址目标）, fresh=1（读取主节点）','owner'],
-  ['pair','POST','agent-access/pair','签发十分钟单次配对码','name, role (read/project/manage), workspaceId (project)','owner'],
+  ['pair','POST','agent-access/pair','签发十分钟单次配对码','name, role (read/projects/project/manage), workspaceId (project 必填，projects 授权所有已配置项目)','owner'],
   ['revoke','DELETE','agent-access/:id','撤销此面板上的配对或授权','','owner'],
 ]);
 group('sessions', [
@@ -267,7 +268,7 @@ function allowed(op, role, grant = null) {
   if (role === 'owner') return true;
   if (role === 'manage') return op.access !== 'owner';
   if (role === 'read') return op.access === 'read' || ['sessions.find','sessions.messages','sessions.artifacts','jobs.show','jobs.result','jobs.events'].includes(op.name);
-  return role === 'project' && op.access === 'project';
+  return (role === 'project' || role === 'projects') && op.access === 'project';
 }
 
 function validateInput(op, data = {}, query = null) {
@@ -304,4 +305,4 @@ function match(method, path) {
   return matchers.find(row => row.op.method === method && row.parts.length === parts.length &&
     row.parts.every((part,i) => part === parts[i] || part.startsWith(':') && parts[i] && !/%2f|%5c/i.test(parts[i])))?.op;
 }
-module.exports = { PROTOCOL, operations, allowed, match, validateInput, pairingRoutes };
+module.exports = { GRANT_ROLES, PROTOCOL, operations, allowed, match, validateInput, pairingRoutes };

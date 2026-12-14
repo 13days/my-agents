@@ -183,7 +183,7 @@ function userGuideSections() {
     { id: 'external-agent', title: copy('从外部 Agent 发起任务', 'Start work from an external agent', '外部 Agent からタスクを開始'), lead: copy('让能运行命令的飞书 AI 员工、OpenClaw、Codex 或 Claude Code 使用 my-agents skill，查找原会话、选择执行机器、跟进任务并取回结果。', 'Give a shell-enabled Feishu AI Employee, OpenClaw, Codex or Claude Code the my-agents skill to find a conversation, choose an execution machine, track work and retrieve results.', 'コマンドを実行できる Feishu AI 従業員、OpenClaw、Codex、Claude Code は my-agents skill で会話の検索、実行先の選択、進捗確認、結果の取得ができます。'), steps: [
       copy('在调用方安装 CLI：npm install --global --ignore-scripts @13days/my-agents。', 'On the caller, install the CLI with npm install --global --ignore-scripts @13days/my-agents.', '呼び出し側に CLI をインストールします：npm install --global --ignore-scripts @13days/my-agents。'),
       copy('运行 my-agents skill install both 安装到 Codex 和 Claude Code。其他 Agent 用 my-agents skill install --dir <技能目录>，然后重新加载技能。', 'Run my-agents skill install both for Codex and Claude Code. For other agents use my-agents skill install --dir <skills-directory>, then reload skills.', 'Codex と Claude Code には my-agents skill install both、他の Agent には my-agents skill install --dir <スキルディレクトリ> を実行し、スキルを再読み込みしてください。'),
-      copy('打开「接入方式 → 外部 Agent」，点「新增连接」。要在指定项目执行任务，选「单项目协作」，再将生成的完整配对命令复制到调用方终端执行。', 'Choose Ways to connect → External agents → New connection. Choose One project to run tasks in a specific project, then copy and run the generated pairing command in the caller’s terminal.', '「接続方法 → 外部 Agent」で接続を追加します。特定のプロジェクトで実行するには単一プロジェクトの共同作業を選び、生成されたコマンドを呼び出し側の端末で実行してください。'),
+      copy('打开「接入方式 → 外部 Agent」，点「新增连接」。默认可在所有已配置项目中派发任务和续聊，也可在「授权项目」中选择一个项目。将生成的配对命令复制到调用方终端执行。', 'Choose Ways to connect → External agents → New connection. New connections can work in all configured projects. To limit access, select one authorized project. Run the generated pairing command in the caller’s terminal.', '「接続方法 → 外部 Agent」で接続を追加します。既定では設定済みの全プロジェクトでタスクを実行し、会話を継続できます。対象を限定するにはプロジェクトを一つ選びます。生成されたコマンドを呼び出し側の端末で実行してください。'),
     ], target: 'im', channel: 'agents', action: copy('连接外部 Agent', 'Connect an agent', '外部 Agent を接続') },
     { id: 'roles', title: copy('面板、主节点、执行机器分别是什么', 'Panels, IM leaders and execution machines', 'パネル、IM リーダー、実行マシンについて'), lead: copy('看页面的机器、接收机器人消息的机器、实际运行代码的机器，可以各不相同。', 'The machine serving the page, the one receiving bot messages, and the one running your code can be different.', '画面を提供するマシン、ボットのメッセージを受信するマシン、コードを実行するマシンはそれぞれ異なる場合があります。'), rows: [
       [copy('当前面板', 'This panel', '現在のパネル'), copy('浏览器正在访问的 my-agents 服务。打开另一台面板，不等于把任务搬到另一台机器。', 'The my-agents service open in your browser. Opening another panel does not move tasks to it.', 'ブラウザーで開いている my-agents サービスです。別のパネルを開いてもタスクの実行先は変わりません。')],
@@ -6636,7 +6636,7 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
         agentsByMachine.get(id).push(grant);
       }
     }
-    const roles = { read: rt('只读', 'Read only', '読み取り専用'), project: rt('项目协作', 'Project access', 'プロジェクトでの共同作業'), manage: rt('面板管理', 'Panel manager', 'パネル管理') };
+    const roles = { projects: rt('所有项目协作', 'All projects', 'すべてのプロジェクトで共同作業'), read: rt('只读', 'Read only', '読み取り専用'), project: rt('项目协作', 'Project access', 'プロジェクトでの共同作業'), manage: rt('面板管理', 'Panel manager', 'パネル管理') };
     const cards = rows.map(member => {
       const machine = machines.find(item => item.id === member.id), directory = machine?.defaultDirectory;
       const local = member.id === selfId, primary = member.id === leaderId;

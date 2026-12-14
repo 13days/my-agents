@@ -92,7 +92,7 @@ test('installed client pairs, submits once, resumes a journal and loses access a
 });
 
 test('remote catalog defaults to compact group summary, sessions.find includes updatedAt, and jobs.submit rejects wrong session/engine', {timeout:60000}, async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-remote-opt-')), script = path.resolve(__dirname, '../server.js');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-remote-opt-'))), script = path.resolve(__dirname, '../server.js');
   const home = path.join(dir, 'panel'), repo = path.join(dir, 'project'), sub = path.join(repo, 'packages', 'sub'), sibling = path.join(dir, 'project-other');
   fs.mkdirSync(home); fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(sibling);
   const fake = path.join(dir, 'fake-claude');
@@ -141,6 +141,43 @@ test('remote catalog defaults to compact group summary, sessions.find includes u
   fs.mkdirSync(projDir, { recursive: true });
   fs.writeFileSync(path.join(projDir, done.sessionId + '.jsonl'), JSON.stringify({ type: 'user', cwd: repo, timestamp: new Date().toISOString(), message: { content: 'hello' } }) + '\n');
   assert.equal((await call('POST', 'agent-jobs', { sessionId: done.sessionId, engine: 'codex', prompt: 'wrong engine', messageId: 'eng-00001' }, token)).status, 409);
+
+  const pair = (role, workspaceId) => call('POST', 'agent-access/pair', { name: 'Project helper', role, workspaceId });
+  assert.ok((await pair('project')).status >= 400);
+  assert.equal((await pair('projects', 'demo')).status, 400);
+  const all = await pair('projects');
+  assert.equal(all.status, 201);
+  const credentials = await call('POST', 'agent-access/redeem', { code: all.data.code });
+  const allToken = credentials.data.token;
+  assert.equal(credentials.data.grant.role, 'projects');
+  const configured = [{ id: 'demo', name: 'Demo', paths: { local: repo } }, { id: 'other', name: 'Other', paths: { local: sibling } }];
+  const configure = projects => call('PUT', 'workspaces', { projects });
+  assert.equal((await configure(configured)).status, 200);
+  const caps = (await call('GET', 'capabilities', null, allToken)).data;
+  assert.deepEqual(caps.projects, configured.map(({ id, name }) => ({ id, name })));
+  assert.deepEqual(caps.operations.map(op => op.name), operations.filter(op => op.access === 'project').map(op => op.name));
+  assert.equal((await call('GET', 'nodes', null, allToken)).status, 403);
+  const submit = (data, auth = allToken) => call('POST', 'agent-jobs', { engine: 'claude', prompt: 'continue', ...data }, auth);
+  assert.equal((await submit({ messageId: 'no-target' })).status, 400);
+  assert.equal((await submit({ messageId: 'unknown-project', workspaceId: 'missing' })).status, 403);
+  assert.equal((await submit({ messageId: 'invalid-directory', workspaceId: 'demo', cwd: sibling })).status, 403);
+  const resumed = await submit({ messageId: 'resume-demo', sessionId: done.sessionId });
+  assert.equal(resumed.status, 202);
+  assert.equal((await cli('wait', resumed.data.jobId, '--timeout', '12')).state, 'completed');
+  const newJob = { messageId: 'run-in-other', workspaceId: 'other' };
+  const other = await submit(newJob);
+  assert.equal(other.status, 202);
+  assert.equal((await cli('wait', other.data.jobId, '--timeout', '12')).state, 'completed');
+  const resultPath = 'agent-jobs/' + other.data.jobId + '/result';
+  assert.equal((await call('GET', resultPath, null, allToken)).data.text, 'final summary reply');
+  assert.equal((await call('GET', resultPath, null, token)).status, 404);
+  assert.equal((await submit(newJob)).data.jobId, other.data.jobId);
+  assert.equal((await configure([])).status, 200);
+  assert.deepEqual((await call('GET', 'agent-sessions', null, allToken)).data.items, []);
+  assert.equal((await call('GET', 'sessions/' + done.sessionId + '/messages', null, allToken)).status, 403);
+  assert.equal((await call('GET', resultPath, null, allToken)).status, 404);
+  assert.equal((await submit(newJob)).status, 403);
+  assert.equal((await submit({ messageId: 'no-projects' })).status, 403);
 
   // Access store live-reloads external file updates (e.g. cluster snapshot replication).
   const accessDir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-access-sync-'));
