@@ -4,6 +4,8 @@ const { engineCatalog } = require('./channels/engine-catalog');
 const PAGE_SIZE = 5;
 const SESSION_PAGE_SIZE = 5;
 const REPLY_PREVIEW = 2200;
+const CARD_BYTE_BUDGET = 28000;
+const cardBytes = card => Buffer.byteLength(JSON.stringify({ msg_type: 'interactive', content: JSON.stringify(card) }));
 const clip = (value, max) => { const chars = Array.from(String(value || '')); return chars.length > max ? chars.slice(0, max).join('') + '…' : chars.join(''); };
 const escape = value => String(value || '').replace(/([\\`*_[\]<>])/g, '\\$1').replace(/\s+/g, ' ');
 const plain = value => ({ tag: 'plain_text', content: String(value || '') });
@@ -144,7 +146,7 @@ function sessionList({ rows, total, page, query, selected, ...context }) {
   let output;
   for (const [previewSize, titleSize, previewCount] of [[180, 120, 2], [100, 100, 2], [60, 80, 1], [40, 60, 1]]) {
     output = render(previewSize, titleSize, previewCount);
-    if (Buffer.byteLength(JSON.stringify({ msg_type: 'interactive', content: JSON.stringify(output) })) < 28000) break;
+    if (cardBytes(output) < CARD_BYTE_BUDGET) break;
   }
   return output;
 }
@@ -276,6 +278,31 @@ function taskDetails(elements, title = '详情与操作') {
   return collapse(title, elements, false, TASK_DETAILS);
 }
 
+// Count the serialized card: controls, signatures and escaped Markdown share the same byte limit.
+function fitTaskAnswer(card, reply, answer, done, sessionUrl) {
+  const maxChars = done ? CARD_BYTE_BUDGET : REPLY_PREVIEW;
+  const chars = Array.from(answer.slice(0, maxChars * 2)).slice(0, maxChars);
+  const prefix = chars.join('');
+  reply.content = markdown(prefix).content;
+  if (prefix.length === answer.length && cardBytes(card) <= CARD_BYTE_BUDGET) return;
+
+  const hint = done
+    ? (sessionUrl ? `[在面板查看完整回复](${sessionUrl})` : '完整回复可在面板的原会话中查看。')
+    : '正在输出，完成后可查看完整回复。';
+  card.body.elements.splice(card.body.elements.indexOf(reply) + 1, 0, markdown(hint, true));
+  reply.content += '…';
+  if (cardBytes(card) <= CARD_BYTE_BUDGET) return;
+
+  let low = 0, high = chars.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    reply.content = markdown(chars.slice(0, middle).join('') + '…').content;
+    if (cardBytes(card) <= CARD_BYTE_BUDGET) low = middle;
+    else high = middle - 1;
+  }
+  reply.content = markdown(chars.slice(0, low).join('') + '…').content;
+}
+
 function task({ binding, title, view, elapsed, nodeLabel = '', defaultNodeLabel = '', ...context }) {
   context.session = sessionReference(binding);
   const tools = [...view.tools.values()], requests = view.done ? [] : [...view.permissions.values()];
@@ -293,12 +320,12 @@ function task({ binding, title, view, elapsed, nodeLabel = '', defaultNodeLabel 
   if (disconnected) elements.push(markdown('执行结果尚未确认。请先查看最近对话，确认结果后再继续。'));
   if (detailed && !view.done && view.warning) elements.push({ ...muted(clip(view.warning, 500)), element_id: 'task_warning' });
   if (detailed) elements.push(...permissions(context, binding, requests));
-  if (answer) elements.push({ ...markdown(clip(answer, REPLY_PREVIEW)), element_id: TASK_REPLY });
+  const reply = { ...markdown(''), element_id: TASK_REPLY };
+  if (answer) elements.push(reply);
   else if (!attention || (!detailed && requests.length)) {
     const status = requests.length ? '等待授权，请在本机面板处理。' : complete ? '本轮已完成。' : phase + (view.done ? '。' : '…');
     elements.push({ ...markdown(status), element_id: TASK_STATUS });
   }
-  if (answer?.length > REPLY_PREVIEW) details.push(muted(disconnected ? '完整回复请查看最近对话。' : '完整回复会在任务结束后另行发送。'));
   if (detailed) {
     const actions = [button('查看最近对话', action(context, { action: 'history', id: binding.id })), button('会话设置', action(context, { action: 'view', id: binding.id }))];
     if (complete && answer.trim()) actions.unshift(button('生成分享卡', action(context, { action: 'share_result' }), 'primary'));
@@ -335,7 +362,9 @@ function task({ binding, title, view, elapsed, nodeLabel = '', defaultNodeLabel 
   elements.push(taskDetails(details, detailed ? '详情与操作' : '执行详情'));
   const summary = [view.phase, clip(answer || (detailed && title), 90)].filter(Boolean).join(' · ');
   const output = card(phase, elements, { showHeader: attention, subtitle: '', template: failed ? 'red' : 'orange', summary });
-  return withReplySignature(output, context.signature || replySignature(view.modelRoute, '', { engineLabel: catalogOf(context).label(binding.engine || 'claude'), reportedModel: view.reportedModel, finished: view.done === true }));
+  const signed = withReplySignature(output, context.signature || replySignature(view.modelRoute, '', { engineLabel: catalogOf(context).label(binding.engine || 'claude'), reportedModel: view.reportedModel, finished: view.done === true }));
+  if (answer) fitTaskAnswer(signed, reply, answer, view.done, detailed && context.sessionUrl);
+  return signed;
 }
 
 // Stored progress cards may predate the compact layout. Keep the reply and

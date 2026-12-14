@@ -237,6 +237,42 @@ test('a transient final card update failure is retried instead of losing the com
   assert.equal(attempts, 2); assert.match(JSON.stringify(f.updated.at(-1).card), /A complete response/);
 });
 
+test('long Feishu results finish on the original card and oversized answers link to the same session', async t => {
+  const f = await fixture(t); await f.pair();
+  f.panel.panelUrls = () => ['https://panel.example.test/'];
+  let finalText;
+  f.panel.watch = (_session, listener) => {
+    const messageId = f.calls.at(-1).messageId;
+    listener('done', { messageId, finalText });
+    return () => {};
+  };
+  for (const [format, text, fits] of [
+    ['card', '项目'.repeat(1600) + '结论', true],
+    ['wide', '😄"\\\n'.repeat(8000) + '结论', false],
+  ]) {
+    finalText = text;
+    await f.gateway.receive(f.msg('/reply ' + format));
+    const start = f.sent.length;
+    await f.gateway.receive(f.msg('给我一份完整的调研结论'));
+    for (let i = 0; i < 100 && f.gateway.busy(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(f.gateway.busy(), false);
+    assert.equal(f.sent.length - start, 1);
+    const original = f.sent[start];
+    assert.ok(original.content.card);
+    const { id, card } = f.updated.at(-1);
+    assert.equal(id, original.messageId);
+    assert.match(card.config.summary.content, /^已完成/);
+    const [reply, next] = card.body.elements;
+    if (fits) assert.equal(reply.content, text);
+    else {
+      assert.ok(reply.content.endsWith('…') && text.startsWith(reply.content.slice(0, -1)));
+      assert.ok(!/[\uD800-\uDBFF]…$/.test(reply.content));
+      assert.equal(next.content, '[在面板查看完整回复](https://panel.example.test/sessions/' + f.calls.at(-1).sessionId + ')');
+      assert.ok(Buffer.byteLength(JSON.stringify({ msg_type: 'interactive', content: JSON.stringify(card) })) <= 28000);
+    }
+  }
+});
+
 test('completed cards stay pending across a rejected edit and a stale Feishu readback', async t => {
   const f = await fixture(t); await f.pair();
   let attempts = 0, reads = 0, sentCard;
@@ -264,6 +300,28 @@ test('completed cards stay pending across a rejected edit and a stale Feishu rea
   assert.match(pending()[0].card.config.summary.content, /^已完成/);
   await until(() => reads === 2 && !pending().length);
   assert.equal(f.calls.length, 1);
+});
+
+test('unconfirmed final edits send a status notice and keep the answer for repair on the same card', async t => {
+  const f = await fixture(t); await f.pair();
+  const start = f.sent.length;
+  f.panel.panelUrls = () => ['https://panel.example.test'];
+  const update = f.channel.updateCard;
+  f.channel.updateCard = async () => { throw new Error('edit not confirmed'); };
+  await f.gateway.receive(f.msg('Keep this answer on its task card'));
+  const deadline = Date.now() + 10000;
+  while (f.gateway.busy() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(f.sent.length - start, 2);
+  const notice = JSON.stringify(f.sent.at(-1).content);
+  assert.match(notice, /飞书卡片更新未确认/);
+  assert.ok(notice.includes('/sessions/' + f.calls[0].sessionId));
+  assert.doesNotMatch(notice, /A complete response/);
+  f.channel.updateCard = update;
+  await f.gateway.stop();
+  await f.gateway.start();
+  assert.equal(f.updated.at(-1).id, f.sent[start].messageId);
+  assert.match(JSON.stringify(f.updated.at(-1).card), /A complete response/);
+  assert.equal(f.sent.length - start, 2);
 });
 
 test('an app with edit-only permissions can still deliver a completed card once', async t => {

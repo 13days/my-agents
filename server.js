@@ -3137,7 +3137,7 @@ function panelEndpointsList() {
       if (online) out.push(m.url.replace(/\/$/, ''));
     }
   }
-  const lan = require('./node/lan-origin').lanOrigin(PORT);
+  const { lanOrigin: lan } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
   if (lan && !out.includes(lan)) out.push(lan);
   return [...new Set(out)];
 }

@@ -52,7 +52,7 @@ test('task cards keep the answer first and put metadata and callbacks behind one
     const signature = details.header.title;
     assert.equal(card.body.elements.length, 3);
     assert.equal(card.header?.template, phase === '失败' ? 'red' : undefined);
-    if (text) assert.equal(reply.content, text.length > cards.REPLY_PREVIEW ? text.slice(0, cards.REPLY_PREVIEW) + '…' : text);
+    if (text) assert.equal(reply.content, text);
     assert.match(details.header.title.content, / · 详情与操作$/);
     assert.equal(details.expanded, false);
     assert.equal(details.border, undefined);

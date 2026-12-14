@@ -759,6 +759,15 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       } catch (e) { await reply.close(); throw e; }
       return;
     }
+    let panelOrigin = '';
+    try {
+      const panelAddress = panel.panelUrls?.()?.[0];
+      if (panelAddress) {
+        const url = new URL(panelAddress);
+        if (['https:', 'http:'].includes(url.protocol)) panelOrigin = url.origin;
+      }
+    } catch {} // An optional panel link must not block the Feishu reply.
+    const sessionUrl = () => panelOrigin && binding.id ? panelOrigin + '/sessions/' + encodeURIComponent(binding.id) : '';
     const progress = () => {
       const node = nodeOf(binding);
       const preferredNode = defaultNode();
@@ -767,6 +776,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
         !view.tools.size && !view.permissions.size && !view.subtasks?.size;
       const card = cards.task({
         signature: signatureFor(msg, turn), replyFormat: replyFormat(msg), nodeLabel: nodeLabel(node),
+        sessionUrl: sessionUrl(),
         defaultNodeLabel: preferredNode !== node ? nodeLabel(preferredNode) : '',
         engines: catalog(), owner: msg.senderId, key, location: contextLabel(msg), detailed: detailed(msg), binding,
         title: prompt || '图片对话', view: { ...view, canFork, modelRoute: turn.route, reportedModel: turn.reportedModel },
@@ -794,10 +804,11 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     const flush = async () => {
       if (closed || busy) { dirty = true; return; }
       busy = true; dirty = false;
+      let terminal = view.done;
       try {
         const observation = await observedRoute(turn);
         if (shuttingDown) return;
-        const terminal = view.done;
+        terminal = view.done;
         dirty = false;
         if (observation) turn.route = observation;
         const card = progress(); saveTask(card);
@@ -812,17 +823,30 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
         }
       }
       catch (e) {
-        rememberError(e); updateFailures++;
+        rememberError(e);
         if (shuttingDown) return;
-        if (updateFailures <= 3) { busy = false; timer = setTimeout(flush, 1000 * updateFailures); return; }
-        if (view.done) { try { await sendLong(msg, view.phase + '\n' + (view.text || '请用 /history 查看已保存结果')); } catch (fallbackError) { rememberError(fallbackError); } finish(); }
+        // A failed in-flight progress edit says nothing about the pending final card.
+        updateFailures = view.done && !terminal ? 0 : updateFailures + 1;
+        if (updateFailures <= 3) { timer = setTimeout(flush, 1000 * updateFailures); return; }
+        if (view.done) {
+          const url = sessionUrl();
+          const hint = url ? `[在面板查看本轮回复](${url})` : '请在面板的原会话中查看本轮回复。';
+          try { await send(msg, { text: `${view.phase} · 飞书卡片更新未确认。\n${hint}` }); }
+          catch (fallbackError) { rememberError(fallbackError); }
+          finish();
+        }
       }
       finally { busy = false; updating = null; }
       if (shuttingDown) return;
       if (dirty) { timer = setTimeout(flush, view.done ? 0 : 1000); return; }
-      if (view.done && !closed) { if (view.text.length > cards.REPLY_PREVIEW) { try { await sendLong(msg, view.text); } catch (e) { rememberError(e); } } finish(); }
+      if (view.done) finish();
     };
-    const schedule = immediate => { clearTimeout(timer); if (busy) { dirty = true; return; } timer = setTimeout(flush, immediate ? 0 : 1200); };
+    const schedule = immediate => {
+      clearTimeout(timer);
+      if (view.done) updateFailures = 0;
+      if (busy) { dirty = true; return; }
+      timer = setTimeout(flush, immediate ? 0 : 1200);
+    };
     const shutdownMonitor = async () => {
       if (closed) return;
       turn.until ??= now();
