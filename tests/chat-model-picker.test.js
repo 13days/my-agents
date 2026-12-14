@@ -6,6 +6,31 @@ const html = fs.readFileSync(require('node:path').join(__dirname, '..', 'index.h
 const modelSource = html.slice(html.indexOf('function modelPreference('), html.indexOf('function chatModelOptions('));
 const sendSource = html.slice(html.indexOf('async function sendChat('), html.indexOf('async function streamChat('));
 
+test('new chats remember the last explicit workspace choice across reloads and engines', () => {
+  const stored = new Map();
+  function openDraft(engine) {
+    const buttons = ['isolated', 'shared'].map(workspace => ({ dataset:{workspace}, setAttribute() {} }));
+    const ctx = vm.createContext({
+      localStorage: { getItem:key=>stored.get(key) ?? null, setItem:(key,value)=>stored.set(key,value) },
+      conversationSearch: { draftLocation:()=>({}) }, knownEngine:()=>engine,
+      chatChrome(){}, renderChat(){}, ui:zh=>zh, document:{querySelectorAll:()=>buttons},
+    });
+    vm.runInContext(html.slice(html.indexOf('const CHAT_WORKSPACE_MODE_KEY'),html.indexOf('function openNewChat(')) +
+      'startChatDraft(); const v = chatView;\n' +
+      html.slice(html.indexOf("  document.querySelectorAll('[data-workspace]').forEach(button"),html.indexOf('  const monitorsMenu =')), ctx);
+    return {view:ctx.chatView, isolated:buttons[0], shared:buttons[1]};
+  }
+  const first = openDraft('claude');
+  assert.equal(first.view.worktreeEnabled, true);
+  first.shared.onclick();
+  assert.equal(first.view.worktreeEnabled, false);
+  const second = openDraft('codex');
+  assert.equal(second.view.worktreeEnabled, false);
+  second.isolated.onclick();
+  assert.equal(second.view.worktreeEnabled, true);
+  assert.equal(openDraft('claude').view.worktreeEnabled, true);
+});
+
 function fixture(active) {
   const prompt = { value: 'Keep my message' }, model = { value: 'new-model' };
   const calls = [];

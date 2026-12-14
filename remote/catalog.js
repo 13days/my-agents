@@ -155,7 +155,7 @@ group('jobs', [
   ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors）','?localOnly=1','read'],
 ]);
 group('chat', [
-  ['start','POST','chat','启动会话并订阅 SSE','prompt, messageId, sessionId?, engine?, cwd?, machineId?, workspaceId?, worktree? (true 优先使用 Git 独立工作区，普通文件夹使用原目录)'],
+  ['start','POST','chat','启动会话并订阅 SSE。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId?, engine?, cwd?, machineId?, workspaceId?, worktree? (true 优先使用 Git 独立工作区，false 使用原目录，普通文件夹始终使用原目录)'],
   ['active','GET','chat/status','查看运行中会话','','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
   ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息','prompt, messageId, mode?, jobId?'],
   ['stop','POST','chat/:id/stop','停止指定会话','jobId?, messageId?, nativeAttached?'],

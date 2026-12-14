@@ -3909,7 +3909,7 @@ const panelCopy = {
   allowOnce: ['允许本次', 'Allow once', '今回のみ許可'],
   deny: ['拒绝', 'Deny', '拒否'],
   worktreeBadge: ['独立工作区', 'Isolated workspace', '独立した作業ツリー'],
-  worktreeHint: ['独立工作区：从当前提交创建分支，不带入未提交改动。原目录：直接在项目中工作。普通文件夹始终使用原目录。', 'Isolated workspace: create a branch from the current commit without uncommitted changes. Original folder: work directly in the project. Non-Git folders always use the original folder.', '独立した作業ツリーでは現在のコミットからブランチを作成し、未コミットの変更は含めません。元のフォルダーでは直接作業します。Git 管理外では常に元のフォルダーを使用します。'],
+  worktreeHint: ['新对话会沿用你在此浏览器的选择。独立工作区从当前提交创建分支，不带入未提交改动。选择原目录会直接在项目中工作。普通文件夹始终使用原目录。', 'New chats remember your choice in this browser. An isolated workspace starts from the current commit without uncommitted changes. Original folder works directly in the project. Non-Git folders always use the original folder.', 'このブラウザーでは新しい会話でも選択を引き継ぎます。独立した作業ツリーでは現在のコミットからブランチを作成し、未コミットの変更は含めません。元のフォルダーでは直接作業します。Git 管理外では常に元のフォルダーを使用します。'],
   workspace: ['工作目录', 'Working directory', '作業ディレクトリ'],
   isolated: ['优先使用 Git 工作区', 'Prefer Git worktree', 'Git 作業ツリーを優先'],
   shared: ['原目录', 'Original folder', '元のフォルダー'],
@@ -5149,8 +5149,11 @@ function chatChrome(title, path) {
   $('#editBtn').disabled = $('#delBtn').disabled = true;
   document.body.dataset.libraryOpen = 'false'; syncPanelToggles();
 }
+const CHAT_WORKSPACE_MODE_KEY = 'panel-chat-workspace-mode';
 function startChatDraft() {
-  chatView = { sessionId: '', cwd: '', ...conversationSearch.draftLocation(), messages: [], worktreeEnabled: true, engine: knownEngine(localStorage.getItem('panel-chat-engine')) };
+  chatView = { sessionId: '', cwd: '', ...conversationSearch.draftLocation(), messages: [],
+    worktreeEnabled: localStorage.getItem(CHAT_WORKSPACE_MODE_KEY) !== 'shared',
+    engine: knownEngine(localStorage.getItem('panel-chat-engine')) };
   chatChrome(ui('新对话', 'New chat', '新しいチャット'), '');
   renderChat();
 }
@@ -5545,6 +5548,8 @@ function renderChat(position = null) {
   document.querySelectorAll('[data-workspace]').forEach(button => button.onclick = () => {
     v.worktreeEnabled = button.dataset.workspace === 'isolated';
     document.querySelectorAll('[data-workspace]').forEach(option => option.setAttribute('aria-pressed', String((option.dataset.workspace === 'isolated') === v.worktreeEnabled)));
+    // Persist only explicit choices. A non-Git folder can use its original path for one run.
+    localStorage.setItem(CHAT_WORKSPACE_MODE_KEY, button.dataset.workspace);
   });
   const monitorsMenu = $('#chat-monitors');
   monitorsMenu.open = !!v.monitorsOpen; monitorsMenu.ontoggle = () => { v.monitorsOpen = monitorsMenu.open; };
