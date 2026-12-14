@@ -284,7 +284,7 @@ if (!HISTORY_WORKER && isMainThread) {
 }
 let selfHeal = null;
 const reportIncident = input => { try { selfHeal?.report(input); } catch {} };
-const BIND_HOST = process.env.MY_AGENTS_BIND || '127.0.0.1';
+const BIND_HOST = require('./http/panel-network').resolveBindHost(DATA_DIR);
 const auth = HISTORY_WORKER ? null : require('./http/auth').createAuth({ port: PORT, bindHost: BIND_HOST, dir: DATA_DIR, publicHosts: (process.env.MY_AGENTS_PUBLIC_HOSTS || '').split(',').filter(Boolean) });
 const sessionStore = createSessionStore(DATA_DIR);
 const { createSessionPins } = require('./core/session-pins');
@@ -3389,6 +3389,14 @@ const server = http.createServer(async (req, res) => {
       if (await agentPanel.handle(req, res, url, parts, grant)) return;
     } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
     if (url.pathname === '/api/themes' && req.method === 'GET') return sendJSON(res, 200, { themes: panelThemes.themes });
+    if (url.pathname === '/api/panel-network' && ['GET', 'POST'].includes(req.method)) {
+      res.setHeader('Cache-Control', 'no-store');
+      if (grant && grant.role !== 'owner') return sendJSON(res, 403, { error: '仅限面板主人管理局域网访问' });
+      if (req.method === 'GET') return sendJSON(res, 200, panelNetwork.status());
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
+      const state = panelNetwork.enable(JSON.parse(await readBody(req, 1024) || '{}'));
+      return sendJSON(res, state.restartPending ? 202 : 200, state);
+    }
     if (url.pathname === '/api/panel-access-link' && req.method === 'POST') {
       res.setHeader('Cache-Control', 'no-store');
       let input = {};
@@ -3400,7 +3408,7 @@ const server = http.createServer(async (req, res) => {
         ? (clusterState?.enabled && clusterState.leader ? clusterState.leader : selfId)
         : requested;
       if (targetId === selfId || targetId === 'local') {
-        if (!auth.requireToken) return sendJSON(res, 409, { error: '此面板仅监听本机。请在启动配置中设置 MY_AGENTS_BIND 为局域网地址并重启面板。' });
+        if (!auth.requireToken) return sendJSON(res, 409, { error: '此面板仅监听本机。请在「接入方式 → 浏览器打开」开启局域网访问，然后复制登录链接。' });
         const { lanOrigin } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
         return sendJSON(res, 201, { path: auth.issueAccessLink(), lanOrigin, machineId: selfId });
       }
@@ -4727,6 +4735,12 @@ if (!HISTORY_WORKER) {
   selfHeal.register(clusterNetwork);
   selfHeal.start();
 }
+const panelNetwork = HISTORY_WORKER ? null : require('./http/panel-network').createPanelNetwork({
+  dir: DATA_DIR, bindHost: BIND_HOST, port: PORT, busy: restartBlockers,
+  restart: typeof process.execve === 'function' && process.platform !== 'win32'
+    ? () => stopPanel(0, true)
+    : process.env.INVOCATION_ID || process.env.XPC_SERVICE_NAME && process.env.XPC_SERVICE_NAME !== '0' ? () => stopPanel(0) : null,
+});
 const panelUpdates = HISTORY_WORKER ? null : require('./core/panel-updates').createPanelUpdates({
   dir: DATA_DIR,
   busy: () => restartBlockers().length > 0,
@@ -4838,6 +4852,7 @@ const stopPanel = async (code = 0, replaceProcess = false) => {
   const forceExit = setTimeout(() => process.exit(code), 8000); forceExit.unref();
   try { server.close(); } catch {}
   try { proxyServer.close(); } catch {}
+  panelNetwork?.stop();
   panelUpdates?.stop();
   selfHeal?.stop();
   scheduler?.stop?.();

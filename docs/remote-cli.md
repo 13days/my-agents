@@ -62,6 +62,23 @@ my-agents remote catalog
 
 只监听本机的面板可通过 SSH 转发接入，例如在调用方运行 `ssh -N -L 14321:127.0.0.1:4321 user@server`，再连接 `http://127.0.0.1:14321`。跨不可信网络使用 HTTPS 或 SSH 隧道。面板的 10 分钟网页登录链接用于让浏览器登录。Agent 通过上述授权链接或面板生成的配对命令取得独立授权。
 
+### 只有一台 Mac，也能让手机打开面板
+
+不需要集群或第二个执行节点。在 Mac 本机打开「接入方式 → 浏览器打开」，若显示“当前仅本机可访问”，点击 **开启局域网访问** 并确认。面板会先检查运行任务，空闲时保存设置并重启；重启完成后点击 **复制登录链接**，在同一局域网的手机/电脑上于 10 分钟内打开一次。外部设备始终需要登录验证，不会开放匿名 API。Mac 需要保持运行且不休眠；不同 Wi-Fi、蜂窝网络或防火墙隔离时，需先建立可信 VPN/安全隧道，开启监听本身不会提供公网穿透。
+
+所有者 CLI 对应操作（`manage` / `project` / `read` 授权不能修改监听）：
+
+```sh
+my-agents remote panel network
+my-agents remote panel enable-lan --data '{"enabled":true}'
+# 等重启完成后执行；返回 path 与 lanOrigin，不要分享长期令牌
+my-agents remote panel login-link
+```
+
+设置仅属于当前面板，保存在数据目录的 `panel-network.json`，不随集群同步；开启后默认使用 `0.0.0.0`，已有显式非回环监听地址保持不变。若需要恢复本机访问，停止面板，移除该文件中的 `lanEnabled` 设置，并确保启动配置 `MY_AGENTS_BIND=127.0.0.1` 后重新启动。旧 Node/启动方式不能自动重启时，Mac 可使用 `my-agents service install --bind 0.0.0.0`，前台运行则停止后用 `MY_AGENTS_BIND=0.0.0.0 my-agents` 启动（自定义数据目录/端口需保留原配置）。无 systemd 的后台启动同样传递 `--bind`、`--port`、`--proxy-port` 和 `--claude-dir`。
+
+回归检查：单机默认不对外监听；明确确认才保存；有运行任务不重启；重启后本机页面可用，匿名 LAN API 被拒绝，单次链接可登录且不可重用；非 owner 无权开启；重新启动后配置仍有效。
+
 自动化环境可以通过密钥管理器注入 `MY_AGENTS_PANEL_URL` 和 `MY_AGENTS_TOKEN`。可信的所有者客户端也可用 `connect <url> --token-stdin` 接受原有面板凭证。需要独立配置时设置 `MY_AGENTS_CLIENT_DIR`。运行 `remote logout` 移除本机保存的信息，在签发面板撤销授权会拒绝后续 API 请求，已经启动的任务继续由面板管理。
 
 ## 在第二台电脑接手续聊

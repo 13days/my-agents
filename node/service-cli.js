@@ -65,7 +65,7 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-function runFallbackProcess(command, { dataDir, serverPath, nodePath, mode, nodeArgs, env, out, launch = spawn }) {
+function runFallbackProcess(command, { dataDir, claudeDir, bind, port, proxyPort, serverPath, nodePath, mode, nodeArgs, env, out, launch = spawn }) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const pidFile = path.join(dataDir, mode === 'node' ? 'node-service.pid' : 'panel-service.pid');
   const logFile = path.join(dataDir, mode === 'node' ? 'node-service.log' : 'panel-service.log');
@@ -93,7 +93,16 @@ function runFallbackProcess(command, { dataDir, serverPath, nodePath, mode, node
     const args = mode === 'node' ? [serverPath, 'node', ...nodeArgs] : [serverPath];
     const child = launch(nodePath, args, {
       cwd: path.dirname(serverPath),
-      env: { ...env, MY_AGENTS_HOME: dataDir, MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '1' },
+      env: {
+        ...env,
+        PORT: String(port),
+        PROXY_PORT: String(proxyPort),
+        MY_AGENTS_BIND: bind,
+        MY_AGENTS_HOME: dataDir,
+        CLAUDE_DIR: claudeDir,
+        MY_AGENTS_NO_PROXY_SETUP: '1',
+        MY_AGENTS_BACKGROUND_SERVICE: '1',
+      },
       detached: true,
       stdio: ['ignore', logFd, logFd],
     });
@@ -109,11 +118,11 @@ function runFallbackProcess(command, { dataDir, serverPath, nodePath, mode, node
 function run(argv, { out = console, platform = process.platform, home = os.homedir(), exec = spawnSync, launch = spawn, serverPath = path.resolve(__dirname, '..', 'server.js'), env = process.env } = {}) {
   const command = argv[0];
   const mode = value(argv, '--mode', 'panel') === 'node' ? 'node' : 'panel';
-  const dataDir = path.resolve(value(argv, '--home', resolveDataDir({ home }).dir));
-  const claudeDir = path.resolve(value(argv, '--claude-dir', path.join(home, '.claude')));
-  const bind = value(argv, '--bind', '127.0.0.1');
-  const port = value(argv, '--port', '4321');
-  const proxyPort = value(argv, '--proxy-port', '4322');
+  const claudeDir = path.resolve(value(argv, '--claude-dir', env.CLAUDE_DIR || path.join(home, '.claude')));
+  const dataDir = path.resolve(value(argv, '--home', resolveDataDir({ env, home, claudeDir }).dir));
+  const bind = value(argv, '--bind', env.MY_AGENTS_BIND || '127.0.0.1');
+  const port = String(value(argv, '--port', env.PORT || '4321'));
+  const proxyPort = String(value(argv, '--proxy-port', env.PROXY_PORT || '4322'));
   const nodeArgs = [];
   if (mode === 'node') {
     const hub = value(argv, '--hub', '');
@@ -198,7 +207,7 @@ function run(argv, { out = console, platform = process.platform, home = os.homed
     }
   } catch (error) {
     if (isNoSystemdError(error)) {
-      return runFallbackProcess(command, { dataDir, serverPath, nodePath: process.execPath, mode, nodeArgs, env, out, launch });
+      return runFallbackProcess(command, { dataDir, claudeDir, bind, port, proxyPort, serverPath, nodePath: process.execPath, mode, nodeArgs, env, out, launch });
     }
     throw error;
   }

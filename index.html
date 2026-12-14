@@ -6710,20 +6710,49 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
 }
 async function renderDeviceAccess(container, signal) {
   container.innerHTML = `<h2>${esc(rt('一次性登录链接', 'One-time sign-in link', 'ワンタイムログインリンク'))}</h2>
-    <p class="route-muted" id="panel-access-hint">${esc(rt('在手机或电脑的浏览器中打开链接即可登录。设备需要能访问面板，链接在 10 分钟内可用一次。', 'Open this link in a browser on a phone or computer that can reach the panel. It works once within 10 minutes.', 'パネルに接続できるスマートフォンやパソコンのブラウザーでリンクを開いてください。リンクは 10 分以内に一度だけ使えます。'))}</p>
+    <p class="route-muted" id="panel-access-hint">${esc(rt('只需运行面板的这一台电脑。手机或另一台电脑连接同一局域网后，打开登录链接即可；链接在 10 分钟内可用一次。跨网络请使用 VPN 或安全隧道，Mac 需保持唤醒。', 'Only this computer needs to run the panel. Connect your phone or another computer to the same LAN and open the one-time link within 10 minutes. Use a VPN or secure tunnel across networks; keep the Mac awake.', 'パネルを実行するマシンは 1 台で十分です。同じ LAN の端末で 10 分以内にリンクを一度だけ使用できます。別ネットワークでは VPN 等を使用し、Mac はスリープさせないでください。'))}</p>
     <label class="panel-link-field" hidden>${esc(rt('目标电脑', 'Target computer', '対象マシン'))}<select data-panel-link-machine></select></label>
-    <button type="button" class="btn primary" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
+    <button type="button" class="btn primary" data-copy-panel-link disabled aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
+    <button type="button" class="btn primary" data-enable-panel-lan hidden>${esc(rt('开启局域网访问', 'Enable LAN access', 'LAN アクセスを有効にする'))}</button>
     <p data-machine-status class="route-muted" role="status"></p>`;
   const select = container.querySelector('select'), button = container.querySelector('[data-copy-panel-link]');
+  const enable = container.querySelector('[data-enable-panel-lan]');
   const status = container.querySelector('[data-machine-status]');
   const preferred = localStorage.getItem('panel-link-machine') || 'auto';
-  button.onclick = () => copyPanelAccessLink(button, select.value || preferred);
-  select.onchange = () => {
-    localStorage.setItem('panel-link-machine', select.value);
-    button.disabled = !!select.selectedOptions[0]?.disabled;
+  let network, cluster;
+  const updateControls = () => {
+    const selfId = cluster?.panel?.id || cluster?.nodeId || 'local';
+    const target = select.value === 'auto' ? (cluster?.enabled && cluster.leader || selfId) : select.value;
+    const localOnly = (target === selfId || target === 'local') && network?.loopback;
+    button.hidden = !!localOnly;
+    button.disabled = !network || !!select.selectedOptions[0]?.disabled;
+    enable.hidden = !localOnly;
+    enable.disabled = !network?.canEnable || network.restartPending;
+    status.textContent = localOnly
+      ? network.restartPending ? rt('正在等待空闲并重启面板，请稍候…', 'Waiting for idle and restarting the panel…', '待機後にパネルを再起動しています…')
+        : network.canEnable ? rt('当前仅本机可访问。开启后会安全重启，并对其他设备启用登录验证；无需添加其他电脑。', 'Currently local-only. Enabling LAN access safely restarts the panel and requires sign-in on other devices. No additional node is needed.', '現在はこのマシンのみアクセスできます。有効にすると安全に再起動し、他の端末にはログインが必要です。追加ノードは不要です。')
+        : rt('请在 Mac 终端运行 my-agents service install --bind 0.0.0.0，或停止前台面板后运行 MY_AGENTS_BIND=0.0.0.0 my-agents。', 'Run my-agents service install --bind 0.0.0.0 on the Mac, or stop the foreground panel and run MY_AGENTS_BIND=0.0.0.0 my-agents.', 'Mac で my-agents service install --bind 0.0.0.0 を実行するか、前景パネルを停止して MY_AGENTS_BIND=0.0.0.0 my-agents を実行してください。')
+      : '';
+  };
+  button.onclick = () => copyPanelAccessLink(button, select.value || 'auto');
+  select.onchange = () => { localStorage.setItem('panel-link-machine', select.value); updateControls(); };
+  enable.onclick = async () => {
+    if (!confirm(rt('允许同一网络中的设备连接面板？其他设备仍需登录链接验证。面板将在空闲时重启，请勿将此端口直接暴露到公网。', 'Allow devices on your network to connect? Sign-in is still required. The panel restarts when idle. Do not expose this port directly to the public internet.', '同じネットワークの端末からの接続を許可しますか？ログインは引き続き必要です。待機時に再起動します。このポートをインターネットへ直接公開しないでください。'))) return;
+    enable.disabled = true;
+    try {
+      network = await api('POST', 'panel-network', { enabled: true }, { signal });
+      updateControls();
+      for (let i = 0; i < 90 && !signal.aborted; i++) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        try { network = await api('GET', 'panel-network', null, { signal }); } catch { continue; }
+        if (!network.loopback) { updateControls(); toast(rt('局域网访问已开启，可以复制登录链接了。', 'LAN access enabled. You can now copy the sign-in link.', 'LAN アクセスが有効になりました。ログインリンクをコピーできます。')); return; }
+        if (network.restartError) throw new Error(network.restartError);
+      }
+      if (!signal.aborted) status.textContent = rt('尚未完成重启。若有任务正在运行，请等任务结束后刷新本页。', 'Restart has not completed. Wait for running tasks to finish, then refresh this page.', '再起動はまだ完了していません。タスクの終了後、このページを更新してください。');
+    } catch (error) { if (!signal.aborted) { updateControls(); status.textContent = error.message; } }
   };
   try {
-    const cluster = await api('GET', 'cluster', null, {signal});
+    [cluster, network] = await Promise.all([api('GET', 'cluster', null, {signal}), api('GET', 'panel-network', null, {signal})]);
     if (signal.aborted) return;
     const targets = (cluster.members || []).filter(m => !m.witness);
     const leader = targets.find(m => m.id === cluster.leader);
@@ -6737,7 +6766,7 @@ async function renderDeviceAccess(container, signal) {
     }
     if (targets.length > 1 && targets.some(m => m.id === preferred)) select.value = preferred;
     container.querySelector('.panel-link-field').hidden = targets.length < 2;
-    if (select.selectedOptions[0]?.disabled) button.disabled = true;
+    updateControls();
   } catch (error) { if (!signal.aborted) status.textContent = error.message; }
 }
 async function copyPanelAccessLink(button, machineId) {

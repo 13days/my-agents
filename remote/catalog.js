@@ -115,7 +115,9 @@ group('panel', [
   ['settings','GET','panel-config','读取面板偏好'], ['configure','PUT','panel-config','更新面板偏好','JSON 配置对象'],
   ['views','GET','agent-views','网页工作区和交互视图链接（含接入方式下的飞书、企业微信、外部 Agent 和「浏览器打开」，以及按工具区分账号、终端和用量的接入页、支持中文、英文、日文即时切换并保留草稿、运行状态及阅读位置的对话视图、按浏览器保存的外观主题和自选背景图（在显示菜单上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
   ['themes','GET','themes','列出当前面板可选的主题、名称和明暗模式','','read'],
-  ['login-link','POST','panel-access-link','为其他设备生成十分钟内可用一次的浏览器登录链接','machineId?','owner'],
+  ['network','GET','panel-network','读取当前面板的局域网监听、重启能力及任务阻塞状态（单机可用）','','owner'],
+  ['enable-lan','POST','panel-network','主人确认开启当前面板局域网访问，持久化并空闲重启；其他设备仍需登录','enabled: true','owner'],
+  ['login-link','POST','panel-access-link','为其他设备生成十分钟内可用一次的浏览器登录链接；仅本机监听时先启用局域网访问','machineId?','owner'],
   ['export','GET','export','导出配置包','?scope','owner'], ['import','POST','import','导入配置包','完整的配置包','owner'],
 ]);
 group('access', [
