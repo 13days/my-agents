@@ -91,7 +91,9 @@ my-agents remote sessions messages SESSION_ID --source transcript --limit 5
 my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端的测试结果' --message-id review-mobile-001
 ```
 
-提交后即返回 `jobId`。首次提交时未提供 `messageId`，CLI 会生成一个并先写到标准错误。网络中断后，带相同凭证、相同参数和原 `messageId` 再提交，可取回原任务。执行阶段遇到的错误保存在任务记录里。
+新建任务时，可给 `jobs submit` 或 `chat start` 加上 `--worktree true`。执行机器会在 Git 项目中从当前提交创建独立工作区，遇到普通文件夹就直接使用所选目录。接续已有会话时沿用原来的工作目录。
+
+`jobs submit` 提交后即返回 `jobId`。首次提交时未提供 `messageId`，CLI 会生成一个并先写到标准错误。网络中断后，带相同凭证、相同参数和原 `messageId` 再提交，可取回原任务。执行阶段遇到的错误保存在任务记录里。
 
 执行期间用 `my-agents remote jobs show JOB_ID` 查看任务，或用 `my-agents remote jobs follow JOB_ID --format compact` 实时流式跟踪标准进度事件（`init` / `step_update` / `result`，支持 `--only phase,tool,permission,final`、`--after`、`--timeout`）。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、阻塞子任务数、最近输出或待确认项。跨集群查看全部机器的任务与准备中执行可用 `my-agents remote jobs list`（`?localOnly=1` 仅查当前入口面板）。
 

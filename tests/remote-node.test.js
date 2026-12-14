@@ -260,6 +260,21 @@ test('worktree creation is routed to the session node', async () => {
   } finally { manager.shutdown(); peer.close(); }
 });
 
+test('a remote new chat opens once in the selected plain folder when isolation is preferred', async t => {
+  const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'remote-plain-')));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const { manager, hubPeer, engine, touched } = await connected();
+  t.after(() => { manager.shutdown(); hubPeer.close(); });
+  const { run } = await manager.start({ node: 'devbox', sessionId: 'new-plain-chat', prompt: 'hello', cwd, worktree: true });
+  await until(() => run.job.events.some(event => event.event === 'done'));
+  assert.equal(engine.opened.length, 1);
+  assert.equal(engine.opened[0].cwd, cwd);
+  assert.equal(run.job.meta.worktree, null);
+  assert.equal(touched[0][1].cwd, cwd);
+  assert.equal(touched[0][1].worktree, null);
+  assert.deepEqual(fs.readdirSync(cwd), []);
+});
+
 test('working directories typed in chat may start with ~ on the machine that runs the CLI', () => {
   assert.equal(createLocalHost().resolveDir('~'), fs.realpathSync(os.homedir()));
   assert.throws(() => createLocalHost().resolveDir('~/definitely-missing-dir-xyz'), { status: 400 });

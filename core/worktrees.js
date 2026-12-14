@@ -21,13 +21,38 @@ function worktreeFailure(error) {
   return new Error('创建独立工作区失败：' + reason + (detail ? '。' + detail : '') + '。原项目文件未改动，请排除原因后重新提交。', { cause: error });
 }
 
+async function exists(file) {
+  try {
+    await fs.promises.lstat(file);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+// Avoid running Git in ordinary folders. A linked worktree has a .git file,
+// and a bare repository or Git's own metadata directory has HEAD and objects.
+async function hasGitMetadata(cwd) {
+  if (process.env.GIT_DIR) return true;
+  let dir = await fs.promises.realpath(cwd);
+  while (true) {
+    if (await exists(path.join(dir, '.git'))) return true;
+    if (await exists(path.join(dir, 'HEAD')) && await exists(path.join(dir, 'objects'))) return true;
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
 // A workspace owns its branch and files. Existing files and branches are never
 // reset, merged or deleted here. A failed CLI launch leaves the worktree intact.
 async function createWorktree(cwd, { baseDir = path.join(require('./data-dir').resolveDataDir({ claudeDir: process.env.CLAUDE_DIR }).dir, 'workspaces'), signal } = {}) {
   let root;
-  try { root = await git(cwd, ['rev-parse', '--show-toplevel']); }
-  catch (error) {
-    if (/not a git repository/i.test(error.stderr || '')) return null;
+  try {
+    if (!await hasGitMetadata(cwd)) return null;
+    root = await git(cwd, ['rev-parse', '--show-toplevel']);
+  } catch (error) {
     throw new Error('无法检查 Git 工作目录：' + (error.stderr || error.message));
   }
   const common = await fs.promises.realpath(path.resolve(root, await git(root, ['rev-parse', '--git-common-dir'])));

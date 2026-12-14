@@ -73,7 +73,7 @@ test('installed client pairs, submits once, resumes a journal and loses access a
   assert.equal((await call('GET','nodes',null,token)).status,403);
   assert.equal((await call('GET','sessions',null,token)).status,403);
   assert.equal((await call('POST','agent-jobs',{cwd:os.tmpdir(),prompt:'test',messageId:'outside-0001'},token)).status,403);
-  const args=['jobs','submit','--prompt','hello','--engine','claude','--message-id','same-request-0001'];
+  const args=['jobs','submit','--prompt','hello','--engine','claude','--message-id','same-request-0001','--worktree','true'];
   const [first,again]=await Promise.all([cli(...args),cli(...args)]);
   assert.equal(first.jobId,again.jobId);
   const final=await cli('wait',first.jobId,'--timeout','12');

@@ -42,6 +42,20 @@ test('plain directories stay usable and empty Git repositories report a useful f
   await assert.rejects(createWorktree(plain), /HEAD/);
 });
 
+test('plain directories need no Git executable and a broken linked worktree never falls back', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plain-no-git-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const child = path.join(dir, 'nested folder');
+  fs.mkdirSync(child);
+  const probe = `require(process.argv[1]).createWorktree(process.argv[2]).then(result => console.log(JSON.stringify(result)))`;
+  const result = execFileSync(process.execPath, ['-e', probe, require.resolve('../core/worktrees'), child], {
+    env: { ...process.env, PATH: dir }, encoding: 'utf8',
+  });
+  assert.equal(JSON.parse(result), null);
+  fs.writeFileSync(path.join(dir, '.git'), 'gitdir: missing-worktree\n');
+  await assert.rejects(createWorktree(child), /无法检查 Git 工作目录/);
+});
+
 test('worktree failures put the actual disk or timeout cause ahead of long checkout progress', () => {
   const progress = Array.from({ length: 100 }, (_, i) => `Updating files: ${i}% (${i}/11847)`).join('\r');
   const disk = worktreeFailure({ stderr: 'Preparing worktree (new branch)\n' + progress + '\nfatal: cannot create directory: No space left on device' });
