@@ -3336,7 +3336,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" });
         return res.end(pairApprovalHtml({ info, workspaces, coldStart, relayOrigin }));
       }
-      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已登录的面板进入「接入方式 → 其他设备」，点击「复制登录链接」，或使用启动日志中的登录链接。'); }
+      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已登录的面板进入「接入方式 → 浏览器打开」，点击「复制登录链接」，或使用启动日志中的登录链接。'); }
       // A missing script must never receive the SPA document during a rolling update.
       if (/\.(?:js|mjs|css|woff2?|png|svg|ico|map)$/i.test(url.pathname) && (parts.length === 1 || ['assets', 'vendor', 'themes'].includes(parts[0]))) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });

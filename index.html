@@ -1238,7 +1238,7 @@ const ACCESS_METHODS = [
   { id: 'feishu', name: ['飞书 / Lark', 'Feishu / Lark', 'Feishu / Lark'] },
   { id: 'wecom', name: ['企业微信', 'WeCom', 'WeCom'] },
   { id: 'agents', name: ['外部 Agent', 'External agents', '外部 Agent'] },
-  { id: 'devices', name: ['其他设备', 'Other devices', '別の端末'] },
+  { id: 'devices', name: ['浏览器打开', 'Open in browser', 'ブラウザーで開く'] },
 ];
 let imSelectedChannel = localStorage.getItem('panel-im-channel') || 'feishu', imRenderRevision = 0;
 if (!ACCESS_METHODS.some(channel => channel.id === imSelectedChannel)) imSelectedChannel = 'feishu';
@@ -6709,8 +6709,8 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
   } catch (error) { if (section.isConnected) { section.hidden = false; section.innerHTML = `<p class="cluster-warning" role="alert">${esc(error.message)}</p>`; } }
 }
 async function renderDeviceAccess(container, signal) {
-  container.innerHTML = `<h2>${esc(rt('在其他设备打开', 'Open on another device', '別の端末で開く'))}</h2>
-    <p class="route-muted" id="panel-access-hint">${esc(rt('在能访问面板的手机或电脑上打开登录链接。链接在 10 分钟内可用一次。', 'Open the sign-in link on a phone or computer that can reach the panel. It works once within 10 minutes.', 'パネルに接続できるスマートフォンやパソコンでリンクを開いてください。リンクは 10 分以内に一度だけ使えます。'))}</p>
+  container.innerHTML = `<h2>${esc(rt('一次性登录链接', 'One-time sign-in link', 'ワンタイムログインリンク'))}</h2>
+    <p class="route-muted" id="panel-access-hint">${esc(rt('在手机或电脑的浏览器中打开链接即可登录。设备需要能访问面板，链接在 10 分钟内可用一次。', 'Open this link in a browser on a phone or computer that can reach the panel. It works once within 10 minutes.', 'パネルに接続できるスマートフォンやパソコンのブラウザーでリンクを開いてください。リンクは 10 分以内に一度だけ使えます。'))}</p>
     <label class="panel-link-field" hidden>${esc(rt('目标电脑', 'Target computer', '対象マシン'))}<select data-panel-link-machine></select></label>
     <button type="button" class="btn primary" data-copy-panel-link aria-describedby="panel-access-hint">${icon('link')}${esc(rt('复制登录链接', 'Copy sign-in link', 'ログインリンクをコピー'))}</button>
     <p data-machine-status class="route-muted" role="status"></p>`;

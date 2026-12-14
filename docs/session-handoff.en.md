@@ -10,7 +10,7 @@ Ask Codex in the terminal to summarize the last three commits. On the way out, f
 
 In **Sessions**, tap the search icon or press **⌘K / Ctrl+K**. Search for a project, a tag or a phrase you remember. Open a result to see tool progress and send a follow-up. On desktop, drag another conversation to the edge of the current one to watch implementation and tests side by side. [Search and split view](workbench.en.md#find-a-previous-answer)
 
-To continue on your phone, keep the execution machine online and connect the phone to a LAN or VPN that reaches the panel. In your signed-in panel choose **Ways to connect → Other devices → Copy sign-in link** and open the link in your phone browser. Redeem it once within ten minutes. Bookmark the regular panel address for later visits in the same browser.
+To continue on your phone, keep the execution machine online and connect the phone to a LAN or VPN that reaches the panel. In your signed-in panel choose **Ways to connect → Open in browser → Copy sign-in link** and open the link in your phone browser. Redeem it once within ten minutes. Bookmark the regular panel address for later visits in the same browser.
 
 <picture>
   <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/13days/my-agents/main/docs/entry-points/web-mobile-en.webp">
