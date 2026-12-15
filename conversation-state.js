@@ -247,6 +247,24 @@
     old.lastSeen = Math.max(old.lastSeen, entry.lastSeen);
     for (const source of entry.sources) if (!old.sources.includes(source)) old.sources.push(source);
   }
+  // Use the same Markdown targets for rendering and authorizing media on the executor.
+  const markdownLinks = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\((<[^>\n]+>|(?:file:\/\/|sandbox:)?\/(?!\/)(?:[^()\n"]|\([^()\n]*\))*[^()\s"]|[^)\s]+)(?:[ \t]+"[^"\n]*")?\)|(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
+  const mediaTypes = {
+    jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', gif:'image/gif', webp:'image/webp',
+    mp4:'video/mp4', m4v:'video/mp4', mov:'video/quicktime', webm:'video/webm',
+    mp3:'audio/mpeg', m4a:'audio/mp4', wav:'audio/wav', ogg:'audio/ogg',
+  };
+  function mediaType(file) {
+    const ext = /\.([a-z0-9]+)$/i.exec(file)?.[1].toLowerCase();
+    return Object.hasOwn(mediaTypes, ext) ? mediaTypes[ext] : '';
+  }
+  function mediaPath(target) {
+    if (typeof target !== 'string' || !/^(?:file:\/\/|sandbox:)?\/(?!\/)/i.test(target)) return '';
+    let file = target.replace(/^(?:file:\/\/|sandbox:)/i, '');
+    try { file = decodeURIComponent(file); } catch { return ''; }
+    if (file.length > 4096 || /[\x00-\x1f\x7f\\]|\/\.|\/\//.test(file) || /^\/(?:assets|docs|api|themes|vendor)\//.test(file)) return '';
+    return mediaType(file) ? file : '';
+  }
   function scanReply(value, at, map) {
     if (typeof value !== 'string' || !/https?:\/\//i.test(value)) return;
     const urls = /https?:\/\/[^\s<>\x00-\x1f"'\x60\\，。；！？、（）【】]+/gi;
@@ -509,5 +527,5 @@
     return [...rows.values()].sort((a,b) => (b.createdAt || b.observedAt || 0) - (a.createdAt || a.observedAt || 0) || (b.order || 0) - (a.order || 0));
   }
 
-  return { monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const source = html.slice(html.indexOf('function esc(s)'), html.indexOf('// ---------- 项目作用域 ----------'));
-const ctx = vm.createContext({ ui:(_zh,en)=>en });
+const ctx = vm.createContext({ ui:(_zh,en)=>en, lang:'zh', ConversationState:require('../conversation-state') });
 vm.runInContext(html.slice(html.indexOf('const panelCopy ='), html.indexOf('const copyBindings =')), ctx);
 vm.runInContext(source, ctx);
 const md = text => { ctx.text = text; return vm.runInContext('md(text)', ctx); };
@@ -45,4 +45,15 @@ test('a remote file in an authorization reply renders a scannable QR for the sam
   assert.doesNotMatch(md('![另一张图](/elsewhere/pic.png)\n\n'+verify),/class="message-qr"/);
   assert.match(md('![码](data:image/png;base64,ZmFrZQ==)'),/<img class="message-image"/);
   assert.doesNotMatch(md('![图片](https://images.example.org/private.png)'),/<img/);
+});
+
+test('chat media links preserve the execution path and distinguish watching, downloading and cover images', () => {
+  const input = '![封面](/tmp/封面.jpg)\n\n**[观看](/tmp/影片 1080P.mp4)** · [下载 4K](file:///tmp/影片%204K.mp4)';
+  const out = ctx.md(input, 'session-abc');
+  assert.match(out, /<img class="message-image"[^>]*src="\/api\/sessions\/session-abc\/media\?path=/);
+  assert.ok(out.includes('path='+encodeURIComponent('/tmp/影片 1080P.mp4')+'&amp;lang=zh" title="/tmp/影片 1080P.mp4" target="_blank"'));
+  assert.ok(out.includes('path='+encodeURIComponent('/tmp/影片 4K.mp4')+'&amp;download=1&amp;lang=zh" title="/tmp/影片 4K.mp4" download'));
+  assert.doesNotMatch(out,/href="(?:file:|\/tmp\/)/);
+  assert.doesNotMatch(ctx.md(input), /href=|src=/);
+  assert.match(ctx.md('[观看](https://example.org/video.mp4)','session-abc'),/href="https:\/\/example.org\/video.mp4"/);
 });

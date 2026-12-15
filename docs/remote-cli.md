@@ -113,6 +113,18 @@ my-agents remote sessions artifacts SESSION_ID
 
 可在另一台电脑使用同一签发面板和同一项目授权查询该项目的远程任务。等待或流式跟踪超时退出码为 2，服务端继续运行。完成退出码为 0，失败、已取消或结果未知为 1。指定 `jobs events JOB_ID --after 0 --limit 100 --format standard` 可按标准事件格式分页读取日志，下一页传上次返回的 `next`。结果文本超过 256 Ki 字符会标记 `truncated`，完整记录可分批读。向运行中的任务追加消息使用 `jobs input JOB_ID --prompt ... --message-id FOLLOWUP_ID [--mode insert|queue|steer]`，读取该后续轮次的答复须传 `jobs result JOB_ID --message-id FOLLOWUP_ID`，需要停止时用 `jobs stop JOB_ID`。
 
+### 查看会话里的本地媒体
+
+网页会从执行机器读取助手最终回复中链接的图片、视频和音频。点击观看链接可以播放视频并拖动进度，点击下载链接可保存原文件。悬停在链接上能看到原路径。文件需要保留在原位置，执行机器也需要在线。
+
+只有面板所有者可以读取媒体文件。使用所有者凭证时，可以把回复中的绝对路径传给 `sessions media`，将二进制输出重定向到新文件。普通 Agent 配对权限仅能读取已授权的对话或网页链接。
+
+```sh
+my-agents remote sessions media SESSION_ID --path "$MEDIA_PATH" > output.mp4
+```
+
+接口 `GET /api/sessions/:id/media?path=…` 支持单段 `Range` 请求。浏览器加上 `download=1` 时按原文件名下载。只出现在用户输入、工具输出或代码示例里的路径无法通过此接口读取。
+
 ## 安全策略、定时任务、Skill 校验与 ACP
 
 - **安全策略**：`my-agents remote policy get` 读取全局 `allow` / `ask` / `deny` 规则，`my-agents remote policy save` 保存并同步集群（命中 `ask` 在面板与飞书卡片弹出审批）。

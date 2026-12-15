@@ -1,0 +1,84 @@
+const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const { validId } = require('./session-links');
+const { mediaType } = require('../conversation-state').links;
+
+const CHUNK = 1024 * 1024;
+const missing = () => Object.assign(Error('文件不存在，或未在本会话的最终回复中提供'), { status:404 });
+
+function matchesHeader(type, bytes) {
+  const tag = bytes.toString('latin1');
+  switch (type) {
+    case 'image/jpeg': return tag.startsWith('\xff\xd8\xff');
+    case 'image/png': return tag.startsWith('\x89PNG\r\n\x1a\n');
+    case 'image/gif': return /^GIF8[79]a/.test(tag);
+    case 'image/webp': return tag.startsWith('RIFF') && tag.slice(8) === 'WEBP';
+    case 'audio/wav': return tag.startsWith('RIFF') && tag.slice(8) === 'WAVE';
+    case 'audio/ogg': return tag.startsWith('OggS');
+    case 'audio/mpeg': return tag.startsWith('ID3') || (bytes[0] === 255 && (bytes[1] & 224) === 224);
+    case 'video/webm': return tag.startsWith('\x1a\x45\xdf\xa3');
+    case 'video/quicktime':
+    case 'video/mp4':
+    case 'audio/mp4': return tag.slice(4, 8) === 'ftyp';
+    default: return false;
+  }
+}
+
+// Only the execution machine checks its native reply records.
+// The browser cannot select a machine or supply a directory to search.
+function createMediaReader(readPaths) {
+  return async function open({ id, path, offset }) {
+    if (!validId(id) || Object.hasOwn(Object.prototype, id) || typeof path !== 'string' ||
+        !mediaType(path) || !(await readPaths(id, offset !== undefined)).includes(path)) throw missing();
+    let file;
+    try {
+      file = await fs.promises.open(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      const stat = await file.stat();
+      if (!stat.isFile() || !stat.size) throw missing();
+      const header = Buffer.alloc(12);
+      await file.read(header, 0, header.length, 0);
+      if (!matchesHeader(mediaType(path), header)) throw missing();
+      const version = createHash('sha256').update([stat.dev,stat.ino,stat.size,stat.mtimeMs].join(':')).digest('hex');
+      return { file, size:stat.size, version };
+    } catch {
+      await file?.close();
+      throw missing();
+    }
+  };
+}
+
+// Stateless, bounded reads keep large videos off the RPC message queue and do
+// not leave a file descriptor open on the executor if the browser disconnects.
+async function mediaBlock(open, request) {
+  const { file, size, version } = await open(request);
+  try {
+    const { offset, length } = request;
+    if (offset === undefined) return { size, version };
+    if (version !== request.version || !Number.isSafeInteger(offset) || offset < 0 ||
+        !Number.isSafeInteger(length) || length < 1 || length > CHUNK || offset + length > size) throw missing();
+    const buffer = Buffer.allocUnsafe(length);
+    const { bytesRead } = await file.read(buffer, 0, length, offset);
+    if (!bytesRead) throw missing();
+    return buffer.toString('base64', 0, bytesRead);
+  } finally { await file.close(); }
+}
+
+async function remoteMedia(peer, input) {
+  if (!peer) throw Object.assign(Error('执行机器未连接'), { status:503 });
+  const call = request => peer.call('history.media', request);
+  const { size, version } = await call(input);
+  if (!Number.isSafeInteger(size) || size <= 0 || !/^[0-9a-f]{64}$/.test(version)) throw missing();
+  async function* stream(start, end) {
+    for (let offset = start; offset <= end;) {
+      const length = Math.min(CHUNK, end - offset + 1);
+      const data = await call({ ...input, offset, length, version });
+      const block = Buffer.from(data, 'base64');
+      if (!block.length || block.length > length) throw missing();
+      offset += block.length;
+      yield block;
+    }
+  }
+  return { size, version, stream };
+}
+
+module.exports = { createMediaReader, mediaBlock, remoteMedia };

@@ -227,6 +227,9 @@ const { historyReports, createMachineReports } = require('./core/machine-reports
 const reportClaudeDir = (process.argv[2] === 'node' && process.env.CLAUDE_CONFIG_DIR) || process.env.CLAUDE_DIR || path.join(os.homedir(), '.claude');
 const workRates = require('./core/work-rates').createWorkRates(require('./core/data-dir').resolveDataDir({ claudeDir: reportClaudeDir }).dir);
 const transcriptReports = historyReports(historyWorker, codexStats, workRates);
+const { createMediaReader, remoteMedia } = require('./core/session-media');
+const { serveMedia } = require('./http/session-media');
+const localMedia = createMediaReader((id, chunk) => historyWorker.read('sessionMedia', { id }, { cache:chunk }));
 const CLI_CMD = process.argv[2];
 // `my-agents node …` runs only the remote node daemon, never the panel.
 if (CLI_CMD === 'node') {
@@ -235,6 +238,7 @@ if (CLI_CMD === 'node') {
     return;
   }
   const history = {
+    media: localMedia,
     list: () => historyWorker.read('sessionList', { running: [], proxyRuns: [] }),
     document: input => historyWorker.read('sessionDocument', input, { cache:false }),
     messages: (id, page) => historyWorker.read('messages', { id, page }, { cache: false }),
@@ -306,6 +310,7 @@ const STRINGS = {
     errInvalidName: '名称不合法（仅允许字母、数字、- _ .）',
     errExists: '同名资源已存在',
     errNotFound: '资源不存在',
+    mediaMissing: '媒体文件已移动、缺失，或不在这条会话的最终回复中。', mediaUnavailable: '暂时无法读取媒体文件，请确认执行机器已连接并已更新。',
     errContentStr: 'content 必须是字符串',
     errInstalledReadonly: '该资源由工具安装（软链接），不允许在面板中编辑',
     errCmdReadonly: '内置/插件命令不允许编辑',
@@ -341,6 +346,7 @@ const STRINGS = {
     errInvalidName: 'Invalid name (only letters, digits, - _ . allowed)',
     errExists: 'An item with this name already exists',
     errNotFound: 'Not found',
+    mediaMissing: 'Media file missing, moved or absent from the final replies in this session.', mediaUnavailable: 'Cannot load this file. Check that the execution machine is connected and up to date.',
     errContentStr: 'content must be a string',
     errInstalledReadonly: 'This item was installed by a tool (symlink) and cannot be edited here',
     errCmdReadonly: 'Built-in and plugin commands cannot be edited',
@@ -376,6 +382,7 @@ const STRINGS = {
     errInvalidName: '名前が無効です（英数字と - _ . のみ使用可能）',
     errExists: '同名のリソースが既に存在します',
     errNotFound: '見つかりません',
+    mediaMissing: 'メディアファイルが移動されたか、存在しないか、会話の最終回答に含まれていません。', mediaUnavailable: 'ファイルを読み込めません。実行マシンの接続とバージョンを確認してください。',
     errContentStr: 'content は文字列である必要があります',
     errInstalledReadonly: 'ツールによりインストールされたリソース（シンボリックリンク）のため編集できません',
     errCmdReadonly: '組み込み／プラグインコマンドは編集できません',
@@ -2205,8 +2212,9 @@ const { cloneClaudeTranscriptFile, importClaudeTranscriptText, cloneCodexSession
 const sessionMerges = HISTORY_WORKER ? null : createSessionMergeStore(DATA_DIR);
 const replyLinks = require('./conversation-state').links;
 let runStore = null;
-const linkArchive = HISTORY_WORKER && createSessionLinks(DATA_DIR, require('./core/session-replies').createReplyReader(
-  transcriptPathFor, id => codexSessions.pathFor(id), readHarnessHistory));
+const readReplies = HISTORY_WORKER && require('./core/session-replies').createReplyReader(
+  transcriptPathFor, id => codexSessions.pathFor(id), readHarnessHistory);
+const linkArchive = HISTORY_WORKER && createSessionLinks(DATA_DIR, readReplies);
 if (HISTORY_WORKER) {
   const monitorIndex = require('./core/claude-monitors').createClaudeMonitorIndex();
   parentPort.on('message', async ({ id, type, input }) => {
@@ -2229,6 +2237,7 @@ if (HISTORY_WORKER) {
         sessionDocument: localSessionDocument,
         messages: ({ id, page }) => sessionHistoryPage(id, page),
         sessionLinks: input => linkArchive.sync(input),
+        sessionMedia: async ({ id }) => sessionStore.read()[id]?.deleted ? [] : (await readReplies(id))?.media || [],
         toolbox: input => readToolbox(registry.adapter(input.engine), input), voyage: voyageData, activity: activityReport, work: workReport, stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
       if (!Object.hasOwn(handlers, type)) throw new Error('Unknown history operation');
       parentPort.postMessage({ id, value: await handlers[type](input) });
@@ -2387,6 +2396,18 @@ function checkpointPage(saved, page) {
   const revision = 'checkpoint:' + saved.updatedAt + ':' + (saved.messages?.length || 0);
   if (page.before === undefined && page.since === revision) return { unchanged: true, revision };
   return pageSessionMessages({ id: saved.id, project: saved.project, engine: saved.engine, machineId: saved.machineId, messages: saved.messages || [], checkpoint: true, revision }, page);
+}
+async function sessionHistoryLocation(id) {
+  let directoryItem = sessionDirectory.findCached(id);
+  const metadata = sessionStore.read()[id];
+  const saved = conversations.get(id);
+  // A transcript poll can beat the sidebar after reconnecting. Resolve an unknown
+  // owner just as for a normal history read, then reuse the cached location.
+  if (!directoryItem && !metadata?.machineId && !metadata?.node && !saved?.machineId && !transcriptPathFor(id) && !codexSessions.pathFor(id)) {
+    directoryItem = (await sessionDirectory.list()).sessions.find(item => item.id === id);
+  }
+  const owner = metadata?.machineId || metadata?.node || saved?.machineId || directoryItem?.machineId || machineId();
+  return { directoryItem, metadata, saved, owner };
 }
 async function conversationHistory(id, sourceMachine, { cachedDirectory = false, ...page } = {}) {
   const directoryItem = () => cachedDirectory ? sessionDirectory.findCached(id) : sessionDirectory.find(id);
@@ -4288,6 +4309,29 @@ const server = http.createServer(async (req, res) => {
           return sendJSON(res, result.started ? 202 : 200, result);
         } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
       }
+      if (['GET', 'HEAD'].includes(req.method) && parts.length === 4 && parts[3] === 'media') {
+        res.setHeader('Cache-Control', 'no-store');
+        const id = decodeURIComponent(parts[2]), file = url.searchParams.get('path');
+        if (!validLinkSession(id) || Object.hasOwn(Object.prototype, id) || !file || !replyLinks.mediaType(file)) {
+          return sendJSON(res, 400, { error:T(lang,'mediaMissing') });
+        }
+        const { metadata, owner } = await sessionHistoryLocation(id);
+        if (metadata?.deleted) return sendJSON(res, 404, { error:T(lang, 'errNotFound') });
+        try {
+          const input = { id, path:file };
+          const source = owner === machineId() || owner === 'local' ? await localMedia(input)
+            : await remoteMedia(clusterNetwork?.peer(owner) || registry.node(owner)?.peer, input);
+          return await serveMedia(req, res, source, file, url.searchParams.get('download') === '1');
+        } catch (error) {
+          if (res.headersSent || res.destroyed) return;
+          const message = T(lang, error.status === 404 ? 'mediaMissing' : 'mediaUnavailable');
+          if (req.headers['sec-fetch-mode'] === 'navigate') {
+            res.writeHead(error.status || 503, { 'Content-Type':'text/plain; charset=utf-8' });
+            return res.end(message);
+          }
+          return sendJSON(res, error.status || 503, { error:message });
+        }
+      }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'links') {
         res.setHeader('Cache-Control', 'no-store');
         const id = decodeURIComponent(parts[2]);
@@ -4309,15 +4353,7 @@ const server = http.createServer(async (req, res) => {
           const historyBefore = baseStart + sliceOffset;
           return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, workspaceId: running.job.meta.workspaceId, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), liveReplay: true, machineId: running.job.meta.machineId || running.node, modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
         }
-        let directoryItem = sessionDirectory.findCached(id);
-        const metadata = sessionStore.read()[id];
-        const saved = conversations.get(id);
-        // A transcript poll can beat the sidebar after reconnecting. Resolve an unknown
-        // owner just as for a normal history read, then reuse the cached location.
-        if (!directoryItem && !metadata?.machineId && !metadata?.node && !saved?.machineId && !transcriptPathFor(id) && !codexSessions.pathFor(id)) {
-          directoryItem = (await sessionDirectory.list()).sessions.find(item => item.id === id);
-        }
-        const owner = metadata?.machineId || metadata?.node || saved?.machineId || directoryItem?.machineId || machineId();
+        const { directoryItem, metadata, saved, owner } = await sessionHistoryLocation(id);
         const page = { since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
         const r = await conversationHistory(id, owner, { cachedDirectory: true, ...page });
         if (r?.unchanged) return sendJSON(res, 200, following || page.before !== undefined ? r : { ...r, detachedInputs: runStore.detachedInputs(id) });
@@ -4593,7 +4629,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const self = clusterConfig.members.find(item => item.id === clusterConfig.nodeId);
     if (self?.witness) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
-    require('./node/agent').serveNode({ peer, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
+    require('./node/agent').serveNode({ peer, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, media:localMedia, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, ownedSessions: () => manager.liveSessions(), canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });

@@ -54,6 +54,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   peer.handle('engine.nativeSession', async ({ engine, id: sessionId }) => !!await engineOf(engine).nativeSessionAvailable?.(sessionId));
   peer.handle('engine.owns', async ({ engine, id: sessionId }) => !!await engineOf(engine).owns(sessionId));
   if (history) {
+    if (history.media) peer.handle('history.media', input => require('../core/session-media').mediaBlock(history.media, input));
     peer.handle('history.messages', ({ id, before, limit, since }) => history.messages(id, { before, limit, since }));
     if (history.document) peer.handle('history.document', ({ id, kind, lang }) => history.document({ id, kind, lang }));
     if (history.links) {

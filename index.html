@@ -2738,7 +2738,7 @@ function renderReplay(wrap, r) {
     }
     if (turn.thinking) event('reasoning', ui('推理记录', 'Reasoning', '推論記録'), compact(turn.thinking), meta, b => b.append(code(turn.thinking)));
     if (turn.text) event('model', labels.model, compact(turn.text), meta, b => {
-      const text = el('div', 'mdbody'); text.innerHTML = md(turn.text); b.append(text);
+      const text = el('div', 'mdbody'); text.innerHTML = md(turn.text, state.current); b.append(text);
     });
     for (const tool of turn.tools || []) {
       const name = [tool.name, compact(tool.input)].filter(Boolean).join(' · ');
@@ -3426,18 +3426,22 @@ function previewUrl(value) {
     return url.username || url.password ? null : url;
   } catch { return null; }
 }
-function messageLinks(source, markdown = false, verification = '') {
+function messageLinks(source, markdown = false, verification = '', sessionId = '') {
   const tokens = [];
   const pattern = markdown ? markdownLinks : /(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
   const text = String(source ?? '').replace(/\u0000/g, '\uFFFD').replace(pattern, (...match) => {
     let html;
     if (markdown && match[1] !== undefined) html = '<code>' + esc(match[1]) + '</code>';
-    else if (markdown && match[2] === '!') html = markdownImage(match[3],match[4].replace(/^<|>$/g,''),verification);
     else if (markdown && match[2] !== undefined) {
-      const label = esc(match[3]), href = match[4].replace(/^<|>$/g,'');
-      let allowed = false;
-      try { allowed = ['http:', 'https:', 'mailto:'].includes(new URL(href, location.href).protocol); } catch {}
-      html = allowed ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
+      const label = match[3], href = match[4].replace(/^<|>$/g,'');
+      const media = ConversationState.links.mediaPath(href);
+      if (match[2] === '!') html = markdownImage(label, href, verification, sessionId, media);
+      else if (media) html = mediaLink(label, media, sessionId);
+      else {
+        let allowed = false;
+        try { allowed = ['http:', 'https:', 'mailto:'].includes(new URL(href, location.href).protocol); } catch {}
+        html = allowed ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
+      }
     } else {
       const raw = match[0];
       let href = raw.replace(/[.,!?:;\]]+$/, '');
@@ -3455,7 +3459,7 @@ function messageLinks(source, markdown = false, verification = '') {
   if (markdown) html = html.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
   return html.replace(/\u0000(\d+)\u0000/g, (_, index) => tokens[index]);
 }
-const markdownLinks = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\((<[^>\n]+>|[^)\s]+)(?:[ \t]+"[^"\n]*")?\)|(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
+const { markdownLinks } = ConversationState.links;
 function deviceVerificationUrl(value) {
   const url = previewUrl(value);
   if (!url || !['https://accounts.feishu.cn','https://accounts.larksuite.com'].includes(url.origin)
@@ -3480,7 +3484,15 @@ function messageVerificationUrl(source) {
   return targets.size === 1 ? [...targets][0] : '';
 }
 let lastDeviceQR;
-function markdownImage(label, href, verification) {
+function mediaLink(label, file, sessionId, image = false) {
+  if (!sessionId) return esc(label);
+  const download = !image && /下载|下載|\bdownload\b|ダウンロード/i.test(label);
+  const url = '/api/sessions/' + encodeURIComponent(sessionId) + '/media?path=' + encodeURIComponent(file) + (download ? '&download=1' : '') + '&lang=' + encodeURIComponent(lang);
+  const content = image ? `<img class="message-image" loading="lazy" src="${esc(url)}" alt="${esc(label)}">` : esc(label);
+  const action = download ? 'download' : 'target="_blank" rel="noopener noreferrer"';
+  return `<a href="${esc(url)}" title="${esc(file)}" ${action}>${content}</a>`;
+}
+function markdownImage(label, href, verification, sessionId, media) {
   if (/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/=]+$/i.test(href)) {
     return '<img class="message-image" loading="lazy" src="'+esc(href)+'" alt="'+esc(label)+'">';
   }
@@ -3500,10 +3512,10 @@ function markdownImage(label, href, verification) {
   if (/^\/(?:assets|docs)\/[\w./-]+\.(?:png|jpe?g|webp|gif)$/i.test(href) && !href.includes('..')) {
     return '<img class="message-image" loading="lazy" src="'+esc(href)+'" alt="'+esc(label)+'">';
   }
-  return esc(label);
+  return media ? mediaLink(label, media, sessionId, true) : esc(label);
 }
-function md(src, verification = messageVerificationUrl(src)) {
-  const inline = value => messageLinks(value, true, verification);
+function md(src, sessionId = '', verification = messageVerificationUrl(src)) {
+  const inline = value => messageLinks(value, true, verification, sessionId);
   const lines = src.split(/\r?\n/);
   let html = '', i = 0;
   while (i < lines.length) {
@@ -3542,7 +3554,7 @@ function md(src, verification = messageVerificationUrl(src)) {
     if (/^\s*>/.test(l)) {
       let buf = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      html += `<blockquote>${md(buf.join('\n'), verification)}</blockquote>`;
+      html += `<blockquote>${md(buf.join('\n'), sessionId, verification)}</blockquote>`;
       continue;
     }
     // 列表
@@ -6017,7 +6029,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   const turn = { id, user, userNode: userBody, answer, node, article, activity, label, box, finished: false, phaseCopy: ['等待处理', 'Waiting', '処理待ち'], get phase() { return rt(...this.phaseCopy); }, startedAt: Date.now() };
   v.historyPendingTurn = turn;
   let paintFrame = 0;
-  const paintNow = () => { paintFrame = 0; if (node.isConnected) updateChatContent(box, () => { node.innerHTML = md(answer.text); article.classList.toggle('is-waiting', !answer.text && !turn.finished); }); };
+  const paintNow = () => { paintFrame = 0; if (node.isConnected) updateChatContent(box, () => { node.innerHTML = md(answer.text, turn.finished ? v.sessionId : ''); article.classList.toggle('is-waiting', !answer.text && !turn.finished); }); };
   turn.paint = () => { if (!paintFrame) paintFrame = requestAnimationFrame(paintNow); };
   turn.finish = (reason = '', timing = {}) => {
     answer.timestamp = timing.timestamp || answer.timestamp || new Date().toISOString();
@@ -6034,7 +6046,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     answer.tools.forEach(tool => { if (tool.state === 'running') { tool.state = 'interrupted'; paintChatTool(node, tool); } });
     if (reason) answer.text += (answer.text ? '\n\n' : '') + reason;
     else if (!answer.text && !answer.tools.length && !answer.noResponse) answer.text = rt('本轮已结束', 'Turn ended', 'ターンが終了しました');
-    if (!node.isConnected && reason) node.innerHTML = md(answer.text);
+    if (!node.isConnected && reason) node.innerHTML = md(answer.text, v.sessionId);
     else paintNow();
   };
   return turn;
@@ -6607,7 +6619,7 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
   box.querySelector('.chat-welcome')?.remove();
   const article = document.createElement('article'); article.className = 'chat-message ' + role;
   const label = document.createElement('div'); label.className = 'chat-message-label'; label.textContent = role === 'user' ? rt('你', 'You', 'あなた') : engineLabel(engine || LEGACY_ENGINE);
-  const body = document.createElement('div'); body.className = 'chat-message-body'; body.innerHTML = role === 'assistant' ? md(text) : messageLinks(timing.interrupted && !text && !timing.images?.length ? rt('未找到这条消息的原文', 'Original message unavailable', '元のメッセージが見つかりません') : ConversationState.messageText(text, timing.images)).replace(/\n/g, '<br>');
+  const body = document.createElement('div'); body.className = 'chat-message-body'; body.innerHTML = role === 'assistant' ? md(text, chatView?.sessionId) : messageLinks(timing.interrupted && !text && !timing.images?.length ? rt('未找到这条消息的原文', 'Original message unavailable', '元のメッセージが見つかりません') : ConversationState.messageText(text, timing.images)).replace(/\n/g, '<br>');
   article.dataset.messageKey = role + ':' + (timing.relayMessageId || timing.id || timing.messageId || timing.timestamp || timing.tools?.[0]?.id || String(text).slice(0, 120));
   article.append(label, body); box.append(article); paintChatTiming(body, { role, ...timing }); return body;
 }
