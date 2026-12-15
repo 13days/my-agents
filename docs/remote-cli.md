@@ -95,7 +95,7 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 **Skill 和远程 CLI 新建任务默认使用项目原目录**，不受网页偏好影响。`--workspace-id` 只指定项目。咨询、查代码或做评审时，省略 `--worktree` 或传 `--worktree false` 即可。原目录能看到未提交的改动，写入也会直接影响项目文件。
 
-需要隔离时，给 `jobs submit` 或 `chat start` 加上 `--worktree true`。执行机器会从 Git 当前提交创建独立分支和工作区，不带入未提交的改动。普通文件夹仍使用原目录。
+**你指定的模式优先。** 未指定时，Agent 可以根据任务自行选择。需要查看或接着修改未提交的代码时，沿用原目录。并行修改可能互相干扰，或需要独立试验时，Agent 可以给 `jobs submit` 或 `chat start` 加上 `--worktree true`，从 Git 当前提交创建独立分支和工作区。新工作区不带入未提交的改动。普通文件夹仍使用原目录。
 
 `jobs submit` 提交后即返回 `jobId`。首次提交时未提供 `messageId`，CLI 会生成一个并先写到标准错误。网络中断后，带相同凭证、相同参数和原 `messageId` 再提交，可取回原任务。执行阶段遇到的错误保存在任务记录里。
 

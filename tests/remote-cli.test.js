@@ -89,12 +89,15 @@ test('installed client pairs, submits once, resumes a journal and loses access a
   assert.equal((await call('GET','tasks')).data.items.length,1);
   assert.equal((await call('POST','agent-jobs',{prompt:'different',messageId:'same-request-0001'},token)).status,409);
 
-  await t.test('project jobs only create a Git worktree when explicitly requested', async () => {
+  await t.test('agents can opt into an isolated worktree per job, with local changes visible by default', async () => {
     const submit = await cli('describe','jobs.submit');
     assert.equal(submit.inputSchema.properties.worktree.default, false);
     const git = async (...args) => (await exec('git', ['-C', repo, ...args], { env })).stdout;
     await git('init','-q');
-    await git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-qm','initial');
+    fs.writeFileSync(path.join(repo,'file.txt'),'committed');
+    await git('add','--','file.txt');
+    await git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','initial');
+    fs.writeFileSync(path.join(repo,'file.txt'),'local edit');
     for (const mode of ['false','true','omitted']) {
       const before = await git('worktree','list','--porcelain');
       const flags = mode === 'omitted' ? [] : ['--worktree',mode];
@@ -103,6 +106,7 @@ test('installed client pairs, submits once, resumes a journal and loses access a
       const done = await cli('wait',job.jobId,'--timeout','12');
       assert.equal(done.state,'completed',done.error);
       const {data} = await call('GET','sessions/'+done.sessionId+'/messages');
+      assert.equal(fs.readFileSync(path.join(data.project,'file.txt'),'utf8'), mode === 'true' ? 'committed' : 'local edit');
       const worktrees = await git('worktree','list','--porcelain');
       if (mode === 'true') {
         assert.equal(data.worktree.repository,repo);

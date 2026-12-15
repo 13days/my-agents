@@ -34,7 +34,7 @@ const SCHEMAS = {
       workspaceId: { type: 'string' },
       cwd: { type: 'string' },
       model: { type: 'string' },
-      worktree: { type: 'boolean', default: false, description: '新任务默认使用项目原目录。仅传 true 时创建 Git 独立工作区。普通文件夹始终使用原目录，续接会话沿用已有目录。' },
+      worktree: { type: 'boolean', default: false, description: '新任务默认使用项目原目录。用户指定的模式优先。未指定时，Agent 可为并行修改或独立试验传 true，从 Git 当前提交创建工作区。依赖未提交改动时用原目录。普通文件夹始终使用原目录，续接会话沿用已有目录。' },
       parentRunId: { type: 'string' },
       kind: { type: 'string', enum: ['foreground', 'background', 'daemon'] },
       blocksParentCompletion: { type: 'boolean' },
