@@ -3706,12 +3706,13 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'GET' && parts[2] === 'check') {
         try {
-          const target = workspaceStore.resolve({ machineId: url.searchParams.get('machineId'), workspaceId: url.searchParams.get('workspaceId') || '', cwd: url.searchParams.get('path') || '' });
-          if (!registry.node(target.node)) throw new Error('执行机器未连接');
-          const cwd = await registry.node(target.node).host.resolveDir(target.cwd);
+          const target = workspaceStore.resolve({ machineId: url.searchParams.get('machineId'), workspaceId: url.searchParams.get('workspaceId') || '', cwd: url.searchParams.get('path') || '', allowFailover: false });
+          const node = registry.node(target.node);
+          if (!node) return sendJSON(res, 503, { error: '执行机器未连接' });
+          const cwd = await node.host.resolveDir(target.cwd);
           const id = url.searchParams.get('sessionId'), engine = url.searchParams.get('engine') || registry.defaultId();
-          return sendJSON(res, 200, { ...target, cwd, ...(id ? { sessionExists: !!await registry.adapter(engine, target.node)?.owns(id) } : {}) });
-        } catch (error) { return sendJSON(res, 400, { error: error.message }); }
+          return sendJSON(res, 200, { ...target, cwd, ...(id ? { sessionExists: !!await node.engines.get(engine)?.owns(id) } : {}) });
+        } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
       }
       if (req.method === 'GET') return sendJSON(res, 200, workspaceStore.view());
       if (req.method === 'PUT') {

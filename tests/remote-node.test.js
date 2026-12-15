@@ -71,8 +71,70 @@ test('a remote node registers proxy adapters and runs sessions through the same 
 
 test('remote errors keep their status; unknown nodes are user errors', async () => {
   const { manager } = await connected();
-  await assert.rejects(manager.start({ engine: 'echo', node: 'devbox', prompt: 'x', cwd: '/definitely/missing/dir' }), { status: 400, message: /工作目录不存在/ });
+  await assert.rejects(manager.start({ engine: 'echo', node: 'devbox', prompt: 'x', cwd: '/definitely/missing/dir' }), { status: 400, message: /工作目录不存在.*项目文件夹/ });
   await assert.rejects(manager.start({ engine: 'echo', node: 'nowhere', prompt: 'x' }), { status: 400 });
+});
+
+test('disconnect during directory resolution continues the same session once on the replacement link', async t => {
+  const runtime = require('../node/execution-runtime').createExecutionRuntime();
+  const registry = createRegistry({ defaultEngine: 'echo' }), engine = echoEngine();
+  const links = [], cwd = fs.realpathSync(os.tmpdir());
+  const manager = createSessionManager({ registry, history: {
+    ownerOf: () => ({ engine: 'echo', node: 'remote', project: cwd }), messages: () => null, touch() {},
+  } });
+  t.after(() => { manager.shutdown(); links.forEach(peer => peer.close()); runtime.shutdown(); });
+  async function connect(drop) {
+    const [a, b] = pairTransports(), hub = createPeer(a), executor = createPeer(b);
+    links.push(hub);
+    serveNode({ peer: executor, host: createLocalHost(), engines: [engine], id: 'remote', runtime });
+    if (drop) executor.handle('host.resolveDir', () => hub.close());
+    await attachRemoteNode({ registry, peer: hub, log: { warn() {} } });
+  }
+  await connect(true);
+  const started = manager.start({ sessionId: 'thread-on-node', prompt: 'continue' });
+  await until(() => links[0].closed);
+  await connect(false);
+  const { run } = await started;
+  await until(() => run.job.events.some(row => row.event === 'done'));
+  assert.equal(engine.opened.length, 1);
+  assert.equal(engine.opened[0].resume, true);
+  assert.equal(engine.opened[0].sessionId, 'thread-on-node');
+  assert.equal(engine.opened[0].cwd, cwd);
+  assert.equal(run.job.events.filter(row => row.event === 'turn').length, 1);
+});
+
+test('unavailable probes do not blame the folder or open a new thread, and ambiguous launches are not replayed', async t => {
+  const registry = createRegistry({ defaultEngine: 'echo' }), calls = [];
+  let failing;
+  const peer = {
+    on() {}, onClose() {},
+    async call(method) {
+      calls.push(method);
+      if (method === 'hello') return { id: 'remote', label: 'Linux', engines: [echoEngine()] };
+      if (method === failing) throw Object.assign(new Error('节点连接已断开'), { status: 503, code: 'NODE_DISCONNECTED' });
+      if (method === 'host.resolveDir') return '/valid';
+      if (method === 'engine.owns') return true;
+      if (method === 'engine.nativeSession') return false;
+      throw Error('unexpected call: ' + method);
+    },
+  };
+  await attachRemoteNode({ registry, peer });
+  const manager = createSessionManager({ registry, history: {
+    ownerOf: () => ({ engine: 'echo', node: 'remote', project: '/valid' }), messages: () => null,
+  } });
+  t.after(() => manager.shutdown());
+  for (failing of ['host.resolveDir', 'engine.owns', 'session.open']) {
+    calls.length = 0;
+    await assert.rejects(manager.start({ sessionId: 'thread-on-node', prompt: 'continue' }), error => {
+      assert.equal(error.status, 503);
+      assert.doesNotMatch(error.message, /项目文件夹|无法使用目录/);
+      if (failing !== 'session.open') assert.match(error.message, /Linux.*连接中断/);
+      return true;
+    });
+    assert.equal(calls.filter(method => method === failing).length, failing === 'session.open' ? 1 : 3);
+    assert.equal(calls.includes('session.open'), failing === 'session.open');
+    assert.ok(!calls.includes('session.submit'));
+  }
 });
 
 test('losing the node ends its runs with an error and removes the node', async () => {

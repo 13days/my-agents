@@ -7,6 +7,13 @@ const { serveRelay } = require('./relay');
 // interface as local ones, so the session manager does not know the difference.
 const recoveries = new WeakMap();
 const MODEL = /^[\w.\/:\[\]-]{1,100}$/;
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const probeLabels = {
+  'host.resolveDir': '工作目录',
+  'engine.owns': '原会话',
+  'engine.nativeSession': '原终端状态',
+  'session.find': '执行器上的任务',
+};
 
 // `pin` fixes the id/label for nodes the hub launched itself (saved SSH nodes).
 // `routing` lets remote engines use the hub's proxy: { target: proxy URL, engines: { [id]: options => env | null } }.
@@ -22,11 +29,31 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
   const sessions = saved?.sessions || new Map(); // sid → proxy state
   const connection = saved?.connection || {}; connection.peer = peer;
   if (info.runtimeCapabilities?.sessionRecovery) recoveries.get(registry).set(id, { sessions, connection });
+  // Only retry reads before submission. A recovering executor rebinds connection.peer
+  // after hello. Never replay open, createWorktree or submit on an ambiguous failure.
+  async function probe(method, params) {
+    const timeouts = [8000, 12000, 20000];
+    for (const [attempt, timeout] of timeouts.entries()) {
+      try { return await connection.peer.call(method, params, { timeout }); }
+      catch (error) {
+        const dropped = error.code === 'NODE_DISCONNECTED' || error.message === '节点连接已断开';
+        if (!dropped && error.code !== 'NODE_TIMEOUT' && !error.message?.startsWith('节点响应超时：')) throw error;
+        if (attempt === timeouts.length - 1 || (connection.peer.closed && !info.runtimeCapabilities?.sessionRecovery)) {
+          const reason = dropped ? '连接中断' : '响应超时';
+          throw Object.assign(new Error(`执行机器「${info.label || id}」${reason}，未能确认${probeLabels[method]}。请等待连接恢复后重试`, { cause: error }), { status: 503 });
+        }
+        if (connection.peer.closed) {
+          const deadline = Date.now() + 5000;
+          while (connection.peer.closed && Date.now() < deadline) await wait(100);
+        } else if (!dropped) await wait(500 * (attempt + 1));
+      }
+    }
+  }
   const host = {
     id, label: info.label || id, platform: info.platform, remote: true,
     homeDir: () => info.home || '~',
-    resolveDir: dir => peer.call('host.resolveDir', { dir }),
-    listDirectories: options => peer.call('host.listDirectories', options),
+    resolveDir: dir => probe('host.resolveDir', { dir }),
+    listDirectories: options => connection.peer.call('host.listDirectories', options),
     createWorktree: info.worktrees ? async (dir, options = {}) => {
       const cancel = () => connection.peer.call('host.cancelWorktree', { operationId: options.operationId }).catch(() => {});
       options.signal?.addEventListener('abort', cancel, { once: true });
@@ -54,20 +81,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
   route('session.accepted', (proxy, { turnId }) => { const accept = proxy.accepts.get(turnId); proxy.accepts.delete(turnId); accept?.(); });
   route('session.closed', proxy => proxy.closed());
 
-  // A read-only probe: retry timeouts and dropped connections (the node may reconnect between attempts)
-  // so one slow reply on a busy executor does not fail the whole turn.
-  async function probeNative(engineId, sessionId) {
-    let lastError;
-    for (const [attempt, timeout] of [8000, 12000, 20000].entries()) {
-      try { return !!await connection.peer.call('engine.nativeSession', { engine: engineId, id: sessionId }, { timeout }); }
-      catch (error) {
-        lastError = error;
-        if (!/节点响应超时|节点连接已断开/.test(error.message)) throw error;
-        await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
-      }
-    }
-    throw new Error(`${info.label || id} 未及时确认原终端状态（已重试 3 次），消息尚未投递，可稍后重发：${lastError.message}`);
-  }
+  const probeNative = (engine, id) => probe('engine.nativeSession', { engine, id });
   for (const engine of info.engines || []) {
     // Engines with a routing hook use the hub's accounts through the relay; others keep the node's own login.
     const routeEnv = routing?.target && routing.engines?.[engine.id];
@@ -77,11 +91,14 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
       capabilities: { ...engine.capabilities, accounts: !!routeEnv && routeEnv.accounts !== false, capture: !!routeEnv },
       detect: () => engine.cli,
       validModel: model => MODEL.test(model),
-      owns: sessionId => peer.call('engine.owns', { engine: engine.id, id: sessionId }).catch(() => false),
+      owns: sessionId => probe('engine.owns', { engine: engine.id, id: sessionId }),
       nativeSessionAvailable: sessionId => probeNative(engine.id, sessionId),
       async open(options) {
-        const existing = options.resume && info.runtimeCapabilities?.sessionRecovery ? await connection.peer.call('session.find', { engine: engine.id, sessionId: options.sessionId }) : null;
+        const existing = options.resume && info.runtimeCapabilities?.sessionRecovery ? await probe('session.find', { engine: engine.id, sessionId: options.sessionId }) : null;
         if (existing && (existing.model || '') !== (options.model || '')) throw new Error('执行器保留的任务使用其他模型，请先连接原任务并结束当前执行后再切换模型');
+        // Do not register a not-yet-opened sid for recovery during these async checks.
+        const nativeOnly = !existing && (options.nativeOnly || (!!options.resume && !!options.sessionId && await probeNative(engine.id, options.sessionId)));
+        const env = !existing && routeEnv && !nativeOnly ? await routeEnv(options) : null;
         const sid = existing?.sid || crypto.randomUUID();
         let resolveReady, rejectReady, done = false;
         const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
@@ -94,9 +111,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
         let opened;
         try {
           if (existing) { opened = await connection.peer.call('session.attach', { sid, after: 0 }); if (opened.sessionId) proxy.resolveReady(opened.sessionId); if (opened.state) Object.assign(proxy.state, opened.state); } else {
-          const nativeOnly = options.nativeOnly || (!!options.resume && !!options.sessionId && await probeNative(engine.id, options.sessionId));
-          const env = routeEnv && !nativeOnly ? await routeEnv(options) : null;
-          opened = await peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, useAccountModel: options.useAccountModel, nativeOnly, ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
+          opened = await connection.peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, useAccountModel: options.useAccountModel, nativeOnly, ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
           }
         }
         catch (e) { sessions.delete(sid); throw e; }

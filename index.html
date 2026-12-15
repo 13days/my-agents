@@ -6154,6 +6154,9 @@ async function sendChat(mode = 'auto') {
   const fromLaunch = !v.sessionId;
   registerChatInSidebar(v, prompt);
   if (fromLaunch) {
+    // The sidebar needs a key immediately. Only an acknowledged session has
+    // an owner to look up across the cluster.
+    v.draftId = v.sessionId;
     saveChatModel(v, model);
     chatPageCache.delete('__draft__');
     renderChat();
@@ -6269,6 +6272,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       run.model = payload.requestedModel ?? run.model;
       // Engines may mint the thread id on the CLI side: replace the id the browser pre-allocated for a new chat.
       if (payload.sessionId && v.sessionId !== payload.sessionId) adoptChatSessionId(v, payload);
+      if (payload.sessionId) delete v.draftId;
       if (payload.engine) v.engine = payload.engine;
       if (payload.cwd) v.cwd = payload.cwd;
       if (payload.machineId) v.machineId = payload.machineId;
@@ -6435,7 +6439,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (resume && attempt && !run.lastSeq) resetRun();
         const response = await fetch(resume ? `/api/chat/${encodeURIComponent(v.sessionId)}/events` : '/api/chat', {
           method: resume ? 'GET' : 'POST', headers: resume ? (run.lastSeq ? { 'Last-Event-ID': `${v.lastReplayJobId}:${run.lastSeq}` } : undefined) : { 'Content-Type': 'application/json' },
-          body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, sessionId: v.sessionId, messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
+          body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, ...(v.draftId ? { draftId: v.draftId } : { sessionId: v.sessionId }), messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
         });
         if (!response.ok) throw await responseError(response);
         run.reconnecting = false;

@@ -47,8 +47,14 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     return { snapshot: vault.export(), capability: catalog() };
   }
   function exchangeWire({ publicKey, sealed }) {
-    const result = exchange(transport.open(sealed, publicKey));
-    return { publicKey: transport.publicKey, sealed: transport.seal(result, publicKey) };
+    const input = transport.open(sealed, publicKey);
+    const reply = result => ({ publicKey: transport.publicKey, sealed: transport.seal(result, publicKey) });
+    if (typeof input?.ifUnchanged === 'string') {
+      observe();
+      if (input.ifUnchanged !== vault.generation()) return reply({ needFull: true });
+      return reply({ unchanged: true, capability: catalog(), generation: vault.generation() });
+    }
+    return reply({ ...exchange(input), generation: vault.generation() });
   }
   async function refreshWire({ publicKey, ...request }) {
     const result = await refreshAtLeader(request);
@@ -57,11 +63,22 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
   async function syncPeer({ id, label, peer }) {
     try {
       const key = await peer.call('accounts.key', {}, { timeout: 3000 });
-      const packet = await peer.call('accounts.exchange', { publicKey: transport.publicKey, sealed: transport.seal(vault.export(), key.publicKey) }, { timeout: 5000 });
-      const result = transport.open(packet.sealed, packet.publicKey);
-      vault.merge(result.snapshot);
-      const previous = sources.get(id), relay = previous?.peer === peer ? previous.relay : relayClient(peer);
-      sources.set(id, { catalog: result.capability, label: label || id, peer, relay, url: await relay.url() });
+      const send = async payload => {
+        const packet = await peer.call('accounts.exchange', { publicKey: transport.publicKey, sealed: transport.seal(payload, key.publicKey) }, { timeout: 5000 });
+        return transport.open(packet.sealed, packet.publicKey);
+      };
+      // Both sides must confirm an unchanged generation over the encrypted
+      // channel. Never acknowledge a newer local write that raced this request.
+      const previous = sources.get(id);
+      const local = vault.generation();
+      const conditional = previous?.peer === peer && previous.local === local && previous.remote;
+      let result = conditional ? await send({ ifUnchanged: previous.remote }) : null;
+      if (!result || result.needFull) {
+        result = await send(vault.export());
+        vault.merge(result.snapshot);
+      } else if (!result.unchanged || result.generation !== previous.remote) throw new Error('共享账号同步版本无效');
+      const relay = previous?.peer === peer ? previous.relay : relayClient(peer);
+      sources.set(id, { local, remote: result.generation, catalog: result.capability, label: label || id, peer, relay, url: await relay.url() });
       return true;
     } catch { sources.delete(id); return false; }
   }

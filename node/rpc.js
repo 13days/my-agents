@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const disconnected = () => Object.assign(new Error('节点连接已断开'), { code: 'NODE_DISCONNECTED', status: 503 });
 // Minimal JSON-RPC 2.0 peer over any message transport. Both sides can call
 // and notify. A transport is { send(text), onMessage(fn), onClose(fn), close() }.
 function createPeer(transport, { timeoutMs = 30000 } = {}) {
@@ -74,7 +75,7 @@ function createPeer(transport, { timeoutMs = 30000 } = {}) {
   transport.onClose(() => {
     if (closed) return;
     closed = true;
-    for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(new Error('节点连接已断开')); }
+    for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(disconnected()); }
     pending.clear();
     for (const item of fragments.values()) clearTimeout(item.timer); fragments.clear(); bufferedBytes = 0;
     for (const listener of closeListeners) { try { listener(); } catch {} }
@@ -83,10 +84,13 @@ function createPeer(transport, { timeoutMs = 30000 } = {}) {
   queueMicrotask(() => { if (!closed) write({ method: '$capabilities', params: { chunks: true } }); });
   return {
     call(method, params = {}, { timeout = timeoutMs } = {}) {
-      if (closed) return Promise.reject(new Error('节点连接已断开'));
+      if (closed) return Promise.reject(disconnected());
       const id = nextId++;
       return new Promise((resolve, reject) => {
-        const timer = timeout ? setTimeout(() => { pending.delete(id); reject(new Error(`节点响应超时：${method}`)); }, timeout) : null;
+        const timer = timeout ? setTimeout(() => {
+          pending.delete(id);
+          reject(Object.assign(new Error(`节点响应超时：${method}`), { code: 'NODE_TIMEOUT', status: 503 }));
+        }, timeout) : null;
         timer?.unref?.();
         pending.set(id, { resolve, reject, timer });
         try { write({ id, method, params }); } catch (error) { pending.delete(id); clearTimeout(timer); reject(error); }

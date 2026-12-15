@@ -1,4 +1,14 @@
 const { preferredTitle, manualTitleOf } = require('../conversation-state');
+const { createHash } = require('node:crypto');
+const visibleFrom = (row, id) => row.running || row.native === true || !row.machineId || row.machineId === id;
+// Older controllers expect a bare array. New ones keep the last complete
+// directory and only need the rows when their content actually changes.
+function directoryReply(rows, id, since) {
+  if (typeof since !== 'string') return rows;
+  const items = rows.filter(row => visibleFrom(row, id));
+  const revision = createHash('sha256').update(JSON.stringify(items)).digest('hex');
+  return since === revision ? { revision, unchanged: true } : { revision, items };
+}
 const time = value => typeof value === 'number' ? value : Date.parse(value || '') || 0;
 function searchSessions(rows, query = '') {
   const words = String(query).toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -50,15 +60,21 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
       const connected = peers(), failed = [];
       await Promise.all(connected.map(async ({ id, peer }) => {
         try {
-          const rows = await peer.call('history.list', {}, { timeout });
+          const prior = remoteCache.get(id);
+          const reply = await peer.call('history.list', { since: prior?.revision || '' }, { timeout });
+          if (prior?.revision && reply?.unchanged === true && reply.revision === prior.revision) return;
+          const rows = Array.isArray(reply) ? reply : reply?.items;
           if (!Array.isArray(rows)) throw new Error('会话目录无效');
-          remoteCache.set(id, rows.filter(row => row.running || row.native === true || !row.machineId || row.machineId === id).map(row => normalize(row, id, row.native)));
+          remoteCache.set(id, {
+            revision: typeof reply.revision === 'string' ? reply.revision : '',
+            rows: rows.filter(row => visibleFrom(row, id)).map(row => normalize(row, id, row.native)),
+          });
         } catch { failed.push(id); }
       }));
       const ids = new Set(connected.map(peer => peer.id));
       for (const id of remoteCache.keys()) if (!ids.has(id)) failed.push(id);
       unavailable = [...new Set(failed)];
-      cache = [...remoteCache].flatMap(([id, rows]) => {
+      cache = [...remoteCache].flatMap(([id, { rows }]) => {
         const offline = unavailable.includes(id);
         // A controller's foreign checkpoint was advertised solely for its live turn.
         return rows.filter(row => !offline || row.machineId === id).map(row => ({ ...row, sourceUnavailable: offline, running: !offline && row.running, upstreamWait: !offline && row.running ? row.upstreamWait : undefined }));
@@ -73,7 +89,9 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
     // An older history.list may already be in flight. Apply the acknowledged edit
     // after it lands, including the rows retained when the owner goes offline.
     await pending;
-    for (const rows of [cache, remoteCache.get(owner) || []]) {
+    const entry = remoteCache.get(owner);
+    if (entry) entry.revision = '';
+    for (const rows of [cache, entry?.rows || []]) {
       for (const row of rows) if (row.id === id && row.machineId === owner) Object.assign(row, { title, titleSource: 'manual', titleUpdatedAt });
     }
     at = 0;
@@ -85,4 +103,4 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
 function liveSessionMetadata(meta, item) {
   return item?.native && !item.sourceUnavailable && meta.machineId === item.machineId && item.project ? { ...meta, project: item.project } : meta;
 }
-module.exports = { createSessionDirectory, searchSessions, liveSessionMetadata };
+module.exports = { createSessionDirectory, searchSessions, liveSessionMetadata, directoryReply };

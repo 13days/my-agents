@@ -45,6 +45,31 @@ function setup() {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('new web drafts skip cross-machine lookup and remain cancellable by draft and message until ready', async t => {
+  const { registry, opened } = setup();
+  let release;
+  const manager = createSessionManager({
+    registry, remoteOwner: () => assert.fail('a draft has no remote owner'),
+    history: { ownerOf: () => assert.fail('a draft has no transcript'), touch() {} },
+    ensureNode: () => new Promise(resolve => { release = resolve; }),
+  });
+  t.after(() => manager.shutdown());
+  const input = { draftId: 'web-draft-123', messageId: 'message-123', prompt: 'first' };
+  const pending = manager.start(input);
+  await assert.rejects(manager.start(input), { status: 409 });
+  assert.equal(manager.stop(input.draftId, {messageId:'different-message'}), false);
+  assert.equal(manager.stop(input.draftId, {messageId:input.messageId}), true);
+  release();
+  await assert.rejects(pending, /取消/);
+  assert.equal(opened.length, 0);
+  const retry = manager.start({ ...input, messageId: 'message-456' });
+  release();
+  const { sessionId } = await retry;
+  assert.notEqual(sessionId, input.draftId);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].resume, false);
+});
+
 test('idle engine runs restart with a new model while keeping the same resumable conversation', async () => {
   const { manager, opened } = setup();
   const first = await manager.start({ sessionId: 'existing-thread', prompt: 'one', cwd: os.tmpdir(), model: 'model-one' });

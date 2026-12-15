@@ -90,6 +90,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   // Starts (or resumes) a session and its first turn. Resolves once the engine
   // knows the real session id, which may differ from the requested one.
   async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation } = {}) {
+    // A draft identifies only this pending web request. Never treat its UI key
+    // as an engine ID, a historical owner or a persistent conversation alias.
+    const draftId = !input.sessionId && typeof input.draftId === 'string' && SESSION_ID.test(input.draftId) ? input.draftId : '';
+    if (draftId && [...preparations.values()].some(item => item.draftId === draftId)) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
     if (input.sessionId && [...preparations.values()].some(item => item.requestedId && resolveId(item.requestedId) === resolveId(input.sessionId))) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
     const turn = validateInput(input);
     // Another panel holds this session's live run; the executor would refuse a second claim.
@@ -106,7 +110,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       conversationId, requestedId: input.sessionId || '', engine: input.engine || registry.defaultId(), node: input.node || 'local',
     }, turn);
     const preparingId = record?.id || crypto.randomUUID();
-    const preparation = { id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
+    const preparation = { id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, draftId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
     preparations.set(preparingId, preparation);
     prepared?.(record);
     try { return await startActual(input, turn, record, preparation, resumeFrom, authorizeLocation); }
@@ -127,9 +131,16 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const host = registry.node(nodeId).host;
     const cancelled = () => { if (preparation.controller.signal.aborted) throw httpError(409, '任务准备已取消，未开始执行'); };
     cancelled();
+    const directory = location?.cwd || owner?.project || input.cwd;
     let cwd;
-    try { cwd = await host.resolveDir(location?.cwd || owner?.project || input.cwd); }
-    catch (error) { throw httpError(error.status || 400, `执行机器「${registry.node(nodeId)?.label || nodeId}」无法使用目录 ${location?.cwd || owner?.project || input.cwd || '(默认)'}：${error.message}。请在「连接电脑 → 项目文件夹」核对这台电脑上的项目路径`); }
+    try { cwd = await host.resolveDir(directory); }
+    catch (error) {
+      cancelled();
+      // Only a directory validation failure warrants changing the project mapping.
+      if (error.status !== 400) throw error;
+      throw httpError(400, `执行机器「${host.label || nodeId}」无法使用目录 ${directory || '(默认)'}：${error.message}。请在「连接电脑 → 项目文件夹」核对这台电脑上的项目路径`);
+    }
+    cancelled();
 
     let previous = requested && runs.get(requested);
     if ((previous?.stopped || previous?.closing) && !previous.job.closed) {
@@ -150,6 +161,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     }
     // Engines that discover their own ids treat unknown ids as new sessions.
     const known = !location?.handoff && !!requested && await engine.owns(requested);
+    cancelled();
     if (resumeFrom && !known) throw httpError(409, '暂时无法接续原会话，消息尚未投递。请核对执行机器后重试');
     // A resumed session keeps its original directory; only fresh tasks isolate.
     let worktree = location?.handoff && (location.handoff.from !== location.handoff.to || location.cwd !== owner?.project) ? null : owner?.worktree || null;
@@ -310,7 +322,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   function stop(id, { jobId, messageId, nativeAttached } = {}) {
     const preparing = [...preparations.values()].find(item =>
-      (item.id === id || item.conversationId === id || item.requestedId === id) && (!jobId || item.id === jobId || (messageId && item.resumeFrom === jobId)) && (!messageId || item.messageId === messageId));
+      (item.id === id || item.conversationId === id || item.requestedId === id || (messageId && item.draftId && item.draftId === id)) && (!jobId || item.id === jobId || (messageId && item.resumeFrom === jobId)) && (!messageId || item.messageId === messageId));
     if (preparing) { preparing.state = 'cancelling'; preparing.controller.abort(); return true; }
     const run = current(id);
     if (!live(run) || run.stopped) return false;

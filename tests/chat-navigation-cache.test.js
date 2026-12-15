@@ -112,6 +112,7 @@ function startingChat() {
 }
 test('an unacknowledged first POST survives navigation and releases its stream once the hidden chat has a real ID', async () => {
   const {context:c,run,view,row,visits,routes} = startingChat();
+  view.draftId = view.sessionId;
   const status = {dataset:{}}, select = c.$, requests = [];
   let reply;
   Object.assign(c, {
@@ -120,7 +121,7 @@ test('an unacknowledged first POST survives navigation and releases its stream o
     rt:zh=>zh, engineLabel:id=>id, can:()=>false, localStorage:{getItem:()=>null},
     updateChatSendState(){}, refreshRoutes(){}, friendlyError:e=>e,
     fetch:(url, options) => new Promise(resolve => {
-      requests.push([url,options.method]);
+      requests.push([url,options.method,JSON.parse(options.body)]);
       reply = () => resolve(new Response(new ReadableStream({ start(controller) {
         controller.enqueue(new TextEncoder().encode('event: meta\ndata: {"jobId":"job","sessionId":"real","engine":"codex"}\n\n'));
         options.signal.addEventListener('abort', () => controller.error(options.signal.reason));
@@ -145,7 +146,11 @@ test('an unacknowledged first POST survives navigation and releases its stream o
   await completed;
   assert.equal(pending.abort.signal.aborted,true);
   assert.equal(c.state.current,'other');
-  assert.deepEqual(requests,[['/api/chat','POST']]);
+  assert.equal(requests.length,1);
+  assert.deepEqual(requests[0].slice(0,2),['/api/chat','POST']);
+  assert.equal(requests[0][2].draftId,'a');
+  assert.equal('sessionId' in requests[0][2],false);
+  assert.equal(view.draftId,undefined);
   assert.deepEqual(routes,[]);
   assert.deepEqual(visits,[['a','real']]);
   assert.equal(run("sessionIdAliases.get('a')"),'real');

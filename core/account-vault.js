@@ -43,7 +43,11 @@ function createAccountVault({ dir, secret, fallbackSecret, nodeId, now = Date.no
     try { state = open(JSON.parse(fs.readFileSync(file, 'utf8'))); }
     catch { try { if (!fallbackSecret) throw new Error(); state = open(JSON.parse(fs.readFileSync(file, 'utf8')), derive(fallbackSecret)); migrated = true; } catch { throw new Error('共享账号库无法解密；请恢复原集群密钥，本次未覆盖凭证'); } }
   }
+  // Opaque, process-local invalidation token. The logical clock alone cannot
+  // distinguish concurrent merges at the same revision.
+  let generation = crypto.randomUUID();
   function persist() {
+    generation = crypto.randomUUID();
     if (!file) return;
     atomicWriteJson(file, seal(state), { mode: 0o600, dirMode: 0o700 });
   }
@@ -133,6 +137,6 @@ function createAccountVault({ dir, secret, fallbackSecret, nodeId, now = Date.no
     const grant=auth?.claudeAiOauth?.refreshToken || auth?.tokens?.refresh_token;
     return rotation && (grant && rotation.previousHash===digest(grant) || issued(rotation.auth)>=issued(auth)) ? rotation.auth : auth;
   }
-  return { observe, merge, rotate, credential, importClaude, configureClaude, claudeAccounts: () => state.claudeAccounts, importCodex, configureCodex, preference, preferences: () => state.preferences, codexAccounts: () => state.codexAccounts, claim, rotation: id => state.rotations[id], matchesPrevious: (id, auth) => state.rotations[id]?.previousHash === digest(auth?.claudeAiOauth?.refreshToken || auth?.tokens?.refresh_token), lease: id => state.leases[id], export: () => seal({ ...state, observed: '' }), origins: () => state.origins, file };
+  return { generation: () => generation, observe, merge, rotate, credential, importClaude, configureClaude, claudeAccounts: () => state.claudeAccounts, importCodex, configureCodex, preference, preferences: () => state.preferences, codexAccounts: () => state.codexAccounts, claim, rotation: id => state.rotations[id], matchesPrevious: (id, auth) => state.rotations[id]?.previousHash === digest(auth?.claudeAiOauth?.refreshToken || auth?.tokens?.refresh_token), lease: id => state.leases[id], export: () => seal({ ...state, observed: '' }), origins: () => state.origins, file };
 }
 module.exports = { createAccountVault };

@@ -31,6 +31,39 @@ function fixture(t) {
   return { add, disconnect: () => { connected = false; }, nodes, dir };
 }
 
+test('unchanged pools exchange small encrypted acknowledgements and a write on either end forces synchronization', async t => {
+  const f = fixture(t), owner = f.add('owner', auth('a'.repeat(8192)));
+  let sizes = [], race;
+  const call = async (method, input) => {
+    if (method === 'accounts.key') return owner.pool.exchangeKey();
+    assert.equal(method, 'accounts.exchange');
+    const reply = owner.pool.exchangeWire(input);
+    const wire = JSON.stringify([input, reply]);
+    assert.doesNotMatch(wire, /ifUnchanged|generation|refresh-secret/);
+    sizes.push(Buffer.byteLength(wire));
+    race?.();
+    return reply;
+  };
+  let peer = { call };
+  const worker = f.add('worker', null, { peers: () => [{id:'owner', peer}] });
+  const sync = async () => { sizes = []; await worker.pool.refresh(); return sizes; };
+  const [full] = await sync();
+  await sync(); // acknowledge any imported local entries
+  const [small] = await sync();
+  assert.ok(small > 0 && small < full / 10);
+  owner.pool.vault.preference('setting', 'new');
+  assert.equal((await sync()).length, 2, 'remote change is fetched in the same refresh');
+  assert.equal(worker.pool.vault.preference('setting'), 'new');
+  await sync();
+  race = () => worker.pool.vault.preference('other-setting', 'changed during sync');
+  await sync();
+  race = null;
+  assert.ok((await sync())[0] > small);
+  assert.equal(owner.pool.vault.preference('other-setting'), 'changed during sync');
+  peer = { call };
+  assert.ok((await sync())[0] > small, 'a new connection establishes its own state');
+});
+
 test('credentials replicate encrypted, survive owner loss and restart, and never appear in management responses', async t => {
   const f = fixture(t), owner = f.add('owner', auth()), worker = f.add('worker');
   owner.router.save({ mode: 'manual', selected: 'api', accounts: [{ id: 'api', name: 'Work', url: 'https://api.example.test', token: 'provider-secret', authType: 'bearer', enabled: true, modelMap: {} }] });

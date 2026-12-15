@@ -74,6 +74,7 @@ test('sending the first prompt enters its conversation once and clears the cache
   ctx.renderChat = () => calls.push(['render', ctx.chatView.sessionId]);
   await vm.runInContext('sendChat()', ctx);
   assert.deepEqual(calls, [['render', 'new-session'], ['start']]);
+  assert.equal(ctx.chatView.draftId, 'new-session');
   assert.equal(ctx.chatPageCache.has('__draft__'), false);
 });
 

@@ -2,6 +2,14 @@ const crypto = require('crypto');
 const { createPeer } = require('./rpc');
 const { wsTransport } = require('./transports');
 
+// History, checkpoint and relay traffic shares the link with execution RPCs.
+// Compress large frames independently so control frames stay cheap and no
+// compression dictionary is shared across requests.
+const perMessageDeflate = {
+  serverNoContextTakeover: true, clientNoContextTakeover: true,
+  threshold: 2048, zlibDeflateOptions: { level: 1 },
+};
+
 // The default reachability probe: any HTTP answer (even 401/403) proves the panel is listening there.
 async function probeOrigin(url, timeoutMs = 4000) {
   try { await fetch(new URL('/api/health', url), { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' }); return true; }
@@ -88,7 +96,7 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
   function upgrade(req, socket, head) {
     if (new URL(req.url, 'http://x').pathname !== '/api/cluster/connect') return false;
     if (!authorized(req)) { socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); return true; }
-    if (!wss) { const { WebSocketServer } = require('ws'); wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 }); }
+    if (!wss) { const { WebSocketServer } = require('ws'); wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024, perMessageDeflate }); }
     wss.handleUpgrade(req, socket, head, ws => {
       keepAlive(ws);
       const peer = createPeer(wsTransport(ws));
@@ -102,7 +110,7 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
     if (stopped || item.id === selfId || peers.has(item.id) || !item.url) return;
     let ws;
     reports.set(item.id, { ...reports.get(item.id), lastAttemptAt: Date.now(), error: '' });
-    try { ws = new WebSocket(new URL('/api/cluster/connect', item.url.replace(/^http/, 'ws')), { handshakeTimeout: 5000, headers: { authorization: `Bearer ${token}` } }); }
+    try { ws = new WebSocket(new URL('/api/cluster/connect', item.url.replace(/^http/, 'ws')), { handshakeTimeout: 5000, perMessageDeflate, headers: { authorization: `Bearer ${token}` } }); }
     catch (e) { return schedule(item, e); }
     ws.on('open', async () => {
       if (stopped) { ws.close(); return; }

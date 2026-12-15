@@ -93,6 +93,8 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 网页新对话会记住当前浏览器上次手动选择的「独立工作区」或「原目录」。普通文件夹自动使用原目录，保留你的选择。接续已有会话时沿用原来的工作目录。
 
+用 `my-agents remote workspaces check --machine-id MACHINE_ID --path PROJECT_PATH --engine claude --session-id SESSION_ID` 在原机器上核对目录和会话。此检查不会切换机器。连接中断或超时时，面板会重试只读查询。若仍未能确认，请等连接恢复后再查，无需修改项目路径。面板不会因为检查失败自动创建新会话或重发任务。
+
 **Skill 和远程 CLI 新建任务默认使用项目原目录**，不受网页偏好影响。`--workspace-id` 只指定项目。咨询、查代码或做评审时，省略 `--worktree` 或传 `--worktree false` 即可。原目录能看到未提交的改动，写入也会直接影响项目文件。
 
 **你指定的模式优先。** 未指定时，Agent 可以根据任务自行选择。需要查看或接着修改未提交的代码时，沿用原目录。并行修改可能互相干扰，或需要独立试验时，Agent 可以给 `jobs submit` 或 `chat start` 加上 `--worktree true`，从 Git 当前提交创建独立分支和工作区。新工作区不带入未提交的改动。普通文件夹仍使用原目录。
@@ -100,6 +102,8 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 `jobs submit` 提交后即返回 `jobId`。首次提交时未提供 `messageId`，CLI 会生成一个并先写到标准错误。网络中断后，带相同凭证、相同参数和原 `messageId` 再提交，可取回原任务。执行阶段遇到的错误保存在任务记录里。
 
 新会话启动时，先用 `jobId` 跟踪任务。等引擎确认 `sessionId` 后，再用它读取或续接对话。已知 ID 时可直接用 `sessions messages SESSION_ID --source transcript` 读取执行机器的记录，无需先列出会话。网页发送首条消息后可以直接切换会话，切回时会接上进度，无需重发。
+
+直接调用 `chat start` 新建对话时请省略 `sessionId`。网页首条消息使用临时 `draftId`，只用于启动期间配合 `messageId` 取消本次请求。收到 `meta` 后以其中的正式 `sessionId` 为准。
 
 执行期间用 `my-agents remote jobs show JOB_ID` 查看任务，或用 `my-agents remote jobs follow JOB_ID --format compact` 实时流式跟踪标准进度事件（`init` / `step_update` / `result`，支持 `--only phase,tool,permission,final`、`--after`、`--timeout`）。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、阻塞子任务数、最近输出或待确认项。跨集群查看全部机器的任务与准备中执行可用 `my-agents remote jobs list`（`?localOnly=1` 仅查当前入口面板）。
 

@@ -3,6 +3,30 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { createSessionDirectory, searchSessions } = require('../core/session-directory');
 const { transcriptLabels } = require('../core/transcript-labels');
+test('unchanged peer directories reuse their cached rows after a disconnect and still refresh on changes', async () => {
+  const { directoryReply } = require('../core/session-directory');
+  const rows = [{ id: 'running-task', native: true, running: true }, { id: 'copy', machineId: 'elsewhere' }];
+  assert.equal(directoryReply(rows, 'peer'), rows, 'old callers still receive a plain array');
+  let reachable = true, reply;
+  const peer = { call: async (_, { since }) => {
+    if (!reachable) throw Error('offline');
+    return reply = directoryReply(rows, 'peer', since);
+  } };
+  const directory = createSessionDirectory({ selfId: () => 'self', local: () => [], peers: () => [{ id: 'peer', peer }] });
+  const refresh = async () => (await directory.list({ refresh: true })).sessions[0];
+  assert.equal((await refresh()).running, true);
+  assert.equal(reply.items.length, 1);
+  reachable = false;
+  assert.equal((await refresh()).running, false);
+  reachable = true;
+  assert.equal((await refresh()).running, true);
+  assert.ok(reply.unchanged && !reply.items);
+  rows[0].running = false;
+  assert.equal((await refresh()).running, false);
+  assert.ok(reply.items);
+  rows.length = 0;
+  assert.equal(await refresh(), undefined);
+});
 test('live native sessions are aggregated from machines and outrank copied checkpoints', async () => {
   const directory = createSessionDirectory({ selfId: () => 'leader', local: () => [{ id: 'active', title: 'old checkpoint', machineId: 'mac', last: 999 }], peers: () => [{ id: 'mac', peer: { call: async method => { assert.equal(method, 'history.list'); return [{ id: 'active', native: true, title: 'project-plugin-recommendations', project: '/repo/.claude/worktrees/isolated-task', last: 10, running: true }]; } } }] });
   const { sessions } = await directory.list({ refresh: true });

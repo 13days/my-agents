@@ -58,6 +58,13 @@ test('three real isolated server processes expose build identity and connect the
    countEvent(100,52,55),countEvent(100,52,55),
  ].join('\n')+'\n');
  const viewer = `http://127.0.0.1:${ports[0]}/api/sessions`;
+ const check = new URLSearchParams({ machineId: ids[1], sessionId: sid, path: project, engine: 'claude' });
+ const verified = await fetch(`http://127.0.0.1:${ports[0]}/api/workspaces/check?${check}`);
+ assert.equal(verified.status, 200);
+ const location = await verified.json();
+ assert.equal(location.machineId, ids[1]);
+ assert.equal(location.cwd, fs.realpathSync(project));
+ assert.equal(location.sessionExists, true);
  // A direct link can start transcript following before the sidebar has loaded the remote directory.
  const firstRead = await fetch(viewer + '/' + sid + '/messages?source=transcript&limit=1');
  assert.equal(firstRead.status, 200, 'resolve the remote session even with a cold directory');

@@ -156,7 +156,7 @@ group('jobs', [
   ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors）','?localOnly=1','read'],
 ]);
 group('chat', [
-  ['start','POST','chat','启动会话并订阅 SSE。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId?, engine?, cwd?, machineId?, workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
+  ['start','POST','chat','启动会话并订阅 SSE。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, cwd?, machineId?, workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
   ['active','GET','chat/status','查看运行中会话','','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
   ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息','prompt, messageId, mode?, jobId?'],
   ['stop','POST','chat/:id/stop','停止指定会话','jobId?, messageId?, nativeAttached?'],
@@ -166,7 +166,7 @@ group('chat', [
 group('workspaces', [
   ['list','GET','workspaces','已配置的项目、机器和目录'],['save','PUT','workspaces','更新项目映射或默认目录','projects[], previousProjects? | directory | defaultMachine'],
   ['browse','GET','workspaces/directories','浏览执行机器文件夹','?machineId, path, hidden, offset'],
-  ['check','GET','workspaces/check','检查执行目录或会话','?machineId, workspaceId, path, sessionId, engine'],
+  ['check','GET','workspaces/check','在指定机器上核对目录和原会话，连接失败时不切换机器','?machineId, workspaceId, path, sessionId, engine'],
   ['projects','GET','projects','已知的项目目录','','read'],['choose','POST','choose-folder','在面板所在电脑打开目录选择器'],
 ]);
 group('machines', [

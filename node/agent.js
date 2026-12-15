@@ -64,7 +64,8 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
       }));
     }
     if (history.search) peer.handle('history.search', input => history.search(input));
-    peer.handle('history.list', () => history.list());
+    peer.handle('history.list', async ({ since } = {}) =>
+      require('../core/session-directory').directoryReply(await history.list(), id, since));
     peer.handle('history.previews', async ({ items }) => history.previews ? history.previews(items) : Promise.all(items.map(async item => require('../core/session-previews').sessionPreview(await history.messages(item.id), item))));
     peer.handle('history.userPage', async ({ item, page }) => history.userPage ? history.userPage({ item, page }) : require('../core/session-previews').userMessagePage(await history.messages(item.id), page, item));
   }
