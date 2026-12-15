@@ -44,7 +44,7 @@ async function freePort() {
 }
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 test('installed client pairs, submits once, resumes a journal and loses access after revocation', {timeout:60000}, async t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'my-agents-remote-')), script=path.resolve(__dirname,'../server.js');
+  const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'my-agents-remote-'))), script=path.resolve(__dirname,'../server.js');
   const home=path.join(dir,'panel'), repo=path.join(dir,'project'), client=path.join(dir,'client');
   fs.mkdirSync(home);fs.mkdirSync(repo);
   const fake=path.join(dir,'fake-claude');
@@ -88,6 +88,35 @@ test('installed client pairs, submits once, resumes a journal and loses access a
   assert.ok(rest.items.some(row=>row.event==='text'&&row.data.text==='fixture reply'));
   assert.equal((await call('GET','tasks')).data.items.length,1);
   assert.equal((await call('POST','agent-jobs',{prompt:'different',messageId:'same-request-0001'},token)).status,409);
+
+  await t.test('project jobs only create a Git worktree when explicitly requested', async () => {
+    const submit = await cli('describe','jobs.submit');
+    assert.equal(submit.inputSchema.properties.worktree.default, false);
+    const git = async (...args) => (await exec('git', ['-C', repo, ...args], { env })).stdout;
+    await git('init','-q');
+    await git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-qm','initial');
+    for (const mode of ['false','true','omitted']) {
+      const before = await git('worktree','list','--porcelain');
+      const flags = mode === 'omitted' ? [] : ['--worktree',mode];
+      const job = await cli('jobs','submit','--workspace-id','demo','--machine-id','local','--engine','claude',
+        '--prompt','Explain this project','--message-id','consult-'+mode,...flags);
+      const done = await cli('wait',job.jobId,'--timeout','12');
+      assert.equal(done.state,'completed',done.error);
+      const {data} = await call('GET','sessions/'+done.sessionId+'/messages');
+      const worktrees = await git('worktree','list','--porcelain');
+      if (mode === 'true') {
+        assert.equal(data.worktree.repository,repo);
+        assert.equal(data.project,data.worktree.cwd);
+        assert.ok(worktrees.includes('branch refs/heads/'+data.worktree.branch+'\n'));
+        assert.equal(worktrees.match(/^worktree /gm).length,2);
+      } else {
+        assert.equal(data.worktree,null);
+        assert.equal(data.project,repo);
+        assert.equal(worktrees,before,'an explicit or implicit original-directory job must not create a worktree');
+      }
+    }
+  });
+
   assert.equal((await call('DELETE','agent-access/'+issued.id)).status,200);
   assert.equal((await call('GET','capabilities',null,token)).status,401);
   const installed=await exec(process.execPath,[script,'skill','install','--dir',path.join(dir,'skills')],{env});

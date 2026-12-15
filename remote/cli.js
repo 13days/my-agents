@@ -30,6 +30,8 @@ Examples
   my-agents remote jobs events JOB_ID --after 0 --format standard
   my-agents remote access pair --role project --workspace-id design --name release-helper
 
+Use --workspace-id to select a project. New jobs run in the original directory by default.
+Pass --worktree true to create an isolated Git worktree for a new job.
 Use --data @file.json or --data - for JSON bodies; --query key=value for explicit query parameters.
 GET flags become query parameters. Other flags become JSON fields (camelCase or kebab-case).
 Set MY_AGENTS_PANEL_URL and MY_AGENTS_TOKEN through the caller's secret store for noninteractive use.

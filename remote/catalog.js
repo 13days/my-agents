@@ -34,7 +34,7 @@ const SCHEMAS = {
       workspaceId: { type: 'string' },
       cwd: { type: 'string' },
       model: { type: 'string' },
-      worktree: { type: 'boolean', description: '新任务优先使用 Git 独立工作区，普通文件夹自动使用原目录' },
+      worktree: { type: 'boolean', default: false, description: '新任务默认使用项目原目录。仅传 true 时创建 Git 独立工作区。普通文件夹始终使用原目录，续接会话沿用已有目录。' },
       parentRunId: { type: 'string' },
       kind: { type: 'string', enum: ['foreground', 'background', 'daemon'] },
       blocksParentCompletion: { type: 'boolean' },
@@ -146,7 +146,7 @@ group('folders', [
 group('tags', [['list','GET','session-tags','列出标签、会话绑定和 AI 自动标签状态','','read'],['edit','POST','session-tags','管理标签或启停 AI 话题归类','action (create/rename/delete/attach/detach/configureTopics), id, name, sessions[], enabled (boolean for configureTopics)']]);
 group('search', [['messages','GET','search','跨项目搜索历史问答','?q (必填), engine, before','read']]);
 group('jobs', [
-  ['submit','POST','agent-jobs','后台启动或接续并返回持久任务标识','prompt, messageId (重试键), sessionId?, engine?, machineId?, workspaceId?, cwd?, model?, worktree?','project'],
+  ['submit','POST','agent-jobs','后台启动或接续并返回持久任务标识。新任务默认使用原目录','prompt, messageId (重试键), sessionId?, engine?, machineId?, workspaceId?, cwd?, model?, worktree? (默认 false)','project'],
   ['show','GET','agent-jobs/:id','读取指定任务的状态及会话链接','','project'],
   ['result','GET','agent-jobs/:id/result','读取指定一轮的答复、错误和产物','?messageId (默认首轮)','project'],
   ['events','GET','agent-jobs/:id/events','分页读取指定任务持久事件','?after (数字游标), limit','project'],
@@ -155,7 +155,7 @@ group('jobs', [
   ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors）','?localOnly=1','read'],
 ]);
 group('chat', [
-  ['start','POST','chat','启动会话并订阅 SSE。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId?, engine?, cwd?, machineId?, workspaceId?, worktree? (true 优先使用 Git 独立工作区，false 使用原目录，普通文件夹始终使用原目录)'],
+  ['start','POST','chat','启动会话并订阅 SSE。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId?, engine?, cwd?, machineId?, workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
   ['active','GET','chat/status','查看运行中会话','','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
   ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息','prompt, messageId, mode?, jobId?'],
   ['stop','POST','chat/:id/stop','停止指定会话','jobId?, messageId?, nativeAttached?'],

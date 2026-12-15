@@ -62,12 +62,12 @@ Grants may limit `operationGroups`, `allowedMachines`, `allowedEngines`, `maxCon
 2. **Locate conversations**: Use `my-agents remote sessions find [--q ...] [--tag ...] [--engine ...] [--machine-id ...] [--cached-peers 1] [--limit 20]`, or `my-agents remote search messages --q <words>` (when granted; inspect `unavailable`).
 3. **Disambiguate before resuming**: Check `id`, `title`, `project`, `machineId`, `engine`, `updatedAt`, and `running`. If multiple candidates are plausible, read `my-agents remote sessions messages <id> --source transcript --limit 5`; **if still ambiguous, ask the user to confirm before dispatching**.
 4. **Check available engines**: Query `my-agents remote engines list` (when granted) rather than hardcoding an engine. `antigravity` (`agy`) appears only when installed on a node and does not support `images`, `accounts`, or interactive `permissions`.
-5. **Dispatch with explicit identity & idempotency**:
+5. **Dispatch**. `--workspace-id` selects a project. New jobs use its original directory by default (omitted or `--worktree false`). Keep this default for questions and reviews. Use `--worktree true` only when the user requests an isolated Git worktree. Resuming keeps the session's directory.
    ```sh
    # Resume existing session (pass sessionId + machineId + engine to trigger 404/409 safety checks)
-   my-agents remote jobs submit --session-id SESSION_ID --machine-id MACHINE_ID --engine ENGINE --prompt '<request>' --message-id <stable-id>
-   # New task (optional --worktree true, --parent-run-id JOB_ID, --kind foreground|background|daemon)
-   my-agents remote jobs submit --workspace-id WORKSPACE_ID --machine-id MACHINE_ID --engine ENGINE --prompt '<request>' --message-id <stable-id>
+   my-agents remote jobs submit --session-id SESSION_ID --machine-id MACHINE_ID --engine ENGINE --prompt '<request>' --message-id MESSAGE_ID
+   # New task (optional --parent-run-id JOB_ID, --kind foreground|background|daemon)
+   my-agents remote jobs submit --workspace-id WORKSPACE_ID --machine-id MACHINE_ID --engine ENGINE --worktree false --prompt '<request>' --message-id MESSAGE_ID
    ```
    - Always generate and save a stable `--message-id` (8–100 chars `[-\w]`). Relying on CLI auto-generation (printed only to stderr) risks duplicate runs on retry.
 6. **Track live progress & follow-ups**:
