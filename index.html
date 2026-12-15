@@ -4606,17 +4606,79 @@ function openDuplicateSessionDialog(source) {
 }
 function replayLabel() { return rt('查看执行轨迹', 'View execution trace', '実行トレースを表示'); }
 let chatScrollObserver = null;
-function captureChatPosition(box, follow = chatFollowsTail(box)) {
+function captureChatPosition(box, mode = 'redraw') {
+  const follow = mode !== 'prepend' && chatFollowsTail(box);
   const top = box.scrollTop;
   const expanded = Array.from(box.querySelectorAll('.chat-tool-trace[open]'), trace => ({
     first: trace.querySelector('.chat-tool')?.dataset.toolId,
     tools: Array.from(trace.querySelectorAll('.chat-tool[open]'), detail => detail.dataset.toolId),
   }));
+  const position = { top, follow, expanded };
+  if (follow && mode !== 'cache') return position;
   const edge = box.getBoundingClientRect().top;
-  const anchor = !follow && Array.from(box.querySelectorAll('.chat-message')).find(row => row.getBoundingClientRect().bottom > edge);
-  return { top, follow, key: anchor?.dataset?.messageKey, offset: anchor ? anchor.getBoundingClientRect().top - edge : 0, expanded };
+  const rows = box.querySelectorAll('.chat-transcript > .chat-message');
+  // Prepending keeps the original nodes, even if earlier messages have identical text.
+  if (mode === 'prepend') position.beforeHeight = box.scrollHeight;
+  const sizes = [];
+  let anchor;
+  for (const row of rows) {
+    const rect = row.getBoundingClientRect();
+    if (!follow && !anchor && rect.bottom > edge) {
+      anchor = row;
+      position.offset = rect.top - edge;
+      if (mode === 'prepend') break;
+    }
+    if (mode === 'prepend') continue;
+    // Intrinsic sizes describe the content box, even with border-box sizing.
+    const style = getComputedStyle(row);
+    const height = rect.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+      - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
+    sizes.push({ key: row.dataset?.messageKey, height, anchor: row === anchor,
+      excerpt: mode === 'redraw' ? chatRowExcerpt(row) : null });
+  }
+  // Detaching or replacing a transcript loses the browser's remembered sizes.
+  // Batch all reads before writes, including the anchor measurement.
+  if (mode === 'cache') rows.forEach((row, i) => applyChatRowHeight(row, sizes[i].height));
+  if (mode === 'redraw') position.sizes = sizes;
+  else position.anchor = anchor;
+  return position;
 }
-function restoreChatPosition(box, position, prependedHeight) {
+function chatRowExcerpt(row) {
+  const message = row.querySelector('.chat-message-body')?.timing;
+  return message?.text ? message.role + ':' + String(message.text).slice(0, 120) : null;
+}
+function applyChatRowHeight(row, height) {
+  if (height > 0) row.style.containIntrinsicBlockSize = `auto ${height}px`;
+}
+function restoreChatRows(box, sizes) {
+  // Native history may replace web turn IDs. Reserve all exact matches first,
+  // then match remaining excerpts in occurrence order without consuming the snapshot.
+  const remaining = new Set(sizes.slice().reverse());
+  let rows = box.querySelectorAll('.chat-transcript > .chat-message');
+  let anchor;
+  for (const field of ['key', 'excerpt']) {
+    if (!remaining.size || !rows.length) break;
+    const byKey = new Map();
+    for (const size of remaining) {
+      const key = size[field];
+      if (!key) continue;
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(size);
+    }
+    const unmatched = [];
+    for (const row of rows) {
+      const key = field === 'key' ? row.dataset.messageKey : chatRowExcerpt(row);
+      const size = byKey.get(key)?.pop();
+      if (!size) { unmatched.push(row); continue; }
+      remaining.delete(size);
+      applyChatRowHeight(row, size.height);
+      if (size.anchor) anchor = row;
+    }
+    rows = unmatched;
+  }
+  return anchor;
+}
+function restoreChatPosition(box, position) {
   // Expand and copy controls change wrapping. Install them before measuring the anchor.
   installWindowControls(box);
   if (position?.expanded.length) {
@@ -4632,9 +4694,9 @@ function restoreChatPosition(box, position, prependedHeight) {
     }
   }
   if (position && !position.follow) {
-    const anchor = position.key && Array.from(box.querySelectorAll('.chat-message')).find(row => row.dataset.messageKey === position.key);
+    const anchor = position.sizes ? restoreChatRows(box, position.sizes) : position.anchor;
     box.scrollTop = anchor ? box.scrollTop + anchor.getBoundingClientRect().top - box.getBoundingClientRect().top - position.offset
-      : position.top + (prependedHeight === undefined ? 0 : box.scrollHeight - prependedHeight);
+      : position.top + (position.beforeHeight === undefined ? 0 : box.scrollHeight - position.beforeHeight);
   }
   settleChatScroll(box, !position || position.follow);
 }
@@ -4643,7 +4705,10 @@ function restoreChatPosition(box, position, prependedHeight) {
 function chatFollowsTail(box) {
   const top = box.scrollTop, last = box.lastChatScrollTop;
   const atBottom = box.scrollHeight - box.clientHeight - top <= 2;
-  if (last === undefined || (top !== last && (top < last || atBottom))) box.followingTail = atBottom;
+  if (last === undefined || (top !== last && (top < last || atBottom))) {
+    box.followingTail = atBottom;
+    if (!atBottom) box.style.overflowAnchor = '';
+  }
   box.lastChatScrollTop = top;
   return box.followingTail;
 }
@@ -4737,20 +4802,6 @@ function mountChatToolbar() {
   $('#chat-toolbar').replaceChildren(...(actions ? [actions] : []));
   if (actions) paintChatTrail(chatView);
 }
-function rememberChatMessageSizes(box) {
-  // Detaching a cached page loses the browser's remembered intrinsic sizes.
-  // Batch reads before writes so six huge messages do not cause six layouts.
-  const rows = Array.from(box.querySelectorAll('.chat-transcript > .chat-message'));
-  const heights = rows.map(row => {
-    const style = getComputedStyle(row);
-    // Intrinsic sizes describe the content box, even with border-box sizing.
-    return row.getBoundingClientRect().height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
-      - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
-  });
-  rows.forEach((row, i) => {
-    if (heights[i] > 0) row.style.containIntrinsicBlockSize = `auto ${heights[i]}px`;
-  });
-}
 function rememberChatPage() {
   stopChatHistoryFollow();
   if(state.type!=='sessions'||!$('#chat-messages'))return;
@@ -4766,9 +4817,9 @@ function rememberChatPage() {
     if (item) item.running = true;
   }
   if (run?.metaSeen || run?.reconnect) run.abort.abort();
-  rememberChatMessageSizes(box);
+  const position = captureChatPosition(box, 'cache');
   chatPageCache.delete(key);
-  chatPageCache.set(key,{view:chatView,nodes:Array.from($('#render').childNodes),title:$('#title').firstChild.textContent,path:$('#fpath').textContent,position:captureChatPosition(box), reconcile:!!chatView.run || !!chatView.needsReconcile});
+  chatPageCache.set(key,{view:chatView,nodes:Array.from($('#render').childNodes),title:$('#title').firstChild.textContent,path:$('#fpath').textContent,position, reconcile:!!chatView.run || !!chatView.needsReconcile});
   if (chatPageCache.size > 8) {
     // A provisional ID cannot be restored from the server yet. Prefer evicting a replayable page.
     const candidate = [...chatPageCache].find(([, page]) => !page.view.optimisticItem || !page.view.run || page.view.run.metaSeen);
@@ -5867,13 +5918,13 @@ async function loadOlderChat(v) {
     const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?before=${v.historyBefore}`);
     if (chatView !== v || !button.isConnected) return;
     updateChatMonitors(v, Array.isArray(d.monitors) ? d : { messages:[...d.messages, ...v.messages] });
-    const box = $('#chat-messages'), position = captureChatPosition(box, false), height = box.scrollHeight;
+    const box = $('#chat-messages'), position = captureChatPosition(box, 'prepend');
     const older = document.createElement('div');
     d.messages.forEach(m => { const body = appendChatMessage(older, m.role, m.text, m); paintChatImages(body, m.images || []); paintChatReasoning(body, m.reasoning || []); (m.tools || []).forEach(tool => paintChatTool(body, tool)); });
     button.after(...older.childNodes);
     v.messages.unshift(...d.messages); v.historyBefore = d.historyBefore; v.truncated = d.truncated;
     if (!d.truncated) button.remove();
-    restoreChatPosition(box, position, height);
+    restoreChatPosition(box, position);
   } catch (e) { toast(e.message, false); }
   finally { v.loadingOlder = false; button.disabled = false; }
 }

@@ -22,6 +22,74 @@ test('caching a long transcript keeps block heights and batches layout reads bef
  assert.deepEqual(events,['read0','read1','read2','write0:auto 24974.5px','write1:auto 29974px']);
  assert.equal(context.followStops,1,'switching views stops the previous transcript poll');
 });
+function longTranscript() {
+  const {context, nodes} = setup();
+  const box = nodes.box, rows = [];
+  let scroll = 8200;
+  const total = list => list.reduce((sum, row) => sum + row.height, 0);
+  function message(messageKey, height = 150, text = messageKey) {
+    return {
+      dataset: {messageKey}, style: {},
+      querySelector: () => ({timing: {role: 'assistant', text}}),
+      get height() { return parseFloat(this.style.containIntrinsicBlockSize?.split(' ')[1]) || height; },
+      getBoundingClientRect() {
+        const top = total(rows.slice(0, rows.indexOf(this))) - scroll;
+        return {top, bottom: top + this.height, height: this.height};
+      },
+    };
+  }
+  rows.push(message('repeat', 200), message('repeat', 12000), message('end', 100));
+  context.getComputedStyle = () => ({paddingTop:'0', paddingBottom:'0', borderTopWidth:'0', borderBottomWidth:'0'});
+  box.querySelectorAll = selector => selector === '.chat-transcript > .chat-message' ? rows : [];
+  Object.defineProperties(box, {
+    scrollHeight: {get: () => total(rows)},
+    scrollTop: {
+      get: () => scroll,
+      set: value => { scroll = Math.max(0, Math.min(value, box.scrollHeight - box.clientHeight)); },
+    },
+  });
+  return {context, box, rows, message};
+}
+test('a transcript redraw restores measured heights before scrolling deep into a repeated reply', () => {
+  const {context, box, rows, message} = longTranscript();
+  const snapshot = context.captureChatPosition(box);
+  for (let pass = 0; pass < 2; pass++) {
+    rows.splice(0, rows.length, message('other'), message('repeat'), message('repeat'), message('end'), message('new'));
+    box.scrollTop = 0;
+    context.restoreChatPosition(box, snapshot);
+    assert.equal(rows[2].getBoundingClientRect().top, -8000);
+    assert.equal(rows[2].height, 12000);
+    assert.equal(rows[1].height, 200);
+    assert.equal(box.followingTail, false);
+  }
+});
+test('loading older messages keeps the visible node even when earlier text repeats', () => {
+  const {context, box, rows, message} = longTranscript();
+  const visible = rows[1];
+  context.getComputedStyle = () => assert.fail('prepending leaves measured nodes intact');
+  const snapshot = context.captureChatPosition(box, 'prepend');
+  rows.unshift(message('repeat', 700));
+  context.restoreChatPosition(box, snapshot);
+  assert.equal(visible.getBoundingClientRect().top, -8000);
+});
+test('native IDs can replace web IDs without stealing an exact match with the same text', () => {
+  const {context, box, rows, message} = longTranscript();
+  rows[0] = message('web', 200, 'repeat');
+  const snapshot = context.captureChatPosition(box);
+  rows.splice(0, rows.length, message('native', 150, 'repeat'), message('repeat'), message('end'));
+  box.scrollTop = 0;
+  context.restoreChatPosition(box, snapshot);
+  assert.equal(rows[0].height, 200);
+  assert.equal(rows[1].getBoundingClientRect().top, -8000);
+});
+test('the first scroll up enables browser anchoring before offscreen messages resize', () => {
+  const {context, box} = longTranscript();
+  context.settleChatScroll(box, true);
+  assert.equal(box.style.overflowAnchor, 'none');
+  box.scrollTop -= 8;
+  assert.equal(context.chatFollowsTail(box), false);
+  assert.equal(box.style.overflowAnchor, '');
+});
 test('conversation cache is bounded and does not restore a missing or evicted view',()=>{
  const {context,run}=setup();for(let i=0;i<10;i++){context.chatView={sessionId:'session-'+i};run('rememberChatPage()');}assert.equal(run('chatPageCache.size'),8);assert.equal(run("restoreChatPage('session-0')"),false);assert.equal(run("restoreChatPage('session-9')"),true);
 });
