@@ -180,3 +180,13 @@ test('composer and picker share the next model, not a transcript alias or forced
   v.modelState.mode = 'terminal'; assert.equal(model(),'previous');
   v.modelState.sessionId = 'other'; assert.equal(ctx.chatDockSummary(v,null).model,'模型');
 });
+
+test('compact picker labels shorten only default model text and complete email addresses', () => {
+  const ctx = vm.createContext({ rt:zh=>zh });
+  vm.runInContext(modelSource, ctx);
+  assert.equal(ctx.compactPickerLabel('route','alex@example.org'),'alex');
+  assert.equal(ctx.compactPickerLabel('route','Office @ East'),'Office @ East');
+  assert.equal(ctx.compactPickerLabel('model','project@v1.0'),'project@v1.0');
+  assert.equal(ctx.compactPickerLabel('model','跟随默认设置'),'默认');
+  assert.equal(ctx.compactPickerLabel('location','linux'),'linux');
+});

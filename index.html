@@ -1350,6 +1350,9 @@ ICONS.chevron = '<path d="m6 9 6 6 6-6"/>';
 ICONS.refresh = '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 8A7 7 0 0 1 18 7l2 3M4 14l2 3a7 7 0 0 0 11.9-1"/>';
 ICONS.sort = '<path d="M5 5h14M5 11h9M5 17h5m7-4v7m-3-3 3 3 3-3"/>';
 ICONS.plus = '<path d="M12 5v14M5 12h14"/>';
+ICONS.machine = '<rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3m-5 0h10"/>';
+ICONS.model = '<path d="m12 2 9 5v10l-9 5-9-5V7Zm0 10 9-5m-9 5L3 7m9 5v10"/>';
+ICONS.account = '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="9" r="3"/><path d="M5.5 19a7 7 0 0 1 13 0"/>';
 ICONS.details = '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.3"/>';
 ICONS.guide = '<path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/>';
 function icon(type) { return `<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[type] || ICONS.folder}</svg>`; }
@@ -4208,6 +4211,14 @@ function chatDockSummary(v, route) {
   };
 }
 
+function compactPickerLabel(key, value) {
+  if (key === 'model' && value === rt('跟随默认设置', 'Use default settings', '既定の設定に従う')) {
+    return rt('默认', 'Default', '既定');
+  }
+  if (key === 'route' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return value.split('@')[0];
+  return value;
+}
+
 function bindChatDock(v, panel, locationButton) {
   const context = document.createElement('div');
   context.className = 'composer-context';
@@ -4230,8 +4241,10 @@ function bindChatDock(v, panel, locationButton) {
     const values = chatDockSummary(v, routeOf(v.sessionId));
     const titles = { location:values.description, model:ui(...panelCopy.model), route:ui(...panelCopy.preferredProxy) };
     for (const [key, button] of Object.entries(buttons)) {
-      const label = button.querySelector('span');
+      const label = button.querySelector('.picker-full'), compact = button.querySelector('.picker-short');
+      const short = compactPickerLabel(key, values[key]);
       if (label.textContent !== values[key]) label.textContent = values[key];
+      if (compact.textContent !== short) compact.textContent = short;
       button.title = [titles[key], values[key]].filter(Boolean).join(' · ');
       button.setAttribute('aria-label', button.title);
     }
@@ -4265,6 +4278,8 @@ function bindChatDock(v, panel, locationButton) {
   }
   for (const [key, button] of Object.entries(buttons)) {
     button.className = 'composer-picker';
+    button.innerHTML = icon({ location:'machine', model:'model', route:'account' }[key])
+      + '<span class="picker-full"></span><span class="picker-short"></span>';
     button.dataset.picker = key;
     button.onclick = event => {
       show(v.dockSection === key ? '' : key);
@@ -5083,7 +5098,7 @@ async function refreshSessionList() {
     if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open]')) return;
     if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession) return;
     retainStartingChats(items);
-    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.titleUpdatedAt, item.machineId, item.engine, item.cwd, item.repository, item.gitBranch, item.pinnedAt, item.favoriteAt, item.running, item.upstreamWait, item.previousSessionId, item.last]));
+    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.titleUpdatedAt, item.machineId, item.engine, item.cwd, item.repository, item.gitBranch, item.pinnedAt, item.favoriteAt, item.running, item.stopTarget, item.upstreamWait, item.previousSessionId, item.last]));
     const favoritesChanged = sessionLibrary.sync(sessionFavorites);
     const tagsChanged = sessionTagView.sync(sessionTags);
     if (tagsChanged) conversationSearch.refreshTags();
@@ -5762,7 +5777,7 @@ function renderChat(position = null) {
     <details class="chat-monitors" id="chat-monitors" data-session="${esc(v.sessionId || '')}" hidden><summary>${icon('inspector')}<strong></strong><span class="monitor-name"></span><small></small>${icon('chevron')}</summary><ul></ul></details>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"><div class="chat-transcript"></div></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" data-i18n-title="top" data-i18n-aria-label="top">↑</button><button type="button" id="chat-scroll-bottom" data-i18n-title="bottom" data-i18n-aria-label="bottom">↓</button></div></div>
     <form class="chat-compose${launch ? '' : ' chat-dock'}" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" data-i18n-aria-label="resize" aria-controls="chat-prompt" data-i18n-title="resizeHint"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending data-i18n="clearPending"></button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p data-i18n="clearExplanation"></p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel data-i18n="cancel"></button><button type="button" class="btn" data-queue-accept data-i18n="confirmClear"></button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div>${launch ? '' : '<div class="composer-line">'}<textarea data-i18n-aria-label="message" data-i18n-title="keyboard" autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" data-i18n-placeholder="${existing ? 'continuePrompt' : 'newPrompt'}"></textarea>${launch ? '' : chatStatus}
-      <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${launch ? '＋' : icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}${launch ? chatStatus : ''}${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden data-i18n="stop"></button><button class="btn" type="button" id="chat-steer" data-i18n-title="interruptTitle" hidden data-i18n="interrupt"></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-insert" d="M20 5v7a3 3 0 0 1-3 3H4m5-5-5 5 5 5"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
+      <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${launch ? '＋' : icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}${launch ? chatStatus : ''}${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden></button><button class="btn" type="button" id="chat-steer" data-i18n-title="interruptTitle" hidden data-i18n="interrupt"></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-insert" d="M20 5v7a3 3 0 0 1-3 3H4m5-5-5 5 5 5"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
     ${launch ? '' : '</div>'}</form>
   </section>`;
   applyPanelCopy($('#render'));
@@ -6268,32 +6283,46 @@ function updateChatStopControl(v) {
     observed.dataset.activity = wait ? 'waiting' : 'running';
     if (observed.textContent !== label) observed.textContent = label;
   }
-  const native = run?.nativeAttached || run?.taskState?.nativeAttached;
-  button.hidden = !turn && !external;
+  const native = turn && (run.nativeAttached || run.taskState?.nativeAttached);
+  const target = observedStopTarget(v, item);
+  button.hidden = !turn && !target;
   button.disabled = !!v.stopRequest;
-  button.title = turn && !native ? rt('停止本次任务及其排队消息', 'Stop this task and its queued messages', 'このタスクと待機中のメッセージを停止') : '';
-  button.textContent = v.stopRequest ? rt('正在处理…', 'Stopping…', '処理中…')
-    : native && turn ? rt('停止选项', 'Stop options', '停止オプション')
-    : external ? rt('查看停止方式', 'How to stop', '停止方法')
-    : run && !run.metaSeen ? rt('取消请求', 'Cancel request', 'リクエストを取り消す')
-    : rt('停止任务', 'Stop task', 'タスクを停止');
+  button.classList.toggle('stop-icon', !native);
+  button.textContent = native ? rt('断开同步', 'Disconnect sync', '同期を切断') : '';
+  button.title = v.stopRequest ? rt('正在处理…', 'Stopping…', '処理中…')
+    : native ? rt('断开同步，原终端继续运行', 'Disconnect sync and leave the terminal running', '同期を切断し、端末での実行を続けます')
+    : turn && !run.metaSeen ? rt('取消请求', 'Cancel request', 'リクエストを取り消す')
+    : rt('停止本次任务及其排队消息', 'Stop this task and its queued messages', 'このタスクと待機中のメッセージを停止');
+  button.setAttribute('aria-label', button.title);
 }
-function openChatStop(v) {
+function observedStopTarget(v, item) {
+  const target = item?.running && item.stopTarget;
+  if (!target?.jobId || !target.messageId || target.jobId === v.stoppedJobId || target.messageId === v.lastEndedMessageId) return null;
+  return target;
+}
+async function openChatStop(v) {
+  if (v !== chatView || v.stopRequest) return;
   const run = v.run, turn = pendingChatTurn(run);
-  if (turn && !run.nativeAttached && !run.taskState?.nativeAttached) return stopChat(v, run, turn);
-  const dialog = document.createElement('dialog');
-  dialog.className = 'session-dialog';
-  dialog.setAttribute('aria-labelledby', 'chat-stop-title');
-  const engine = engineLabel(run?.engine || v.engine);
-  const hint = turn
-    ? rt(`要中断当前回复，请在原来的 ${engine} 窗口按 Esc。后台任务可在原窗口的任务列表中管理。`, `Press Esc in the original ${engine} window to interrupt the reply. Manage background tasks in that window’s task list.`, `元の ${engine} ウィンドウで Esc を押すと応答が中断されます。バックグラウンドタスクは元のウィンドウのタスク一覧で管理できます。`)
-    : rt(`请在启动这轮任务的入口停止。如果任务在 ${engine} 交互终端运行，可在该窗口按 Esc 中断当前回复。`, `Stop this task where you started it. In an interactive ${engine} terminal, press Esc to interrupt the reply.`, `タスクを開始した場所で停止してください。${engine} の対話端末で実行している場合は、そのウィンドウで Esc を押してください。`);
-  dialog.innerHTML = `<h3 id="chat-stop-title">${esc(rt('停止当前任务', 'Stop the current task', '現在のタスクを停止'))}</h3><p>${esc(hint)}</p>${turn ? '<p>' + esc(rt('断开同步会取消面板中等待投递的消息。原终端会继续处理已收到的消息。', 'Disconnecting cancels messages still waiting in the panel. The terminal keeps processing messages it has received.', '同期を切断するとパネル内の未送信メッセージは取り消されます。元の端末では受信済みの処理が続きます。')) + '</p>' : ''}<form method="dialog" class="session-dialog-footer">${turn ? '<button class="btn" value="detach">' + esc(rt('断开同步', 'Disconnect sync', '同期を切断')) + '</button>' : ''}<button class="btn primary" value="close" autofocus>${esc(rt('关闭', 'Close', '閉じる'))}</button></form>`;
-  dialog.addEventListener('close', () => {
-    dialog.remove();
-    if (turn && dialog.returnValue === 'detach' && chatView === v && v.run === run && pendingChatTurn(run)?.id === turn.id) stopChat(v, run, turn);
-  }, { once: true });
-  $('.chat-shell').append(dialog); dialog.showModal();
+  if (turn) return stopChat(v, run, turn);
+  const id = v.sessionId;
+  const target = observedStopTarget(v, state.items.find(row => row.key === id));
+  if (!target) return;
+  const request = api('POST', `chat/${encodeURIComponent(id)}/stop`, {
+    jobId: target.jobId, messageId: target.messageId, nativeAttached: false,
+  }).then(result => {
+    if (result.stopped && v.sessionId === id) v.stoppedJobId = target.jobId;
+    if (chatView === v && v.sessionId === id) toast(result.stopped
+      ? rt('已停止', 'Stopped', '停止しました')
+      : rt('任务已变化，未停止其他任务', 'Task changed. No other task was stopped.', 'タスクが変わったため停止しませんでした'), result.stopped);
+    return result.stopped;
+  }).catch(error => { if (chatView === v) toast(error.message, false); return false; });
+  v.stopRequest = request;
+  updateChatStopControl(v);
+  try { await request; } finally {
+    if (v.stopRequest === request) v.stopRequest = null;
+    updateChatStopControl(v);
+    refreshSessionList();
+  }
 }
 async function stopChat(v, run, turn) {
   if (!turn || !run || v.run !== run || v.stopRequest || run.stopped) return;
@@ -6308,7 +6337,7 @@ async function stopChat(v, run, turn) {
       if (v.run === run && !turn.finished && native === !!(run.nativeAttached || run.taskState?.nativeAttached)) result = await stop();
     }
     if (!result.stopped && !run.stopped) {
-      if (chatView === v) toast(rt('任务状态已变化，请查看当前的停止选项。', 'The task state changed. Check its current stop options.', 'タスクの状態が変わりました。現在の停止オプションを確認してください。'), false);
+      if (chatView === v) toast(rt('任务已变化，未停止其他任务', 'Task changed. No other task was stopped.', 'タスクが変わったため停止しませんでした'), false);
       return false;
     }
     if (v.run === run && !run.ended) run.markStopped({});
@@ -6404,7 +6433,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     else delete status.dataset.activity;
     if (run.reconnecting) status.textContent = run.lastStatus;
     else if (run.terminalContinued && !run.ended) status.textContent = rt('已同步原终端的新对话', 'Synced the latest terminal conversation', '元の端末の最新の会話を同期しました');
-    else if (active) status.textContent = `${engineLabel(v.engine)} · ${active.upstreamWait ? upstreamWaitLabel(active.upstreamWait) : active.phase} · ${Math.floor((Date.now() - active.startedAt) / 1000)}s`;
+    else if (active) {
+      const phase = active.upstreamWait ? upstreamWaitLabel(active.upstreamWait) : active.phase;
+      status.textContent = `${phase} · ${Math.floor((Date.now() - active.startedAt) / 1000)}s`;
+    }
     else if (run.lastStatus) status.textContent = run.lastStatus;
   };
   run.updateStatus = updateStatus;

@@ -2210,7 +2210,9 @@ async function listPanelSessions() {
     const run = row.running && manager.current(row.id);
     const messageId = run && !run.stopped && run.session?.currentId;
     const wait = messageId && run.job.upstreamWait(messageId);
-    return wait ? { ...row, upstreamWait: { messageId, ...wait } } : row;
+    const stopTarget = messageId && !run.session.nativeAttached && run.job.openTurns().includes(messageId)
+      ? { jobId:run.job.meta.jobId, messageId } : undefined;
+    return { ...row, stopTarget, upstreamWait:wait ? { messageId, ...wait } : undefined };
   });
 }
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
@@ -4265,7 +4267,7 @@ const server = http.createServer(async (req, res) => {
           pinnedAt: Object.hasOwn(pins, s.id) ? pins[s.id] : 0,
           favoriteAt: Object.hasOwn(favorites, s.id) ? favorites[s.id] : 0,
           description: `${s.machineId} · ${path.basename(s.repository || s.project || '') || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''}${s.workspaceLabel ? ' · ' + s.workspaceLabel : ''} · ${s.last ? new Date(s.last).toISOString().slice(0, 16).replace('T',' ') : '?'}${s.latestPrompt ? ' · ' + s.latestPrompt.slice(0, 100) : ''}`,
-          machineId: s.machineId, cwd: s.project, repository: s.repository, running: s.running, upstreamWait: s.running ? s.upstreamWait : undefined, gitBranch: s.gitBranch, sessionName: s.sessionName,
+          machineId: s.machineId, cwd: s.project, repository: s.repository, running: s.running, stopTarget: s.running ? s.stopTarget : undefined, upstreamWait: s.running ? s.upstreamWait : undefined, gitBranch: s.gitBranch, sessionName: s.sessionName,
           origin: 'user',
           titleSource: s.titleSource, titleUpdatedAt:s.titleUpdatedAt, ...(s.titleNeedsHistory && { titleNeedsHistory:true }),
           engine: s.engine,

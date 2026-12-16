@@ -127,7 +127,7 @@ group('access', [
 ]);
 group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
-  ['list','GET','sessions','列出会话名称、标签和运行状态。新会话以引擎确认的 ID 为准。自动名称取用户正文或任务主题。等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
+  ['list','GET','sessions','列出会话名称、标签和运行状态，可停止的托管轮次带 stopTarget。新会话以引擎确认的 ID 为准。自动名称取用户正文或任务主题。等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗直接显示调用记录并支持下拉选择','','read'],
   ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。Claude 原生历史附本会话的 monitors。view=inputs 只返回用户输入、时间和原消息位置。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
@@ -159,7 +159,7 @@ group('chat', [
   ['start','POST','chat','启动会话并订阅 SSE。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, cwd?, machineId?, workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
   ['active','GET','chat/status','查看运行中会话','','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
   ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息','prompt, messageId, mode?, jobId?'],
-  ['stop','POST','chat/:id/stop','停止指定会话','jobId?, messageId?, nativeAttached?'],
+  ['stop','POST','chat/:id/stop','停止会话任务，可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次','jobId?, messageId?, nativeAttached?'],
   ['permission','POST','chat/:id/permission','回答引擎的审批请求','id, behavior'],
   ['clear-pending','POST','chat/:id/clear-pending','清理待接收输入','ids[]'],
 ]);
