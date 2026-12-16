@@ -45,3 +45,7 @@
 [![手绘产品演示封面，点击观看跨端接手、多机执行、模型代理和助理审批](product-tour-zh.png)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4)
 
 2 分 40 秒，中文旁白，中英字幕。[下载视频](https://raw.githubusercontent.com/13days/my-agents/c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4) · [下载字幕](my-agents-intro.srt)
+
+## 在网页改换执行机器
+
+手动切换受信在线节点的 Claude 会话时，完整权限面板会尝试校验原始记录并在目标机器创建新 ID 的副本。不会复制项目文件、进程或工具状态。源任务仍在运行时拒绝切换。离线、跨引擎、记录不完整或迁移不可用时，会说明只交接检查点或没有可用历史。检查点排除未确认输入，不重放旧命令。网页另按父链只读加载旧阶段；原生副本与原记录可能重叠。

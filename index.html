@@ -4983,7 +4983,7 @@ function adoptChatSessionId(v, payload) {
   if (item && payload.handoff) {
     const named = listedConversation(previous, rows);
     const stage = destination || { key:payload.sessionId, name:named.name, titleSource:named.titleSource, titleUpdatedAt:named.titleUpdatedAt, origin:'user' };
-    Object.assign(stage, { previousSessionId:payload.handoff.previousSessionId || previous, engine:payload.engine,
+    Object.assign(stage, { previousSessionId:payload.handoff.previousSessionId || previous, handoffContext:payload.handoff.context, engine:payload.engine,
       machineId:payload.machineId, cwd:payload.cwd, repository:payload.worktree?.repository || payload.cwd, running:true, last:Date.now() });
     if (!destination) { rows.unshift(stage); v.optimisticItem = stage; }
   } else if (!payload.handoff) {
@@ -6163,24 +6163,36 @@ function startChatHistoryFollow(v) {
         messages = mergeFollowedMessages(v.messages, data.messages);
       }
       if (data.transcriptModel) { v.transcriptModel = data.transcriptModel; if (v.settingsOpen) paintChatModel(v); else $('#chat-settings-toggle')?.refreshSummary?.(); }
-      v.followRevision = data.revision || '';
-      if (JSON.stringify(messages) === JSON.stringify(v.messages)) return;
-      const box = $('#chat-messages'), position = captureChatPosition(box);
+      const box = $('#chat-messages'), transcript = box.firstElementChild;
+      const prefix = globalThis.ChatTimeline?.prefix(transcript, v.messages, messages) || 0;
+      if ((prefix === messages.length && prefix === v.messages.length && (v.historyBefore || 0) === (data.historyBefore || 0)) ||
+          (!globalThis.ChatTimeline && JSON.stringify(messages) === JSON.stringify(v.messages))) {
+        v.followRevision = data.revision || ''; return;
+      }
+      const position = captureChatPosition(box);
       const historyBefore = Math.max(0, (data.messageCount || messages.length) - messages.length);
       const rendered = document.createElement('div');
-      if (historyBefore > 0) {
+      const keep = prefix && historyBefore === (v.historyBefore || 0) ? prefix : 0;
+      if (!keep && historyBefore > 0) {
         const older = document.createElement('button'); older.type = 'button'; older.id = 'chat-older'; older.className = 'btn chat-older';
         older.textContent = rt('加载更早的消息', 'Load earlier messages', '以前のメッセージを読み込む'); older.onclick = () => loadOlderChat(v); rendered.append(older);
       }
-      appendChatHistory(rendered, messages);
+      appendChatHistory(rendered, messages.slice(keep), keep);
       if (native()) {
         const active = run.turns.get(run.activeId);
         const at = active && !active.finished ? messages.findIndex(message => message.relayMessageId === active.id) : -1;
         const hasReply = at >= 0 && messages.slice(at + 1).some(message => message.role === 'assistant');
         if (active && !active.finished && at >= 0 && !hasReply && !run.terminalContinued && active.article) rendered.append(active.article);
       }
-      if (box.timeline) rendered.prepend(box.timeline.node);
-      box.firstElementChild.replaceChildren(...rendered.childNodes);
+      if (keep) {
+        const rows = transcript.querySelectorAll(':scope > article.chat-message');
+        for (let i = keep; i < rows.length; i++) rows[i].remove();
+        transcript.append(...rendered.childNodes);
+      } else {
+        if (box.timeline) rendered.prepend(box.timeline.node);
+        box.firstElementChild.replaceChildren(...rendered.childNodes);
+      }
+      v.followRevision = data.revision || '';
       v.messages = messages; v.truncated = historyBefore > 0; v.historyBefore = historyBefore;
       restoreChatPosition(box, position); box.refreshLinks?.();
     } catch { /* Read-only observation retries; it never replays input. */ }
@@ -6606,7 +6618,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       run.nativeAttached = !!payload.nativeAttached;
       run.model = payload.requestedModel ?? run.model;
       // Engines may mint the thread id on the CLI side: replace the id the browser pre-allocated for a new chat.
-      if (payload.sessionId && v.sessionId !== payload.sessionId) adoptChatSessionId(v, payload);
+      if (payload.sessionId && v.sessionId !== payload.sessionId) {
+        if (turn && payload.handoff) globalThis.ChatTimeline?.beginStage(v, turn);
+        adoptChatSessionId(v, payload);
+      }
       if (payload.sessionId) delete v.draftId;
       if (payload.engine) v.engine = payload.engine;
       if (payload.cwd) v.cwd = payload.cwd;
@@ -6617,7 +6632,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       const key = 'panel-session-model:' + v.engine + ':' + v.sessionId;
       if (!run.nativeAttached && localStorage.getItem(key) === run.model) localStorage.removeItem(key);
       if (shown) { resetChatModelPicker(v); paintChatModel(v); refreshChatModelState(v, { fresh: true }); }
-      if (payload.handoff && shown) toast(rt(`执行位置已切换：${payload.handoff.from} → ${payload.handoff.to}；上下文：${payload.handoff.context === 'checkpoint' ? '对话检查点' : '未恢复'}`, `Execution moved: ${payload.handoff.from} → ${payload.handoff.to}; context: ${payload.handoff.context}`, `実行先を変更：${payload.handoff.from} → ${payload.handoff.to}、コンテキスト：${payload.handoff.context === 'checkpoint' ? '会話のチェックポイント' : '未復元'}`));
+      if (payload.handoff && shown) toast(rt(`执行位置已切换：${payload.handoff.from} → ${payload.handoff.to}；上下文：${payload.handoff.context === 'native' ? '原生副本' : payload.handoff.context === 'checkpoint' ? '对话检查点' : '未恢复'}`, `Execution moved: ${payload.handoff.from} → ${payload.handoff.to}; context: ${payload.handoff.context}`, `実行先を変更：${payload.handoff.from} → ${payload.handoff.to}、コンテキスト：${payload.handoff.context === 'native' ? 'ネイティブコピー' : payload.handoff.context === 'checkpoint' ? '会話のチェックポイント' : '未復元'}`));
       if (payload.handoff || payload.worktree !== undefined) v.worktree = payload.worktree || null;
       if (payload.handoff || payload.workspaceId !== undefined) v.workspaceId = payload.workspaceId || '';
       if (shown && payload.handoff) {
@@ -6970,6 +6985,13 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
   const session = sourceId || chatView?.sessionId;
   const paint = () => {
     body.innerHTML = role === 'assistant' ? md(text, session) : messageLinks(timing.interrupted && !text && !timing.images?.length ? rt('未找到这条消息的原文', 'Original message unavailable', '元のメッセージが見つかりません') : ConversationState.messageText(text, timing.images)).replace(/\n/g, '<br>');
+    if (role === 'user' && timing.handoffLength && text?.[timing.handoffLength] === '\n') {
+      const details = document.createElement('details'), title = document.createElement('summary');
+      title.textContent = rt('查看切机交接原文','Show handoff context','引き継ぎ内容を表示');
+      details.append(title, text.slice(0, timing.handoffLength));
+      body.innerHTML = messageLinks(text.slice(timing.handoffLength + 1)).replace(/\n/g, '<br>');
+      body.prepend(details);
+    }
     if (!history) return;
     paintChatImages(body, timing.images || []);
     paintChatReasoning(body, timing.reasoning || []);
@@ -6977,6 +6999,7 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
   };
   article.dataset.messageKey = role + ':' + (timing.relayMessageId || timing.id || timing.messageId || timing.timestamp || timing.tools?.[0]?.id || String(text).slice(0, 120));
   article.append(label, body); box.append(article); paintChatTiming(body, { role, ...timing });
+  if (history && !sourceId) article.historyRecord = timing;
   if (!sourceId) globalThis.ChatActions?.decorate(article, label, timing, engine, rt);
   if (history !== 'window' || !globalThis.ChatWindow?.defer(body, paint)) paint();
   return body;

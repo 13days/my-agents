@@ -132,7 +132,7 @@ group('access', [
 group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
   ['list','GET','sessions','列出会话名称、标签和运行状态，可停止的托管轮次带 stopTarget。新会话以引擎确认的 ID 为准。自动名称取用户正文或任务主题。等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
-  ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗直接显示调用记录并支持下拉选择','','read'],
+  ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗支持调用记录和筛选。网页支持跨页查找、引用、@ 最近路径、图片标注、任务与上下文诊断；标签页草稿和本地待发队列不跨端同步','','read'],
   ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。跨机器历史按 previousSessionId 逐段独立分页。Claude 原生历史附本会话的 monitors。view=inputs 只返回用户输入、时间和原消息位置。pending=1 同时读取已排队但未执行的托管输入。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs, pending=1','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
   ['media','GET','sessions/:id/media','从执行机器读取最终回复链接的媒体、文档或 ZIP，支持相对路径和 Range','?path, download=1','owner'],
@@ -161,7 +161,7 @@ group('jobs', [
   ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors）','?localOnly=1','read'],
 ]);
 group('chat', [
-  ['start','POST','chat','启动会话并订阅 SSE。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, cwd?, machineId?, workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
+  ['start','POST','chat','启动会话并订阅 SSE。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
   ['active','GET','chat/status','列出本机管理或执行中的会话 ID（去重）','','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
   ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息','prompt, messageId, mode?, jobId?'],
   ['stop','POST','chat/:id/stop','停止会话任务，可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次','jobId?, messageId?, nativeAttached?'],

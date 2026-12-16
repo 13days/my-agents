@@ -854,6 +854,12 @@ function sessionMessages(id, options = {}) {
         if (tool) { tool.output = clipToolOutput(block.content); tool.state = block.is_error ? 'error' : 'done'; }
       }
       const t = relay?.text || transcriptUserText(d.message.content);
+      // Preserve the searchable original. Only mark a separate handoff block,
+      // never guess where a multi-line human prompt starts.
+      const first = !relay && Array.isArray(d.message.content) && d.message.content[0];
+      const handoffBlock = first?.type === 'text' && /^执行位置已从 [^\n]+ 切换到 [^\n]+。(这是新的原生 Agent 会话。|已导入原生会话副本。|未原生接续（)/.test(first.text)
+        ? transcriptUserText([first]) : '';
+      const handoffLength = handoffBlock && t.startsWith(handoffBlock + '\n') ? handoffBlock.length : 0;
       const images = (Array.isArray(d.message.content) ? d.message.content : []).filter(b => b?.type === 'image' && b.source?.type === 'base64' && ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(b.source.media_type)).map(b => ({ mimeType: b.source.media_type, data: b.source.data }));
       // Claude can replace a prompt with an interrupt marker before persisting its text.
       // Keep its exact position, even when several prompts were dropped together.
@@ -867,7 +873,7 @@ function sessionMessages(id, options = {}) {
         }
       }
       if ((t || images.length) && d.uuid) nativeUsers.add(d.uuid);
-      if (t || images.length) messages.push({ role: 'user', text: t, images, ...(relay ? { source: relay.source, relayMessageId: relay.relayMessageId } : {}), ...(timestamp ? { timestamp } : {}) });
+      if (t || images.length) messages.push({ role: 'user', text: t, images, ...(handoffLength && { handoffLength }), ...(relay ? { source: relay.source, relayMessageId: relay.relayMessageId } : {}), ...(timestamp ? { timestamp } : {}) });
     } else if (d.type === 'assistant' && Array.isArray(d.message.content)) {
       if (noResponseMarker(d.message)) {
         const last = messages.at(-1);

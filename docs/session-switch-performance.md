@@ -38,3 +38,7 @@ node --test --test-concurrency=1 tests/*.test.js
 8. 在长回复中段向上滚动，记录屏幕中央的文字。让终端追加一条消息，分别检查后台同步、重连回放和加载更早消息后文字所在的位置。在手机宽度和包含多条相同短句的会话中重复检查。
 
 阅读位置由当前网页维护。`remote panel views` 仍提供同一视图入口，调用方法、参数和权限保持不变。
+
+## 长会话窗口化
+
+长历史保留消息外壳和实测高度，按可视范围挂载正文，保留展开工具、选区和流式输出。检查缓存切换、向上分页、原生查找及工具展开时的滚动锚点。设置 `CHAT_WINDOW_CHROME` 为 Chrome 路径并安装 Playwright 后运行 `node --test tests/chat-window.test.js`。需要对照时在控制台执行 `localStorage.setItem('chatWindow','off')` 并刷新；删除此键恢复。

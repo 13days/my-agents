@@ -104,3 +104,10 @@ test('an editable multiline quote preserves the original draft and fires input, 
     dispatchEvent(event) { assert.equal(event.type,'input'); },focus() {} };
   insert(input, quote('引用\r\n日本語\nEnglish')); assert.equal(input.value,'a\n> 引用\n> 日本語\n> English\n\nb');
 });
+
+test('path references use recent structured inputs only, not commands or multiline prompts', () => {
+  const {paths} = require('../chat-actions');
+  const messages = [{tools:[{input:{path:'src/old.js'}}]}, {tools:[{input:{file_path:'src/New.js'}},
+    {input:{command:'src/command'}}, {input:{path:'src/old.js'}}, {input:{directory:'src/bad\ntext'}}]}];
+  assert.deepEqual(paths(messages,'SRC'), ['src/New.js','src/old.js']);
+});

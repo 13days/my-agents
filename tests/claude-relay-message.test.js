@@ -21,4 +21,9 @@ test('native history retains IM user boundaries and does not glue answers across
  vm.runInContext(source.slice(source.indexOf('function transcriptUserText('),source.indexOf('// Codex rollouts are keyed')),c);
  const result=c.sessionMessages('session');assert.deepEqual(Array.from(result.messages,m=>[m.role,m.text]),[['user','首次提问'],['assistant','第一轮'],['user','接下来呢'],['assistant','第二轮'],['user','查到关键问题了吗'],['assistant','第三轮']]);
  assert.equal(result.messages[2].source,'feishu');assert.equal(c.latestTranscriptPrompt(file).title,'查到关键问题了吗');
+ const header='执行位置已从 a 切换到 b。这是新的原生 Agent 会话。\n摘要';
+ const prompt='第一行\n第二行';
+ fs.appendFileSync(file,'\n'+JSON.stringify({type:'user',message:{content:[header,prompt].map(text=>({type:'text',text}))}}));
+ const msg=c.sessionMessages('session').messages.at(-1);
+ assert.equal(msg.handoffLength,header.length);assert.equal(msg.text.slice(msg.handoffLength+1),prompt);
 });

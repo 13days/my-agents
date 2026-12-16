@@ -14,3 +14,6 @@
 .ca-results button { display:grid; width:100%; text-align:start; gap:4px; padding:9px; font-size:.8rem; color:var(--text); overflow-wrap:anywhere; }
 .ca-results b { color:var(--accent2); font-size:.7rem; }
 @media (pointer:coarse) { .ca-actions button { min-height:32px; } .ca-dialog :is(input,textarea) { font-size:16px; } }
+
+.ca-paths:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr); max-height:22vh; overflow:auto; }
+.ca-paths .btn { display:block; text-align:left; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }

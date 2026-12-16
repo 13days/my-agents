@@ -45,3 +45,7 @@ Run `codex` or `claude` in the project directory to start. When you return, use 
 [![Sketchbook product tour covering handoff, multiple machines, model proxies and assistant approvals](product-tour-en.png)](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4)
 
 2 min 40 sec, with Chinese narration and English and Chinese captions. [Download the video](https://raw.githubusercontent.com/13days/my-agents/c649f281ab28fba819469a0ad8400c5220aa55a1/docs/my-agents-intro.mp4) · [Download captions](my-agents-intro.srt)
+
+## Changing execution machines in the web panel
+
+A full-access manual Claude switch between trusted online nodes attempts to validate and import a native copy under a new ID. Files, processes and tool state do not move. A busy source blocks the switch. Offline, incomplete or unsupported transfers report a partial checkpoint or no history. Unconfirmed inputs are not replayed. Earlier stages load separately for reading and may overlap a native copy.

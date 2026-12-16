@@ -36,6 +36,18 @@ const ChatActions = (() => {
       messages = next.messages; before = next.historyBefore;
     }
   }
+  async function scanStages(chain, query, read, publish, active) {
+    for (const stage of chain) {
+      if (!active()) return;
+      const page = async before => {
+        const data = await read(stage.key, before);
+        if (!globalThis.ChatTimeline.validPage(data, stage.key, before)) throw Error('stage');
+        return data;
+      };
+      const latest = await page();
+      await scan(latest, query, page, (hits,before) => publish(hits.map(hit => ({...hit, stage, checkpoint:!!latest.checkpoint})),before), active);
+    }
+  }
   function locate(view, hit) {
     const message = view.messages[hit.index - offset(view)];
     return message?.role === hit.role && message.timestamp === hit.timestamp &&
@@ -92,9 +104,50 @@ const ChatActions = (() => {
         !result.sessionId || result.sessionId === sourceId) throw new Error('fork');
     return result.sessionId;
   }
+  // Suggest paths already visible in tool inputs; never scan the host or read files.
+  function paths(messages, query) {
+    const seen = new Set();
+    for (let i = messages.length - 1; i >= 0; i--) {
+      for (const { input } of messages[i].tools || []) {
+        const path = input?.file_path || input?.path || input?.directory;
+        if (typeof path !== 'string' || !path || path.length > 1024 || /[\x00-\x1f"<>]/.test(path)) continue;
+        if (path.toLowerCase().includes(query.toLowerCase())) seen.add(path);
+        if (seen.size === 6) return [...seen];
+      }
+    }
+    return [...seen];
+  }
+  function references(input, view, active) {
+    const list = el('div', '', 'ca-paths'); input.before(list); list.hidden = true;
+    const close = () => { list.hidden = true; list.replaceChildren(); };
+    input.addEventListener('input', () => {
+      close();
+      if (!active() || view.switchMachine || input.selectionStart !== input.selectionEnd) return;
+      const end = input.selectionStart, text = input.value;
+      const match = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0,end));
+      if (!match) return;
+      for (const path of paths(view.messages, match[1])) {
+        const button = el('button', path, 'btn'); button.title = path;
+        button.onclick = () => {
+          if (!active() || input.value !== text || view.switchMachine) return close();
+          input.setRangeText((/\s/.test(path) ? '"' + path + '"' : path) + ' ', end - match[1].length, end, 'end');
+          input.dispatchEvent(new Event('input', {bubbles:true})); input.focus();
+        };
+        list.append(button);
+      }
+      list.hidden = !list.childElementCount;
+    });
+    input.addEventListener('keydown', e => {
+      if (list.hidden || e.isComposing) return;
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); list.firstChild.focus(); }
+    });
+    list.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); input.focus(); } };
+  }
   function mount(box, view, { api, rt, toast, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current }) {
     const transcript = box.firstElementChild;
     const active = () => box.isConnected && current() === view;
+    references(document.querySelector('#chat-prompt'), view, active);
     const find = el('button', '', 'session-tool'); find.id = 'chat-find';
     find.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span></span>';
     document.querySelector('#chat-toolbar .chat-top-actions')?.prepend(find);
@@ -119,6 +172,19 @@ const ChatActions = (() => {
         if (jumping) return;
         jumping = true; stop(); input.disabled = true;
         status.textContent = rt('定位中…','Locating…','移動中…');
+        if (hit.stage) {
+          try {
+            const data = await api('GET', `sessions/${encodeURIComponent(hit.stage.key)}/messages?source=transcript&before=${hit.index+1}&limit=1`);
+            const message = locate(data, hit);
+            if (!active() || !dialog.open) return;
+            if (!message || data.id !== hit.stage.key || !!data.checkpoint !== hit.checkpoint) throw Error('changed');
+            const preview = modal([hit.stage.machineId || hit.stage.key, data.checkpoint ? rt('检查点','Checkpoint','チェックポイント') : rt('只读历史','Read-only history','読み取り専用履歴')].join(' · '),copy.close);
+            box.timeline.paint(preview, message.role, message.text, message, data.engine || hit.stage.engine, 'stage', data.id);
+            preview.showModal();
+          } catch { status.textContent = copy.changed; }
+          finally { jumping = input.disabled = false; }
+          return;
+        }
         while (active() && dialog.open && offset(view) > hit.index) {
           const before = offset(view);
           await loadOlderChat(view);
@@ -147,26 +213,36 @@ const ChatActions = (() => {
           const fragment = document.createDocumentFragment();
           for (const hit of hits) {
             const button = el('button');
-            button.append(el('b', (hit.role === 'user' ? rt('你','You','あなた') : rt('回复','Reply','回答')) + ` · ${hit.index + 1}`), el('span', hit.snippet));
+            button.append(el('b', (hit.role === 'user' ? rt('你','You','あなた') : rt('回复','Reply','回答')) + ` · ${hit.index + 1}` + (hit.stage ? ` · ${hit.stage.machineId || hit.stage.key}` : '')), el('span', hit.snippet));
             button.onclick = () => jump(hit); fragment.append(button);
           }
           count += hits.length; list.append(fragment);
           status.textContent = rt(`${count} 条匹配`,`${count} matches`,`${count} 件`) + (before ? ' · ' + loading : '');
         }
         timer = setTimeout(() => scan(view, query, before => api('GET', `sessions/${encodeURIComponent(view.sessionId)}/messages?before=${before}`, null, { signal }), publish, valid)
+          .then(() => scanStages(box.timeline?.chain || [], query, (id,before) => api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=30${before == null ? '' : '&before=' + before}`, null, {signal}), publish, valid))
           .catch(() => { if (valid()) status.textContent = rt('搜索未完成，请重试','Search incomplete. Try again.','検索が完了しませんでした。再試行してください。'); }), 180);
       }
       input.oninput = e => { if (!e.isComposing) search(); };
       input.oncompositionend = search;
       input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) list.firstElementChild?.click(); };
     };
+    // Keep a selection intact until the quote button has consumed it.
+    box.addEventListener('mousedown', event => {
+      if (event.target.closest('[data-chat-action=quote]')) event.preventDefault();
+    });
     box.addEventListener('click', event => {
       const action = event.target.closest('.ca-actions button')?.dataset.chatAction;
       const article = event.target.closest('article.chat-message');
       if (!action || !active() || article?.parentElement !== transcript) return;
       const message = article.actionMessage, pos = view.messages.indexOf(message), copy = names(rt);
       if (pos < 0 || !message.text?.trim()) return toast(copy.changed, false);
-      if (action === 'quote') return insert(document.getElementById('chat-prompt'), quote(message.text));
+      if (action === 'quote') {
+        const selection = getSelection(), body = article.querySelector('.chat-message-body');
+        const selected = selection && !selection.isCollapsed && body.contains(selection.anchorNode) && body.contains(selection.focusNode);
+        const original = message.handoffLength ? message.text.slice(message.handoffLength + 1) : message.text;
+        return insert(document.getElementById('chat-prompt'), quote(selected ? selection.toString() : original));
+      }
       const source = view.sessionId, index = offset(view) + pos;
       if (!source || message.role !== 'assistant' || article.matches('[aria-busy="true"],.is-streaming')) return toast(copy.changed, false);
       const ask = action === 'ask', dialog = modal(copy[action], copy.close);
@@ -197,7 +273,7 @@ const ChatActions = (() => {
     });
     return { refresh };
   }
-  return { mount, decorate, quote, scan, locate, fork, insert };
+  return { mount, decorate, quote, scan, locate, fork, insert, paths, scanStages };
 })();
 if (typeof module === 'object' && module.exports) module.exports = ChatActions;
 else globalThis.ChatActions = ChatActions;
