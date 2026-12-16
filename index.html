@@ -3917,7 +3917,6 @@ window.addEventListener('storage', event => {
   }
 });
 const panelCopy = {
-  modelRecord: ['模型调用记录', 'Model request details', 'モデルの呼び出し記録'],
   approvalNeeded: ['需要你授权：', 'Approval needed: ', '承認が必要です：'],
   allowOnce: ['允许本次', 'Allow once', '今回のみ許可'],
   deny: ['拒绝', 'Deny', '拒否'],
@@ -3949,8 +3948,6 @@ const panelCopy = {
   machine: ['运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'],
   projectFolder: ['项目文件夹', 'Project folder', 'プロジェクトフォルダー'],
   refresh: ['刷新', 'Refresh', '更新'],
-  customModel: ['手动输入模型 ID', 'Enter a model ID', 'モデル ID を手動入力'],
-  modelId: ['自定义模型 ID', 'Custom model ID', 'カスタムモデル ID'],
   model: ['模型', 'Model', 'モデル'],
   default: ['默认', 'Default', '既定'],
   top: ['会话顶部', 'Top of conversation', '会話の先頭'],
@@ -4102,7 +4099,6 @@ function resetChatModelPicker(v) {
   if (!select) return;
   if (select.tagName === 'SELECT' && value && !Array.from(select.options).some(option => option.value === value)) select.add(new Option(value, value));
   select.value = value;
-  if ($('#chat-custom-model')) $('#chat-custom-model').value = value;
   syncChatPicker(select);
 }
 function chatModelEvidence(request, transcript, labelOf = id => id) {
@@ -4159,12 +4155,6 @@ function bindChatDock(v, panel, locationButton) {
     button.removeAttribute('id');
     buttons[key] = button;
   }
-  const record = document.createElement('details');
-  record.className = 'chat-model-record';
-  record.innerHTML = '<summary data-i18n="modelRecord"></summary>';
-  record.append($('#chat-model-status'));
-  panel.querySelector('.chat-model').append(record);
-  applyPanelCopy(record);
   panel.querySelector('.chat-route').append($('#chat-live'));
 
   locationButton.refreshSummary = () => {
@@ -4203,7 +4193,6 @@ function bindChatDock(v, panel, locationButton) {
     panel.scrollTop = 0;
     for (const [name, button] of Object.entries(buttons)) button.setAttribute('aria-expanded', String(key === name));
     if (v.settingsOpen) { paintChatModel(v); refreshChatModelState(v, { fresh:true }); loadChatModels(); }
-    else { record.open = false; const custom = panel.querySelector('.chat-custom-model'); if (custom) custom.open = false; }
   }
   for (const [key, button] of Object.entries(buttons)) {
     button.className = 'composer-picker';
@@ -4261,12 +4250,6 @@ function paintChatModel(v) {
   const text = [heading, evidence, mode === 'terminal' && !evidence && rt('尚无模型调用记录', 'No recorded model call yet', 'モデル呼び出しの記録なし'), hint].filter(Boolean).join('\n');
   if (status.textContent !== text) status.textContent = text;
   status.hidden = !text;
-  if (status.parentElement?.classList.contains('chat-model-record')) {
-    const record = status.parentElement;
-    record.hidden = !text;
-    record.open = mode !== 'panel' || record.open && !record.querySelector('summary').hidden;
-    record.querySelector('summary').hidden = mode !== 'panel';
-  }
   status.title = evidence && request ? [request.proxyName, request.at && new Date(request.at).toLocaleString(document.documentElement.lang)].filter(Boolean).join(' · ') : '';
 }
 async function refreshChatModelState(v, { fresh = false, refreshCatalog = false } = {}) {
@@ -4368,7 +4351,7 @@ function installAccountModelPicker(dialog) {
 }
 async function loadChatModels(force = false) {
   const select = $('#chat-model');
-  if (!select || select.tagName !== 'SELECT' || chatModelMode(chatView) !== 'panel' || chatView.sessionId && !chatView.settingsOpen) return;
+  if (!select || !can(chatView.engine, 'accounts') || chatModelMode(chatView) !== 'panel' || chatView.sessionId && !chatView.settingsOpen) return;
   const accountId = chatRouteChoice(chatView);
   const sessionId = chatView.switchMachine ? '' : chatView.sessionId || '';
   const key = JSON.stringify([chatView.engine, accountId, routeInfo?.selected, routeInfo?.mode, sessionId]);
@@ -4386,12 +4369,12 @@ async function loadChatModels(force = false) {
       syncChatPicker(select);
       hint.textContent = data.forcedModel
         ? rt(`手动选择的模型受账号固定映射规则约束（${data.forcedModel}）`, `Manual choices follow this account’s mapping (${data.forcedModel})`, `手動で選んだモデルにはアカウントの固定マッピング（${data.forcedModel}）が適用されます`)
-        : (data.models?.length ? `${data.models.length} ${rt('个可选模型', 'available models', ' 件の選択可能なモデル')}` : rt('未获取到模型，可刷新或手动输入', 'No models returned. Refresh or enter a model ID.', 'モデルを取得できません。再読み込みするか、手動で入力してください'));
+        : (data.models?.length ? `${data.models.length} ${rt('个可选模型', 'available models', ' 件の選択可能なモデル')}` : rt('未获取到模型，请刷新重试', 'No models returned. Refresh to retry.', 'モデルを取得できません。再読み込みしてください'));
     };
     select.refreshModelLabels();
     paintChatModel(chatView);
   } catch (error) {
-    if (select.isConnected && select.modelsRequest === request) hint.textContent = rt('模型列表加载失败，可刷新或手动输入', 'Unable to load models. Refresh or enter a model ID.', '一覧の読み込みに失敗しました。再読み込みするか、手動で入力してください');
+    if (select.isConnected && select.modelsRequest === request) hint.textContent = rt('模型列表加载失败，请刷新重试', 'Unable to load models. Refresh to retry.', '一覧の読み込みに失敗しました。再読み込みしてください');
   }
 }
 function sessionEnginePill(engine) {
@@ -5684,7 +5667,7 @@ function renderChat(position = null) {
     <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}</button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
       ${launch ? '' : `<div class="chat-field"><span data-i18n="engine"></span>${engine}</div>`}
-      <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-status" role="status" hidden></div><div id="chat-model-editor">${can(v.engine, 'accounts') ? `<select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small><details class="chat-custom-model"><summary data-i18n="customModel"></summary><input id="chat-custom-model" type="text" data-i18n-aria-label="modelId" placeholder="model-id" value="${esc(chatModel)}"></details>` : `<input id="chat-model" type="text" data-i18n-placeholder="default" value="${esc(chatModel)}">`}</div></div>
+      <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-editor"><select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small></div><div id="chat-model-status" role="status" hidden></div></div>
       <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span data-i18n="${routeLabel}"></span><select id="chat-route" data-i18n-aria-label="${routeLabel}" data-i18n-title="${routeHint}">${routeOptions(chatRouteChoice(v))}</select></div>
       <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
       <small id="chat-execution-hint"></small>
@@ -5719,7 +5702,7 @@ function renderChat(position = null) {
   } else bindChatDock(v, settingsPanel, settingsToggle);
   loadChatExecution(v);
   enhanceChatPicker($('#chat-route'));
-  if ($('#chat-model').tagName === 'SELECT') enhanceChatPicker($('#chat-model'));
+  enhanceChatPicker($('#chat-model'));
   const engineSelect = $('#chat-engine-picker');
   if (engineSelect) engineSelect.onchange = () => {
     if (v.engine === engineSelect.value) return;
@@ -5808,14 +5791,8 @@ function renderChat(position = null) {
   $('#chat-model').onchange = e => {
     if (chatModelMode(v) !== 'panel') return;
     const model = e.target.value.trim(); saveChatModel(v, model);
-    if ($('#chat-custom-model')) $('#chat-custom-model').value = model;
     paintChatModel(v);
   };
-  $('#chat-custom-model')?.addEventListener('change', e => {
-    const select = $('#chat-model'), value = e.target.value.trim();
-    if (value && !Array.from(select.options).some(option => option.value === value)) select.add(new Option(value, value));
-    select.value = value; select.dispatchEvent(new Event('change')); syncChatPicker(select);
-  });
   $('#chat-model-refresh')?.addEventListener('click', () => v.sessionId && !v.switchMachine ? refreshChatModelState(v, { fresh: true, refreshCatalog: true }) : loadChatModels(true));
   paintChatModel(v); refreshChatModelState(v); loadChatModels();
   $('#chat-stop').onclick = () => openChatStop(v);

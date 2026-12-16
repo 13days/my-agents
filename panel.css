@@ -383,10 +383,9 @@ summary.trace-line:hover, .trace-event[open] > summary { background: var(--panel
 .chat-model-refresh { padding: 0 4px; border: 0; background: transparent; color: var(--accent2); font-size: 0.6875rem; }
 #chat-model-hint { font-size: 0.625rem; line-height: 1.5; overflow-wrap: anywhere; }
 #chat-model-editor { display: grid; gap: 5px; min-width: 0; }
+#chat-settings-panel[data-picker] #chat-model-editor:not([hidden]) + #chat-model-status:not([hidden]) { padding-top:7px; border-top:1px solid var(--border); }
 #chat-model-editor[hidden], #chat-model-status[hidden] { display: none; }
 #chat-model-status { white-space: pre-line; overflow-wrap: anywhere; font-size: 0.6875rem; line-height: 1.6; color: var(--text); }
-.chat-custom-model summary { cursor: pointer; font-size: 0.625rem; }
-.chat-custom-model input { margin-top: 6px; }
 .chat-top input { padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: 0.6875rem var(--mono); }
 .chat-project-current { min-height: 36px; display: flex; align-items: center; gap: 9px; padding: 7px 0; min-width: 0; }
 .chat-project-current > .svg-icon { color: var(--accent2); width: 18px; height: 18px; }
@@ -1959,10 +1958,7 @@ body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.cha
   grid-column:1/-1; grid-template-columns:minmax(0,1fr); gap:6px;
 }
 #chat-settings-panel[data-picker] :is(.chat-model-heading,.chat-route > span:first-child) { grid-column:1/-1; }
-#chat-settings-panel[data-picker] :is(#chat-model-editor[hidden] + .chat-model-record,.chat-model-record[open]) { grid-column:1/-1; }
 #chat-settings-panel[data-picker] #chat-live { justify-self:start; align-self:center; min-width:0; max-width:100%; }
-.chat-model-record { min-width:0; align-self:center; }
-.chat-model-record summary { color:var(--muted); cursor:pointer; padding:5px 0; }
 #chat-settings-panel #chat-execution-hint { grid-column:1/-1; line-height:1.45; font-size:.7rem; color:var(--muted); }
 .chat-settings-extra { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
 .chat-settings-extra #chat-replay { margin-inline-start:auto; }
