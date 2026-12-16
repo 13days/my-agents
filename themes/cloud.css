@@ -1,0 +1,15 @@
+/* Warm paper, slate-blue ink and a fine brass rule. */
+:root[data-skin="cloud"] {
+  --bg:#f6f3ee; --bg2:#fffdf9; --panel:#fffdf9; --panel2:#efebe5; --code-bg:#efede8;
+  --text:#282d30; --muted:#52606a; --faint:#596670; --border:#dedad2; --border-strong:#b4b0a7;
+  --accent:#526b78; --accent2:#354f60; --accent-ink:#fffdf9; --annotation:#78522d;
+  --green:#286449; --danger:#a73637; --orange:#864916;
+  --hover:#ebe8e2; --selected:#dbe4e7;
+  --surface-nav:#eeeae3; --surface-library:#f6f3ee; --surface-toolbar:#faf8f4;
+  --surface-reply:#fffdf9; --surface-question:#e4ebee; --surface-composer:#fffdf9;
+  --lift:0 8px 24px #45382214,0 1px 3px #4538220c;
+  --highlight:0 2px 5px #45382208;
+}
+[data-skin="cloud"] .chat-message.user { border-radius:15px 5px 15px 15px; }
+[data-skin="cloud"] .chat-message.assistant { border-radius:5px 15px 15px; }
+[data-skin="cloud"] #render pre { box-shadow:inset 3px 0 #d4a373; }

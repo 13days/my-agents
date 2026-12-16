@@ -2991,3 +2991,39 @@ html[data-split-pane] :is(#workspace-search,#mobile-nav-open) { display:none !im
   #render .input-results button { height:40px; }
   #render .input-navigator input { font-size:16px; }
 }
+
+/* Shared component colors for themes that opt into the palette contract. */
+:root[data-palette] {
+  --accent-glow:color-mix(in srgb,var(--accent) 18%,transparent);
+}
+:root[data-palette]:not([data-wallpaper]):not([data-split-pane]) body { background:var(--palette-canvas,var(--bg)); }
+[data-palette] * { scrollbar-color:var(--border-strong) transparent; }
+[data-palette] ::selection { background:color-mix(in srgb,var(--accent) 27%,transparent); }
+[data-palette] :is(.tab.active,.item.active,.finder-option[aria-selected="true"],.panel-select-option[aria-selected="true"]) {
+  background:var(--palette-selection,var(--selected)); color:var(--accent2); border-color:transparent;
+}
+[data-palette] .tab.active::before { box-shadow:none; }
+[data-palette] :is(.btn.primary,.hf .primary,.library-header #newbtn,.chat-launch #chat-send) {
+  color:var(--accent-ink); background:var(--accent); border-color:transparent;
+  text-shadow:none; box-shadow:none;
+}
+[data-palette] :is(.btn.primary,.hf .primary,.library-header #newbtn,.chat-launch #chat-send):hover:not(:disabled) {
+  background:color-mix(in srgb,var(--accent) 82%,var(--accent2)); filter:none;
+}
+[data-palette] :is(.panel-select-option:hover,.panel-select-option:focus-visible,.item:hover:not(.active)) {
+  background:var(--hover); color:var(--text);
+}
+[data-palette] :is(.chat-message.user,.bubble.user) {
+  border-color:color-mix(in srgb,var(--accent) 24%,var(--border));
+}
+[data-palette] :is(.chat-tool,.chat-tool pre,.chat-scroll-controls,.session-menu-actions,.chat-links > section) {
+  background:var(--bg2); border-color:var(--border);
+}
+[data-palette] :is(.panel-select-menu,.session-menu-actions,.conversation-finder,.chat-links > section,#displayPanel) {
+  color:var(--text); background:var(--panel); border-color:var(--border); box-shadow:var(--lift);
+}
+[data-palette] #render code { background:var(--code-bg); color:var(--annotation); }
+[data-palette] #render pre code { background:transparent; color:var(--text); }
+[data-palette] #render .chat-tool pre { background:var(--code-bg); color:var(--text); }
+[data-palette] .chat-tool[data-state="error"] summary { color:var(--danger); }
+[data-palette] .composer-line:focus-within { border-color:var(--accent); }

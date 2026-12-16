@@ -1,0 +1,10 @@
+{
+  "label": {
+    "zh": "云栖",
+    "en": "Cloud",
+    "ja": "雲霞"
+  },
+  "scheme": "light",
+  "order": 50,
+  "palette": true
+}

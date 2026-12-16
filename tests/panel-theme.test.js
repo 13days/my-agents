@@ -32,6 +32,11 @@ test('appearance preferences restore the color scheme and load only the chosen s
   assert.deepEqual(dataset, { skin: 'glass', theme: 'light' });
   assert.equal(attributes.get('href'), '/themes/glass.css');
   media.matches = true;
+  for (const [skin, theme] of Object.entries({ cloud:'light', obsidian:'dark', celadon:'light', aurora:'dark' })) {
+    context.applyTheme(skin);
+    assert.deepEqual(dataset, { skin, theme, palette:'' });
+    assert.equal(attributes.get('href'), '/themes/' + skin + '.css');
+  }
   context.applyTheme('paper');
   assert.deepEqual(dataset, { skin: 'paper', theme: 'light' });
   assert.equal(attributes.get('href'), '/themes/paper.css');
@@ -41,6 +46,29 @@ test('appearance preferences restore the color scheme and load only the chosen s
     context.applyTheme(preference);
     assert.deepEqual(dataset, { skin, theme });
     assert.equal(attributes.has('href'), false);
+  }
+});
+
+test('palette themes provide localized names and readable foregrounds', () => {
+  const directory = path.join(root, 'themes');
+  function luminance(hex) {
+    const [r,g,b] = hex.match(/../g).map(pair => {
+      const c = parseInt(pair, 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  for (const { id, label, palette } of loadPanelThemes(directory).themes) {
+    if (!palette) continue;
+    for (const lang of ['zh','en','ja']) assert.ok(label[lang], id + ' ' + lang);
+    const css = fs.readFileSync(path.join(directory, id + '.css'), 'utf8');
+    const colors = Object.fromEntries(Array.from(css.matchAll(/--([\w-]+):\s*#([\da-f]{6})\b/gi),
+      ([,name,hex]) => [name, luminance(hex)]));
+    for (const [fg,bg] of [['text','bg'], ['muted','bg'], ['faint','panel'], ['accent-ink','accent'],
+      ['accent2','selected'], ['annotation','code-bg']]) {
+      const a = colors[fg], b = colors[bg];
+      assert.ok((Math.max(a,b) + .05) / (Math.min(a,b) + .05) >= 4.5, id + ' ' + fg + ' on ' + bg);
+    }
   }
 });
 

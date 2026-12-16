@@ -1,0 +1,23 @@
+/* Two stationary pools of light keep the reading surface quiet. */
+:root[data-skin="aurora"] {
+  --bg:#111522; --bg2:#161c2c; --panel:#1d2538; --panel2:#262d46; --code-bg:#131a2b;
+  --text:#eef0fe; --muted:#b4bdd9; --faint:#a7b2d2; --border:#333e5a; --border-strong:#546182;
+  --accent:#a5a1fc; --accent2:#c5c2ff; --accent-ink:#191832; --annotation:#70d5de;
+  --green:#72ddc2; --danger:#ff9faf; --orange:#fbc186;
+  --hover:#28314b; --selected:#343763;
+  --surface-nav:#161c2c; --surface-library:#171e30; --surface-toolbar:#151b2c;
+  --surface-reply:#1d2538; --surface-question:linear-gradient(118deg,#30345a,#233853);
+  --surface-composer:#192237;
+  --palette-canvas:radial-gradient(ellipse at 92% 0%,#39326855,transparent 52%),
+    radial-gradient(ellipse at 8% 95%,#15526144,transparent 48%),var(--bg);
+  --palette-selection:linear-gradient(110deg,#353761,#253952);
+  --highlight:inset 0 1px #bec5ff0d; --lift:0 12px 30px #090d1d70;
+}
+[data-skin="aurora"] .chat-tool-model { color:var(--annotation); }
+[data-skin="aurora"] .composer-line:focus-within { box-shadow:0 0 0 3px var(--accent-glow); }
+@media (prefers-reduced-motion:no-preference) {
+  [data-skin="aurora"] .chat-dock [data-activity="running"]::before {
+    animation:aurora-pulse 2.6s ease-in-out infinite;
+  }
+  @keyframes aurora-pulse { 50% { opacity:.65; } }
+}

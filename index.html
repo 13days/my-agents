@@ -28,6 +28,8 @@ function applyTheme(preference) {
     styles.removeAttribute('href');
   }
   root.dataset.skin = theme?.id || 'system';
+  if (theme?.palette) root.dataset.palette = '';
+  else delete root.dataset.palette;
   if (root.dataset.theme !== scheme) root.dataset.theme = scheme;
 }
 try { themePreference = localStorage.getItem('panel-theme'); } catch {}

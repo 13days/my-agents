@@ -1,0 +1,20 @@
+/* Pale glaze with a subtle cross-grain and a cinnabar seal. */
+:root[data-skin="celadon"] {
+  --bg:#f3f5f0; --bg2:#fcfcf8; --panel:#fcfcf8; --panel2:#ebf0e9; --code-bg:#eaf0eb;
+  --text:#213632; --muted:#495f59; --faint:#52615d; --border:#cdd9d0; --border-strong:#98afa5;
+  --accent:#315d58; --accent2:#234f49; --accent-ink:#fcfcf8; --annotation:#963f32;
+  --green:#266345; --danger:#a0322b; --orange:#85491b;
+  --hover:#e4ebe5; --selected:#d1e3da;
+  --surface-nav:#e5ebe5; --surface-library:#eff3ec; --surface-toolbar:#f7f9f4;
+  --surface-reply:#fcfcf8; --surface-question:#dfebe4; --surface-composer:#fcfcf8;
+  --highlight:0 2px 8px #315d5808; --lift:0 10px 28px #21363216;
+  --palette-canvas:repeating-linear-gradient(102deg,#55745906 0 1px,transparent 1px 5px),
+    repeating-linear-gradient(7deg,#856d4705 0 1px,transparent 1px 7px),var(--bg);
+}
+[data-skin="celadon"] :is(.nav-brand,.library-header h2,.chat-launch h2) {
+  font-family:"Songti SC","STSong","Noto Serif CJK SC",serif; letter-spacing:.04em;
+}
+[data-skin="celadon"] .tab.active::before {
+  background:#a55345; border-radius:2px; width:6px; height:6px; top:calc(50% - 3px); left:3px;
+}
+[data-skin="celadon"] .chat-message.user { border-radius:12px 4px 12px 12px; }

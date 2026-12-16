@@ -1,0 +1,10 @@
+{
+  "label": {
+    "zh": "曜石",
+    "en": "Obsidian",
+    "ja": "黒曜石"
+  },
+  "scheme": "dark",
+  "order": 60,
+  "palette": true
+}

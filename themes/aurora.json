@@ -1,0 +1,10 @@
+{
+  "label": {
+    "zh": "极光",
+    "en": "Aurora",
+    "ja": "オーロラ"
+  },
+  "scheme": "dark",
+  "order": 80,
+  "palette": true
+}

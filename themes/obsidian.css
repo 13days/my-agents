@@ -1,0 +1,14 @@
+/* Matte graphite surfaces, cool mineral highlights. */
+:root[data-skin="obsidian"] {
+  --bg:#151619; --bg2:#191b1f; --panel:#212429; --panel2:#292d32; --code-bg:#191b1f;
+  --text:#e6e8eb; --muted:#b0b8bf; --faint:#9faab2; --border:#353a40; --border-strong:#515961;
+  --accent:#79c8c4; --accent2:#97ddd6; --accent-ink:#112424; --annotation:#e2bb8b;
+  --green:#80d7a7; --danger:#ff9c97; --orange:#eeb17c;
+  --hover:#2b3035; --selected:#263d40;
+  --surface-nav:#191b1f; --surface-library:#1c1e22; --surface-toolbar:#191b1f;
+  --surface-reply:#212429; --surface-question:#203437; --surface-composer:#1d2024;
+  --highlight:inset 0 1px #ffffff06; --lift:0 10px 26px #08090c66;
+}
+[data-skin="obsidian"] .chat-message { border-radius:9px; }
+[data-skin="obsidian"] #render pre { box-shadow:inset 0 1px 4px #0d0f1238; }
+[data-skin="obsidian"] .chat-tool-trace[open] > summary { color:var(--accent); }
