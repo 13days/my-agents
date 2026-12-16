@@ -104,18 +104,18 @@ applyFontScale(savedFontScale);
   <div id="split-surface"><section id="split-primary">
   <div id="toolbar">
     <button type="button" id="mobile-nav-open" class="workspace-tool" aria-haspopup="dialog" aria-controls="mobile-nav-drawer" aria-expanded="false" data-i18n-aria-label="openNav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-    <button class="btn" id="libraryToggle" type="button" aria-label="展开列表" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m3-11 3 3-3 3"/></svg></button>
+    <button class="workspace-tool" id="libraryToggle" type="button" aria-label="展开列表" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m3-11 3 3-3 3"/></svg></button>
     <div id="toolbarIdentity"><div id="sectionCrumb">工作空间</div><div id="chat-trail"><button type="button" data-field="chat-project-map"></button><i aria-hidden="true">/</i><button type="button" data-field="chat-engine-picker"></button><i aria-hidden="true">/</i></div><div id="title">未选择<span id="fpath"></span></div></div>
     <span id="workspaceScope" class="scope-label"></span>
     <button class="btn" id="editBtn" disabled>编辑</button>
     <button class="btn primary" id="saveBtn" style="display:none">保存</button>
     <button class="btn" id="cancelBtn" style="display:none">取消</button>
     <button class="btn danger" id="delBtn" disabled>删除</button>
-    <button type="button" id="split-open" class="split-control" aria-haspopup="dialog" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M10 4v12"/></svg><span>分屏</span></button>
+    <button type="button" id="split-open" class="session-tool" aria-haspopup="dialog" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M10 4v12"/></svg><span>分屏</span></button>
     <div id="chat-toolbar"></div>
     <button type="button" id="split-close" class="split-control" hidden>×</button>
-    <button type="button" id="workspace-search" class="workspace-tool" aria-haspopup="dialog" aria-label="搜索对话"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></svg></button>
-    <button type="button" id="displayToggle" popovertarget="displayPanel"><span aria-hidden="true">Aa</span><span id="displayLabel">显示</span></button>
+    <button type="button" id="workspace-search" class="workspace-tool session-tool" aria-haspopup="dialog" aria-label="搜索对话"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></svg><span>搜索</span></button>
+    <button type="button" id="displayToggle" class="session-tool" popovertarget="displayPanel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18 7 5l5 13M4 13h6M15 10q6-3 6 2v6m0-5c-9-1-7 8 0 4"/></svg><span id="displayLabel">显示</span></button>
     <div id="displayPanel" popover="auto" role="group" aria-labelledby="displayLabel">
       <section class="theme-section">
         <div class="theme-heading"><strong id="themeLabel">主题</strong><span id="themeCurrent"></span></div>
@@ -877,6 +877,7 @@ function createConversationSearch() {
     trigger.setAttribute('aria-label',trigger.title);
     trigger.querySelector('kbd').textContent = shortcut;
     const globalTrigger = $('#workspace-search');
+    globalTrigger.querySelector('span').textContent = tr('搜索', 'Search', '検索');
     globalTrigger.setAttribute('aria-keyshortcuts','Meta+K Control+K');
     globalTrigger.setAttribute('aria-label', tr('搜索对话、项目和问答','Search chats, projects and messages', '会話、プロジェクト、質問と回答を検索'));
     globalTrigger.title = globalTrigger.getAttribute('aria-label') + ' · ' + shortcut;
@@ -1347,6 +1348,7 @@ ICONS.chevron = '<path d="m6 9 6 6 6-6"/>';
 ICONS.refresh = '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 8A7 7 0 0 1 18 7l2 3M4 14l2 3a7 7 0 0 0 11.9-1"/>';
 ICONS.sort = '<path d="M5 5h14M5 11h9M5 17h5m7-4v7m-3-3 3 3 3-3"/>';
 ICONS.plus = '<path d="M12 5v14M5 12h14"/>';
+ICONS.details = '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.3"/>';
 ICONS.guide = '<path d="M12 5v16M12 5C9 3 5 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-2-1-6-1-9 1Z"/>';
 function icon(type) { return `<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[type] || ICONS.folder}</svg>`; }
 // ---------- i18n lookup ----------
@@ -4951,6 +4953,9 @@ function paintChatTrail(v) {
     (select?.closest('.panel-select')?.querySelector('.panel-select-trigger') || select || $('#chat-settings-toggle')).focus();
   };
 }
+function chatDetailButton() {
+  return `<button type="button" class="session-tool" id="chat-detail" data-i18n-title="details" data-i18n-aria-label="details">${icon('details')}<span data-i18n="details"></span></button>`;
+}
 function mountChatToolbar() {
   const actions = $('#render .chat-shell:not(.chat-launch) .chat-settings > .chat-top-actions');
   $('#chat-toolbar').replaceChildren(...(actions ? [actions] : []));
@@ -5654,7 +5659,6 @@ function refreshChatLanguage(v, position = null) {
   if (!v.sessionId) $('#title').firstChild.textContent = newBtnLabel('sessions');
   const panel = $('#chat-settings-panel');
   if (!panel.hasAttribute('data-picker')) $('#chat-settings-toggle span').textContent = panel.hidden ? rt('设置', 'Settings', '設定') : rt('收起', 'Collapse', '閉じる');
-  if ($('#chat-detail')) $('#chat-detail').textContent = ui(...panelCopy.details);
   if ($('#chat-replay')) $('#chat-replay').textContent = replayLabel();
   if ($('#chat-older')) $('#chat-older').textContent = rt('加载更早的消息', 'Load earlier messages', '以前のメッセージを読み込む');
   box.inputNavigator?.refresh();
@@ -5705,12 +5709,12 @@ function renderChat(position = null) {
   const engine = ENGINES.length > 1 ? enginePicker : `<span class="chat-engine-badge ${engineClass(v.engine)}" style="${esc(engineStyle(v.engine))}">${esc(engineName)}</span>`;
   const routeLabel = v.engine === 'codex' ? 'proxyAccount' : 'preferredProxy';
   const routeHint = v.engine === 'codex' ? 'sessionProxy' : 'preferredProxyHint';
-  const detail = existing ? `<button type="button" class="btn" id="chat-detail" data-i18n="details"></button>` : '';
+  const detail = existing ? chatDetailButton() : '';
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel())}</button>` : '';
   const chatStatus = `${launch ? '' : '<span id="chat-observed" role="status" hidden></span>'}<span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2 data-i18n="launch"></h2></div>` : ''}
-    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}</button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
+    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}</button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
       ${launch ? '' : `<div class="chat-field"><span data-i18n="engine"></span>${engine}</div>`}
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-editor"><select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small></div><div id="chat-model-status" role="status" hidden></div></div>
@@ -6450,10 +6454,13 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (shown && picker) { picker.disabled = false; picker.value = v.engine; syncChatPicker(picker); }
       if (shown && !$('#chat-detail')) {
         const actions = $('.chat-top-actions');
-        for (const [id, text, action] of [['chat-detail', rt('详情', 'Details', '詳細'), () => { state.sessionDetail = true; openItem(v.sessionId); }], ['chat-replay', replayLabel(), () => loadReplay(v.sessionId)]]) {
-          const button = document.createElement('button'); button.type = 'button'; button.className = 'btn'; button.id = id; button.textContent = text; button.onclick = action;
-          if (id === 'chat-detail') actions.prepend(button); else $('.chat-settings-extra').append(button);
-        }
+        actions.insertAdjacentHTML('afterbegin', chatDetailButton());
+        applyPanelCopy(actions);
+        $('#chat-detail').onclick = () => { state.sessionDetail = true; openItem(v.sessionId); };
+        const replay = document.createElement('button');
+        replay.type = 'button'; replay.className = 'btn'; replay.id = 'chat-replay';
+        replay.textContent = replayLabel(); replay.onclick = () => loadReplay(v.sessionId);
+        $('.chat-settings-extra').append(replay);
       }
       return;
     }

@@ -65,10 +65,10 @@
 [data-skin="glass"] #session-engines button[aria-pressed="true"], [data-skin="glass"] .infrastructure-tabs button[aria-selected="true"] {
   background:var(--glass-lens); color:var(--accent2); box-shadow:var(--glass-lift);
 }
-[data-skin="glass"] :is(.list-pager button, .chat-links > summary, .window-expand, .chat-scroll-controls) {
+[data-skin="glass"] :is(.list-pager button, .window-expand, .chat-scroll-controls) {
   background:var(--glass-lens); border-color:var(--glass-rim); border-radius:12px; box-shadow:var(--glass-lift);
 }
-[data-skin="glass"] :is(.chat-links > summary, .window-expand) { border-radius:999px; }
+[data-skin="glass"] .window-expand { border-radius:999px; }
 [data-skin="glass"] :is(.chat-message, .bubble):is(.user, .assistant) {
   border:1px solid var(--glass-rim); border-radius:19px; box-shadow:var(--glass-lift);
 }
