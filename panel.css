@@ -1914,7 +1914,7 @@ body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.cha
 #chat-trail i { color:var(--muted); opacity:.65; font-style:normal; font-size:.75rem; }
 #chat-trail + #title { min-width:0; }
 .chat-shell:not(.chat-launch) #chat-settings-panel:not([hidden]) {
-  position:absolute; z-index:4; inset-inline-end:8px; top:5px; width:min(464px,calc(100% - 16px));
+  position:absolute; z-index:4; inset-inline-start:10px; bottom:0; width:min(464px,calc(100% - 16px));
   max-height:min(65dvh,460px); overflow:auto; overscroll-behavior:contain; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 16px;
   border:1px solid var(--border); border-radius:12px; padding:16px; background:var(--panel); box-shadow:0 8px 26px #0003;
 }
@@ -2028,8 +2028,22 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
   field-sizing:content; resize:none; overflow-y:auto; color:var(--text);
   border:0; border-radius:0; background:transparent; box-shadow:none; outline:none;
 }
+.composer-context {
+  grid-column:1; grid-row:2; display:flex; align-items:center; gap:8px; min-width:0;
+}
+#render .composer-context #chat-settings-toggle {
+  flex:0 1 auto; min-width:0; max-width:100%; padding:4px 7px; min-height:30px;
+  gap:6px; background:transparent; box-shadow:none; border:0; color:var(--muted); font-size:.75rem;
+}
+#render .composer-context #chat-settings-toggle:is(:hover,:focus-visible,[aria-expanded="true"]) {
+  background:var(--hover); color:var(--text);
+}
+.composer-context #chat-settings-toggle b { font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.composer-context #chat-settings-toggle :is(span,svg) { flex:none; white-space:nowrap; }
+.composer-context #chat-settings-toggle[aria-expanded="false"] > svg { transform:rotate(180deg); }
+.composer-context #chat-settings-toggle[aria-expanded="true"] > svg { transform:none; }
 .chat-dock :is(#chat-status,#chat-observed) {
-  grid-column:1; grid-row:2; min-width:0; color:var(--muted); font-size:.72rem; line-height:1.35;
+  flex:none; max-width:65%; min-width:0; color:var(--muted); font-size:.72rem; line-height:1.35;
   overflow-wrap:anywhere;
 }
 .chat-dock #chat-status:empty,.chat-dock #chat-status:has(.chat-keyboard-hint) { display:none; }
@@ -2051,18 +2065,10 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
 .chat-dock .chat-compose-footer #chat-attach:hover { color:var(--text); background:var(--hover); }
 .chat-dock .chat-compose-footer #chat-attach svg { width:17px; height:17px; }
 
-/* An idle single line can share the row with Send. With field-sizing:content
-   its intrinsic width pushes the actions below as soon as the text wraps. */
-@container chat-dock (min-width:36rem) {
-  .composer-line:not(.composer-expanded):has(#chat-stop[hidden]):has(#chat-status:empty,.chat-keyboard-hint) {
-    display:flex; flex-wrap:wrap;
-  }
-  .composer-line .chat-compose-footer { margin-inline-start:auto; }
-}
 @container chat-dock (max-width:30rem) {
   .composer-line { grid-template-columns:minmax(0,1fr); padding-inline:6px; }
-  .composer-line :is(#chat-status,#chat-observed) { grid-row:3; margin:0 3px; white-space:normal; overflow-wrap:anywhere; }
-  .composer-line .chat-compose-footer { grid-column:1; flex-wrap:wrap; justify-content:flex-end; }
+  .composer-context { grid-row:2; }
+  .composer-line .chat-compose-footer { grid-column:1; grid-row:3; flex-wrap:wrap; justify-content:flex-end; }
   .composer-line #chat-attach { margin-inline-end:auto; }
 }
 @media (pointer:coarse) {

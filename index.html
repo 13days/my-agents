@@ -4122,9 +4122,24 @@ function chatModelEvidence(request, transcript, labelOf = id => id) {
   }
   return lines.join('\n');
 }
+function chatDockSummary(v, route) {
+  const live = !v.switchMachine && route?.running;
+  const mode = chatModelMode(v);
+  const selected = mode === 'panel' && chatModelChoice(v);
+  const request = mode === 'terminal' && v.modelState?.sessionId === v.sessionId && v.modelState.engine === v.engine && v.modelState.request;
+  const model = (live && route.model) || selected || request?.responseModel || request?.model || request?.requestedModel ||
+    (!v.switchMachine && v.transcriptModel?.model);
+  const account = live ? route.accountName : !v.switchMachine && route?.pinName;
+  const folder = (!v.switchMachine && v.worktree?.repository) || v.cwd || '';
+  const project = folder.split(/[\\/]/).filter(Boolean).pop();
+  const workspace = !v.switchMachine && (v.worktree ? rt('独立工作区','Isolated workspace','独立した作業ツリー')
+    : v.worktree === null && rt('原目录','Original folder','元のディレクトリ'));
+  return [v.machineId, engineLabel(v.engine), model, account, project, workspace].filter(Boolean).join(' · ');
+}
 function paintChatModel(v) {
   const editor = $('#chat-model-editor'), select = $('#chat-model'), status = $('#chat-model-status');
   if (!editor || !select || !status) return;
+  $('#chat-settings-toggle')?.refreshSummary?.();
   const mode = chatModelMode(v);
   editor.hidden = select.disabled = mode !== 'panel';
   syncChatPicker(select);
@@ -5017,6 +5032,7 @@ function paintRoutes() {
     chip.hidden = !name;
     chip.textContent = name ? [running ? rt('本次请求', 'Current request', '今回のリクエスト') : rt('最近使用', 'Last used', '最近使用'), info.fallback && rt('备用', 'Fallback', '予備'), name].filter(Boolean).join(' · ') : '';
     chip.title = info ? [info.model, info.lastStatus && 'HTTP ' + info.lastStatus].filter(Boolean).join(' · ') : '';
+    $('#chat-settings-toggle')?.refreshSummary?.();
     updateChatStopControl(chatView);
     if (chatView.settingsOpen) refreshChatModelState(chatView);
     const sel = $('#chat-route');
@@ -5308,6 +5324,7 @@ async function loadChatExecution(v) {
         folder.title = v.cwd; folder.disabled = !data.machines.find(item => item.id === machine.value)?.online;
       }
       project.innerHTML = `<option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option>` + data.config.projects.map(item => `<option value="${esc(item.id)}"${item.id === v.workspaceId ? ' selected' : ''}${item.paths[machine.value] ? '' : ' disabled'}>${esc(item.name)}${item.paths[machine.value] ? '' : ' · ' + esc(rt('此机器未配置目录', 'No path on this machine', 'このマシンにディレクトリが未設定'))}</option>`).join('');
+      $('#chat-settings-toggle')?.refreshSummary?.();
       project.disabled = !!v.busy; syncChatPicker(machine); syncChatPicker(project);
     };
     const renderExecutionLabels = () => {
@@ -5443,7 +5460,7 @@ async function refreshChatLinks(v, force = false) {
   }
 }
 function bindChatComposerSize(view, prompt, grip) {
-  const shell = prompt.closest('.chat-shell'), line = prompt.closest('.composer-line');
+  const shell = prompt.closest('.chat-shell');
   const nativeAuto = CSS.supports('field-sizing','content');
   let previousValue, previousWidth, previousLine;
   let min, max, step;
@@ -5452,7 +5469,6 @@ function bindChatComposerSize(view, prompt, grip) {
     const style = getComputedStyle(prompt);
     step = parseFloat(style.lineHeight);
     min = Math.ceil(step + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
-    line.classList.toggle('composer-expanded', view.composerHeight > min || prompt.value.includes('\n') || (!nativeAuto && !!prompt.value));
     max = Math.max(min, Math.floor(shell.clientHeight * 0.42));
     prompt.style.maxHeight = max+'px';
     if (view.composerHeight != null) {
@@ -5585,6 +5601,19 @@ function renderChat(position = null) {
     $('.launch-model').append($('#chat-model'));
     $('.launch-more').append(settingsToggle);
     settingsPanel.prepend($('#chat-workspace'));
+  } else {
+    const context = document.createElement('div');
+    context.className = 'composer-context';
+    $('.composer-line').insertBefore(context, $('#chat-observed'));
+    context.append($('#chat-observed'), $('#chat-status'), settingsToggle);
+    $('#chat-form').before($('.chat-settings'));
+    const summary = document.createElement('b');
+    settingsToggle.querySelector('span').after(summary);
+    settingsToggle.refreshSummary = () => {
+      const text = chatDockSummary(v, routeOf(v.sessionId));
+      if (summary.textContent !== text) summary.textContent = text;
+      settingsToggle.title = rt('会话设置', 'Session settings', '会話設定') + ' · ' + text;
+    };
   }
   const setSettingsCollapsed = collapsed => {
     settingsPanel.hidden = collapsed;
@@ -5896,7 +5925,7 @@ function startChatHistoryFollow(v) {
       } else {
         messages = mergeFollowedMessages(v.messages, data.messages);
       }
-      if (data.transcriptModel) { v.transcriptModel = data.transcriptModel; if (v.settingsOpen) paintChatModel(v); }
+      if (data.transcriptModel) { v.transcriptModel = data.transcriptModel; if (v.settingsOpen) paintChatModel(v); else $('#chat-settings-toggle')?.refreshSummary?.(); }
       v.followRevision = data.revision || '';
       if (JSON.stringify(messages) === JSON.stringify(v.messages)) return;
       const box = $('#chat-messages'), position = captureChatPosition(box);
@@ -6296,6 +6325,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (workspace) {
           workspace.innerHTML = chatWorkspaceControl(v, true);
           applyPanelCopy(workspace);
+          $('#chat-settings-toggle')?.refreshSummary?.();
         }
       }
       v.liveId = payload.sessionId; v.lastReplayJobId = payload.jobId; resolveReady(); updateChatSendState(v); refreshRoutes();
@@ -6303,10 +6333,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       const picker = $('#chat-engine-picker');
       if (shown && picker) { picker.disabled = false; picker.value = v.engine; syncChatPicker(picker); }
       if (shown && !$('#chat-detail')) {
-        const actions = $('.chat-top-actions'), settings = $('#chat-settings-toggle');
+        const actions = $('.chat-top-actions');
         for (const [id, text, action] of [['chat-detail', rt('详情', 'Details', '詳細'), () => { state.sessionDetail = true; openItem(v.sessionId); }], ['chat-replay', replayLabel(), () => loadReplay(v.sessionId)]]) {
           const button = document.createElement('button'); button.type = 'button'; button.className = 'btn'; button.id = id; button.textContent = text; button.onclick = action;
-          if (id === 'chat-detail') actions.insertBefore(button, settings); else $('.chat-settings-extra').append(button);
+          if (id === 'chat-detail') actions.prepend(button); else $('.chat-settings-extra').append(button);
         }
       }
       return;

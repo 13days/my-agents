@@ -143,3 +143,15 @@ test('only model evidence from the selected session appears in the terminal view
   assert.match(ctx.chatModelEvidence({ requestedModel: 'alias', model: 'alias', state: 'error' }), /请求失败/);
   assert.equal(ctx.chatModelEvidence(null, { model: 'direct', source: 'reply' }), '最近回复记录 · direct');
 });
+
+test('composer summarizes live execution and drops the original route on handoff', () => {
+  const { ctx } = fixture(false);
+  ctx.engineLabel = () => 'Claude Code';
+  const v = { sessionId:'a', machineId:'linux', engine:'claude', worktree:{repository:'/work/app'}, transcriptModel:{model:'old'} };
+  const route = {running:true, model:'current', accountName:'active', pinName:'preferred'};
+  assert.equal(ctx.chatDockSummary(v, route), 'linux · Claude Code · current · active · app · 独立工作区');
+  v.switchMachine = true;
+  v.cwd = '/work/next';
+  ctx.saveChatModel(v,'new');
+  assert.equal(ctx.chatDockSummary(v, route), 'linux · Claude Code · new · next');
+});
