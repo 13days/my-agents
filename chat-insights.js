@@ -38,6 +38,13 @@
           agents.push({ child:true, name:text(input.description) || tool.name, state });
         }
         if (tool.state !== 'done') continue;
+        if (tool.name === 'update_plan') {
+          // Native Codex rollouts have plan/step; the streaming runner has items/text.
+          const steps = input.plan || input.items;
+          if (Array.isArray(steps)) todos = steps.map(step => ({
+            name:text(step?.step || step?.text), state:step?.status || (step?.completed === true ? 'completed' : step?.completed === false ? 'pending' : 'unknown')
+          })).filter(step => step.name);
+        }
         if (tool.name === 'TodoWrite' && Array.isArray(input.todos)) {
           todos = input.todos.filter(t => text(t?.content)).map(t => ({ name:text(t.content), state:t.status }));
         }
@@ -111,7 +118,8 @@
     context.setAttribute('role','status');
     const refresh = button('', load), inspect = button('', readUsage);
     const close = button('×', () => menu.hidePopover());
-    const sections = { tasks: list, monitors, context };
+    const plan = el('ol'); plan.className = 'activity-plan';
+    const sections = { plan, tasks:list, monitors, context };
     const choices = {};
     for (const name of Object.keys(sections)) {
       choices[name] = button('', () => select(name));
@@ -120,9 +128,9 @@
     header.append(close);
     const controls = el('footer');
     controls.append(note, refresh, inspect);
-    body.append(list, monitors, context);
+    body.append(plan, list, monitors, context);
     menu.append(header, body, controls);
-    let snapshot = [], owner = '', revision = 0, selected = 'tasks', requestedMonitor = '';
+    let snapshot = [], owner = '', revision = 0, selected = 'plan', requestedMonitor = '';
     const key = () => JSON.stringify([view.sessionId,view.machineId,view.engine]);
     const opened = () => menu.matches(':popover-open');
     function select(name) {
@@ -170,7 +178,13 @@
       const rows = view.monitorRows || [];
 
       close.setAttribute('aria-label',tr('关闭','Close','閉じる'));
-      choices.tasks.textContent = tr('任务','Tasks','タスク');
+      const records = toolTasks(view.messages);
+      const steps = records.filter(row => !row.child);
+      const agents = [...children, ...records.filter(row => row.child)];
+      const running = children.filter(row => row.state === 'running').length;
+      const done = steps.filter(row => row.state === 'completed').length;
+      choices.plan.textContent = tr('规划','Plan','計画') + (steps.length ? ` ${done}/${steps.length}` : '');
+      choices.tasks.textContent = tr('子任务','Subtasks','サブタスク') + (running ? ` ${running}` : '');
       choices.monitors.textContent = tr('监控','Monitors','監視') + (rows.length ? ' ' + rows.length : '');
       choices.context.textContent = tr('上下文','Context','コンテキスト');
       for (const [name, section] of Object.entries(sections)) {
@@ -180,13 +194,26 @@
       refresh.textContent = inspect.textContent = tr('刷新','Refresh','更新');
       note.hidden = refresh.hidden = selected !== 'tasks';
       inspect.hidden = selected !== 'context';
-      controls.hidden = selected === 'monitors';
+      controls.hidden = selected === 'monitors' || selected === 'plan';
+      if (selected === 'plan') {
+        plan.replaceChildren();
+        for (const [index, step] of steps.entries()) {
+          const state = Object.hasOwn(labels, step.state) ? step.state : 'unknown';
+          const item = el('li'), name = el('span',step.name);
+          const marker = el('strong',state === 'completed' ? '✓' : String(index+1));
+          marker.dataset.state = state;
+          if (state === 'in_progress') item.setAttribute('aria-current','step');
+          item.append(marker, name, el('small',tr(...labels[state]))); plan.append(item);
+        }
+        if (!steps.length) plan.append(el('li',tr('已加载的消息中没有规划步骤','No plan in loaded messages','読み込み済みの計画はありません')));
+        return;
+      }
       if (selected === 'monitors') return paintMonitors(rows);
       if (selected !== 'tasks') return;
-      paintTasks(children);
+      paintTasks(agents);
     }
     function paintTasks(children) {
-      const rows = [...children, ...toolTasks(view.messages), ...snapshot];
+      const rows = [...children, ...snapshot.filter(row => row.child)];
       list.replaceChildren();
       for (const row of rows) {
         const item = el('li'), state = Object.hasOwn(labels,row.state) ? row.state : 'unknown';
@@ -195,7 +222,7 @@
         if (row.detail) item.append(el('small', row.detail));
         list.append(item);
       }
-      if (!rows.length) list.append(el('li',tr('暂无可见任务记录','No visible tasks','表示可能なタスクはありません')));
+      if (!rows.length) list.append(el('li',tr('暂无子任务','No subtasks','サブタスクはありません')));
     }
     async function load() {
       const token = revision;
@@ -263,7 +290,7 @@
       else select(selected);
     };
     panels.set(view,{ sync, onEvent() {
-      if (selected === 'tasks' || !opened() || owner !== key()) paint();
+      if (selected === 'tasks' || selected === 'plan' || !opened() || owner !== key()) paint();
       else updateIndicator();
     }, showMonitor(id) {
       requestedMonitor = id;

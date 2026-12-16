@@ -76,3 +76,14 @@ test('conversation activity is anchored in the toolbar and monitor shortcuts ope
   assert.doesNotMatch(html, /<details class="chat-monitors"/);
   assert.match(html, /ChatInsights\?\.showMonitor\(chatView, shortcut.dataset.monitorId\)/);
 });
+
+test('Codex plan snapshots replace older steps, preserve unknown statuses and exclude failed writes', () => {
+  const tools = [
+    { name:'update_plan',state:'done',input:{items:[{text:'one',completed:true},{text:'two',completed:false}]} },
+    { name:'update_plan',state:'error',input:{plan:[]} },
+  ];
+  const read = () => toolTasks([{role:'assistant',tools}]);
+  assert.deepEqual(read().map(row=>row.state), ['completed','pending']);
+  tools.push({name:'update_plan',state:'done',input:{plan:[{step:'latest',status:'in_progress'},{step:'unknown'}]}});
+  assert.deepEqual(read(), [{name:'latest',state:'in_progress'},{name:'unknown',state:'unknown'}]);
+});

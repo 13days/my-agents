@@ -13,7 +13,14 @@
 }
 .chat-insights:popover-open { display:flex; flex-direction:column; }
 .chat-insights :is(header,footer) { display:flex; align-items:center; gap:4px; padding:7px 9px; flex:none; }
-.chat-insights header { border-bottom:1px solid var(--border); }
+.chat-insights header { border-bottom:1px solid var(--border); flex-wrap:wrap; }
+.chat-insights header button { padding-inline:6px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.chat-insights .activity-plan li:has(strong) { grid-template-columns:22px minmax(0,1fr) auto; align-items:baseline; }
+.chat-insights .activity-plan small { grid-column:auto; }
+.chat-insights .activity-plan strong { border-radius:50%; line-height:22px; text-align:center; background:var(--hover); }
+.chat-insights .activity-plan strong[data-state=completed] { color:var(--green); }
+.chat-insights .activity-plan li[aria-current] strong { color:var(--accent2); background:var(--selected); }
+.chat-insights .activity-plan li[aria-current] span { font-weight:600; }
 .chat-insights button {
   font:inherit; font-weight:500; padding:5px 10px; color:var(--muted); cursor:pointer;
   border:0; border-radius:8px; background:transparent; min-height:32px;

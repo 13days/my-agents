@@ -158,7 +158,7 @@ group('jobs', [
   ['events','GET','agent-jobs/:id/events','分页读取指定任务持久事件','?after (数字游标), limit','project'],
   ['input','POST','agent-jobs/:id/input','向同一运行中的任务补充消息','prompt, messageId, mode? (insert/queue/steer)','project'],
   ['stop','POST','agent-jobs/:id/stop','按任务标识停止对应执行','','project'],
-  ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors），对应网页「会话动态」','?localOnly=1','read'],
+  ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors），对应网页「会话动态 → 子任务 / 监控」。规划步骤来自已加载的会话工具记录，上下文用量来自请求诊断','?localOnly=1','read'],
 ]);
 group('chat', [
   ['start','POST','chat','启动会话并订阅 SSE。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
