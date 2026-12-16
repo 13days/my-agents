@@ -84,3 +84,19 @@ test('closing a job marks queued inputs that never started as not started, so th
   job.close();
   assert.deepEqual(seen, [['m1', false], ['m2', true], ['m3', true]]);
 });
+
+test('queued prompts survive event eviction and leave the queue in execution order', () => {
+  const job = createChatJob({}, { eventLimit:1 });
+  for (const id of ['first','queued','steer']) {
+    job.publish('input', {id, prompt:'repeat', images:[{data:'private bytes'}]});
+  }
+  job.publish('turn', {id:'first'});
+  job.publish('done', {messageId:'first'});
+  job.publish('turn', {id:'steer'});
+  assert.deepEqual(job.queuedInputs(), [{id:'queued',prompt:'repeat',imageCount:1}]);
+  job.publish('turn', {id:'queued'});
+  assert.deepEqual(job.queuedInputs(), []);
+  job.publish('input', {id:'cancelled', prompt:'cancel'});
+  job.publish('stopped', {});
+  assert.deepEqual(job.queuedInputs(), []);
+});

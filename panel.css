@@ -412,6 +412,8 @@ summary.trace-line:hover, .trace-event[open] > summary { background: var(--panel
 .chat-top-actions .btn { padding: 5px 10px; font-size: 0.6875rem; }
 .chat-mode { color: var(--green); font-size: 0.6875rem; white-space: nowrap; }
 .chat-older { align-self: center; color: var(--muted); font-size: 0.6875rem; }
+.remote-queued-inputs { display:grid; flex:none; gap:6px; margin-block-start:12px; }
+.remote-queued-inputs > div { justify-self:end; max-width:92%; background:var(--surface-question,var(--panel)); border:1px dashed var(--border-strong); border-radius:12px; padding:8px 12px; overflow-wrap:anywhere; white-space:pre-wrap; }
 .chat-transcript { display:flex; flex-direction:column; flex:1 0 auto; gap:18px; min-width:0; }
 .chat-messages { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; padding: 24px 32px; }
 .chat-conversation { position: relative; flex: 1; min-height: 0; display: flex; }

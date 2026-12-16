@@ -5132,9 +5132,10 @@ async function refreshOpenChat() {
   refreshOpenChat.abort?.abort();
   const controller = refreshOpenChat.abort = typeof AbortController === 'function' ? new AbortController() : null;
   try {
-    const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?limit=${Math.max(30, v.messages.length)}${v.revision ? '&since=' + encodeURIComponent(v.revision) : ''}`, null, controller ? { signal: controller.signal } : undefined);
+    const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?pending=1&limit=${Math.max(30, v.messages.length)}${v.revision ? '&since=' + encodeURIComponent(v.revision) : ''}`, null, controller ? { signal: controller.signal } : undefined);
     if (chatView !== v || state.type !== 'sessions' || v.run || !$('#chat-messages')) return;
     if (!d.unchanged && !d.liveReplay) updateChatMonitors(v, d);
+    if (!d.liveReplay && d.queuedInputs) paintQueuedInputs(v, d.queuedInputs);
     if (d.transcriptModel) v.transcriptModel = d.transcriptModel;
     if (d.unchanged) {
       if (Array.isArray(d.detachedInputs)) { v.detachedInputs = d.detachedInputs; paintNativeQueue(v, null, v.messages); }
@@ -5160,7 +5161,7 @@ async function refreshOpenChat() {
       return position;
     };
     if (d.liveReplay) streamChat(v, { reconnect: true, paintHistory });
-    else paintHistory();
+    else { paintHistory(); if (d.queuedInputs) paintQueuedInputs(v, d.queuedInputs); }
   } catch(error) { if(error?.name==='AbortError') return; if(chatView===v&&state.type==='sessions'&&$('#chat-status'))$('#chat-status').textContent=rt('同步暂时失败，将自动重试：','Sync failed; retrying: ', '同期に失敗しました。自動で再試行します：')+error.message; } finally { if(refreshOpenChat.abort===controller) refreshOpenChat.abort=null; openChatRefreshes.delete(v); }
 }
 async function refreshRoutes() {
@@ -5469,7 +5470,7 @@ async function openSessionChat(id, { fresh=false } = {}) {
   chatChrome(listedConversation(id)?.name || t('tabs').sessions, '');
   $('#render').innerHTML = `<p class="route-muted">${esc(rt('正在读取会话…', 'Loading session…', '会話を読み込み中…'))}</p>`;
   try {
-    const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages?limit=30`, null, controller ? { signal: controller.signal } : undefined), initialEngineLoad]);
+    const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages?limit=30&pending=1`, null, controller ? { signal: controller.signal } : undefined), initialEngineLoad]);
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
     if (!Array.isArray(d.messages)) throw new Error(rt('会话数据暂未就绪，请稍后重试', 'Session data is not ready. Please try again.', '会話データを準備中です。しばらくしてから再試行してください'));
     chatView = { sessionId: id, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', workspaceId:d.workspaceId, worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
@@ -5484,6 +5485,7 @@ async function openSessionChat(id, { fresh=false } = {}) {
     chatChrome(listedConversation(id)?.name || (first ? ConversationState.preferredTitle(first.text).slice(0, 60) || rt('图片对话','Image conversation', '画像を含む会話') : id.slice(0, 8)), (d.project || '').replace(/^\/Users\/[^/]+/, '~'));
     renderChat();
     if (d.liveReplay) streamChat(chatView, { reconnect: true });
+    else paintQueuedInputs(opened, d.queuedInputs);
   } catch (e) {
     if (e?.name === 'AbortError') return;
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
@@ -6045,6 +6047,30 @@ function paintNativeQueue(v, run, messages) {
     clear.hidden = true; panel.hidden = false; cancel.focus({ preventScroll: true });
   };
 }
+function paintQueuedInputs(v, inputs) {
+  if (v !== chatView || v.run || !Array.isArray(inputs)) return;
+  const box = $('#chat-messages');
+  if (!box) return;
+  const previous = box.querySelector('.remote-queued-inputs');
+  const key = JSON.stringify(inputs.map(input => input.id));
+  if (previous?.dataset.key === key || (!previous && !inputs.length)) return;
+  const follow = chatFollowsTail(box);
+  previous?.remove();
+  if (inputs.length) {
+    const list = document.createElement('div');
+    list.className = 'remote-queued-inputs';
+    list.dataset.key = key;
+    for (const input of inputs) {
+      const row = document.createElement('div');
+      const images = input.imageCount ? rt(`${input.imageCount} 张图片`, `${input.imageCount} image(s)`, `画像 ${input.imageCount} 枚`) : '';
+      row.textContent = [rt('已排队','Queued','送信待ち'), input.prompt, images].filter(Boolean).join(' · ');
+      list.append(row);
+    }
+    box.firstElementChild.after(list);
+  }
+  settleChatScroll(box, follow);
+}
+
 // Native history can lag behind both the completion event and a quick switch back.
 // Retain the submitted turn until history contains it or a later user turn.
 function chatHistoryCaughtUp(v, messages) {
@@ -6073,9 +6099,11 @@ function startChatHistoryFollow(v) {
       const selection = getSelection();
       if (!v.sessionId || document.hidden || (splitFrame && !parent.splitWorkspaceView.visible()) || expandedWindow || busy() || (selection && !selection.isCollapsed)) return;
       const id = v.sessionId, run = v.run, seq = run?.lastSeq;
-      const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&limit=${Math.max(30, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`, null, { signal: controller.signal });
+      const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&pending=1&limit=${Math.max(30, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`, null, { signal: controller.signal });
       if (!stopped && visible() && v.sessionId === id && !data.unchanged) updateChatMonitors(v, data);
-      if (stopped || !visible() || v.sessionId !== id || v.run !== run || busy() || (!native() && run?.lastSeq !== seq) || data.unchanged || !Array.isArray(data.messages)) return;
+      if (stopped || !visible() || v.sessionId !== id || v.run !== run || busy() || (!native() && run?.lastSeq !== seq)) return;
+      paintQueuedInputs(v, data.queuedInputs);
+      if (data.unchanged || !Array.isArray(data.messages)) return;
       if (!native() && !chatHistoryCaughtUp(v, data.messages)) return;
       if (v.lastLoginFailure && data.messages.some(message => Date.parse(message.timestamp) > Date.parse(v.lastLoginFailure.at))) {
         v.lastLoginFailure = null;
@@ -6222,6 +6250,7 @@ function registerChatInSidebar(v, prompt) {
 function createChatTurn(v, prompt, images, id = ConversationState.createChatId(), fromStream = false) {
   const box = $('#chat-messages');
   const follow = !fromStream || chatFollowsTail(box);
+  box.querySelector('.remote-queued-inputs')?.remove();
   const user = { role: 'user', messageId: id, text: prompt, images, timestamp: new Date().toISOString() }, answer = { role: 'assistant', messageId: id, text: '', tools: [] };
   v.messages.push(user, answer);
   const userBody = appendChatMessage(box.firstElementChild, 'user', prompt, user); paintChatImages(userBody, images);
@@ -6256,6 +6285,22 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     else paintNow();
   };
   return turn;
+}
+// An interrupting turn can overtake queued inputs. Keep the question and its
+// response together in execution order, leaving unstarted turns at the end.
+function orderStartedTurn(v, run, turn) {
+  if (turn.nativeConfirmed || run.nativeAttached) return;
+  const waiting = [...run.turns.values()].find(other => !other.finished && !other.nativeConfirmed);
+  if (!waiting || waiting === turn) return;
+  const from = v.messages.indexOf(turn.user), to = v.messages.indexOf(waiting.user);
+  if (to < 0 || from <= to || v.messages[from + 1] !== turn.answer) return;
+  const box = turn.box, user = turn.userNode.parentElement, before = waiting.userNode.parentElement;
+  if (!before || before.parentElement !== box.firstElementChild || !user) return;
+  const follow = chatFollowsTail(box);
+  v.messages.splice(to, 0, ...v.messages.splice(from, 2));
+  before.before(user, turn.article);
+  box.inputNavigator?.refresh();
+  settleChatScroll(box, follow);
 }
 function pendingChatTurn(run) {
   if (!run || run.stopped || run.ended || run.abort.signal.aborted) return null;
@@ -6436,8 +6481,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     else if (active) {
       const phase = active.upstreamWait ? upstreamWaitLabel(active.upstreamWait) : active.phase;
       status.textContent = `${phase} · ${Math.floor((Date.now() - active.startedAt) / 1000)}s`;
-    }
-    else if (run.lastStatus) status.textContent = run.lastStatus;
+    } else if (run.lastStatus) status.textContent = run.lastStatus;
   };
   run.updateStatus = updateStatus;
   run.markStopped = payload => {
@@ -6484,6 +6528,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (!run.turns.has(payload.id) && shown) run.turns.set(payload.id, createChatTurn(v, payload.prompt || '', payload.images || [], payload.id, true));
       const current = run.turns.get(payload.id);
       if (run.nativeAttached) v.followRevision = '';
+      if (current && !current.nativeConfirmed && run.activeId && run.activeId !== current.id && payload.mode === 'queue') {
+        current.phaseCopy = ['已排队', 'Queued', '送信待ち'];
+        current.label.textContent = current.phase;
+      }
       if (current && payload.timestamp) { current.user.timestamp = payload.timestamp; paintChatTiming(current.userNode, current.user); }
       updateChatSendState(v); return;
     }
@@ -6542,7 +6590,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (kind === 'turn') {
       run.activeId = payload.id; run.terminalContinued = false;
       const current = run.turns.get(payload.id);
-      if (current) { current.nativeConfirmed = true; current.startedAt = Date.parse(payload.timestamp) || current.startedAt; current.phaseCopy = ['正在思考', 'Thinking', '考え中']; current.label.textContent = current.phase; current.article.classList.add('is-streaming'); }
+      if (current) {
+        orderStartedTurn(v, run, current);
+        v.historyPendingTurn = current;
+        current.nativeConfirmed = true; current.startedAt = Date.parse(payload.timestamp) || current.startedAt; current.phaseCopy = ['正在思考', 'Thinking', '考え中']; current.label.textContent = current.phase; current.article.classList.add('is-streaming'); }
       updateChatSendState(v); updateStatus(); return;
     }
     if (kind === 'idle') { run.activeId = ''; updateChatSendState(v); updateStatus(); return; }

@@ -277,3 +277,24 @@ test('late layout changes preserve tail intent until the reader scrolls up, even
   settle();
   assert.equal(top, 1750);
 });
+
+test('replay keeps each question with its reply when a later interrupt runs ahead of a queued prompt', () => {
+  const root={}, box={firstElementChild:root}, order=[], scrolled=[];
+  const turn=id=>{
+    const userNode={parentElement:{parentElement:root,before(...nodes){order.push(...nodes);}}};
+    return {id,user:{text:'same'},answer:{},userNode,article:{},box};
+  };
+  const first=turn('first'),queued=turn('queued'),interrupt=turn('interrupt');
+  first.finished=true;
+  const turns=[first,queued,interrupt], v={messages:turns.flatMap(t=>[t.user,t.answer])};
+  const run={turns:new Map(turns.map(t=>[t.id,t]))};
+  const c=vm.createContext({chatFollowsTail:()=>false,settleChatScroll:(_,follow)=>scrolled.push(follow)});
+  vm.runInContext(html.slice(html.indexOf('function orderStartedTurn('),html.indexOf('function pendingChatTurn(')),c);
+  c.orderStartedTurn(v,run,interrupt);
+  interrupt.nativeConfirmed=true;
+  c.orderStartedTurn(v,run,queued);
+  assert.deepEqual(v.messages,[first,interrupt,queued].flatMap(t=>[t.user,t.answer]));
+  assert.equal(v.messages.at(-2),queued.user);
+  assert.deepEqual(order,[interrupt.userNode.parentElement,interrupt.article]);
+  assert.deepEqual(scrolled,[false]);
+});

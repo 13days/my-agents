@@ -4362,12 +4362,21 @@ const server = http.createServer(async (req, res) => {
           const sliceOffset = Math.max(0, running.baseMessages.length - reqLimit);
           const pagedMessages = sliceOffset > 0 ? running.baseMessages.slice(sliceOffset) : running.baseMessages;
           const historyBefore = baseStart + sliceOffset;
-          return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, workspaceId: running.job.meta.workspaceId, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), liveReplay: true, machineId: running.job.meta.machineId || running.node, modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
+          return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, workspaceId: running.job.meta.workspaceId, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), queuedInputs: url.searchParams.get('pending') === '1' ? running.job.queuedInputs() : undefined, liveReplay: true, machineId: running.job.meta.machineId || running.node, modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
         }
         const { directoryItem, metadata, saved, owner } = await sessionHistoryLocation(id);
         const page = { ...(inputsOnly && { inputsOnly:true }), since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
-        const r = await conversationHistory(id, owner, { cachedDirectory: true, ...page });
-        if (r?.unchanged) return sendJSON(res, 200, following || page.before !== undefined ? r : { ...r, detachedInputs: runStore.detachedInputs(id) });
+        // A queued prompt belongs to the controller until the executor starts the turn.
+        // It can change without changing the native transcript's revision.
+        const includePending = !inputsOnly && page.before === undefined && url.searchParams.get('pending') === '1';
+        const controller = includePending && cluster?.ownerOf(id);
+        const [r, queuedInputs] = await Promise.all([
+          conversationHistory(id, owner, { cachedDirectory:true, ...page }),
+          controller && controller !== machineId()
+            ? clusterNetwork.call(controller, 'sessions.queuedInputs', { sessionId:id }, { timeout:1500 }).catch(() => undefined)
+            : includePending ? manager.current(id)?.job.queuedInputs() || [] : undefined,
+        ]);
+        if (r?.unchanged) return sendJSON(res, 200, { ...r, queuedInputs, ...(!following && page.before === undefined ? { detachedInputs:runStore.detachedInputs(id) } : {}) });
         if (!r) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
         if (inputsOnly) {
           const historyBefore = r.historyBefore || 0;
@@ -4382,7 +4391,7 @@ const server = http.createServer(async (req, res) => {
           const failure = state.lastCodexLoginFailure(diagnosticRun.job.events, r.messages);
           if (failure) lastLoginFailure = { at: failure.timestamp, hint: state.codexLoginHint(failure.error, codexLoginSource(diagnosticRun)) };
         }
-        return sendJSON(res, 200, { ...r, modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, workspaceId:metadata?.workspaceId || saved?.workspaceId || directoryItem?.workspaceId, worktree: metadata?.worktree || saved?.worktree || directoryItem?.worktree || r.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
+        return sendJSON(res, 200, { ...r, queuedInputs, modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, workspaceId:metadata?.workspaceId || saved?.workspaceId || directoryItem?.workspaceId, worktree: metadata?.worktree || saved?.worktree || directoryItem?.worktree || r.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'replay') {
         const r = await conversationDocument(decodeURIComponent(parts[2]), 'replay', lang);
@@ -4706,6 +4715,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const { lanOrigin, loopback } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
     return { lanOrigin, loopback, machineId: machineId() };
   });
+  clusterNetwork.handle('sessions.queuedInputs', (_, { sessionId }) => manager.current(sessionId)?.job.queuedInputs() || []);
   clusterNetwork.handle('sessions.imLive', (_, { sessionId }) => { const run = manager.get(sessionId); return { busy: !!run && !run.stopped && !run.job.closed && manager.busy(sessionId) }; });
   clusterNetwork.handle('sessions.imSend', (_, { input }) => {
     const run = manager.get(input?.sessionId);

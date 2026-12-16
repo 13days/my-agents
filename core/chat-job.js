@@ -9,7 +9,7 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
   // Every accepted turn must end with done, error or stopped. Track the ones still open so a
   // closing job or a silent engine can end them explicitly instead of leaving cards spinning.
   const open = new Map(), pendingPermissions = new Set(), subtasks = createSubtaskTracker();
-  const waits = new Map();
+  const waits = new Map(), queued = new Map();
   const track = (event, data) => {
     const id = data.messageId || data.id;
     if (event === 'stopped' || event === 'end' || event === 'idle') waits.clear();
@@ -22,9 +22,17 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
     if (event === 'permission' && data.id) pendingPermissions.add(data.id);
     else if (event === 'permission_resolved' && data.id) pendingPermissions.delete(data.id);
     else if (event === 'stopped' || event === 'end') pendingPermissions.clear();
-    if (event === 'input' && id) open.set(id, Date.parse(data.timestamp) || Date.now());
-    else if (event === 'stopped') open.clear();
-    else if (event === 'done' || event === 'error') { if (id && open.has(id)) open.delete(id); else { const oldest = open.keys().next().value; if (oldest !== undefined) open.delete(oldest); } }
+    if (event === 'input' && id) {
+      open.set(id, Date.parse(data.timestamp) || Date.now());
+      queued.set(id, { id, prompt:data.prompt || '', imageCount:data.images?.length || 0 });
+    }
+    else if (event === 'turn') queued.delete(id);
+    else if (event === 'stopped' || event === 'end') { queued.clear(); open.clear(); }
+    else if (event === 'done' || event === 'error') {
+      const finished = open.has(id) ? id : open.keys().next().value;
+      queued.delete(finished);
+      open.delete(finished);
+    }
   };
   const write = (res, event, data, seq) => { if (!res.destroyed && !res.writableEnded) res.write(`${seq ? 'id: ' + (meta.jobId ? meta.jobId + ':' : '') + seq + '\n' : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
   const writeFor = (res, format, event, data, seq) => {
@@ -65,6 +73,7 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
     get persistenceError() { return persistenceError; },
     get lastEventAt() { return lastEventAt; },
     openTurns: () => [...open.keys()],
+    queuedInputs: () => closed || meta.nativeAttached ? [] : [...queued.values()],
     turnStartedAt: id => open.has(id) ? started.get(id) || open.get(id) : undefined,
     upstreamWait: id => !closed && open.has(id) ? waits.get(id) : undefined,
     activeBlockingTasks: () => subtasks.list(),
