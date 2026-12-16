@@ -273,7 +273,7 @@ if (['help', '--help', '-h'].includes(CLI_CMD)) {
   console.log('my-agents install-proxy    add a smart `claude` wrapper to your shell rc');
   console.log('my-agents uninstall-proxy  remove it');
   console.log(`\nWeb help        http://127.0.0.1:${PORT}/guide`);
-  console.log(`Ways to connect http://127.0.0.1:${PORT}/im`);
+  console.log(`Remote access http://127.0.0.1:${PORT}/im`);
   console.log('Feishu / Lark   /help opens session and task shortcuts, with commands for the current chat');
   console.log('WeCom           /help lists text commands, /new starts a conversation, /whoami shows your UserID');
   process.exit(0);
@@ -3368,7 +3368,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" });
         return res.end(pairApprovalHtml({ info, workspaces, coldStart, relayOrigin }));
       }
-      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已登录的面板进入「接入方式 → 浏览器打开」，点击「复制登录链接」，或使用启动日志中的登录链接。'); }
+      if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已登录的面板进入「远程接入 → 浏览器打开」，点击「复制登录链接」，或使用启动日志中的登录链接。'); }
       // A missing script must never receive the SPA document during a rolling update.
       if (/\.(?:js|mjs|css|woff2?|png|svg|ico|map)$/i.test(url.pathname) && (parts.length === 1 || ['assets', 'vendor', 'themes'].includes(parts[0]))) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -3440,7 +3440,7 @@ const server = http.createServer(async (req, res) => {
         ? (clusterState?.enabled && clusterState.leader ? clusterState.leader : selfId)
         : requested;
       if (targetId === selfId || targetId === 'local') {
-        if (!auth.requireToken) return sendJSON(res, 409, { error: '此面板仅监听本机。请在「接入方式 → 浏览器打开」开启局域网访问，然后复制登录链接。' });
+        if (!auth.requireToken) return sendJSON(res, 409, { error: '此面板仅监听本机。请在「远程接入 → 浏览器打开」开启局域网访问，然后复制登录链接。' });
         const { lanOrigin } = require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST });
         return sendJSON(res, 201, { path: auth.issueAccessLink(), lanOrigin, machineId: selfId });
       }
