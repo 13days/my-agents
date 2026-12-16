@@ -910,6 +910,14 @@ function sessionHistoryPage(id, options = {}) {
   const revision = stat ? `${stat.mtimeMs}:${stat.size}` : '';
   if (options.before === undefined && revision && options.since === revision) return {unchanged:true, revision};
   const result = sessionMessages(id, options);
+  // Preserve offsets and interrupted-input IDs without copying attachment bytes,
+  // tool output or assistant bodies across the worker and cluster boundaries.
+  if (options.inputsOnly && result?.messages) {
+    const messages = result.messages.map(m => m.role === 'user'
+      ? {role:m.role, text:m.text, timestamp:m.timestamp, id:m.id, interrupted:m.interrupted, images:m.images?.length ? [null] : []}
+      : {role:m.role});
+    return {historyBefore:result.historyBefore, messages, revision};
+  }
   if (result?.monitors?.length) {
     const now = Date.now();
     return { ...result, monitors: result.monitors.map(item => monitorAtTime(item, now)), revision };
@@ -4342,7 +4350,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'messages') {
         res.setHeader('Cache-Control', 'no-store');
-        const id = decodeURIComponent(parts[2]), following = url.searchParams.get('source') === 'transcript', running = following ? null : manager.current(id);
+        const id = decodeURIComponent(parts[2]), inputsOnly = url.searchParams.get('view') === 'inputs', following = inputsOnly || url.searchParams.get('source') === 'transcript', running = following ? null : manager.current(id);
         // Passive CLI followers read the current transcript, even while an idle
         // panel connection retains its launch-time baseHistory for SSE replay.
         if (running && !running.stopped && !running.job.closed && Array.isArray(running.baseMessages) && !url.searchParams.has('before')) {
@@ -4355,10 +4363,14 @@ const server = http.createServer(async (req, res) => {
           return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, workspaceId: running.job.meta.workspaceId, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), liveReplay: true, machineId: running.job.meta.machineId || running.node, modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
         }
         const { directoryItem, metadata, saved, owner } = await sessionHistoryLocation(id);
-        const page = { since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
+        const page = { ...(inputsOnly && { inputsOnly:true }), since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
         const r = await conversationHistory(id, owner, { cachedDirectory: true, ...page });
         if (r?.unchanged) return sendJSON(res, 200, following || page.before !== undefined ? r : { ...r, detachedInputs: runStore.detachedInputs(id) });
         if (!r) return sendJSON(res, 404, { error: T(lang, 'errNotFound') });
+        if (inputsOnly) {
+          const historyBefore = r.historyBefore || 0;
+          return sendJSON(res, 200, { historyBefore, inputs: require('./conversation-state').inputIndex(r.messages || [], historyBefore) });
+        }
         let lastLoginFailure;
         // Only replay an archived journal when a failed Codex turn may have login diagnostics.
         const record = !following && !running && page.before === undefined ? runStore.find(id) : null;

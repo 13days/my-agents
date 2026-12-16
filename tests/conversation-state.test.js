@@ -50,3 +50,18 @@ test('reopened Codex histories explain the last revoked login until a newer nati
   assert.equal(lastCodexLoginFailure(events, [{ timestamp: '2026-01-01T10:02:00Z' }]), null);
   assert.equal(lastCodexLoginFailure([...events, { event: 'done', data: {} }], []), null);
 });
+
+test('input index preserves transcript offsets and repeated prompts, excluding replies and attachment bytes', () => {
+  const messages = [
+    {role:'assistant',text:'private answer'},
+    {role:'user',text:'[Image #1]\n hello ', images:[{data:'private bytes'}], timestamp:'first'},
+    {role:'assistant',tools:[{text:'private tool'}]},
+    {role:'user',text:'hello',timestamp:'second'},
+    {role:'user',text:'',images:[{data:'private bytes'}],timestamp:'third'},
+    {role:'user',text:'[my-agents 飞书发送上下文，本轮有效]\nsecret\n[/my-agents 飞书发送上下文]\n追问',timestamp:'fourth'},
+  ];
+  assert.deepEqual(state.inputIndex(messages, 80), [
+    {index:81,text:'hello',timestamp:'first'}, {index:83,text:'hello',timestamp:'second'},
+    {index:84,text:'',timestamp:'third'}, {index:85,text:'追问',timestamp:'fourth'},
+  ]);
+});

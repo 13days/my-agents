@@ -34,6 +34,17 @@
       .replace(/\[Image\s+#\d+\]/gi, ' ').replace(/\s+/g, ' ').trim();
   }
   const followUpTitle = /^(?:继续|接着|接着做|继续执行|还是不好理解|continue|go on)[。.!！]?$/i;
+  // Keep absolute transcript positions, including intervening assistant turns.
+  function inputIndex(messages, offset = 0) {
+    const rows = [];
+    messages.forEach((message, i) => {
+      if (message.role !== 'user') return;
+      const text = titleText(message.text);
+      if (!text && !message.images?.length && !/\[Image #\d+\]/i.test(message.text || '')) return;
+      rows.push({ index:offset + i, text, timestamp:message.timestamp });
+    });
+    return rows;
+  }
   function preferredTitle(...candidates) {
     let fallback = '';
     for (const candidate of candidates) {
@@ -542,5 +553,5 @@
     return [...rows.values()].sort((a,b) => (b.createdAt || b.observedAt || 0) - (a.createdAt || a.observedAt || 0) || (b.order || 0) - (a.order || 0));
   }
 
-  return { monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

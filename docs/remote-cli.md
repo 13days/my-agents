@@ -97,6 +97,8 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 **Skill 和远程 CLI 新建任务默认使用项目原目录**，不受网页偏好影响。`--workspace-id` 只指定项目。咨询、查代码或做评审时，省略 `--worktree` 或传 `--worktree false` 即可。原目录能看到未提交的改动，写入也会直接影响项目文件。
 
+网页对话右侧的刻度可以展开「我的消息」，按关键词定位自己的提问。远程调用 `sessions messages` 时传入 `view=inputs` 可只取用户输入。返回的 `inputs[].index` 是从 0 开始的原始消息位置。将 `historyBefore` 用作下一页的 `before`，直到它为 0。
+
 重新连接远端会话时，正在执行的任务沿用原模型，追加消息会送入原任务。需要更换模型时，等任务空闲后再指定。
 
 **你指定的模式优先。** 未指定时，Agent 可以根据任务自行选择。需要查看或接着修改未提交的代码时，沿用原目录。并行修改可能互相干扰，或需要独立试验时，Agent 可以给 `jobs submit` 或 `chat start` 加上 `--worktree true`，从 Git 当前提交创建独立分支和工作区。新工作区不带入未提交的改动。普通文件夹仍使用原目录。

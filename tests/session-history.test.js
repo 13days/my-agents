@@ -41,6 +41,11 @@ test('history pages preserve all long text, cover every message, and reuse uncha
   const page = context.sessionHistoryPage('session-id', {before:1,limit:1});
   assert.deepEqual(Array.from(page.messages, m=>m.text), ['question-0']);
   assert.equal(context.sessionHistoryPage('session-id',{since:page.revision}).unchanged,true);
+  const compact = context.sessionHistoryPage('session-id', {inputsOnly:true, limit:80});
+  assert.equal(compact.historyBefore,120);
+  assert.equal(compact.messages.length,80);
+  assert.equal(compact.messages[0].text,'question-60');
+  assert.ok(!JSON.stringify(compact).includes('长回复'));
   assert.equal(reads, 1);
   fs.appendFileSync(file, JSON.stringify({ type: 'user', message: { content: 'new question' } }) + '\n');
   assert.equal(context.sessionMessages('session-id').messages.at(-1).text, 'new question');

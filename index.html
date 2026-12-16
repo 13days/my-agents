@@ -4906,6 +4906,7 @@ function mountChatToolbar() {
 function rememberChatPage() {
   stopChatHistoryFollow();
   if(state.type!=='sessions'||!$('#chat-messages'))return;
+  $('#chat-messages')?.inputNavigator?.close();
   const confirmation = $('#chat-native-queue [data-queue-confirm]');
   if (confirmation && !confirmation.hidden) $('#chat-native-queue [data-queue-cancel]')?.click();
   const actions = $('#chat-toolbar > .chat-top-actions');
@@ -5597,6 +5598,7 @@ function refreshChatLanguage(v, position = null) {
   if ($('#chat-detail')) $('#chat-detail').textContent = ui(...panelCopy.details);
   if ($('#chat-replay')) $('#chat-replay').textContent = replayLabel();
   if ($('#chat-older')) $('#chat-older').textContent = rt('加载更早的消息', 'Load earlier messages', '以前のメッセージを読み込む');
+  box.inputNavigator?.refresh();
   box.refreshExecutionLabels?.();
   paintChatTrail(v);
   const model = $('#chat-model');
@@ -5712,6 +5714,7 @@ function renderChat(position = null) {
     v.messages.forEach(m => { const body = appendChatMessage(transcript, m.role, m.text, m); paintChatImages(body, m.images || []); paintChatReasoning(body, m.reasoning || []); (m.tools || []).forEach(tool => paintChatTool(body, tool)); });
   }
   $('#chat-older')?.addEventListener('click', () => loadOlderChat(v));
+  if (!launch) box.inputNavigator = createInputNavigator(box, v, { api, rt, loadOlderChat, settleChatScroll });
   const linkMenu = $('#chat-links');
   box.refreshLinks = force => refreshChatLinks(v, force);
   linkMenu.ontoggle = () => { paintChatLinks(v); if (linkMenu.open) box.refreshLinks(); };

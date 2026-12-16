@@ -271,3 +271,206 @@ function createSessionVisitHistory(host, {icon, rt, current, title, open}) {
     },
   };
 }
+
+// The rail follows rendered user articles. Older pages keep only text and offsets
+// until a jump actually needs the corresponding conversation history.
+function createInputNavigator(box, view, { api, rt, loadOlderChat, settleChatScroll }) {
+  const transcript = box.firstElementChild;
+  const nav = document.createElement('nav');
+  nav.className = 'input-navigator';
+  nav.innerHTML = `<button type="button" class="input-rail" aria-expanded="false"></button>
+    <section hidden><label><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    <input type="search" autocomplete="off" spellcheck="false"><small></small></label>
+    <div class="input-results"></div><footer role="status" hidden></footer></section>`;
+  box.after(nav);
+  const rail = nav.firstElementChild, panel = nav.lastElementChild;
+  const search = panel.querySelector('input'), count = panel.querySelector('small');
+  const list = panel.querySelector('.input-results'), status = panel.querySelector('footer');
+  let older = [], loaded = [], matches = [], before, sessionId, current = -1, cursor = -1;
+  let enterTimer, leaveTimer, frame, request, compact, pinned = false, jumping = false;
+
+  function track() {
+    frame = 0;
+    if (!box.isConnected || !loaded.length) return;
+    const line = box.getBoundingClientRect().top + box.clientHeight * .32;
+    let lo = 0, hi = loaded.length;
+    if (box.scrollHeight - box.clientHeight - box.scrollTop <= 2) lo = hi;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (loaded[mid].node.getBoundingClientRect().top <= line) lo = mid + 1;
+      else hi = mid;
+    }
+    const active = loaded[Math.max(0, lo - 1)].index;
+    if (active === current) return;
+    current = active;
+    const n = older.length + Math.max(0, lo - 1);
+    const tick = Math.round(n * (rail.childElementCount - 1) / Math.max(1, older.length + loaded.length - 1));
+    rail.querySelector('.active')?.classList.remove('active');
+    rail.children[tick]?.classList.add('active');
+    if (!panel.hidden && !search.value) select(matches.findIndex(item => item.index === active));
+  }
+  function schedule() { if (!frame) frame = requestAnimationFrame(track); }
+  function refresh() {
+    const title = rt('我的消息','My messages','自分のメッセージ');
+    rail.setAttribute('aria-label', title);
+    nav.setAttribute('aria-label', title);
+    search.placeholder = rt('筛选你的消息','Filter your messages','自分のメッセージを検索');
+    search.setAttribute('aria-label', search.placeholder);
+    const start = view.historyBefore || 0;
+    if (sessionId !== view.sessionId) {
+      request?.abort(); request = null; older = []; before = start; sessionId = view.sessionId;
+    }
+    before = Math.min(before ?? start, start);
+    older = older.filter(row => row.index < start);
+    const nodes = transcript.querySelectorAll(':scope > article.chat-message');
+    loaded = ConversationState.inputIndex(Array.from(nodes, node => node.classList.contains('user')
+      ? node.querySelector('.chat-message-body')?.timing || {} : {}), start);
+    for (const row of loaded) row.node = nodes[row.index - start];
+    nav.hidden = !loaded.length && !start;
+    const ticks = Math.min(26, Math.max(1, loaded.length + older.length));
+    if (rail.childElementCount !== ticks) rail.innerHTML = '<i></i>'.repeat(ticks);
+    current = -1; schedule();
+    if (!panel.hidden && !jumping) render();
+  }
+  function select(i) {
+    const old = list.children[cursor];
+    old?.removeAttribute('aria-current');
+    cursor = i;
+    const row = list.children[i];
+    if (!row) return;
+    row.setAttribute('aria-current', 'true');
+    const top = row.offsetTop, bottom = top + row.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+  }
+  function notice(text) { status.textContent = text; status.hidden = !text; }
+  function render() {
+    const query = search.value.trim().toLowerCase(), rows = [...older, ...loaded];
+    const fragment = document.createDocumentFragment();
+    matches = [];
+    rows.forEach((row, i) => {
+      const text = row.text || rt('[图片]', '[Image]', '[画像]');
+      if (!text.toLowerCase().includes(query)) return;
+      const button = document.createElement('button');
+      button.type = 'button'; button.dataset.pos = matches.length;
+      const number = document.createElement('small'), label = document.createElement('span'), time = document.createElement('time');
+      number.textContent = i + 1;
+      label.textContent = text.slice(0, 200); button.title = text.slice(0, 500);
+      const at = new Date(row.timestamp);
+      if (row.timestamp && Number.isFinite(at.getTime())) {
+        time.textContent = at.toTimeString().slice(0, 5);
+        time.title = at.toLocaleString();
+      }
+      button.append(number, label, time); fragment.append(button); matches.push(row);
+    });
+    list.replaceChildren(fragment);
+    count.textContent = query ? matches.length + ' / ' + rows.length : rows.length;
+    notice(request ? rt('正在读取更早的消息…','Loading earlier messages…','以前のメッセージを読み込み中…') :
+      before && compact === false && !pinned ? rt('点击搜索框加载更早的消息','Click search to load older messages','検索欄を押して以前のメッセージを読み込む') :
+      matches.length ? '' : rt('没有匹配的消息','No matching messages','一致するメッセージはありません'));
+    const active = matches.findIndex(item => item.index === current);
+    select(active >= 0 ? active : matches.length - 1);
+  }
+  async function history() {
+    if (!before || request || !sessionId) return;
+    const controller = request = new AbortController();
+    render();
+    try {
+      while (before && box.isConnected && request === controller) {
+        const end = before;
+        // Probe with one row on mixed versions: a legacy page can contain
+        // many megabytes of images. Fetch those only on explicit interaction.
+        if (compact === false && !pinned) break;
+        const limit = compact === undefined ? 1 : compact ? 160 : 40;
+        const data = await api('GET', 'sessions/' + encodeURIComponent(sessionId) + '/messages?view=inputs&limit=' + limit + '&before=' + end, null, {signal:controller.signal});
+        if (request !== controller || !box.isConnected) return;
+        if (!Number.isInteger(data.historyBefore) || data.historyBefore >= end) throw Error();
+        // Rolling upgrades may still return ordinary transcript pages.
+        compact = Array.isArray(data.inputs);
+        const page = data.inputs || ConversationState.inputIndex(data.messages, data.historyBefore);
+        older = page.filter(row => row.index < before).concat(older);
+        before = Math.min(before, data.historyBefore);
+      }
+      if (request === controller) { request = null; refresh(); }
+    } catch {
+      if (request !== controller) return;
+      request = null; refresh();
+      notice(rt('部分历史未加载，重新打开可重试','Some history is missing. Reopen to retry.','一部の履歴を取得できません。再度開いてください。'));
+    }
+  }
+  function close() {
+    clearTimeout(enterTimer); clearTimeout(leaveTimer);
+    request?.abort(); request = null; pinned = false; jumping = false;
+    panel.hidden = true; rail.setAttribute('aria-expanded','false');
+    search.value = ''; list.replaceChildren(); matches = [];
+  }
+  function open(focus) {
+    if (!box.isConnected) return;
+    clearTimeout(leaveTimer);
+    if (panel.hidden) {
+      panel.hidden = false; rail.setAttribute('aria-expanded','true');
+      track(); render(); history();
+    }
+    if (focus) { pinned = true; search.focus({preventScroll:true}); }
+  }
+  async function jump(row) {
+    if (!row || jumping) return;
+    pinned = jumping = true;
+    request?.abort(); request = null;
+    while (jumping && box.isConnected && view.historyBefore > row.index) {
+      notice(rt('正在定位消息…','Locating message…','メッセージを検索中…'));
+      const start = view.historyBefore;
+      await loadOlderChat(view);
+      if (view.historyBefore === start) break;
+    }
+    if (!jumping || !box.isConnected) return;
+    refresh();
+    const target = loaded.find(item => item.index === row.index && item.text === row.text)?.node;
+    if (!target) {
+      jumping = false;
+      notice(rt('记录已变化，请重新选择','History changed. Select again.','履歴が変更されました。再選択してください。'));
+      return;
+    }
+    close();
+    settleChatScroll(box, false);
+    // Offscreen articles use estimated heights. Keep the chosen input in
+    // place while adjacent rows unpack, yielding immediately to user scrolling.
+    const events = new AbortController();
+    function align() {
+      if (!target.isConnected) return stop();
+      const delta = target.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight * .16;
+      if (Math.abs(delta) > 1) box.scrollTop += delta;
+    }
+    const observer = new ResizeObserver(align);
+    function stop() { observer.disconnect(); events.abort(); }
+    for (const type of ['wheel','pointerdown','touchstart','keydown']) box.parentElement.addEventListener(type, stop, {signal:events.signal, passive:true});
+    observer.observe(transcript);
+    align();
+    setTimeout(stop, 800);
+    target.classList.add('search-hit');
+    setTimeout(() => target.classList.remove('search-hit'), 1800);
+  }
+  rail.onpointerenter = e => { if (e.pointerType === 'mouse') enterTimer = setTimeout(() => open(false), 110); };
+  rail.onclick = () => pinned ? close() : open(true);
+  nav.onpointerleave = () => {
+    clearTimeout(enterTimer);
+    if (!pinned) leaveTimer = setTimeout(close, 220);
+  };
+  nav.onpointerenter = () => clearTimeout(leaveTimer);
+  search.onfocus = () => { pinned = true; history(); };
+  search.oninput = render;
+  nav.onkeydown = e => {
+    if (e.isComposing || panel.hidden) return;
+    if (e.key === 'Escape') { close(); rail.focus({preventScroll:true}); }
+    else if (e.target === search && e.key === 'Enter') jump(matches[cursor]);
+    else if (e.target === search && ['ArrowUp','ArrowDown'].includes(e.key)) select(Math.max(0, Math.min(matches.length - 1, cursor + (e.key === 'ArrowUp' ? -1 : 1))));
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  };
+  list.onclick = e => jump(matches[e.target.closest('button')?.dataset.pos]);
+  box.closest('.chat-shell').addEventListener('pointerdown', e => { if (!panel.hidden && !nav.contains(e.target)) close(); });
+  box.addEventListener('scroll', schedule, {passive:true});
+  new MutationObserver(refresh).observe(transcript, {childList:true});
+  refresh();
+  return {close, refresh};
+}
