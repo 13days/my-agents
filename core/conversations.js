@@ -34,10 +34,49 @@ function createConversations({ dir, publish = () => {} }) {
   function record(id,event,data) {
     const row=get(id); if(!row)return;
     const messages=(row.messages||[]).map(item=>({...item}));
-    const key=data.messageId||data.id||'turn';
-    if(event==='input') messages.push({role:'user',id:key,text:String(data.prompt||'').slice(0,1500),timestamp:data.timestamp});
-    if(event==='text') {let reply=messages.findLast(item=>item.role==='assistant'&&item.id===key);if(!reply){reply={role:'assistant',id:key,text:'',timestamp:data.timestamp};messages.push(reply)}reply.text=(reply.text+(data.text||'')).slice(-2500);}
-    if(['input','text','done','error','stopped','end'].includes(event)) put(id,{messages:messages.slice(-12),state:event==='done'?(data.isError?'interrupted':'completed'):event==='end'&&row.state==='completed'?'completed':['error','stopped','end'].includes(event)?'interrupted':'running'});
+    const key = data.messageId || data.id || 'turn';
+    if (event === 'input') {
+      const prompt = String(data.prompt || '');
+      const truncated = prompt.length > 4000;
+      messages.push({ role:'user', id:key, text:truncated ? prompt.slice(0,2000) + '…[中间省略]…' + prompt.slice(-2000) : prompt,
+        truncated, delivery:'pending', timestamp:data.timestamp });
+    }
+    const input = messages.findLast(m => m.role === 'user' && m.id === key);
+    if (input && ['turn','text','done'].includes(event) && input.delivery === 'pending') input.delivery = 'delivered';
+    if (input && (data.notStarted || data.notDelivered || data.interrupted)) input.delivery = 'interrupted';
+    if (event === 'text' || event === 'tool') {
+      let reply = messages.findLast(m => m.role === 'assistant' && m.id === key);
+      if (!reply) {
+        reply = { role:'assistant', id:key, text:'', timestamp:data.timestamp };
+        messages.push(reply);
+      }
+      if (event === 'text') {
+        const text = reply.text + (data.text || '');
+        if (text.length > 6000) reply.truncated = true;
+        reply.text = text.length > 6000 ? text.slice(0,2000) + '…[中间省略]…' + text.slice(-3992) : text;
+      } else {
+        // Replicas only need status evidence, never arguments, outputs, or credentials.
+        const id = data.callId || data.id;
+        if (typeof id !== 'string' || id.length > 160 || !/^[\w.-]{1,80}$/.test(data.name)) return;
+        const tools = reply.tools || [];
+        if (!tools.some(t => t.id === id)) {
+          if (tools.length >= 8) reply.truncated = true;
+          reply.tools = [...tools.slice(-7), { id, name:data.name, state:'unknown' }];
+        }
+      }
+    }
+    if (event === 'tool_result') {
+      const id = data.callId || data.id;
+      const reply = messages.findLast(m => m.tools?.some(t => t.id === id));
+      if (!reply) return;
+      reply.tools = reply.tools.map(t => t.id === id ? { ...t, state:data.isError ? 'error' : 'done' } : t);
+    }
+    if (['input','turn','tool','tool_result','text','done','error','stopped','end'].includes(event)) {
+      const state = event === 'done' ? (data.isError || data.interrupted ? 'interrupted' : 'completed')
+        : event === 'end' && row.state === 'completed' ? 'completed'
+        : ['error','stopped','end'].includes(event) ? 'interrupted' : 'running';
+      put(id, { messages:messages.slice(-24), state });
+    }
     if (['done','error','stopped'].includes(event)) flush();
   }
   return { get, put, merge, read, record, flush };

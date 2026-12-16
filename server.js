@@ -724,6 +724,9 @@ function transcriptHead(fp) {
   return head;
 }
 // 用户消息里真正由人输入的文本（排除工具返回、命令回显等系统注入内容）
+function isChatAsset(pathname) {
+  return /^\/chat-(?:timeline|outbox|actions|insights|window)\.(?:js|css)$/.test(pathname);
+}
 function transcriptUserText(content) {
   const text = typeof content === 'string' ? content
     : Array.isArray(content) ? content.filter(b => b?.type === 'text').map(b => visiblePromptText(b.text)).filter(Boolean).join('\n') : '';
@@ -2510,7 +2513,7 @@ const manager = createSessionManager({
       // A short turn can return to the same set of running IDs as before it started.
       // Retire that older directory snapshot as soon as the input is recorded.
       sessionTitleRevision++;
-      conversations.put(id, { ...created, ...(handoff ? { messages:previous?.messages || [] } : {}), title:saved.title, titleSource:saved.titleSource, titleUpdatedAt:saved.titleUpdatedAt, lastAt:saved.lastAt });
+      conversations.put(id, { ...created, ...(handoff ? { messages:require('./core/session-handoff').deliveredCheckpoint(previous?.messages) } : {}), title:saved.title, titleSource:saved.titleSource, titleUpdatedAt:saved.titleUpdatedAt, lastAt:saved.lastAt });
     },
   },
 });
@@ -2899,7 +2902,11 @@ async function registerClonedSessionMetadata({ sessionId, engine, cwd, title, wo
   await invalidateSessionCaches();
   return { title: copyTitle, titleUpdatedAt: now };
 }
-async function cloneLocalSession({ sourceId, engine = '', title = '', cwd = '', workspaceId = '' } = {}) {
+const sessionFork = require('./core/session-clone').createSessionFork({
+  validLinkSession, sessionHistoryLocation, sessionMessages, sessionEngine, manager, cloneLocalSession, machineId,
+  sessionStore, sessionDirectory, call: (...args) => clusterNetwork.call(...args),
+});
+async function cloneLocalSession({ sourceId, forkAt, engine = '', title = '', cwd = '', workspaceId = '' } = {}) {
   if (!validLinkSession(sourceId)) throw Object.assign(new Error('无效的会话 ID'), { status: 400 });
   const claudePath = transcriptPathFor(sourceId);
   const codexPath = codexSessions.pathFor(sourceId);
@@ -2908,6 +2915,7 @@ async function cloneLocalSession({ sourceId, engine = '', title = '', cwd = '', 
   if (detectedEngine === 'claude') {
     if (!claudePath) throw Object.assign(new Error('本机未找到源 Claude 会话文件'), { status: 404 });
     cloned = cloneClaudeTranscriptFile({
+      forkAt,
       sourcePath: claudePath,
       projectsDir: path.join(CLAUDE_DIR, 'projects'),
       sourceId,
@@ -2926,6 +2934,7 @@ async function cloneLocalSession({ sourceId, engine = '', title = '', cwd = '', 
         ]
       : (provider ? [`model_provider=${JSON.stringify(provider)}`] : []);
     cloned = await cloneCodexSession({
+      forkAt,
       sourceId,
       sourcePath: codexPath,
       sessionsDir: path.join(CODEX_HOME, 'sessions'),
@@ -2948,6 +2957,7 @@ async function cloneLocalSession({ sourceId, engine = '', title = '', cwd = '', 
   return { ...cloned, title: meta.title, machineId: machineId() };
 }
 function exportLocalClaudeRaw({ sourceId } = {}) {
+  if (sessionStore.read()[sourceId]?.deleted) throw Object.assign(new Error('会话不存在'), { status: 404 });
   if (!validLinkSession(sourceId)) throw Object.assign(new Error('无效的会话 ID'), { status: 400 });
   const fp = transcriptPathFor(sourceId);
   if (!fp || !fs.existsSync(fp)) throw Object.assign(new Error('本机未找到源 Claude 会话文件'), { status: 404 });
@@ -3339,10 +3349,11 @@ const server = http.createServer(async (req, res) => {
       if (!auth.redeemAccessLink(key, res)) return sendJSON(res, 401, { error: '链接已使用或已失效，请在原面板重新复制。' });
       return sendJSON(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && ['/remote/access-ui.js', '/toolbox-ui.mjs', '/panel-wallpaper.js', '/reports-ui.js', '/session-library.js', '/schedules-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname)) {
+    if (req.method === 'GET' && (isChatAsset(url.pathname) || ['/remote/access-ui.js', '/toolbox-ui.mjs', '/panel-wallpaper.js', '/reports-ui.js', '/session-library.js', '/schedules-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname))) {
       const assetPath = path.join(__dirname, url.pathname.slice(1));
+      const assetType = url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript';
       const stream = fs.createReadStream(assetPath);
-      stream.once('open', () => { res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
+      stream.once('open', () => { res.writeHead(200, { 'Content-Type': assetType + '; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
       stream.once('error', () => { if (!res.headersSent) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Asset not found'); } else res.destroy(); });
       return;
     }
@@ -3892,7 +3903,14 @@ const server = http.createServer(async (req, res) => {
             if (forwarded) return subscribeRemoteChat(forwarded, req, res);
           }
         }
-        const { run } = await manager.start(input);
+        const { run } = await manager.start(input, grant ? {} : {
+          nativeHandoff: require('./core/session-handoff').createNativeHandoff({
+            selfId: machineId,
+            trusted: id => !!clusterConfig?.members?.some(m => m.id === id && !m.witness) && !!clusterNetwork?.peer(id),
+            call: (...args) => clusterNetwork.call(...args),
+            exportLocal: exportLocalClaudeRaw, importLocal: importLocalClaudeClone,
+          }),
+        });
         return subscribeChat(run, req, res, url);
       } catch (e) {
         if (!e.status) console.warn('会话启动失败：', e.message);
@@ -4267,6 +4285,7 @@ const server = http.createServer(async (req, res) => {
         const items = directory.sessions.map(s => ({
           name: (s.title || s.id).slice(0, 80),
           key: s.id, last: s.last,
+          handoffContext: checkpoints[s.id]?.handoff?.context,
           previousSessionId: s.previousSessionId || checkpoints[s.id]?.handoff?.previousSessionId || runStore.previousSession(s.id),
           pinnedAt: Object.hasOwn(pins, s.id) ? pins[s.id] : 0,
           favoriteAt: Object.hasOwn(favorites, s.id) ? favorites[s.id] : 0,
@@ -4312,6 +4331,13 @@ const server = http.createServer(async (req, res) => {
             maxChars: url.searchParams.get('maxChars'),
           });
           return sendJSON(res, 200, { source, stats, mode, nativeSupported, nativeMethod });
+        } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
+      }
+      if (req.method === 'POST' && parts.length === 4 && parts[3] === 'fork') {
+        res.setHeader('Cache-Control', 'no-store');
+        try {
+          const input = JSON.parse(await readBody(req, 8192) || '{}');
+          return sendJSON(res, 200, await sessionFork.execute(decodeURIComponent(parts[2]), input));
         } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
       }
       if (req.method === 'POST' && parts.length === 4 && parts[3] === 'duplicate') {
@@ -4686,6 +4712,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     return sessionFolders.edit(input);
   });
   clusterNetwork.handle('sessions.mergeRecord', (_, input) => sessionMerges.record(input.targetId, input.sourceId, input));
+  clusterNetwork.handle('sessions.forkLocal', (_, input) => sessionFork.local(input));
   clusterNetwork.handle('sessions.cloneLocal', (_, input) => cloneLocalSession(input));
   clusterNetwork.handle('sessions.exportClaudeRaw', (_, input) => exportLocalClaudeRaw(input));
   clusterNetwork.handle('sessions.importClaudeClone', (_, input) => importLocalClaudeClone(input));

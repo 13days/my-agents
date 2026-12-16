@@ -1,0 +1,12 @@
+/* Leave a real, navigable flex item at the last measured content height.
+   The panel's inline contain-intrinsic-block-size also survives page detach. */
+.chat-transcript > .chat-message.chat-window-cold {
+  content-visibility: visible;
+  contain: strict;
+  width: 100%;
+  contain-intrinsic-block-size: 150px;
+}
+.chat-transcript > .chat-message.chat-window-hot {
+  /* Measure actual content throughout the overscan region, not a UA estimate. */
+  content-visibility: visible;
+}

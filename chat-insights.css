@@ -1,0 +1,20 @@
+.chat-insights { position:relative; flex:none; z-index:3; color:var(--text); font-size:.78rem; }
+.chat-insights > summary { cursor:pointer; padding:.36rem .9rem; color:var(--muted); border-bottom:1px solid var(--border); }
+.chat-insights[open] > summary, .chat-insights > summary:hover { color:var(--text); }
+.chat-insights > section { position:absolute; inset:100% .65rem auto; max-height:min(44vh,24rem); overflow:auto; overscroll-behavior:contain; padding:.75rem; border:1px solid var(--border); border-radius:.65rem; background:var(--panel); box-shadow:0 8px 24px #0003; overflow-wrap:anywhere; }
+.chat-insights section > div, .chat-annotation > div { display:flex; gap:.45rem; flex-wrap:wrap; margin-block:.4rem; }
+.chat-insights button, .chat-annotation button { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--border); border-radius:.5rem; cursor:pointer; padding:.4rem .65rem; }
+.chat-insights button:disabled, .chat-annotation button:disabled { opacity:.55; cursor:default; }
+.chat-insights p { white-space:pre-line; line-height:1.6; }
+.chat-insights p:empty, .chat-annotation small:empty { display:none; }
+.chat-insights ol { margin:.4rem 0 0; padding:0; list-style:none; }
+.chat-insights li { display:grid; grid-template-columns:auto minmax(0,1fr); gap:.25rem .6rem; border-top:1px solid var(--border); padding:.45rem 0; }
+.chat-insights li:has(> :only-child), .chat-insights li:not(:has(strong)) { display:block; }
+.chat-insights strong { color:var(--accent2); }
+.chat-insights strong:is([data-state=failed],[data-state=error]) { color:var(--red,var(--text)); }
+.chat-insights small { color:var(--muted); grid-column:1/-1; }
+.chat-image-preview button.chat-annotate { position:static; display:block; width:100%; height:auto; padding:.2rem; margin-top:.15rem; border-radius:.35rem; font-size:.75rem; cursor:pointer; }
+.chat-annotation { max-width:92vw; max-height:90vh; box-sizing:border-box; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:.85rem; font-size:.85rem; padding:1rem; }
+.chat-annotation::backdrop { background:#0009; }
+.chat-annotation canvas:not([hidden]) { display:block; max-width:78vw; max-height:58vh; margin:.7rem auto; touch-action:none; cursor:crosshair; background:white; }
+.chat-annotation > div { justify-content:flex-end; }

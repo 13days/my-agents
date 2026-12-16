@@ -129,11 +129,12 @@ group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
   ['list','GET','sessions','列出会话名称、标签和运行状态，可停止的托管轮次带 stopTarget。新会话以引擎确认的 ID 为准。自动名称取用户正文或任务主题。等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗直接显示调用记录并支持下拉选择','','read'],
-  ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。Claude 原生历史附本会话的 monitors。view=inputs 只返回用户输入、时间和原消息位置。pending=1 同时读取已排队但未执行的托管输入。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs, pending=1','project'],
+  ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。跨机器历史按 previousSessionId 逐段独立分页。Claude 原生历史附本会话的 monitors。view=inputs 只返回用户输入、时间和原消息位置。pending=1 同时读取已排队但未执行的托管输入。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs, pending=1','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
   ['media','GET','sessions/:id/media','从执行机器读取最终回复链接的媒体、文档或 ZIP，支持相对路径和 Range','?path, download=1','owner'],
   ['merge-preview','GET','sessions/:id/merge-preview','预览将源会话合入目标会话的轮数、字数和窗口压缩方式（支持增量去重）','?source, maxChars?, full?','read'],
   ['merge','POST','sessions/:id/merge','将源会话的新增上下文增量合入目标会话（不重复）','sourceId, note?, messageId?, maxChars?, full?'],
+  ['fork','POST','sessions/:id/fork','在源机器从已完成回复创建原生分支（零基消息索引，不自动发送，无法精确定位时拒绝）','forkAt:{index,timestamp?,digest?}, title?','owner'],
   ['duplicate-preview','GET','sessions/:id/duplicate-preview','预览基于当前会话创建独立副本的拷贝方式（Claude/Codex 优先原生工程拷贝，跨引擎降级摘要迁移）与历史规模','?engine?, machineId?, maxChars?','read'],
   ['duplicate','POST','sessions/:id/duplicate','创建独立会话副本：Claude/Codex 同引擎默认底层工程拷贝（零 LLM 调用、保留完整历史），填写 note 时可在副本内直接接续首条指令','title?, note?, engine?, machineId?, cwd?, model?, maxChars?, messageId?'],
   ['replay','GET','sessions/:id/replay','从执行机器读取逐轮执行轨迹、系统提示词原文、按原始消息归组的 Codex 指令内容块（含块名与技能清单）、系统提醒（SR）、技能正文、模型输出、工具调用、返回及跨机器的 Inspector 抓包索引，网页支持折叠轮次和按轮号跳转'],
@@ -267,7 +268,7 @@ for (const type of ['commands','skills','agents','workflows','plugins','config']
 function allowed(op, role, grant = null) {
   if (grant?.operationGroups?.length && !grant.operationGroups.includes(op.group)) return false;
   if (grant?.canSendIM === false && ['feishu.reply', 'feishu.configure', 'wecom.configure'].includes(op.name)) return false;
-  if (grant?.canReadTranscript === false && ['sessions.get', 'sessions.messages', 'sessions.replay', 'search.messages'].includes(op.name)) return false;
+  if (grant?.canReadTranscript === false && ['sessions.get', 'sessions.messages', 'sessions.fork', 'sessions.replay', 'search.messages'].includes(op.name)) return false;
   if (role === 'owner') return true;
   if (role === 'manage') return op.access !== 'owner';
   if (role === 'read') return op.access === 'read' || ['sessions.find','sessions.messages','sessions.artifacts','jobs.show','jobs.result','jobs.events'].includes(op.name);

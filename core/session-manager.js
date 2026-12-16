@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const { createChatJob } = require('./chat-job');
+const { prepareHandoff } = require('./session-handoff');
 const { imageContent } = require('./chat-input');
 
 const MESSAGE_ID = /^[\w-]{8,100}$/;
@@ -89,7 +90,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   // Starts (or resumes) a session and its first turn. Resolves once the engine
   // knows the real session id, which may differ from the requested one.
-  async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation } = {}) {
+  async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation, nativeHandoff } = {}) {
     // A draft identifies only this pending web request. Never treat its UI key
     // as an engine ID, a historical owner or a persistent conversation alias.
     const draftId = !input.sessionId && typeof input.draftId === 'string' && SESSION_ID.test(input.draftId) ? input.draftId : '';
@@ -113,17 +114,17 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const preparation = { id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, draftId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
     preparations.set(preparingId, preparation);
     prepared?.(record);
-    try { return await startActual(input, turn, record, preparation, resumeFrom, authorizeLocation); }
+    try { return await startActual(input, turn, record, preparation, resumeFrom, authorizeLocation, agentRequest || authorizeLocation ? null : nativeHandoff); }
     catch (error) { if (record) runStore.update(record.id, { state: preparation.controller.signal.aborted ? 'cancelled' : 'failed', error: error.message }); throw error; }
     finally { preparations.delete(preparingId); }
   }
-  async function startActual(input, turn, record, preparation, resumeFrom, authorizeLocation) {
+  async function startActual(input, turn, record, preparation, resumeFrom, authorizeLocation, nativeHandoff) {
     const requested = typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? resolveId(input.sessionId) : '';
     // Keep ownership unless an explicit switch or an offline handoff selects a new execution.
     const owner = requested ? await history.ownerOf(requested) : null;
     const engineId = input.switchMachine === true ? input.engine || owner?.engine || registry.defaultId() : owner?.engine || input.engine || registry.defaultId();
     const location = resolveLocation ? await resolveLocation(input, owner) : null;
-    authorizeLocation?.(location, owner, requested, engineId);
+    if (authorizeLocation) await authorizeLocation(location, owner, requested, engineId);
     const nodeId = location?.node || owner?.node || input.node || 'local';
     await ensureNode(nodeId);
     const engine = registry.adapter(engineId, nodeId);
@@ -155,12 +156,13 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       cancelled();
       previous = runs.get(requested);
     }
+    if (location?.handoff && requested && (busy(requested) || await remoteOwner?.(requested))) throw httpError(409, '原会话仍在运行，请确认原任务结束后再切机，未重发消息');
     if (live(previous) && !location?.handoff) {
       if (previous.session.currentId || previous.session.pendingCount || previous.session.busy) throw httpError(409, '此会话正在运行，请重新打开会话接续');
       previous.session.close(); // idle connection: replace it with a fresh one
     }
     // Engines that discover their own ids treat unknown ids as new sessions.
-    const known = !location?.handoff && !!requested && await engine.owns(requested);
+    let known = !location?.handoff && !!requested && await engine.owns(requested);
     cancelled();
     if (resumeFrom && !known) throw httpError(409, '暂时无法接续原会话，消息尚未投递。请核对执行机器后重试');
     // A resumed session keeps its original directory; only fresh tasks isolate.
@@ -172,20 +174,40 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       cancelled();
       if (worktree) cwd = worktree.cwd;
     }
-    const sessionId = engine.capabilities.sessionId === 'discovered' ? (known ? requested : '') : (location?.handoff ? crypto.randomUUID() : requested || crypto.randomUUID());
-    const nativeOnly = known && !!await engine.nativeSessionAvailable?.(sessionId);
+    const handoff = location?.handoff;
+    const baseHistory = known || (handoff && requested && owner) ? await history.messages(requested) : null;
+    if (handoff && baseHistory && ((baseHistory.id && baseHistory.id !== requested) ||
+        (baseHistory.machineId && baseHistory.machineId !== 'local' && baseHistory.machineId !== handoff.from))) {
+      throw httpError(409, '无法核对交接历史来源，请刷新后重试，消息未投递');
+    }
+    cancelled();
+    let sessionId = engine.capabilities.sessionId === 'discovered' ? (known ? requested : '') : (handoff ? crypto.randomUUID() : requested || crypto.randomUUID());
+    let transfer;
+    if (handoff) {
+      handoff.previousSessionId = requested;
+      if (turn.context.length > 47000) throw httpError(400, '切机需要预留交接说明空间，请缩短来源上下文后重试，消息未投递');
+      const eligible = input.switchMachine === true && handoff.reason === 'manual' && requested && owner?.machineId === handoff.from &&
+        location.machineId === handoff.to && handoff.from !== handoff.to && owner.engine === 'claude' && engineId === 'claude';
+      transfer = await prepareHandoff({ handoff, history: baseHistory, context: turn.context,
+        detached: requested ? runStore?.detachedInputs?.(requested) : [],
+        clone: eligible && (async () => {
+          if (!nativeHandoff) return { reason: 'unavailable' };
+          cancelled();
+          const copy = await nativeHandoff({ from: handoff.from, to: handoff.to, sourceId: requested, cwd,
+            workspaceId: location.workspaceId, signal: preparation.controller.signal });
+          if (copy.sessionId && (!await engine.owns(copy.sessionId) || await engine.nativeSessionAvailable?.(copy.sessionId))) return { reason: 'failed' };
+          return copy;
+        }),
+      });
+      cancelled();
+      turn.context = transfer.context;
+      if (transfer.sessionId) { sessionId = transfer.sessionId; known = true; }
+    }
+    const nativeOnly = !handoff && known && !!await engine.nativeSessionAvailable?.(sessionId);
     let model = typeof input.model === 'string' && input.model.trim() && engine.validModel(input.model.trim()) ? input.model.trim() : '';
     const requestedModel = model;
     if (nativeOnly) model = '';
     else if (!model && resolveModel) model = await resolveModel({ engine: engineId, sessionId: sessionId || requested, accountId: input.accountId, node: nodeId }) || '';
-    const baseHistory = known || location?.handoff ? await history.messages(requested) : null;
-    if (location?.handoff) {
-      location.handoff.previousSessionId = requested;
-      const checkpoint = (baseHistory?.messages || []).slice(-12).map(item => `${item.role}: ${String(item.text || '').slice(0,1500)}`).join('\n').slice(-7500);
-      location.handoff.context = checkpoint ? 'checkpoint' : 'unavailable';
-      turn.context = (`执行位置已从 ${location.handoff.from} 切换到 ${location.handoff.to}。这是新的原生 Agent 会话。以下仅为可获取的对话检查点，不代表文件或工具状态已同步。上一任务的执行结果可能未知，先检查项目现状，不要直接重放之前的命令。\n${checkpoint || '没有可恢复的历史摘要，请明确说明缺少上下文。'}\n\n` + turn.context).slice(0,12000);
-    }
-
     const buffered = [];
     let run = null, idleTimer;
     const emit = (event, data) => {
@@ -228,6 +250,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });
     let realId;
     try {
+      if (transfer) emit('warning', { kind: 'session_handoff', messageId: turn.messageId, warning: transfer.warning });
       emit('input', { id: turn.messageId, prompt: turn.prompt, images: turn.images });
       if (session.retainedModel !== undefined) {
         model = session.retainedModel;
@@ -240,6 +263,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       throw e.status ? e : httpError(503, e.message);
     } finally { preparation.controller.signal.removeEventListener('abort', cancelLaunch); }
     cancelled();
+    if (handoff && (realId === requested || (transfer.sessionId && realId !== transfer.sessionId))) {
+      session.stop();
+      throw httpError(409, '目标会话标识不符，投递结果未知，请核对后再继续，未自动重发');
+    }
     if (requested && realId !== requested) { aliases.set(requested, realId); if (location?.handoff) handoffAliases.add(requested); }
     history.touch(realId, { engine: engineId, node: host.id, ...(location?.machineId ? { machineId: location.machineId } : {}), cwd, worktree, workspaceId: location?.workspaceId, handoff: location?.handoff, prompt: turn.prompt, created: !known });
 

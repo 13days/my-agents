@@ -20,6 +20,114 @@ function writeFileAtomic(destPath, content, mode = 0o600) {
   }
 }
 
+function forkError(message = '无法精确定位已完成的回复，请刷新会话后重试', status = 409) {
+  return Object.assign(new Error(message), { status });
+}
+
+// A panel reply can span multiple records (including tool calls). Require one
+// unambiguous native endpoint, never approximate by date or clone the whole file.
+function replyPrefix(raw, engine, forkAt) {
+  const { messageTimestamp } = require('../message-timing');
+  const { codexRecord, codexAssistantText, codexUserText } = require('../engines/codex/sessions');
+  const { noResponseMarker } = require('../engines/claude/result');
+  if (!forkAt?.text?.trim()) throw forkError();
+  const lines = raw.split('\n');
+  const matches = [];
+  let chunks = [], end = -1, stamp, complete = false;
+  function finish() {
+    if (complete && end >= 0 && stamp === forkAt.timestamp && chunks.join('\n\n') === forkAt.text) matches.push(end);
+    chunks = []; end = -1; stamp = undefined; complete = false;
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    let row;
+    try { row = JSON.parse(lines[i]); } catch { throw forkError(); }
+    if (engine === 'claude') {
+      if (row.isSidechain || row.isMeta) continue;
+      const content = row.message?.content;
+      if (row.type === 'user' && (typeof content === 'string' || content?.some(b => ['text','image'].includes(b.type)))) finish();
+      if (row.type !== 'assistant' || !Array.isArray(content) || noResponseMarker(row.message)) continue;
+      const text = content.filter(b => b.type === 'text' && b.text).map(b => b.text).join('\n\n');
+      const tool = content.some(b => b.type === 'tool_use');
+      if (!text && !tool) continue;
+      if (text) chunks.push(text);
+      complete = !!text && !tool && !row.isApiErrorMessage && row.message.stop_reason !== 'tool_use';
+      stamp = messageTimestamp(row.timestamp) || stamp;
+      end = i;
+    } else {
+      const record = codexRecord(row);
+      if (!record) continue;
+      const { kind, p, ts } = record;
+      if (kind === 'event_msg' && p.type === 'task_complete' && end >= 0) {
+        stamp = messageTimestamp(ts || p.timestamp) || stamp;
+        end = i;
+      }
+      if (kind !== 'response_item') continue;
+      if (p.type?.endsWith('_call')) complete = false;
+      if (p.type !== 'message') continue;
+      if (p.role === 'user' && (codexUserText(p.content) || p.content?.some(b => b.type === 'input_image'))) finish();
+      if (p.role !== 'assistant') continue;
+      const text = codexAssistantText(p.content);
+      if (!text) continue;
+      chunks.push(text);
+      stamp = messageTimestamp(ts || p.timestamp) || stamp;
+      complete = p.phase !== 'commentary';
+      end = i;
+    }
+  }
+  finish();
+  if (matches.length !== 1) throw forkError();
+  return lines.slice(0, matches[0] + 1).join('\n');
+}
+
+function createSessionFork({ validLinkSession, sessionHistoryLocation, sessionMessages, sessionEngine,
+  manager, cloneLocalSession, machineId, sessionStore, sessionDirectory, call }) {
+  function validate(id, at) {
+    if (!validLinkSession(id) || Object.hasOwn(Object.prototype, id) || !Number.isSafeInteger(at?.index) || at.index < 0 ||
+        (at.timestamp != null && typeof at.timestamp !== 'string') || (at.digest != null && !/^[a-f0-9]{64}$/.test(at.digest))) {
+      throw forkError('无效的会话或回复位置', 400);
+    }
+    if (sessionStore.read()[id]?.deleted) throw forkError('会话不存在', 404);
+  }
+  async function local({ sourceId, forkAt, title, workspaceId }) {
+    validate(sourceId, forkAt);
+    const page = sessionMessages(sourceId, { before: forkAt.index + 1, limit: 1 });
+    const engine = sessionEngine?.(sourceId) || page?.engine || sessionStore.read()[sourceId]?.engine || 'claude';
+    if (!['claude','codex'].includes(engine)) throw forkError('此引擎不支持原生分叉', 400);
+    const reply = page?.messages?.[0];
+    if (page?.historyBefore !== forkAt.index || reply?.role !== 'assistant' || !reply.text?.trim() ||
+        (forkAt.timestamp && reply.timestamp !== forkAt.timestamp) ||
+        (forkAt.digest && crypto.createHash('sha256').update(reply.text).digest('hex') !== forkAt.digest)) throw forkError();
+    const run = manager?.current(sourceId);
+    if (run && !run.stopped && !run.job.closed && page.messageCount === forkAt.index + 1) throw forkError();
+    const cloned = await cloneLocalSession({ sourceId, engine, title, workspaceId,
+      forkAt: { text: reply.text, timestamp: reply.timestamp } });
+    if (!cloned.forked || !cloned.native || !cloned.sessionId || cloned.sessionId === sourceId) throw forkError();
+    const { sessionId, machineId, method, cwd } = cloned;
+    return { ok:true, sessionId, machineId, sourceId, title, engine, method, cwd, native:true, forked:true, started:false };
+  }
+  async function execute(sourceId, input) {
+    validate(sourceId, input?.forkAt);
+    if (Object.keys(input).some(k => !['forkAt','title'].includes(k))) throw forkError('分叉不接受其他执行参数', 400);
+    const { directoryItem, metadata, saved, owner } = await sessionHistoryLocation(sourceId);
+    if (!manager && directoryItem?.running) throw forkError();
+    const title = (String(input.title || '').trim() || `⑂ ${metadata?.title || directoryItem?.title || sourceId}`).slice(0,80);
+    const { index, timestamp, digest } = input.forkAt;
+    const payload = { sourceId, title, forkAt:{ index, timestamp, digest },
+      workspaceId:metadata?.workspaceId || saved?.workspaceId || directoryItem?.workspaceId || '' };
+    const remote = owner !== machineId() && owner !== 'local';
+    // A separate RPC prevents old nodes from interpreting this as a full clone.
+    const result = remote ? await call(owner, 'sessions.forkLocal', payload, { timeout:25000 }) : await local(payload);
+    if (!result?.forked || !result.native || result.started !== false || result.sourceId !== sourceId ||
+        !validLinkSession(result.sessionId) || result.sessionId === sourceId) throw forkError();
+    if (remote) sessionStore.update(result.sessionId, { engine:result.engine, project:result.cwd || '', machineId:owner,
+      title, titleSource:'manual', titleUpdatedAt:Date.now(), ...(payload.workspaceId && { workspaceId:payload.workspaceId }) });
+    await sessionDirectory.list({ refresh:true }).catch(() => {});
+    return result;
+  }
+  return { local, execute };
+}
+
 function cloneClaudeTranscriptText(rawText, { sourceId = '', newId = crypto.randomUUID(), targetCwd = '' } = {}) {
   const text = typeof rawText === 'string' ? rawText : '';
   const lines = text.split('\n');
@@ -59,7 +167,7 @@ function cloneClaudeTranscriptText(rawText, { sourceId = '', newId = crypto.rand
   };
 }
 
-function cloneClaudeTranscriptFile({ sourcePath, projectsDir, sourceId = '', newId = crypto.randomUUID(), targetCwd = '' } = {}) {
+function cloneClaudeTranscriptFile({ forkAt, sourcePath, projectsDir, sourceId = '', newId = crypto.randomUUID(), targetCwd = '' } = {}) {
   if (!sourcePath || !fs.existsSync(sourcePath)) {
     throw Object.assign(new Error('未找到源 Claude 会话文件'), { status: 404 });
   }
@@ -68,7 +176,8 @@ function cloneClaudeTranscriptFile({ sourcePath, projectsDir, sourceId = '', new
     throw Object.assign(new Error(`源会话文件过大（${Math.round(stat.size / (1024 * 1024))}MB），超过安全拷贝上限`), { status: 413 });
   }
   const raw = fs.readFileSync(sourcePath, 'utf8');
-  const built = cloneClaudeTranscriptText(raw, { sourceId, newId, targetCwd });
+  const prefix = forkAt === undefined ? raw : replyPrefix(raw, 'claude', forkAt);
+  const built = cloneClaudeTranscriptText(prefix, { sourceId, newId, targetCwd });
   const destCwd = built.cwd;
   const useSameDir = !targetCwd || targetCwd === built.sourceCwd || !projectsDir;
   const destDir = useSameDir ? path.dirname(sourcePath) : path.join(projectsDir, encodeClaudeProject(destCwd));
@@ -77,6 +186,7 @@ function cloneClaudeTranscriptFile({ sourcePath, projectsDir, sourceId = '', new
   return {
     ok: true,
     engine: 'claude',
+    ...(forkAt !== undefined && { forked:true }),
     method: 'native-jsonl',
     native: true,
     sessionId: newId,
@@ -177,7 +287,7 @@ function codexRolloutPath(sessionsDir, newId, now = new Date()) {
   return path.join(sessionsDir, yyyy, mm, dd, `rollout-${yyyy}-${mm}-${dd}T${hh}-${mi}-${ss}-${newId}.jsonl`);
 }
 
-function cloneCodexRolloutFile({ sourcePath, sessionsDir, sourceId = '', newId = crypto.randomUUID(), targetCwd = '', now = new Date() } = {}) {
+function cloneCodexRolloutFile({ forkAt, sourcePath, sessionsDir, sourceId = '', newId = crypto.randomUUID(), targetCwd = '', now = new Date() } = {}) {
   if (!sourcePath || !fs.existsSync(sourcePath)) {
     throw Object.assign(new Error('未找到源 Codex 会话文件'), { status: 404 });
   }
@@ -186,12 +296,14 @@ function cloneCodexRolloutFile({ sourcePath, sessionsDir, sourceId = '', newId =
     throw Object.assign(new Error(`源 Codex 会话文件过大（${Math.round(stat.size / (1024 * 1024))}MB），超过安全拷贝上限`), { status: 413 });
   }
   const raw = fs.readFileSync(sourcePath, 'utf8');
-  const built = cloneCodexRolloutText(raw, { sourceId, newId, targetCwd, now });
+  const prefix = forkAt === undefined ? raw : replyPrefix(raw, 'codex', forkAt);
+  const built = cloneCodexRolloutText(prefix, { sourceId, newId, targetCwd, now });
   const destPath = codexRolloutPath(sessionsDir, newId, now);
   writeFileAtomic(destPath, built.content, 0o600);
   return {
     ok: true,
     engine: 'codex',
+    ...(forkAt !== undefined && { forked:true }),
     method: 'native-codex-rollout',
     native: true,
     sessionId: newId,
@@ -294,18 +406,20 @@ function forkCodexViaAppServer({ cli, env = process.env, sourceId, provider = ''
   });
 }
 
-async function cloneCodexSession({ sourceId, sourcePath, sessionsDir, cli = '', env = process.env, provider = '', config = [], targetCwd = '', timeoutMs = 12000, spawnImpl = spawn } = {}) {
-  if (cli) {
+async function cloneCodexSession({ forkAt, sourceId, sourcePath, sessionsDir, cli = '', env = process.env, provider = '', config = [], targetCwd = '', timeoutMs = 12000, spawnImpl = spawn } = {}) {
+  // thread/fork has no message boundary; do not create an extra full thread.
+  if (cli && forkAt === undefined) {
     try {
       return await forkCodexViaAppServer({ cli, env, sourceId, provider, config, cwd: targetCwd, timeoutMs, spawnImpl });
     } catch {
       // Fallback to direct rollout file clone when app-server is unavailable or unsupported.
     }
   }
-  return cloneCodexRolloutFile({ sourcePath, sessionsDir, sourceId, targetCwd });
+  return cloneCodexRolloutFile({ forkAt, sourcePath, sessionsDir, sourceId, targetCwd });
 }
 
 module.exports = {
+  createSessionFork,
   MAX_RAW_CLONE_BYTES,
   encodeClaudeProject,
   cloneClaudeTranscriptText,

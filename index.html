@@ -6,6 +6,11 @@
 <title>my-agents</title>
 <link rel="icon" type="image/png" sizes="256x256" href="/assets/my-agents.png?v=b892636c45">
 <link rel="stylesheet" href="/panel.css">
+<link rel="stylesheet" href="/chat-timeline.css">
+<link rel="stylesheet" href="/chat-outbox.css">
+<link rel="stylesheet" href="/chat-window.css">
+<link rel="stylesheet" href="/chat-actions.css">
+<link rel="stylesheet" href="/chat-insights.css">
 <link rel="stylesheet" id="skinStyles" blocking="render">
 <script type="application/json" id="panelThemes">[]</script>
 <script>
@@ -784,8 +789,8 @@ function createSessionTagView({ api, rt, esc, icon, groups, changed }) {
 const monitorStatus = {
     recorded: ['active', '已收到启动回执', 'Launch recorded', '起動記録あり'],
     started: ['active', '已启动', 'Started', '起動済み'],
-    deadline_passed: ['elapsed', '已过预计期限', 'Expected deadline passed', '終了予定時刻を経過'],
-    timed_out: ['elapsed', '已超时', 'Timed out', 'タイムアウト'],
+    deadline_passed: ['elapsed', '监控已过预计期限，结果未知', 'Monitor past due; outcome unknown', '監視期限経過・結果不明'],
+    timed_out: ['elapsed', '监控超时', 'Monitor timed out', '監視タイムアウト'],
     stopped: ['cancelled', '已停止', 'Stopped', '停止済み'],
     failed: ['attention', '失败', 'Failed', '失敗'],
     completed: ['completed', '已完成', 'Completed', '完了'],
@@ -1232,6 +1237,11 @@ function createConversationSearch() {
 </script>
 <script src="/panel-wallpaper.js"></script>
 <script src="/session-library.js"></script>
+<script src="/chat-timeline.js"></script>
+<script src="/chat-outbox.js"></script>
+<script src="/chat-window.js"></script>
+<script src="/chat-actions.js"></script>
+<script src="/chat-insights.js"></script>
 <script src="/reports-ui.js"></script>
 <script src="/schedules-ui.js"></script>
 <script src="/remote/access-ui.js"></script>
@@ -2334,7 +2344,8 @@ function editSession(item, action) {
         sessionVisitHistory.updateId(id, null);
         localStorage.removeItem('panel-link-history:' + id);
         state.items = state.items.filter(it => it.key !== id);
-        chatPageCache.delete(id);
+        if (view) delete view.outbox;
+        chatPageCache.delete(id); globalThis.ChatOutbox?.remove(id);
         if (sessionNavigation?.current === id) sessionNavigation.current = '';
       }
       else {
@@ -2548,6 +2559,7 @@ async function openSearchHit(hit) {
       (m.timestamp >= hit.ts && (!i || !view.messages[i - 1].timestamp || view.messages[i - 1].timestamp <= hit.ts))));
     if (index >= 0) {
       const target = $('#chat-messages')?.querySelectorAll('article.chat-message')[index];
+      globalThis.ChatWindow?.show(target);
       target?.scrollIntoView({ block: 'center' });
       if (target) { target.classList.add('search-hit'); setTimeout(() => target.classList.remove('search-hit'), 3000); }
       return;
@@ -3941,7 +3953,7 @@ sessionActions.addEventListener('beforetoggle', event => {
   positionToolbarPopover(sessionActions, sessionMore);
   sessionActions.replaceChildren();
   // The active conversation owns the actions, including handlers restored from the page cache.
-  for (const selector of ['#chat-detail', '#chat-links > summary', '#split-open', '#displayToggle']) {
+  for (const selector of ['#chat-find', '#chat-detail', '#chat-links > summary', '#split-open', '#displayToggle']) {
     const source = $('#toolbar ' + selector);
     if (!source || source.closest('[hidden]') || (splitFrame && source.id === 'displayToggle')) continue;
     const button = document.createElement('button');
@@ -4828,23 +4840,26 @@ function captureChatPosition(box, mode = 'redraw') {
   const sizes = [];
   let anchor;
   for (const row of rows) {
+    // Cold shells already carry their own intrinsic height across detach.
+    if (mode === 'cache' && (follow || anchor) && row.classList?.contains('chat-window-cold')) continue;
     const rect = row.getBoundingClientRect();
     if (!follow && !anchor && rect.bottom > edge) {
       anchor = row;
       position.offset = rect.top - edge;
       if (mode === 'prepend') break;
     }
-    if (mode === 'prepend') continue;
+    if (mode === 'prepend' || (mode === 'cache' && row.classList?.contains('chat-window-cold'))) continue;
     // Intrinsic sizes describe the content box, even with border-box sizing.
     const style = getComputedStyle(row);
     const height = rect.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
       - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
+    if (mode === 'cache') { sizes.push({ row, height }); continue; }
     sizes.push({ key: row.dataset?.messageKey, height, anchor: row === anchor,
       excerpt: mode === 'redraw' ? chatRowExcerpt(row) : null });
   }
   // Detaching or replacing a transcript loses the browser's remembered sizes.
   // Batch all reads before writes, including the anchor measurement.
-  if (mode === 'cache') rows.forEach((row, i) => applyChatRowHeight(row, sizes[i].height));
+  if (mode === 'cache') sizes.forEach(({ row, height }) => applyChatRowHeight(row, height));
   if (mode === 'redraw') position.sizes = sizes;
   else position.anchor = anchor;
   return position;
@@ -4886,6 +4901,7 @@ function restoreChatRows(box, sizes) {
 }
 function restoreChatPosition(box, position) {
   // Expand and copy controls change wrapping. Install them before measuring the anchor.
+  globalThis.ChatWindow?.sync(box, position);
   installWindowControls(box);
   if (position?.expanded.length) {
     for (const trace of box.querySelectorAll('.chat-tool-trace')) {
@@ -4901,6 +4917,7 @@ function restoreChatPosition(box, position) {
   }
   if (position && !position.follow) {
     const anchor = position.sizes ? restoreChatRows(box, position.sizes) : position.anchor;
+    globalThis.ChatWindow?.show(anchor);
     box.scrollTop = anchor ? box.scrollTop + anchor.getBoundingClientRect().top - box.getBoundingClientRect().top - position.offset
       : position.top + (position.beforeHeight === undefined ? 0 : box.scrollHeight - position.beforeHeight);
   }
@@ -4956,6 +4973,7 @@ function adoptChatSessionId(v, payload) {
   const rows = state.type === 'sessions' ? state.items : sessionNavigation?.items || [];
   const item = rows.find(row => row.key === previous);
   const destination = rows.find(row => row.key === payload.sessionId);
+  v.outbox?.rekey(payload.sessionId);
   v.sessionId = payload.sessionId; v.modelState = null; v.transcriptModel = null; v.modelChecked = 0;
   if (item && payload.handoff) {
     const named = listedConversation(previous, rows);
@@ -5021,6 +5039,7 @@ function rememberChatPage() {
   if (confirmation && !confirmation.hidden) $('#chat-native-queue [data-queue-cancel]')?.click();
   const actions = $('#chat-toolbar > .chat-top-actions');
   if (actions) $('.chat-settings').prepend(actions);
+  chatView.outbox?.capture();
   const key=chatView.sessionId||'__draft__',box=$('#chat-messages');
   // A POST must receive its session ID before we can detach and resume by GET.
   const run = chatView.run;
@@ -5030,6 +5049,8 @@ function rememberChatPage() {
   }
   if (run?.metaSeen || run?.reconnect) run.abort.abort();
   const position = captureChatPosition(box, 'cache');
+  globalThis.ChatWindow?.disconnect(box);
+  chatScrollObserver?.disconnect();
   chatPageCache.delete(key);
   chatPageCache.set(key,{view:chatView,nodes:Array.from($('#render').childNodes),title:$('#title').firstChild.textContent,path:$('#fpath').textContent,position, reconcile:!!chatView.run || !!chatView.needsReconcile});
   if (chatPageCache.size > 8) {
@@ -5563,6 +5584,7 @@ function paintChatMonitors(v) {
   if (!rows.length) return;
   const fallback = rt('后台监控','Background monitor','バックグラウンドモニター');
   const stateOf = row => row.state === 'started' && row.expiresAt && row.expiresAt <= Date.now() ? 'deadline_passed' : row.state;
+  globalThis.ChatInsights?.scheduleExpiry(menu, rows, () => paintChatMonitors(v));
   const label = row => monitorStatus[stateOf(row)] ? rt(...monitorStatus[stateOf(row)].slice(1)) : rt('状态未知','Status unknown','状態不明');
   menu.querySelector('summary strong').textContent = rt('会话监控','Session monitors','会話モニター');
   menu.querySelector('summary .monitor-name').textContent = rows[0].description || fallback;
@@ -5709,12 +5731,14 @@ function refreshChatLanguage(v, position = null) {
   if (!box) return;
   position ||= captureChatPosition(box);
   v.language = lang;
+  v.outbox?.paint();
   if (!v.sessionId) $('#title').firstChild.textContent = newBtnLabel('sessions');
   const panel = $('#chat-settings-panel');
   if (!panel.hasAttribute('data-picker')) $('#chat-settings-toggle span').textContent = panel.hidden ? rt('设置', 'Settings', '設定') : rt('收起', 'Collapse', '閉じる');
   if ($('#chat-replay')) $('#chat-replay').textContent = replayLabel();
   if ($('#chat-older')) $('#chat-older').textContent = rt('加载更早的消息', 'Load earlier messages', '以前のメッセージを読み込む');
   box.inputNavigator?.refresh();
+  box.chatActions?.refresh();
   box.refreshExecutionLabels?.();
   paintChatTrail(v);
   const model = $('#chat-model');
@@ -5813,7 +5837,7 @@ function renderChat(position = null) {
     if (v.sessionId) { v.switchMachine = true; v.handoffAccount = ''; }
     else v.accountId = '';
     v.engine = engineSelect.value; localStorage.setItem('panel-chat-engine', v.engine);
-    renderChat(); $('#chat-prompt').value = draft; updateChatSendState(v);
+    renderChat(); if (!v.outbox) $('#chat-prompt').value = draft; updateChatSendState(v);
   };
   document.querySelectorAll('[data-workspace]').forEach(button => button.onclick = () => {
     v.worktreeEnabled = button.dataset.workspace === 'isolated';
@@ -5822,16 +5846,18 @@ function renderChat(position = null) {
     localStorage.setItem(CHAT_WORKSPACE_MODE_KEY, button.dataset.workspace);
   });
   const monitorsMenu = $('#chat-monitors');
+  if (existing) globalThis.ChatInsights?.mount(monitorsMenu, v, api, rt);
   monitorsMenu.open = !!v.monitorsOpen; monitorsMenu.ontoggle = () => { v.monitorsOpen = monitorsMenu.open; };
   paintChatMonitors(v);
   const box = $('#chat-messages'), transcript = box.firstElementChild;
   if (!v.messages.length && existing) transcript.innerHTML = `<div class="chat-welcome"><span class="empty-icon">${icon('sessions')}</span><h3>${esc(existing ? rt('这个会话里还没有可显示的对话', 'No messages to show in this session', '表示できるメッセージはまだありません') : rt(`和 ${engineName} 开始一段新会话`, `Start a new ${engineName} session`, `${engineName} で新しい会話を開始`))}</h3><p>${esc(engineCopy(v.engine, 'welcome') || rt(`由本机 ${engineName} CLI 执行；发出后会出现在左侧会话列表，之后可随时回来接续。`, `Runs on the local ${engineName} CLI. It appears in the session list so you can come back and continue.`, `ローカルの ${engineName} CLI で実行されます。送信後はセッション一覧に表示され、いつでも続きから再開できます。`))}</p></div>`;
   else {
     if (v.truncated) transcript.innerHTML = `<button type="button" class="btn chat-older" id="chat-older">${esc(rt('加载更早的消息', 'Load earlier messages', '以前のメッセージを読み込む'))}</button>`;
-    v.messages.forEach(m => { const body = appendChatMessage(transcript, m.role, m.text, m); paintChatImages(body, m.images || []); paintChatReasoning(body, m.reasoning || []); (m.tools || []).forEach(tool => paintChatTool(body, tool)); });
+    appendChatHistory(transcript, v.messages);
   }
   $('#chat-older')?.addEventListener('click', () => loadOlderChat(v));
   if (!launch) box.inputNavigator = createInputNavigator(box, v, { api, rt, loadOlderChat, settleChatScroll });
+  if (!launch) box.chatActions = globalThis.ChatActions?.mount(box, v, { api, rt, toast, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current: () => chatView });
   const linkMenu = $('#chat-links');
   box.refreshLinks = force => refreshChatLinks(v, force);
   linkMenu.ontoggle = () => { paintChatLinks(v); if (linkMenu.open) box.refreshLinks(); };
@@ -5920,7 +5946,7 @@ function renderChat(position = null) {
         v.attachments.push({ mimeType: file.type, data });
       }
     } catch (e) { toast(e.message, false); }
-    finally { v.readingImages = false; if (chatView === v && $('#chat-send')) { paintChatAttachments(v); updateChatSendState(v); } }
+    finally { v.readingImages = false; v.outbox?.capture(); if (chatView === v && $('#chat-send')) { paintChatAttachments(v); updateChatSendState(v); } }
   };
   $('#chat-prompt').onpaste = e => { const files = Array.from(e.clipboardData?.items || []).filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter(Boolean); if (files.length) { e.preventDefault(); addImages(files); } };
   const form = $('#chat-form');
@@ -5941,12 +5967,17 @@ function renderChat(position = null) {
   $('#chat-image-file').onchange = e => { addImages(Array.from(e.target.files)); e.target.value = ''; };
   if (v.detachedInputs?.length) paintNativeQueue(v, null, v.messages);
   $('#chat-prompt').oninput = () => syncChatDraftButtons(v);
+  globalThis.ChatOutbox?.mount(v);
   updateChatSendState(v);
   if (!position && !splitFrame && !splitWorkspace?.multiple() && !window.matchMedia('(pointer: coarse)').matches) $('#chat-prompt').focus({ preventScroll: true });
   restoreChatPosition(box, position);
   startChatHistoryFollow(v);
 }
 let stopChatHistoryFollow = () => {};
+function appendChatHistory(parent, messages, previous = 0) {
+  const mode = globalThis.ChatWindow?.enabled(messages, previous) ? 'window' : 'full';
+  for (const m of messages) appendChatMessage(parent, m.role, m.text, m, undefined, mode);
+}
 function mergeFollowedMessages(current, incoming) {
   // Keep explicitly loaded older history. Prefer a user boundary: an assistant
   // message can grow or acquire tools while its CLI turn is still running.
@@ -5977,30 +6008,11 @@ function paintNativeQueue(v, run, messages) {
   queue.querySelector('summary').textContent = rt(`${waiting.length} 条消息尚未确认接收`, `${waiting.length} messages awaiting confirmation`, `受信確認待ちのメッセージ ${waiting.length} 件`);
   const items = waiting.map(item => {
     const li = document.createElement('li');
-    const status = item.active ? item.note || rt('等待原终端接收', 'Waiting for the terminal', '元の端末の受信待ち') : rt('同步已结束', 'Sync ended', '同期終了');
+    const status = item.active ? item.note || rt('等待原终端接收', 'Waiting for the terminal', '元の端末の受信待ち') : rt('同步已结束，投递未知', 'Sync ended; delivery unknown', '同期終了・送信不明');
     const text = document.createElement('span');
     text.textContent = [item.prompt, item.imageCount ? rt(`${item.imageCount} 张图片`, `${item.imageCount} image(s)`, `画像 ${item.imageCount} 枚`) : '', status].filter(Boolean).join(' · ');
     li.append(text);
-    if (!item.active && item.prompt) {
-      const resend = document.createElement('button');
-      resend.type = 'button';
-      resend.className = 'btn';
-      resend.style.marginLeft = '8px';
-      resend.textContent = rt('重新发送', 'Resend', '再送信');
-      resend.onclick = async () => {
-        if (v.clearingQueue) return;
-        resend.disabled = true;
-        try {
-          const result = await api('POST', `chat/${encodeURIComponent(sessionId)}/clear-pending`, { ids: [item.id] });
-          v.detachedInputs = result.detachedInputs; v.revision = '';
-          if (chatView === v) {
-            paintNativeQueue(v, v.run?.nativeAttached && !v.run.stopped ? v.run : null, v.messages);
-            if ($('#chat-prompt')) { $('#chat-prompt').value = item.prompt; await sendChat(); }
-          }
-        } catch (err) { toast(err.message, false); resend.disabled = false; }
-      };
-      li.append(resend);
-    }
+    // Detached input may already have reached the terminal. Dismissal is not proof of non-delivery.
     return li;
   });
   queue.querySelector('ul').replaceChildren(...items);
@@ -6133,7 +6145,7 @@ function startChatHistoryFollow(v) {
         const older = document.createElement('button'); older.type = 'button'; older.id = 'chat-older'; older.className = 'btn chat-older';
         older.textContent = rt('加载更早的消息', 'Load earlier messages', '以前のメッセージを読み込む'); older.onclick = () => loadOlderChat(v); rendered.append(older);
       }
-      messages.forEach(message => { const body = appendChatMessage(rendered, message.role, message.text, message); paintChatImages(body, message.images || []); paintChatReasoning(body, message.reasoning || []); (message.tools || []).forEach(tool => paintChatTool(body, tool)); });
+      appendChatHistory(rendered, messages);
       if (native()) {
         const active = run.turns.get(run.activeId);
         const at = active && !active.finished ? messages.findIndex(message => message.relayMessageId === active.id) : -1;
@@ -6159,7 +6171,7 @@ async function loadOlderChat(v) {
     updateChatMonitors(v, Array.isArray(d.monitors) ? d : { messages:[...d.messages, ...v.messages] });
     const box = $('#chat-messages'), position = captureChatPosition(box, 'prepend');
     const older = document.createElement('div');
-    d.messages.forEach(m => { const body = appendChatMessage(older, m.role, m.text, m); paintChatImages(body, m.images || []); paintChatReasoning(body, m.reasoning || []); (m.tools || []).forEach(tool => paintChatTool(body, tool)); });
+    appendChatHistory(older, d.messages, v.messages.length);
     button.after(...older.childNodes);
     v.messages.unshift(...d.messages); v.historyBefore = d.historyBefore; v.truncated = d.truncated;
     if (!d.truncated) button.remove();
@@ -6195,8 +6207,12 @@ function paintChatAttachments(v) {
     const img = document.createElement('img'); img.src = `data:${image.mimeType};base64,${image.data}`; img.alt = `[Image #${i + 1}]`;
     const label = document.createElement('span'); label.textContent = img.alt;
     const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label', rt('移除图片', 'Remove image', '画像を削除') + ` ${i + 1}`);
-    remove.onclick = () => { v.attachments.splice(i, 1); paintChatAttachments(v); updateChatSendState(v); };
+    remove.onclick = () => { v.attachments.splice(i, 1); v.outbox?.capture(); paintChatAttachments(v); updateChatSendState(v); };
     preview.append(img, label, remove); gallery.append(preview);
+    globalThis.ChatInsights?.annotate(preview, image, rt, replacement => {
+      if (chatView !== v || v.attachments[i] !== image || !preview.isConnected) return;
+      v.attachments[i] = replacement; v.outbox?.capture(); paintChatAttachments(v); updateChatSendState(v);
+    });
   });
 }
 function supportsLiveInput(v) {
@@ -6401,11 +6417,15 @@ async function stopChat(v, run, turn) {
 }
 async function sendChat(mode = 'auto') {
   const v = chatView;
+  // A wait for replay/stop/model change must not submit a draft typed in the meantime.
+  const original = $('#chat-prompt')?.value, attached = (v.attachments || []).slice();
+  const unchanged = () => chatView === v && $('#chat-prompt')?.value === original &&
+    attached.length === (v.attachments?.length || 0) && attached.every((image, i) => image === v.attachments[i]);
   if (v.run?.restoring) { try { await v.run.ready; } catch { return; } }
   if (v.stopRequest && !await v.stopRequest) return;
   if (v.run?.stopped || v.run?.ended) await v.run.finished;
-  if (chatView !== v || !$('#chat-prompt')) return;
-  const prompt = $('#chat-prompt').value.trim();
+  if (!unchanged() || original == null) return;
+  const prompt = original.trim();
   if ((!prompt && !v.attachments?.length) || v.readingImages || v.changingModel) return;
   const images = (v.attachments || []).slice();
   const model = chatModelMode(v) === 'terminal' ? '' : chatModelChoice(v);
@@ -6415,7 +6435,7 @@ async function sendChat(mode = 'auto') {
     v.changingModel = true;
     try { previous.abort.abort(); await previous.finished; }
     finally { v.changingModel = false; }
-    if (v !== chatView) return;
+    if (!unchanged() || v.readingImages) return;
   }
   if ($('#chat-engine-picker')) $('#chat-engine-picker').disabled = true;
   if (v.lastLoginFailure) {
@@ -6429,10 +6449,12 @@ async function sendChat(mode = 'auto') {
     // an owner to look up across the cluster.
     v.draftId = v.sessionId;
     saveChatModel(v, model);
+    v.outbox?.rekey(v.sessionId);
     chatPageCache.delete('__draft__');
     renderChat();
   }
   const turn = createChatTurn(v, prompt, images);
+  v.outbox?.begin(turn);
   v.attachments = []; paintChatAttachments(v); $('#chat-prompt').value = ''; syncChatDraftButtons(v);
   if (v.deliveryRun || v.run) {
     const run = v.deliveryRun || v.run;
@@ -6444,24 +6466,30 @@ async function sendChat(mode = 'auto') {
       turn.phaseCopy = mode === 'steer' ? ['等待中断', 'Waiting to interrupt', '中断待ち'] : supportsLiveInput(v) ? ['等待 Claude 接收补充', 'Waiting for Claude to receive input', 'Claude による追加入力の受信待ち'] : ['已排队', 'Queued', '送信待ち'];
       turn.label.textContent = turn.phase;
     }
+    let attempted = false;
     const deliveryRequest = run.inputChain = run.inputChain.then(async () => {
       await run.ready;
       if (run.stopped) throw new Error(rt('本轮已停止，消息尚未投递', 'Turn stopped before delivery', 'このターンは停止しました。メッセージは未送信です'));
       const delivery = mode === 'auto' ? (supportsLiveInput(v) ? 'insert' : 'queue') : mode;
       const postInput = m => api('POST', `chat/${encodeURIComponent(v.sessionId)}/input`, { prompt, images, cwd: v.cwd, messageId: turn.id, mode: m, jobId: run.jobId, resumeIfClosed: true });
       let receipt;
+      attempted = true;
       try { receipt = await postInput(delivery); }
       catch (err) {
         if (delivery === 'insert' && run.nativeAttached && err.status === 409 && /暂不支持运行中插入消息/.test(err.message)) receipt = await postInput('queue');
         else throw err;
       }
+      v.outbox?.settle(turn.id, 'accepted');
       if (receipt?.reconnected) {
         v.revision = ''; v.needsReconcile = true;
         // Read the new job's journal. Its first input already contains this message.
         if (v.run === run) { run.abort.abort(); await run.finished; }
         if (chatView === v && !v.run && state.type === 'sessions') await refreshOpenChat();
       }
-    }).catch(err => { turn.finish('⚠ ' + err.message); updateChatSendState(v); });
+    }).catch(err => {
+      v.outbox?.settle(turn.id, attempted ? 'unknown' : 'unsent');
+      turn.finish('⚠ ' + err.message); updateChatSendState(v);
+    });
     deliveryRequest.finally(() => { if (v.deliveryRun === run && run.inputChain === deliveryRequest) v.deliveryRun = null; });
     updateChatSendState(v); return;
   }
@@ -6518,6 +6546,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (v.engine === 'codex' && (kind === 'error' || kind === 'done') && payload.error) payload.error = ConversationState.codexLoginHint(payload.error, run.codexLogin);
     if (sequence) run.lastSeq = sequence;
     run.taskState ||= ConversationState.create(); ConversationState.apply(run.taskState, kind, payload);
+    globalThis.ChatInsights?.event(v, run, kind, payload);
     const target = run.turns.get(payload.messageId || (kind === 'turn' ? payload.id : run.activeId));
     if (target && !target.finished) {
       const wait = ConversationState.upstreamWait(target.upstreamWait, kind, payload);
@@ -6543,6 +6572,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     }
     if (kind === 'stopped') { run.markStopped(payload); return; }
     if (kind === 'meta') {
+      if (turn && !run.metaSeen) v.outbox?.settle(turn.id, 'accepted');
       run.jobId = payload.jobId; run.engine = payload.engine; run.metaSeen = true;
       run.codexLogin = payload.codexLogin || { machineLabel: payload.machineId || payload.node, routed: !!payload.routed };
       run.nativeAttached = !!payload.nativeAttached;
@@ -6765,6 +6795,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     else if (!run.stopped) { run.statusCopy = ['任务仍在后台运行', 'Task continues in the background', 'タスクはバックグラウンドで続行中です']; run.turns.forEach(item => { if (!item.finished) item.finish(''); }); }
   } finally {
     clearInterval(timer);
+    if (turn && !run.metaSeen) v.outbox?.settle(turn.id, 'unknown');
     resolveFinished();
     if (failure) {
       rejectReady(failure);
@@ -6903,13 +6934,24 @@ function paintChatTiming(body, message) {
   }
   meta.hidden = !meta.childNodes.length;
 }
-function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engine) {
-  box.querySelector('.chat-welcome')?.remove();
+function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engine, history = false) {
+  if (!history) box.querySelector('.chat-welcome')?.remove();
   const article = document.createElement('article'); article.className = 'chat-message ' + role;
   const label = document.createElement('div'); label.className = 'chat-message-label'; label.textContent = role === 'user' ? rt('你', 'You', 'あなた') : engineLabel(engine || LEGACY_ENGINE);
-  const body = document.createElement('div'); body.className = 'chat-message-body'; body.innerHTML = role === 'assistant' ? md(text, chatView?.sessionId) : messageLinks(timing.interrupted && !text && !timing.images?.length ? rt('未找到这条消息的原文', 'Original message unavailable', '元のメッセージが見つかりません') : ConversationState.messageText(text, timing.images)).replace(/\n/g, '<br>');
+  const body = document.createElement('div'); body.className = 'chat-message-body';
+  const session = chatView?.sessionId;
+  const paint = () => {
+    body.innerHTML = role === 'assistant' ? md(text, session) : messageLinks(timing.interrupted && !text && !timing.images?.length ? rt('未找到这条消息的原文', 'Original message unavailable', '元のメッセージが見つかりません') : ConversationState.messageText(text, timing.images)).replace(/\n/g, '<br>');
+    if (!history) return;
+    paintChatImages(body, timing.images || []);
+    paintChatReasoning(body, timing.reasoning || []);
+    (timing.tools || []).forEach(tool => paintChatTool(body, tool));
+  };
   article.dataset.messageKey = role + ':' + (timing.relayMessageId || timing.id || timing.messageId || timing.timestamp || timing.tools?.[0]?.id || String(text).slice(0, 120));
-  article.append(label, body); box.append(article); paintChatTiming(body, { role, ...timing }); return body;
+  article.append(label, body); box.append(article); paintChatTiming(body, { role, ...timing });
+  globalThis.ChatActions?.decorate(article, label, timing, engine, rt);
+  if (history !== 'window' || !globalThis.ChatWindow?.defer(body, paint)) paint();
+  return body;
 }
 
 // ---------- Runtime account routing ----------
@@ -8170,6 +8212,7 @@ installWindowControls($('#editor'));
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
     const root = expandedWindow?.node || $('#render');
+    globalThis.ChatWindow?.find(root);
     root.querySelectorAll('details:not(.route-more)').forEach(node => { node.open = true; node.populateForSearch?.(); });
     root.querySelectorAll('pre, .capture-context').forEach(node => { if (node.setExpanded) node.setExpanded(true); else node.classList.add('show-full-content'); });
     // Keep native browser Find, including its match count and next/previous shortcuts.
