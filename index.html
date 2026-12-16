@@ -4119,13 +4119,20 @@ function chatModelEvidence(request, transcript, labelOf = id => id) {
   }
   return lines.join('\n');
 }
+function chatCatalogKey(v) {
+  return JSON.stringify([v.engine, chatRouteChoice(v), routeInfo?.selected, routeInfo?.mode, v.switchMachine ? '' : v.sessionId || '', v.machineId]);
+}
 function chatDockSummary(v, route) {
   const live = !v.switchMachine && route?.running;
   const mode = chatModelMode(v);
-  const selected = mode === 'panel' && chatModelChoice(v);
-  const request = mode === 'terminal' && v.modelState?.sessionId === v.sessionId && v.modelState.engine === v.engine && v.modelState.request;
-  const model = (live && route.model) || selected || request?.responseModel || request?.model || request?.requestedModel ||
-    (!v.switchMachine && v.transcriptModel?.model);
+  const state = v.modelState;
+  const request = state && state.sessionId === v.sessionId && state.engine === v.engine && state.request;
+  const catalog = $('#chat-model')?.modelDefault;
+  // The panel edits the next request, not the model recorded in the last transcript.
+  const model = mode === 'panel'
+    ? chatModelChoice(v) || (catalog && catalog.key === chatCatalogKey(v) && catalog.id) || rt('跟随默认设置', 'Use default settings', '既定の設定に従う')
+    : request?.responseModel || request?.model || request?.requestedModel || (live && route.model) ||
+      (mode === 'terminal' && v.transcriptModel?.model);
   const account = live ? route.accountName : !v.switchMachine && route?.pinName;
   const folder = (!v.switchMachine && v.worktree?.repository) || v.cwd || '';
   const project = folder.split(/[\\/]/).filter(Boolean).pop();
@@ -4354,8 +4361,15 @@ async function loadChatModels(force = false) {
   if (!select || !can(chatView.engine, 'accounts') || chatModelMode(chatView) !== 'panel' || chatView.sessionId && !chatView.settingsOpen) return;
   const accountId = chatRouteChoice(chatView);
   const sessionId = chatView.switchMachine ? '' : chatView.sessionId || '';
-  const key = JSON.stringify([chatView.engine, accountId, routeInfo?.selected, routeInfo?.mode, sessionId]);
+  const key = chatCatalogKey(chatView);
   if (!force && select.dataset.modelsKey === key) return;
+  if (select.dataset.modelsKey !== key) {
+    select.modelDefault = null;
+    select.refreshModelLabels = null;
+    select.innerHTML = chatModelOptions([], chatModelChoice(chatView));
+    syncChatPicker(select);
+    $('#chat-settings-toggle')?.refreshSummary?.();
+  }
   select.dataset.modelsKey = key;
   const request = select.modelsRequest = (select.modelsRequest || 0) + 1;
   const hint = $('#chat-model-hint');
@@ -4364,8 +4378,13 @@ async function loadChatModels(force = false) {
     const data = await api('GET', `proxy/models?engine=${encodeURIComponent(chatView.engine)}&accountId=${encodeURIComponent(accountId)}&sessionId=${encodeURIComponent(sessionId)}${force ? '&refresh=1' : ''}`);
     if (select.modelsRequest !== request) return;
     if (!select.isConnected) { delete select.dataset.modelsKey; return; }
+    if (key !== chatCatalogKey(chatView)) { delete select.dataset.modelsKey; return; }
+    const id = data.preferredModel || data.sharedDefault || data.defaultModel;
+    select.modelDefault = { key, id };
     select.refreshModelLabels = () => {
-      select.innerHTML = chatModelOptions(data.models || [], chatModelChoice(chatView), data.preferredModel ? rt('账号首选 · ','Account preference · ','アカウントの優先 · ') + data.preferredModel : data.sharedDefault ? rt('全局默认 · ', 'Global default · ', '全体の既定 · ') + data.sharedDefault : data.defaultModel ? rt('默认 · ', 'Default · ', '既定 · ') + data.defaultModel : undefined);
+      const prefix = data.preferredModel ? rt('账号首选 · ','Account preference · ','アカウントの優先 · ')
+        : data.sharedDefault ? rt('全局默认 · ', 'Global default · ', '全体の既定 · ') : rt('默认 · ', 'Default · ', '既定 · ');
+      select.innerHTML = chatModelOptions(data.models || [], chatModelChoice(chatView), id ? prefix + id : undefined);
       syncChatPicker(select);
       hint.textContent = data.forcedModel
         ? rt(`手动选择的模型受账号固定映射规则约束（${data.forcedModel}）`, `Manual choices follow this account’s mapping (${data.forcedModel})`, `手動で選んだモデルにはアカウントの固定マッピング（${data.forcedModel}）が適用されます`)
@@ -4374,7 +4393,10 @@ async function loadChatModels(force = false) {
     select.refreshModelLabels();
     paintChatModel(chatView);
   } catch (error) {
-    if (select.isConnected && select.modelsRequest === request) hint.textContent = rt('模型列表加载失败，请刷新重试', 'Unable to load models. Refresh to retry.', '一覧の読み込みに失敗しました。再読み込みしてください');
+    if (select.isConnected && select.modelsRequest === request) {
+      delete select.dataset.modelsKey;
+      hint.textContent = rt('模型列表加载失败，请刷新重试', 'Unable to load models. Refresh to retry.', '一覧の読み込みに失敗しました。再読み込みしてください');
+    }
   }
 }
 function sessionEnginePill(engine) {

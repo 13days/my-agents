@@ -155,3 +155,28 @@ test('composer summarizes live execution and drops the original route on handoff
   ctx.saveChatModel(v,'new');
   assert.deepEqual({...ctx.chatDockSummary(v, route)}, {location:'linux', model:'new', route:'代理', description:'Claude Code · next'});
 });
+
+test('composer and picker share the next model, not a transcript alias or forced mapping', async () => {
+  const {ctx} = fixture(false);
+  const select = {dataset:{}, isConnected:true}, hint = {};
+  const v = ctx.chatView = {sessionId:'a',engine:'claude',settingsOpen:true,transcriptModel:{model:'group/old'},
+    modelState:{sessionId:'a',engine:'claude',mode:'panel',request:{responseModel:'previous'}}};
+  const data = {preferredModel:'astra', sharedDefault:'global', defaultModel:'fallback', forcedModel:'mapped'};
+  Object.assign(ctx, {engineLabel:()=>'', can:()=>true, esc:x=>x, routeInfo:{routes:{}}, api:async()=>data,
+    $:id=>id==='#chat-model'?select:id==='#chat-model-hint'?hint:null, syncChatPicker(){}, paintChatModel(){}});
+  vm.runInContext(html.slice(html.indexOf('function chatModelOptions('),html.indexOf('function readAccountModelMap(')) +
+    html.slice(html.indexOf('async function loadChatModels('),html.indexOf('function sessionEnginePill(')) +
+    html.slice(html.indexOf('function chatRouteChoice('),html.indexOf('function routeOptions(')),ctx);
+  const model = () => ctx.chatDockSummary(v,{running:true,model:'group/old'}).model;
+  assert.equal(model(),'跟随默认设置');
+  await ctx.loadChatModels();
+  assert.equal(model(),'astra');
+  assert.match(select.innerHTML,/账号首选 · astra/);
+  ctx.saveChatModel(v,'manual'); assert.equal(model(),'manual');
+  ctx.saveChatModel(v,''); assert.equal(model(),'astra');
+  ctx.routeInfo.routes.a = 'other'; assert.equal(model(),'跟随默认设置');
+  delete data.preferredModel; await ctx.loadChatModels(); assert.equal(model(),'global');
+  delete data.sharedDefault; await ctx.loadChatModels(true); assert.equal(model(),'fallback');
+  v.modelState.mode = 'terminal'; assert.equal(model(),'previous');
+  v.modelState.sessionId = 'other'; assert.equal(ctx.chatDockSummary(v,null).model,'模型');
+});
