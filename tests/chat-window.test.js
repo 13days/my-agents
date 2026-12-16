@@ -19,7 +19,7 @@ function setup() {
   const context = {
     IntersectionObserver: Observer, CSS:{supports:()=>true}, localStorage:{getItem:()=>null},
     getComputedStyle:()=>({paddingTop:'12px',paddingBottom:'12px',borderTopWidth:'1px',borderBottomWidth:'1px'}),
-    document:{getSelection:()=>null,querySelector:()=>null},
+    document:{getSelection:()=>null,querySelector:selector=>selector.startsWith('link') ? {sheet:{}} : null},
   };
   vm.runInNewContext(read('chat-window.js'), context);
   const api = context.ChatWindow, rows = [];

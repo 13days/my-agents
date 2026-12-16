@@ -6,6 +6,10 @@ const GRANT_ROLES = Object.freeze(['read', 'projects', 'project', 'manage']);
 const operations = [];
 
 const SCHEMAS = {
+  'sessions.fork': {
+    type:'object', required:['forkAt'], additionalProperties:false,
+    properties:{ forkAt:{ type:'object', required:['index'], properties:{ index:{type:'integer',minimum:0}, timestamp:{type:'string'}, digest:{type:'string',pattern:'^[0-9a-f]{64}$'} } }, title:{type:'string'} },
+  },
   'access.pair': {
     type: 'object', required: ['name', 'role'],
     properties: {
@@ -283,6 +287,9 @@ function validateInput(op, data = {}, query = null) {
     for (const req of schema.required) {
       if (source[req] === undefined || source[req] === '') return { valid: false, error: `缺少必填参数：${req}` };
     }
+  }
+  if (op.name === 'sessions.fork' && (!Number.isSafeInteger(source.forkAt?.index) || source.forkAt.index < 0)) {
+    return { valid:false, error:'forkAt.index 必须为非负整数' };
   }
   if (schema.properties) {
     for (const [key, prop] of Object.entries(schema.properties)) {

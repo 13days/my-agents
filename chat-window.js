@@ -6,7 +6,8 @@
   let active;
 
   function enabled(messages, previous = 0) {
-    if (typeof IntersectionObserver !== 'function' || !globalThis.CSS?.supports('contain-intrinsic-block-size', '150px')) return false;
+    if (typeof IntersectionObserver !== 'function' || !globalThis.CSS?.supports('contain-intrinsic-block-size', 'auto 150px')) return false;
+    if (!document.querySelector('link[href="/chat-window.css"]')?.sheet) return false;
     try { if (localStorage.getItem('chatWindow') === 'off') return false; } catch { /* private browsing */ }
     return previous + messages.length >= 48 || messages.some(m => m.text?.length > 12000 || m.tools?.length > 24);
   }

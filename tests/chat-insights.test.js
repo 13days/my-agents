@@ -55,7 +55,7 @@ test('annotation replaces one pending attachment and persists through existing d
   const v = {attachments:[original,original],outbox:{capture(){ captured = v.attachments.slice(); }}};
   const ctx = {v,chatView:v,$:()=>gallery,rt:s=>s,updateChatSendState(){},
     document:{createElement:()=>({isConnected:true,append(){},setAttribute(){}})},
-    window:{ChatInsights:{annotate:(p,i,t,fn)=>callbacks.push(fn)}}};
+    ChatInsights:{annotate:(p,i,t,fn)=>callbacks.push(fn)}};
   vm.runInNewContext(paint + '\npaintChatAttachments(v)',ctx);
   callbacks[1](next); assert.deepEqual(captured,[original,next]);
   callbacks[1](original); assert.deepEqual(v.attachments,[original,next]);

@@ -486,7 +486,7 @@ function createSplitWorkspace(app) {
     input.oncompositionend = () => { limit = 50; clearTimeout(splitSearchTimer); paint(); };
     input.onkeydown = event => {
       if (!event.isComposing && ['Enter','ArrowDown'].includes(event.key)) {
-        event.preventDefault(); const first = results.querySelector('button:not(:disabled)');
+        event.preventDefault(); const first = results.querySelector('button:not(:disabled):not([hidden])');
         if (event.key === 'Enter') first?.click(); else first?.focus();
       }
     };
@@ -2124,7 +2124,12 @@ function listedConversation(id, items = state.items) {
   if (row && !row.previousSessionId && !items.some(item => item.previousSessionId === id)) return row;
   return ConversationState.sessionGroups(items).find(group => group.key === id || group.stages?.some(stage => stage.key === id));
 }
+function syncChatTimeline() {
+  if (state.type === 'sessions' && globalThis.ChatTimeline && chatView?.sessionId)
+    ChatTimeline.sync($('#chat-messages'), chatView, state.items, rt, appendChatMessage, captureChatPosition, restoreChatPosition);
+}
 function renderList({ revealCurrent = false } = {}) {
+  syncChatTimeline();
   if (splitFrame) return;
   const kw = state.keyword.toLowerCase();
   const list = $('#list');
@@ -2558,7 +2563,7 @@ async function openSearchHit(hit) {
     if (index < 0) index = view.messages.findLastIndex((m, i) => matches(m) && (!hit.ts || !m.timestamp ||
       (m.timestamp >= hit.ts && (!i || !view.messages[i - 1].timestamp || view.messages[i - 1].timestamp <= hit.ts))));
     if (index >= 0) {
-      const target = $('#chat-messages')?.querySelectorAll('article.chat-message')[index];
+      const target = $('#chat-messages')?.querySelectorAll('.chat-transcript > article.chat-message')[index];
       globalThis.ChatWindow?.show(target);
       target?.scrollIntoView({ block: 'center' });
       if (target) { target.classList.add('search-hit'); setTimeout(() => target.classList.remove('search-hit'), 3000); }
@@ -5033,6 +5038,7 @@ function mountChatToolbar() {
 function rememberChatPage() {
   stopChatHistoryFollow();
   if(state.type!=='sessions'||!$('#chat-messages'))return;
+  $('#chat-messages')?.timeline?.cancel();
   $('#chat-messages')?.inputNavigator?.close();
   $('#chat-settings-panel')?.closeDock?.();
   const confirmation = $('#chat-native-queue [data-queue-confirm]');
@@ -5073,6 +5079,7 @@ function restoreChatPage(key) {
   updateChatStopControl(chatView);
   if (chatView.settingsOpen) { paintChatModel(chatView); refreshChatModelState(chatView, { fresh: true }); }
   if (!chatView.sessionId && !$('#chat-machine')?.onchange) loadChatExecution(chatView);
+  globalThis.ChatTimeline && syncChatTimeline();
   const box=$('#chat-messages');restoreChatPosition(box,cached.position); box.refreshLinks?.(true);
   observeChatLayout(box);
   // A stream can finish after its DOM was detached. Idle cached pages can keep their revision.
@@ -5286,6 +5293,17 @@ function enhancePanelSelect(select) {
     if (next === signature) return; signature = next;
     const focusedIndex = Array.from(menu.querySelectorAll('button')).indexOf(document.activeElement);
     menu.replaceChildren();
+    if (select.id === 'chat-model' && select.options.length > 5) {
+      const filter = document.createElement('input'); filter.type = 'search'; filter.className = 'chat-model-search';
+      filter.placeholder = rt('搜索模型', 'Search models', 'モデルを検索'); filter.setAttribute('aria-label', filter.placeholder);
+      filter.oninput = () => {
+        const query = filter.value.trim().toLowerCase();
+        menu.querySelectorAll('button').forEach((button,i) => {
+          button.hidden = !(button.textContent + ' ' + select.options[i].value).toLowerCase().includes(query);
+        });
+      };
+      menu.append(filter);
+    }
     let group = null;
     Array.from(select.options).forEach((option, index) => {
       if (option.parentElement.tagName === 'OPTGROUP' && group !== option.parentElement) {
@@ -5313,7 +5331,9 @@ function enhancePanelSelect(select) {
   const close = () => { if (menu.matches(':popover-open')) menu.hidePopover(); trigger.setAttribute('aria-expanded', 'false'); };
   const open = (edge = 0) => {
     if (select.disabled || !select.isConnected) return;
-    sync(); menu.showPopover(); trigger.setAttribute('aria-expanded', 'true');
+    sync(); const filter = menu.querySelector('.chat-model-search');
+    if (filter) { filter.value = ''; filter.oninput(); }
+    menu.showPopover(); trigger.setAttribute('aria-expanded', 'true');
     const r = trigger.getBoundingClientRect(), gap = 6, padding = 10;
     menu.style.width = 'max-content';
     const width = Math.min(Math.max(r.width, Math.min(menu.getBoundingClientRect().width, 420)), innerWidth - padding * 2);
@@ -5323,16 +5343,22 @@ function enhancePanelSelect(select) {
     menu.style.maxHeight = Math.max(60, Math.min(320, up ? above : below)) + 'px';
     menu.style.left = Math.max(padding, Math.min(r.left, innerWidth - width - padding)) + 'px';
     menu.style.top = (up ? Math.max(padding, r.top - gap - menu.getBoundingClientRect().height) : r.bottom + gap) + 'px';
-    const options = Array.from(menu.querySelectorAll('button:not(:disabled)'));
+    const options = Array.from(menu.querySelectorAll('button:not(:disabled):not([hidden])'));
     const active = edge < 0 ? options.at(-1) : menu.querySelector('[aria-selected="true"]:not(:disabled)') || options[0];
+    if (filter && !edge) { menu.scrollTop = 0; filter.focus({preventScroll:true}); return; }
     active?.focus({ preventScroll: true }); active?.scrollIntoView({ block: 'nearest' });
   };
   trigger.onclick = () => menu.matches(':popover-open') ? close() : open();
   trigger.onkeydown = e => { if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) { e.preventDefault(); open(e.key === 'ArrowUp' || e.key === 'End' ? -1 : 0); } };
   menu.onkeydown = e => {
-    const options = Array.from(menu.querySelectorAll('button:not(:disabled)')), index = options.indexOf(document.activeElement);
+    const options = Array.from(menu.querySelectorAll('button:not(:disabled):not([hidden])')), index = options.indexOf(document.activeElement);
     let target;
     if (e.key === 'Escape' || e.key === 'Tab') { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); } close(); trigger.focus(); return; }
+    if (e.target.matches('.chat-model-search')) {
+      if (e.isComposing) return;
+      if (e.key === 'Enter') { e.preventDefault(); options[0]?.click(); return; }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    }
     if (e.key === 'ArrowDown') target = options[(index + 1) % options.length];
     if (e.key === 'ArrowUp') target = options[(index - 1 + options.length) % options.length];
     if (e.key === 'Home') target = options[0]; if (e.key === 'End') target = options.at(-1);
@@ -5856,6 +5882,7 @@ function renderChat(position = null) {
     appendChatHistory(transcript, v.messages);
   }
   $('#chat-older')?.addEventListener('click', () => loadOlderChat(v));
+  if (!launch) globalThis.ChatTimeline && syncChatTimeline();
   if (!launch) box.inputNavigator = createInputNavigator(box, v, { api, rt, loadOlderChat, settleChatScroll });
   if (!launch) box.chatActions = globalThis.ChatActions?.mount(box, v, { api, rt, toast, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current: () => chatView });
   const linkMenu = $('#chat-links');
@@ -6152,6 +6179,7 @@ function startChatHistoryFollow(v) {
         const hasReply = at >= 0 && messages.slice(at + 1).some(message => message.role === 'assistant');
         if (active && !active.finished && at >= 0 && !hasReply && !run.terminalContinued && active.article) rendered.append(active.article);
       }
+      if (box.timeline) rendered.prepend(box.timeline.node);
       box.firstElementChild.replaceChildren(...rendered.childNodes);
       v.messages = messages; v.truncated = historyBefore > 0; v.historyBefore = historyBefore;
       restoreChatPosition(box, position); box.refreshLinks?.();
@@ -6934,12 +6962,12 @@ function paintChatTiming(body, message) {
   }
   meta.hidden = !meta.childNodes.length;
 }
-function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engine, history = false) {
+function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engine, history = false, sourceId) {
   if (!history) box.querySelector('.chat-welcome')?.remove();
   const article = document.createElement('article'); article.className = 'chat-message ' + role;
   const label = document.createElement('div'); label.className = 'chat-message-label'; label.textContent = role === 'user' ? rt('你', 'You', 'あなた') : engineLabel(engine || LEGACY_ENGINE);
   const body = document.createElement('div'); body.className = 'chat-message-body';
-  const session = chatView?.sessionId;
+  const session = sourceId || chatView?.sessionId;
   const paint = () => {
     body.innerHTML = role === 'assistant' ? md(text, session) : messageLinks(timing.interrupted && !text && !timing.images?.length ? rt('未找到这条消息的原文', 'Original message unavailable', '元のメッセージが見つかりません') : ConversationState.messageText(text, timing.images)).replace(/\n/g, '<br>');
     if (!history) return;
@@ -6949,7 +6977,7 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
   };
   article.dataset.messageKey = role + ':' + (timing.relayMessageId || timing.id || timing.messageId || timing.timestamp || timing.tools?.[0]?.id || String(text).slice(0, 120));
   article.append(label, body); box.append(article); paintChatTiming(body, { role, ...timing });
-  globalThis.ChatActions?.decorate(article, label, timing, engine, rt);
+  if (!sourceId) globalThis.ChatActions?.decorate(article, label, timing, engine, rt);
   if (history !== 'window' || !globalThis.ChatWindow?.defer(body, paint)) paint();
   return body;
 }
