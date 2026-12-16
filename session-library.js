@@ -303,11 +303,16 @@ function createInputNavigator(box, view, { api, rt, loadOlderChat, settleChatScr
     const active = loaded[Math.max(0, lo - 1)].index;
     if (active === current) return;
     current = active;
-    const n = older.length + Math.max(0, lo - 1);
+    paintRail(Math.max(0, lo - 1));
+    if (!panel.hidden && !search.value) select(matches.findIndex(item => item.index === active));
+  }
+  function paintRail(position = Math.max(0, loaded.findIndex(item => item.index === current))) {
+    const ticks = Math.min(26, Math.max(1, loaded.length + older.length));
+    if (rail.childElementCount !== ticks) rail.innerHTML = '<i></i>'.repeat(ticks);
+    const n = older.length + position;
     const tick = Math.round(n * (rail.childElementCount - 1) / Math.max(1, older.length + loaded.length - 1));
     rail.querySelector('.active')?.classList.remove('active');
     rail.children[tick]?.classList.add('active');
-    if (!panel.hidden && !search.value) select(matches.findIndex(item => item.index === active));
   }
   function schedule() { if (!frame) frame = requestAnimationFrame(track); }
   function refresh() {
@@ -327,9 +332,7 @@ function createInputNavigator(box, view, { api, rt, loadOlderChat, settleChatScr
       ? node.querySelector('.chat-message-body')?.timing || {} : {}), start);
     for (const row of loaded) row.node = nodes[row.index - start];
     nav.hidden = !loaded.length && !start;
-    const ticks = Math.min(26, Math.max(1, loaded.length + older.length));
-    if (rail.childElementCount !== ticks) rail.innerHTML = '<i></i>'.repeat(ticks);
-    current = -1; schedule();
+    current = -1; paintRail(); schedule();
     if (!panel.hidden && !jumping) render();
   }
   function select(i) {
@@ -344,15 +347,18 @@ function createInputNavigator(box, view, { api, rt, loadOlderChat, settleChatScr
     else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
   }
   function notice(text) { status.textContent = text; status.hidden = !text; }
-  function render() {
-    const query = search.value.trim().toLowerCase(), rows = [...older, ...loaded];
-    const fragment = document.createDocumentFragment();
-    matches = [];
+  function render(prepend = null) {
+    const query = search.value.trim().toLowerCase(), rows = prepend || [...older, ...loaded];
+    const fragment = document.createDocumentFragment(), added = [];
+    // Keep existing buttons alive during a pointer click, and preserve the
+    // visible row even if the user has scrolled away from the active turn.
+    const anchor = prepend && list.firstElementChild;
+    const top = anchor && anchor.offsetTop - list.scrollTop;
     rows.forEach((row, i) => {
       const text = row.text || rt('[图片]', '[Image]', '[画像]');
       if (!text.toLowerCase().includes(query)) return;
       const button = document.createElement('button');
-      button.type = 'button'; button.dataset.pos = matches.length;
+      button.type = 'button'; button.inputRow = row;
       const number = document.createElement('small'), label = document.createElement('span'), time = document.createElement('time');
       number.textContent = i + 1;
       label.textContent = text.slice(0, 200); button.title = text.slice(0, 500);
@@ -361,41 +367,62 @@ function createInputNavigator(box, view, { api, rt, loadOlderChat, settleChatScr
         time.textContent = at.toTimeString().slice(0, 5);
         time.title = at.toLocaleString();
       }
-      button.append(number, label, time); fragment.append(button); matches.push(row);
+      button.append(number, label, time); fragment.append(button); added.push(row);
     });
-    list.replaceChildren(fragment);
-    count.textContent = query ? matches.length + ' / ' + rows.length : rows.length;
+    if (anchor) {
+      if (prepend.length) {
+        for (const button of list.children) {
+          const number = button.firstElementChild;
+          number.textContent = Number(number.textContent) + prepend.length;
+        }
+      }
+      list.prepend(fragment);
+      matches = added.concat(matches);
+      cursor += added.length;
+    } else {
+      list.replaceChildren(fragment);
+      matches = added;
+    }
+    const total = older.length + loaded.length;
+    count.textContent = query ? matches.length + ' / ' + total : total;
     notice(request ? rt('正在读取更早的消息…','Loading earlier messages…','以前のメッセージを読み込み中…') :
-      before && compact === false && !pinned ? rt('点击搜索框加载更早的消息','Click search to load older messages','検索欄を押して以前のメッセージを読み込む') :
       matches.length ? '' : rt('没有匹配的消息','No matching messages','一致するメッセージはありません'));
-    const active = matches.findIndex(item => item.index === current);
-    select(active >= 0 ? active : matches.length - 1);
+    if (anchor) list.scrollTop = anchor.offsetTop - top;
+    else {
+      const active = matches.findIndex(item => item.index === current);
+      select(active >= 0 ? active : matches.length - 1);
+    }
   }
   async function history() {
     if (!before || request || !sessionId) return;
     const controller = request = new AbortController();
-    render();
+    render([]);
     try {
       while (before && box.isConnected && request === controller) {
         const end = before;
-        // Probe with one row on mixed versions: a legacy page can contain
-        // many megabytes of images. Fetch those only on explicit interaction.
-        if (compact === false && !pinned) break;
-        const limit = compact === undefined ? 1 : compact ? 160 : 40;
+        // Mixed-version panels may include large image attachments. Keep
+        // those pages small and wait for one response before fetching the next.
+        const limit = compact ? 160 : 20;
         const data = await api('GET', 'sessions/' + encodeURIComponent(sessionId) + '/messages?view=inputs&limit=' + limit + '&before=' + end, null, {signal:controller.signal});
         if (request !== controller || !box.isConnected) return;
-        if (!Number.isInteger(data.historyBefore) || data.historyBefore >= end) throw Error();
+        if (!Number.isInteger(data.historyBefore) || data.historyBefore < 0 || data.historyBefore >= end) throw Error();
         // Rolling upgrades may still return ordinary transcript pages.
         compact = Array.isArray(data.inputs);
         const page = data.inputs || ConversationState.inputIndex(data.messages, data.historyBefore);
-        older = page.filter(row => row.index < before).concat(older);
+        const batch = page.filter(row => row.index < before);
+        older = batch.concat(older);
         before = Math.min(before, data.historyBefore);
+        if (!before) request = null;
+        paintRail();
+        render(batch);
+        if (before) await new Promise(resolve => setTimeout(resolve, 32));
       }
-      if (request === controller) { request = null; refresh(); }
     } catch {
       if (request !== controller) return;
-      request = null; refresh();
+      request = null; render([]);
       notice(rt('部分历史未加载，重新打开可重试','Some history is missing. Reopen to retry.','一部の履歴を取得できません。再度開いてください。'));
+    } finally {
+      if (request === controller) request = null;
     }
   }
   function close() {
@@ -458,7 +485,7 @@ function createInputNavigator(box, view, { api, rt, loadOlderChat, settleChatScr
   };
   nav.onpointerenter = () => clearTimeout(leaveTimer);
   search.onfocus = () => { pinned = true; history(); };
-  search.oninput = render;
+  search.oninput = () => render();
   nav.onkeydown = e => {
     if (e.isComposing || panel.hidden) return;
     if (e.key === 'Escape') { close(); rail.focus({preventScroll:true}); }
@@ -467,7 +494,7 @@ function createInputNavigator(box, view, { api, rt, loadOlderChat, settleChatScr
     else return;
     e.preventDefault(); e.stopPropagation();
   };
-  list.onclick = e => jump(matches[e.target.closest('button')?.dataset.pos]);
+  list.onclick = e => jump(e.target.closest('button')?.inputRow);
   box.closest('.chat-shell').addEventListener('pointerdown', e => { if (!panel.hidden && !nav.contains(e.target)) close(); });
   box.addEventListener('scroll', schedule, {passive:true});
   new MutationObserver(refresh).observe(transcript, {childList:true});
