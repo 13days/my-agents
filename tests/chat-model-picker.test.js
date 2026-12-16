@@ -149,9 +149,9 @@ test('composer summarizes live execution and drops the original route on handoff
   ctx.engineLabel = () => 'Claude Code';
   const v = { sessionId:'a', machineId:'linux', engine:'claude', worktree:{repository:'/work/app'}, transcriptModel:{model:'old'} };
   const route = {running:true, model:'current', accountName:'active', pinName:'preferred'};
-  assert.equal(ctx.chatDockSummary(v, route), 'linux · Claude Code · current · active · app · 独立工作区');
+  assert.deepEqual({...ctx.chatDockSummary(v, route)}, {location:'linux', model:'current', route:'active', description:'Claude Code · app · 独立工作区'});
   v.switchMachine = true;
   v.cwd = '/work/next';
   ctx.saveChatModel(v,'new');
-  assert.equal(ctx.chatDockSummary(v, route), 'linux · Claude Code · new · next');
+  assert.deepEqual({...ctx.chatDockSummary(v, route)}, {location:'linux', model:'new', route:'代理', description:'Claude Code · next'});
 });

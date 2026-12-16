@@ -3917,6 +3917,7 @@ window.addEventListener('storage', event => {
   }
 });
 const panelCopy = {
+  modelRecord: ['模型调用记录', 'Model request details', 'モデルの呼び出し記録'],
   approvalNeeded: ['需要你授权：', 'Approval needed: ', '承認が必要です：'],
   allowOnce: ['允许本次', 'Allow once', '今回のみ許可'],
   deny: ['拒绝', 'Deny', '拒否'],
@@ -4134,7 +4135,74 @@ function chatDockSummary(v, route) {
   const project = folder.split(/[\\/]/).filter(Boolean).pop();
   const workspace = !v.switchMachine && (v.worktree ? rt('独立工作区','Isolated workspace','独立した作業ツリー')
     : v.worktree === null && rt('原目录','Original folder','元のディレクトリ'));
-  return [v.machineId, engineLabel(v.engine), model, account, project, workspace].filter(Boolean).join(' · ');
+  return {
+    location: v.machineId || rt('电脑','Machine','マシン'),
+    model: model || rt('模型','Model','モデル'),
+    route: account || rt('代理','Proxy','プロキシ'),
+    description: [engineLabel(v.engine), project, workspace].filter(Boolean).join(' · '),
+  };
+}
+
+function bindChatDock(v, panel, locationButton) {
+  const context = document.createElement('div');
+  context.className = 'composer-context';
+  $('.composer-line').insertBefore(context, $('#chat-observed'));
+  context.append($('#chat-observed'), $('#chat-status'));
+  $('#chat-form').before($('.chat-settings'));
+  const controls = document.createElement('div');
+  controls.className = 'composer-pickers';
+  context.append(controls);
+  const buttons = { location:locationButton };
+  for (const key of ['model', 'route']) {
+    if (key === 'route' && panel.querySelector('.chat-route').hidden) continue;
+    const button = locationButton.cloneNode(true);
+    button.removeAttribute('id');
+    buttons[key] = button;
+  }
+  const record = document.createElement('details');
+  record.className = 'chat-model-record';
+  record.innerHTML = '<summary data-i18n="modelRecord"></summary>';
+  record.append($('#chat-model-status'));
+  panel.querySelector('.chat-model').append(record);
+  applyPanelCopy(record);
+  panel.querySelector('.chat-route').append($('#chat-live'));
+
+  locationButton.refreshSummary = () => {
+    const values = chatDockSummary(v, routeOf(v.sessionId));
+    const titles = { location:values.description, model:ui(...panelCopy.model), route:ui(...panelCopy.preferredProxy) };
+    for (const [key, button] of Object.entries(buttons)) {
+      const label = button.querySelector('span');
+      if (label.textContent !== values[key]) label.textContent = values[key];
+      button.title = [titles[key], values[key]].filter(Boolean).join(' · ');
+      button.setAttribute('aria-label', button.title);
+    }
+  };
+  function show(key) {
+    v.dockSection = key;
+    v.settingsOpen = key === 'model';
+    panel.hidden = !key;
+    panel.dataset.picker = key;
+    panel.scrollTop = 0;
+    for (const [name, button] of Object.entries(buttons)) button.setAttribute('aria-expanded', String(key === name));
+    if (v.settingsOpen) { paintChatModel(v); refreshChatModelState(v, { fresh:true }); loadChatModels(); }
+    else { record.open = false; const custom = panel.querySelector('.chat-custom-model'); if (custom) custom.open = false; }
+  }
+  for (const [key, button] of Object.entries(buttons)) {
+    button.className = 'composer-picker';
+    button.dataset.picker = key;
+    button.onclick = () => show(v.dockSection === key ? '' : key);
+    controls.append(button);
+  }
+  const escape = event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !v.dockSection) return;
+    const trigger = buttons[v.dockSection];
+    show('');
+    trigger.focus({preventScroll:true});
+  };
+  controls.onkeydown = panel.onkeydown = escape;
+  $('#chat-prompt').addEventListener('focus', () => { if (v.dockSection) show(''); });
+  locationButton.refreshSummary();
+  show(buttons[v.dockSection] ? v.dockSection : '');
 }
 function paintChatModel(v) {
   const editor = $('#chat-model-editor'), select = $('#chat-model'), status = $('#chat-model-status');
@@ -4169,6 +4237,12 @@ function paintChatModel(v) {
   const text = [heading, evidence, mode === 'terminal' && !evidence && rt('尚无模型调用记录', 'No recorded model call yet', 'モデル呼び出しの記録なし'), hint].filter(Boolean).join('\n');
   if (status.textContent !== text) status.textContent = text;
   status.hidden = !text;
+  if (status.parentElement?.classList.contains('chat-model-record')) {
+    const record = status.parentElement;
+    record.hidden = !text;
+    record.open = mode !== 'panel' || record.open && !record.querySelector('summary').hidden;
+    record.querySelector('summary').hidden = mode !== 'panel';
+  }
   status.title = evidence && request ? [request.proxyName, request.at && new Date(request.at).toLocaleString(document.documentElement.lang)].filter(Boolean).join(' · ') : '';
 }
 async function refreshChatModelState(v, { fresh = false, refreshCatalog = false } = {}) {
@@ -4819,7 +4893,7 @@ function paintChatTrail(v) {
   trail.onclick = event => {
     const field = event.target.closest('button')?.dataset.field;
     if (!field) return;
-    if ($('#chat-settings-panel')?.hidden) $('#chat-settings-toggle').click();
+    if ($('#chat-settings-panel')?.dataset.picker !== 'location') $('#chat-settings-toggle').click();
     const select = document.getElementById(field);
     (select?.closest('.panel-select')?.querySelector('.panel-select-trigger') || select || $('#chat-settings-toggle')).focus();
   };
@@ -5179,9 +5253,6 @@ document.addEventListener('keydown', event => {
   const menu = document.querySelector('#chat-links[open]');
   if (menu && event.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus({ preventScroll: true }); }
 });
-document.addEventListener('pointerdown', e => {
-  if ($('.chat-shell:not(.chat-launch) #chat-settings-panel:not([hidden])') && !e.target.closest('#chat-settings-panel,#chat-settings-toggle,#chat-trail,.panel-select-menu')) $('#chat-settings-toggle').click();
-});
 document.addEventListener('pointerdown', e => { document.querySelectorAll('.session-menu[open], #chat-links[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }); });
 function openWebWindow(url) {
   const pane = $('#main').getBoundingClientRect();
@@ -5522,7 +5593,7 @@ function refreshChatLanguage(v, position = null) {
   v.language = lang;
   if (!v.sessionId) $('#title').firstChild.textContent = newBtnLabel('sessions');
   const panel = $('#chat-settings-panel');
-  $('#chat-settings-toggle span').textContent = panel.hidden ? rt('设置', 'Settings', '設定') : rt('收起', 'Collapse', '閉じる');
+  if (!panel.hasAttribute('data-picker')) $('#chat-settings-toggle span').textContent = panel.hidden ? rt('设置', 'Settings', '設定') : rt('收起', 'Collapse', '閉じる');
   if ($('#chat-detail')) $('#chat-detail').textContent = ui(...panelCopy.details);
   if ($('#chat-replay')) $('#chat-replay').textContent = replayLabel();
   if ($('#chat-older')) $('#chat-older').textContent = rt('加载更早的消息', 'Load earlier messages', '以前のメッセージを読み込む');
@@ -5601,30 +5672,18 @@ function renderChat(position = null) {
     $('.launch-model').append($('#chat-model'));
     $('.launch-more').append(settingsToggle);
     settingsPanel.prepend($('#chat-workspace'));
-  } else {
-    const context = document.createElement('div');
-    context.className = 'composer-context';
-    $('.composer-line').insertBefore(context, $('#chat-observed'));
-    context.append($('#chat-observed'), $('#chat-status'), settingsToggle);
-    $('#chat-form').before($('.chat-settings'));
-    const summary = document.createElement('b');
-    settingsToggle.querySelector('span').after(summary);
-    settingsToggle.refreshSummary = () => {
-      const text = chatDockSummary(v, routeOf(v.sessionId));
-      if (summary.textContent !== text) summary.textContent = text;
-      settingsToggle.title = rt('会话设置', 'Session settings', '会話設定') + ' · ' + text;
+    const toggle = open => {
+      v.launchSettings = open;
+      settingsPanel.hidden = !open;
+      settingsToggle.setAttribute('aria-expanded', String(open));
+      settingsToggle.querySelector('span').textContent = open ? rt('收起', 'Collapse', '閉じる') : rt('设置', 'Settings', '設定');
     };
-  }
-  const setSettingsCollapsed = collapsed => {
-    settingsPanel.hidden = collapsed;
-    settingsToggle.setAttribute('aria-expanded', String(!collapsed));
-    settingsToggle.querySelector('span').textContent = collapsed ? rt('设置', 'Settings', '設定') : rt('收起', 'Collapse', '閉じる');
-  };
-  setSettingsCollapsed(launch ? !v.launchSettings : !v.settingsOpen);
-  settingsToggle.onclick = () => { const collapsed = !settingsPanel.hidden; if (launch) v.launchSettings = !collapsed; else v.settingsOpen = !collapsed; setSettingsCollapsed(collapsed); if (!collapsed) { paintChatModel(v); refreshChatModelState(v, { fresh: true }); loadChatModels(); } };
-  settingsPanel.onkeydown = event => {
-    if (!launch && event.key === 'Escape' && !event.defaultPrevented) { settingsToggle.click(); settingsToggle.focus(); }
-  };
+    toggle(!!v.launchSettings);
+    settingsToggle.onclick = () => {
+      toggle(settingsPanel.hidden);
+      if (v.launchSettings) { paintChatModel(v); loadChatModels(); }
+    };
+  } else bindChatDock(v, settingsPanel, settingsToggle);
   loadChatExecution(v);
   enhanceChatPicker($('#chat-route'));
   if ($('#chat-model').tagName === 'SELECT') enhanceChatPicker($('#chat-model'));

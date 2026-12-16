@@ -32,7 +32,6 @@
 [data-skin="paper"] .finder-toolbar button[aria-pressed="true"] { border-color:var(--paper-ink); color:var(--paper-ink); box-shadow:1px 2px 0 var(--paper-ink); }
 [data-skin="paper"] .conversation-finder::backdrop { background:#38302557; }
 [data-skin="paper"] .library-header #newbtn { background:#ffe994; color:var(--paper-ink); border:1.5px solid var(--paper-ink); box-shadow:2px 2px 0 var(--paper-ink); }
-[data-skin="paper"] .chat-shell:not(.chat-launch) #chat-settings-panel:not([hidden]) { border:1.5px solid var(--paper-ink); border-radius:10px 7px 12px 7px; box-shadow:var(--paper-shadow); }
 [data-skin="paper"] .split-picker { border:2px solid var(--paper-ink); border-radius:12px 9px 14px 8px; box-shadow:var(--paper-shadow); }
 [data-skin="paper"] .composer-line { border-color:var(--paper-ink); border-radius:10px 8px 11px 8px; }
 [data-skin="paper"] .composer-line:focus-within { box-shadow:0 0 0 1px var(--paper-ink); }
