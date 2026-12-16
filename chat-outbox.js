@@ -67,14 +67,6 @@
     return { save, read, remove, volatile: id => memory.has(id) };
   }
 
-  function merge(queue, n) {
-    const a = queue[n], b = queue[n + 1];
-    if (!a || !b || a.images.length + b.images.length > 4) return false;
-    const text = [a.text, b.text].filter(Boolean).join('\n\n');
-    queue.splice(n, 2, { ...empty(), text, images: a.images.concat(b.images), start: text.length, end: text.length });
-    return true;
-  }
-
   function settle(data, id, result) {
     const i = data.pending.findIndex(row => row.id === id);
     if (i < 0) return;
@@ -84,7 +76,7 @@
     if (result === 'unsent') data.queue.unshift({ ...row, state: result });
   }
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { store, merge, settle }; return; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { store, settle }; return; }
   const cache = store(() => root.sessionStorage);
   const button = (label, action, title = label) => {
     const el = document.createElement('button');
@@ -120,13 +112,9 @@
       paintChatAttachments(v); syncChatDraftButtons(v);
     }
     function change() { save(); paint(); }
-    function stage() {
-      if (!active() || v.readingImages || (!input.value.trim() && !v.attachments.length)) return;
-      capture(); data.queue.push(data.draft); data.draft = empty(); restore(); change(); box.open = true; input.focus();
-    }
     function take(item, send) {
       if (!active() || v.readingImages || !data.queue.includes(item)) return;
-      if (input.value || v.attachments.length) return toast(rt('请先暂存或清空输入框', 'Stage or clear your draft first', '先に下書きを退避してください'), false);
+      if (input.value || v.attachments.length) return toast(rt('请先发送或清空当前草稿', 'Send or clear your draft first', '先に下書きを送信または消去してください'), false);
       if (item.images.length && !can(v.engine, 'images')) return toast(rt('当前引擎不支持图片', 'This engine does not support images', '画像非対応です'), false);
       data.queue.splice(data.queue.indexOf(item), 1); data.draft = item; restore(); change(); input.focus();
       if (send) form.requestSubmit();
@@ -135,7 +123,7 @@
       const q = data.queue, pending = data.pending;
       box.hidden = !volatile && !q.length && !pending.length;
       const warning = volatile ? rt('存储不足或受限，刷新可能丢失', 'Storage unavailable; reload may lose drafts', '保存不可・再読み込みで消失する可能性あり') : '';
-      summary.textContent = [warning, q.length && rt(`本地待发 ${q.length} · 仅手动发送`, `Local queue ${q.length} · manual only`, `送信待ち ${q.length} · 手動のみ`),
+      summary.textContent = [warning, q.length && rt(`未发送 · ${q.length}`, `Unsent · ${q.length}`, `未送信 · ${q.length}`),
         pending.some(x => x.state === 'unknown') ? rt('投递未知，请核对记录', 'Delivery unknown; check history', '送信不明・履歴を確認') : pending.length && rt('等待服务端确认', 'Awaiting server', 'サーバー確認待ち')].filter(Boolean).join(' · ');
       box.replaceChildren(summary);
       const list = document.createElement('ol'); box.append(list);
@@ -146,12 +134,9 @@
         text.textContent = [label, item.text.slice(0, 240), item.images.length && `［${item.images.length} ${rt('图片','images','画像')}］`].filter(Boolean).join(' · ');
         li.append(text); list.append(li);
         if (local) {
-          const move = delta => { q.splice(n, 1); q.splice(n + delta, 0, item); change(); };
-          li.append(button(rt('编辑','Edit','編集'), () => take(item, false)), button(retry ? rt('重试','Retry','再試行') : rt('发送','Send','送信'), () => take(item, true)));
-          if (n) li.append(button('↑', () => move(-1), rt('上移','Move up','上へ')));
-          if (q[n+1]) li.append(button('↓', () => move(1), rt('下移','Move down','下へ')), button(rt('合并下一条','Merge next','次と結合'), () => {
-            if (merge(q, n)) change(); else toast(rt('合并后超过 4 张图片','More than four images','画像は4枚まで'), false);
-          }));
+          // Legacy drafts are recoverable, but only failed deliveries have a retry action.
+          li.append(button(rt('恢复到输入框','Restore draft','入力欄に戻す'), () => take(item, false)));
+          if (retry) li.append(button(rt('重试','Retry','再試行'), () => take(item, true)));
         }
         if (local || unknown) li.append(button(local ? rt('删除','Delete','削除') : rt('忽略','Dismiss','閉じる'), () => {
           const rows = local ? q : pending;
@@ -169,8 +154,6 @@
       },
       settle(id, result) { settle(data, id, result); change(); }
     };
-    const stageBtn = button('≡+', stage, rt('暂存到本地队列（仅当前标签页，手动发送）','Stage locally (this tab, manual send only)','一時保存（このタブのみ、手動送信）'));
-    stageBtn.classList.add('outbox-stage'); form.querySelector('#chat-attach').after(stageBtn);
     input.addEventListener('input', capture);
     for (const event of ['select','keyup','pointerup','blur','selectionchange']) input.addEventListener(event, () => {
       if (active() && savedSelection !== [input.selectionStart,input.selectionEnd,input.selectionDirection].join()) capture();

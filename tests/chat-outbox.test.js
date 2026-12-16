@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readFileSync } = require('node:fs');
-const { store, merge, settle } = require('../chat-outbox');
+const { store, settle } = require('../chat-outbox');
 const html = readFileSync(require.resolve('../index.html'), 'utf8');
 const image = { mimeType: 'image/png', data: 'YWJj' };
 function storage() {
@@ -11,7 +11,7 @@ function storage() {
     getItem: key => rows.get(key), removeItem: key => rows.delete(key), setItem: (key, value) => rows.set(key, value) };
 }
 
-test('session drafts survive reload with selection, attachments and queue, never bleed between chats', () => {
+test('session drafts survive reload with selection, attachments and legacy drafts, never bleed between chats', () => {
   const s = storage(); let time = Date.now();
   const reload = () => store(() => s, () => time);
   const a = reload().read('a');
@@ -40,11 +40,30 @@ test('bounded storage, malformed entries and quota fallback cannot resurrect old
   cache.remove('a'); assert.equal(cache.read('a').draft.text, '');
 });
 
-test('merge preserves order and refuses to silently drop any image', () => {
-  const q = [{ text: 'first', images: [image] }, { text: 'second', images: Array(4).fill(image) }];
-  assert.equal(merge(q, 0), false); assert.equal(q.length, 2);
-  q[1].images.pop(); assert.equal(merge(q, 0), true);
-  assert.equal(q[0].text, 'first\n\nsecond'); assert.equal(q[0].images.length, 4);
+test('composer offers no local staging controls and restores old drafts without sending', () => {
+  const source = readFileSync(require.resolve('../chat-outbox'), 'utf8');
+  const sessionStorage = storage(), cache = store(() => sessionStorage);
+  const older = cache.read('chat');
+  older.queue.push({text:'old draft', images:[image], start:0, end:0, direction:'none'});
+  cache.save('chat', older);
+  const buttons = [], input = { addEventListener(){}, setSelectionRange(){}, focus(){} };
+  const form = { isConnected:true, querySelector: key => key === '#chat-prompt' ? input : { before(){} } };
+  const chatView = { sessionId:'chat' };
+  const document = { getElementById: () => form, createElement(tag) {
+    const el = { append(){}, replaceChildren(){}, setAttribute(){} };
+    if (tag === 'button') buttons.push(el);
+    return el;
+  } };
+  const ctx = { document, chatView, sessionStorage, can:()=>true, rt:zh=>zh,
+    paintChatAttachments(){}, syncChatDraftButtons(){} };
+  vm.runInNewContext(source, ctx);
+  ctx.ChatOutbox.mount(chatView);
+  assert.deepEqual(buttons.map(b => b.textContent), ['恢复到输入框','删除']);
+  buttons[0].onclick();
+  assert.equal(input.value, 'old draft');
+  assert.equal(chatView.attachments[0].data, image.data);
+  assert.equal(cache.read('chat').queue.length, 0);
+  assert.equal(cache.read('chat').draft.text, 'old draft');
 });
 
 test('reload converts pending receipts to non-actionable unknown and never retains pending images', () => {
