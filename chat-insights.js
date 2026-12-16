@@ -72,7 +72,7 @@
       for (const row of current.children.values()) if (row.state === 'running') row.state = 'unknown';
     }
     // The stream updates tool records and adopts the real session id synchronously.
-    queueMicrotask(() => panels.get(view)?.paint());
+    queueMicrotask(() => panels.get(view)?.onEvent());
   }
 
   function captures(items, sessionId, engine) {
@@ -96,51 +96,121 @@
   function button(label, fn) {
     const node = el('button', label); node.type = 'button'; node.onclick = fn; return node;
   }
-  function mount(anchor, view, api, tr) {
-    const menu = el('details'), summary = el('summary'), body = el('section'), list = el('ol');
+  function monitorState(row, now = Date.now()) {
+    return row.state === 'started' && row.expiresAt && row.expiresAt <= now ? 'deadline_passed' : row.state;
+  }
+  function mount(anchor, view, api, tr, monitorStatus) {
+    const menu = el('section'), header = el('header'), body = el('div'), list = el('ol'), monitors = el('ol');
     menu.className = 'chat-insights';
-    const note = el('small'), context = el('p'); context.setAttribute('role','status');
-    const title = tr('工作任务','Work tasks','作業タスク'), usage = tr('上下文','Context','コンテキスト');
-    const refresh = button(tr('刷新执行记录','Refresh runs','実行履歴を更新'), load);
-    const inspect = button(tr('查看上下文用量','Check context usage','使用量を確認'), readUsage);
-    const controls = el('div'); controls.append(refresh, inspect);
-    body.append(controls, context, note, list); menu.append(summary, body); anchor.before(menu);
-    let snapshot = [], owner = '', revision = 0;
+    menu.popover = 'auto';
+    menu.setAttribute('role','dialog');
+    anchor.popoverTargetElement = menu;
+    anchor.after(menu);
+    anchor.hidden = false;
+    const note = el('small'), context = el('p');
+    context.setAttribute('role','status');
+    const refresh = button('', load), inspect = button('', readUsage);
+    const close = button('×', () => menu.hidePopover());
+    const sections = { tasks: list, monitors, context };
+    const choices = {};
+    for (const name of Object.keys(sections)) {
+      choices[name] = button('', () => select(name));
+      header.append(choices[name]);
+    }
+    header.append(close);
+    const controls = el('footer');
+    controls.append(note, refresh, inspect);
+    body.append(list, monitors, context);
+    menu.append(header, body, controls);
+    let snapshot = [], owner = '', revision = 0, selected = 'tasks', requestedMonitor = '';
     const key = () => JSON.stringify([view.sessionId,view.machineId,view.engine]);
+    const opened = () => menu.matches(':popover-open');
+    function select(name) {
+      selected = name;
+      body.scrollTop = 0;
+      paint();
+      if (name === 'tasks' && !refresh.disabled) load();
+      if (name === 'context' && !inspect.disabled) readUsage();
+    }
+    function paintMonitors(rows) {
+      monitors.replaceChildren();
+      for (const row of rows) {
+        const item = el('li'), state = monitorState(row);
+        const label = Object.hasOwn(monitorStatus,state) ? tr(...monitorStatus[state].slice(1)) : tr('状态未知','Status unknown','状態不明');
+        const tag = el('strong', label); tag.dataset.state = state;
+        item.dataset.monitorId = row.id;
+        item.tabIndex = -1;
+        const due = row.expiresAt && ['started','deadline_passed'].includes(state)
+          ? tr('预计到期','Due','終了予定') + ' ' + new Date(row.expiresAt).toLocaleString(document.documentElement.lang) : '';
+        item.append(el('span',row.description || tr('后台监控','Background monitor','バックグラウンドモニター')),tag,
+          el('small',[due,row.id].filter(Boolean).join(' · ')));
+        monitors.append(item);
+      }
+      if (!rows.length) monitors.append(el('li',tr('此对话暂无监控','No monitors in this conversation','この会話に監視はありません')));
+    }
+    function updateIndicator() {
+      const rows = view.monitorRows || [];
+      const active = [...(live.get(view)?.children.values() || [])].some(c => c.state === 'running') || rows.some(r => monitorState(r) === 'started');
+      const title = tr('会话动态','Activity','会話の状況');
+      const label = anchor.querySelector('span');
+      if (label.textContent !== title) label.textContent = title;
+      anchor.title = title + (active ? tr(' · 进行中',' · Active',' · 実行中') : '');
+      anchor.setAttribute('aria-label',anchor.title);
+      anchor.classList.toggle('has-activity',active);
+      menu.setAttribute('aria-label',title);
+    }
     function paint() {
       if (owner !== key()) {
         owner = key(); revision++; snapshot = []; context.textContent = note.textContent = '';
         refresh.disabled = inspect.disabled = false;
       }
+      updateIndicator();
+      if (!opened()) return;
       const children = [...(live.get(view)?.children.values() || [])];
-      const active = children.filter(c => c.state === 'running').length;
-      summary.textContent = [title, active ? tr(`${active} 个子任务执行中`,`${active} subtasks running`,`子タスク ${active} 件実行中`) : '', usage].filter(Boolean).join(' · ');
-      if (!menu.open) return;
+      const rows = view.monitorRows || [];
+
+      close.setAttribute('aria-label',tr('关闭','Close','閉じる'));
+      choices.tasks.textContent = tr('任务','Tasks','タスク');
+      choices.monitors.textContent = tr('监控','Monitors','監視') + (rows.length ? ' ' + rows.length : '');
+      choices.context.textContent = tr('上下文','Context','コンテキスト');
+      for (const [name, section] of Object.entries(sections)) {
+        choices[name].setAttribute('aria-pressed', String(name === selected));
+        section.hidden = name !== selected;
+      }
+      refresh.textContent = inspect.textContent = tr('刷新','Refresh','更新');
+      note.hidden = refresh.hidden = selected !== 'tasks';
+      inspect.hidden = selected !== 'context';
+      controls.hidden = selected === 'monitors';
+      if (selected === 'monitors') return paintMonitors(rows);
+      if (selected !== 'tasks') return;
+      paintTasks(children);
+    }
+    function paintTasks(children) {
       const rows = [...children, ...toolTasks(view.messages), ...snapshot];
       list.replaceChildren();
       for (const row of rows) {
         const item = el('li'), state = Object.hasOwn(labels,row.state) ? row.state : 'unknown';
         const tag = el('strong', tr(...labels[state])); tag.dataset.state = state;
-        item.append(tag, el('span', (row.child ? tr('子任务 · ','Subtask · ','子タスク · ') : '') + (row.name || title)));
+        item.append(tag, el('span', (row.child ? tr('子任务 · ','Subtask · ','子タスク · ') : '') + (row.name || choices.tasks.textContent)));
         if (row.detail) item.append(el('small', row.detail));
         list.append(item);
       }
       if (!rows.length) list.append(el('li',tr('暂无可见任务记录','No visible tasks','表示可能なタスクはありません')));
     }
     async function load() {
-      paint(); const token = revision;
+      const token = revision;
       refresh.disabled = true; note.textContent = tr('读取中…','Loading…','読み込み中…');
       try {
         const result = await api('GET','tasks');
         if (token !== revision || owner !== key()) return;
         snapshot = jobs(result,view.sessionId);
-        note.textContent = result.unavailable?.length ? tr('部分面板不可用','Some panels unavailable','一部のパネルを取得できません') : tr('已加载消息与执行记录快照','Loaded messages and run snapshot','読み込み済みメッセージと実行履歴');
+        note.textContent = result.unavailable?.length ? tr('部分面板不可用','Some panels unavailable','一部のパネルを取得できません') : '';
       } catch {
         if (token === revision) note.textContent = tr('执行记录暂不可读，未更新','Run history unavailable; not refreshed','実行履歴を更新できません');
       } finally { if (token === revision) { refresh.disabled = false; paint(); } }
     }
     async function readUsage() {
-      paint(); const token = revision, { sessionId, machineId, engine } = view;
+      const token = revision, { sessionId, machineId, engine } = view;
       if (!sessionId || !machineId || view.draftId) { context.textContent = tr('会话位置尚未确认','Session location unknown','会話の場所が未確認です'); return; }
       const valid = () => token === revision && owner === key();
       inspect.disabled = true; context.textContent = tr('查询请求诊断…','Checking inspector…','リクエストを確認中…');
@@ -160,8 +230,47 @@
       } catch { lines.push(tr('请求诊断暂不可读','Inspector unavailable','リクエスト情報を取得できません')); }
       finally { if (valid()) { inspect.disabled = false; context.textContent = lines.join('\n'); } }
     }
-    panels.set(view,{ paint }); paint();
-    menu.ontoggle = () => { if (menu.open) load(); };
+    function sync() {
+      scheduleExpiry(anchor, view.monitorRows || [], sync);
+      paint();
+    }
+    function focusMonitor() {
+      select('monitors');
+      const item = [...monitors.children].find(node => node.dataset.monitorId === requestedMonitor);
+      requestedMonitor = '';
+      if (item) {
+        item.focus({ preventScroll:true });
+        body.scrollTop = item.offsetTop;
+      }
+    }
+    function position() {
+      const rect = anchor.getBoundingClientRect();
+      const space = document.documentElement.clientWidth;
+      const toolbar = anchor.closest('#toolbar').getBoundingClientRect();
+      menu.style.width = Math.max(0, toolbar.width - 16) + 'px';
+      menu.style.top = (toolbar.bottom + 4) + 'px';
+      menu.style.right = Math.max(8, Math.min(space - rect.right, space - toolbar.left - menu.offsetWidth - 8)) + 'px';
+    }
+    const observer = new ResizeObserver(position);
+    menu.onbeforetoggle = event => {
+      if (event.newState === 'closed') observer.disconnect();
+    };
+    menu.ontoggle = () => {
+      if (!opened()) return;
+      observer.observe(anchor.closest('#toolbar'));
+      position();
+      if (requestedMonitor) focusMonitor();
+      else select(selected);
+    };
+    panels.set(view,{ sync, onEvent() {
+      if (selected === 'tasks' || !opened() || owner !== key()) paint();
+      else updateIndicator();
+    }, showMonitor(id) {
+      requestedMonitor = id;
+      if (opened()) focusMonitor();
+      else menu.showPopover();
+    } });
+    sync();
   }
 
   function annotate(preview, image, tr, apply) {
@@ -226,7 +335,8 @@
       if (menu.isConnected) repaint();
     }, Math.min(due - now, 2147483647));
   }
-  const api = { mount, event, annotate, jobs, toolTasks, captures, inputUsage, scheduleExpiry };
+  const api = { mount, monitorState, refresh:view => panels.get(view)?.sync(),
+    showMonitor:(view,id) => panels.get(view)?.showMonitor(id), event, annotate, jobs, toolTasks, captures, inputUsage, scheduleExpiry };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.ChatInsights = api;
 })();

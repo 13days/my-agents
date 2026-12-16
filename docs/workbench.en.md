@@ -14,7 +14,7 @@ A colleague reported a mobile issue last week. All you remember is “checkout b
 
 ## Track background work
 
-After asking Claude Code to watch a PR, choose **View monitor** under its reply or **Session monitors** at the top of the conversation. If you have forgotten the session, open **⌘K / Ctrl+K → Tasks** and search by PR number, description or monitor ID. *Started* records an acknowledgment from the engine. A run that passes its expected end time without a completion receipt is marked separately. Users of npm 0.20.0 can use the GitHub installation from the overview to try this view.
+After asking Claude Code to watch a PR, choose **View monitor** under its reply or **Activity → Monitors** in the conversation toolbar. If you have forgotten the session, open **⌘K / Ctrl+K → Tasks** and search by PR number, description or monitor ID. *Started* records an acknowledgment from the engine. A run that passes its expected end time without a completion receipt is marked separately. Users of npm 0.20.0 can use the GitHub installation from the overview to try this view.
 
 ![Task search for PR 42 with two monitor statuses and links back to the sessions](session-monitors-en.png)
 

@@ -61,3 +61,18 @@ test('annotation replaces one pending attachment and persists through existing d
   callbacks[1](original); assert.deepEqual(v.attachments,[original,next]);
   assert.equal(require('../core/chat-input').imageContent(captured)[1].source.data,next.data);
 });
+
+test('activity only expires started monitors and respects explicit results', () => {
+  const { monitorState } = require('../chat-insights');
+  assert.equal(monitorState({state:'started',expiresAt:100},99), 'started');
+  assert.equal(monitorState({state:'started',expiresAt:100},100), 'deadline_passed');
+  for (const state of ['failed','completed','stopped','recorded']) {
+    assert.equal(monitorState({state,expiresAt:100},101),state);
+  }
+});
+
+test('conversation activity is anchored in the toolbar and monitor shortcuts open its monitor list', () => {
+  assert.match(html, /class="chat-top-actions">[^\n]*id="chat-activity-toggle"/);
+  assert.doesNotMatch(html, /<details class="chat-monitors"/);
+  assert.match(html, /ChatInsights\?\.showMonitor\(chatView, shortcut.dataset.monitorId\)/);
+});

@@ -5076,6 +5076,7 @@ function restoreChatPage(key) {
     applyPanelCopy($('#render')); applyPanelCopy($('#chat-toolbar'));
     refreshChatLanguage(chatView);
   }
+  globalThis.ChatInsights?.refresh(chatView);
   updateChatStopControl(chatView);
   if (chatView.settingsOpen) { paintChatModel(chatView); refreshChatModelState(chatView, { fresh: true }); }
   if (!chatView.sessionId && !$('#chat-machine')?.onchange) loadChatExecution(chatView);
@@ -5604,23 +5605,7 @@ function updateChatMonitors(v, page) {
   conversationSearch.refreshMonitors();
 }
 function paintChatMonitors(v) {
-  const menu = $('#chat-monitors'), rows = v.monitorRows || [];
-  if (!menu || menu.dataset.session !== v.sessionId) return;
-  menu.hidden = !rows.length;
-  if (!rows.length) return;
-  const fallback = rt('后台监控','Background monitor','バックグラウンドモニター');
-  const stateOf = row => row.state === 'started' && row.expiresAt && row.expiresAt <= Date.now() ? 'deadline_passed' : row.state;
-  globalThis.ChatInsights?.scheduleExpiry(menu, rows, () => paintChatMonitors(v));
-  const label = row => monitorStatus[stateOf(row)] ? rt(...monitorStatus[stateOf(row)].slice(1)) : rt('状态未知','Status unknown','状態不明');
-  menu.querySelector('summary strong').textContent = rt('会话监控','Session monitors','会話モニター');
-  menu.querySelector('summary .monitor-name').textContent = rows[0].description || fallback;
-  menu.querySelector('summary small').textContent = label(rows[0]);
-  menu.querySelector('ul').innerHTML = rows.map(row => {
-    const time = row.expiresAt && ['started','deadline_passed'].includes(stateOf(row))
-      ? rt('预计到期','Due','終了予定') + ' ' + new Date(row.expiresAt).toLocaleTimeString(document.documentElement.lang)
-      : '';
-    return '<li tabindex="-1" data-monitor-id="'+esc(row.id)+'"><strong>'+esc(row.description || fallback)+'</strong><small>'+esc([label(row), row.id, time].filter(Boolean).join(' · '))+'</small></li>';
-  }).join('');
+  globalThis.ChatInsights?.refresh(v);
 }
 function paintChatLinks(v) {
   const menu = $('#chat-links');
@@ -5817,7 +5802,7 @@ function renderChat(position = null) {
   const chatStatus = `${launch ? '' : '<span id="chat-observed" role="status" hidden></span>'}<span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2 data-i18n="launch"></h2></div>` : ''}
-    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}</button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section tabindex="-1"><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
+    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}</button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${existing ? `<button type="button" class="session-tool" id="chat-activity-toggle" hidden>${icon('inspector')}<span></span></button>` : ''}${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section tabindex="-1"><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
       ${launch ? '' : `<div class="chat-field"><span data-i18n="engine"></span>${engine}</div>`}
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-editor"><select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small></div><div id="chat-model-status" role="status" hidden></div></div>
@@ -5825,7 +5810,6 @@ function renderChat(position = null) {
       <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
       <small id="chat-execution-hint"></small>
     </div></header>
-    <details class="chat-monitors" id="chat-monitors" data-session="${esc(v.sessionId || '')}" hidden><summary>${icon('inspector')}<strong></strong><span class="monitor-name"></span><small></small>${icon('chevron')}</summary><ul></ul></details>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"><div class="chat-transcript"></div></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" data-i18n-title="top" data-i18n-aria-label="top">↑</button><button type="button" id="chat-scroll-bottom" data-i18n-title="bottom" data-i18n-aria-label="bottom">↓</button></div></div>
     <form class="chat-compose${launch ? '' : ' chat-dock'}" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" data-i18n-aria-label="resize" aria-controls="chat-prompt" data-i18n-title="resizeHint"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending data-i18n="clearPending"></button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p data-i18n="clearExplanation"></p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel data-i18n="cancel"></button><button type="button" class="btn" data-queue-accept data-i18n="confirmClear"></button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div>${launch ? '' : '<div class="composer-line">'}<textarea data-i18n-aria-label="message" data-i18n-title="keyboard" autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" data-i18n-placeholder="${existing ? 'continuePrompt' : 'newPrompt'}"></textarea>${launch ? '' : chatStatus}
       <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${launch ? '＋' : icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}${launch ? chatStatus : ''}${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
@@ -5871,10 +5855,8 @@ function renderChat(position = null) {
     // Persist only explicit choices. A non-Git folder can use its original path for one run.
     localStorage.setItem(CHAT_WORKSPACE_MODE_KEY, button.dataset.workspace);
   });
-  const monitorsMenu = $('#chat-monitors');
-  if (existing) globalThis.ChatInsights?.mount(monitorsMenu, v, api, rt);
-  monitorsMenu.open = !!v.monitorsOpen; monitorsMenu.ontoggle = () => { v.monitorsOpen = monitorsMenu.open; };
-  paintChatMonitors(v);
+  const monitorsMenu = $('#chat-activity-toggle');
+  if (monitorsMenu) globalThis.ChatInsights?.mount(monitorsMenu, v, api, rt, monitorStatus);
   const box = $('#chat-messages'), transcript = box.firstElementChild;
   if (!v.messages.length && existing) transcript.innerHTML = `<div class="chat-welcome"><span class="empty-icon">${icon('sessions')}</span><h3>${esc(existing ? rt('这个会话里还没有可显示的对话', 'No messages to show in this session', '表示できるメッセージはまだありません') : rt(`和 ${engineName} 开始一段新会话`, `Start a new ${engineName} session`, `${engineName} で新しい会話を開始`))}</h3><p>${esc(engineCopy(v.engine, 'welcome') || rt(`由本机 ${engineName} CLI 执行；发出后会出现在左侧会话列表，之后可随时回来接续。`, `Runs on the local ${engineName} CLI. It appears in the session list so you can come back and continue.`, `ローカルの ${engineName} CLI で実行されます。送信後はセッション一覧に表示され、いつでも続きから再開できます。`))}</p></div>`;
   else {
@@ -6940,12 +6922,7 @@ function paintChatTool(body, tool) {
     let shortcut = article.querySelector('.chat-monitor-shortcut');
     if (!shortcut) {
       shortcut = document.createElement('button'); shortcut.type = 'button'; shortcut.className = 'chat-monitor-shortcut'; article.append(shortcut);
-      shortcut.onclick = () => {
-        const menu = $('#chat-monitors');
-        if (!menu || menu.hidden) return;
-        menu.open = true;
-        menu.querySelector('[data-monitor-id="'+CSS.escape(shortcut.dataset.monitorId)+'"]')?.focus({preventScroll:true});
-      };
+      shortcut.onclick = () => globalThis.ChatInsights?.showMonitor(chatView, shortcut.dataset.monitorId);
     }
     shortcut.dataset.monitorId = receipt.id;
     shortcut.textContent = rt('查看监控任务','View monitor','監視タスクを表示')+' ↗';
