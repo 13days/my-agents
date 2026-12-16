@@ -83,7 +83,7 @@ function createTranscriptSearch({
       if (relay && row.type === 'attachment') {
         role = 'user'; text = relay.text;
       } else {
-        if (row.isSidechain || (row.isMeta && !relay) || !row.message) return;
+        if (row.isSidechain || row.isCompactSummary || (row.isMeta && !relay) || !row.message) return;
         role = row.type;
         const content = row.message.content;
         if (role === 'user') text = relay?.text || claudeUserText(content);

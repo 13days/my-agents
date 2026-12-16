@@ -80,7 +80,7 @@ test('sending the first prompt enters its conversation once and clears the cache
 
 test('Enter inserts a Claude follow-up (including attached native terminals) and Ctrl+Enter steers', async () => {
   const { ctx, prompt } = fixture(true);
-  const modes = [], controls = { '#chat-prompt': prompt, '#chat-form': {}, '#chat-steer': {} };
+  const modes = [], controls = { '#chat-prompt': prompt, '#chat-form': {} };
   const run = ctx.chatView.run;
   run.inputChain = Promise.resolve(); run.model = 'new-model';
   ctx.$ = selector => controls[selector] || { value: 'new-model' };
@@ -90,19 +90,17 @@ test('Enter inserts a Claude follow-up (including attached native terminals) and
   controls['#chat-form'].requestSubmit = () => controls['#chat-form'].onsubmit({ preventDefault() {} });
   const handlers = html.slice(html.indexOf('  const submitChat = mode =>'), html.indexOf("  v.attachments ||= [];"));
   vm.runInContext(handlers, ctx);
-  assert.ok(html.includes('type="button" id="chat-steer"'));
+  assert.doesNotMatch(html, /id="chat-steer"/);
   prompt.onkeydown({ key: 'Enter', preventDefault() {} });
   await run.inputChain;
-  prompt.value = 'change direction';
-  await controls['#chat-steer'].onclick(); await run.inputChain;
   prompt.value = 'right now';
   prompt.onkeydown({ key: 'Enter', ctrlKey: true, preventDefault() {} });
   await run.inputChain;
   run.nativeAttached = true; run.metaSeen = true; run.model = '';
   prompt.value = 'original terminal';
-  prompt.onkeydown({ key: 'Enter', preventDefault() {} });
+  prompt.onkeydown({ key: 'Enter', ctrlKey: true, preventDefault() {} });
   await run.inputChain;
-  assert.deepEqual(modes, [['Keep my message', 'insert'], ['change direction', 'steer'], ['right now', 'steer'], ['original terminal', 'insert']]);
+  assert.deepEqual(modes, [['Keep my message', 'insert'], ['right now', 'steer'], ['original terminal', 'insert']]);
 });
 
 test('existing conversations only inherit their own model, including an explicit default', () => {
@@ -189,4 +187,32 @@ test('compact picker labels shorten only default model text and complete email a
   assert.equal(ctx.compactPickerLabel('model','project@v1.0'),'project@v1.0');
   assert.equal(ctx.compactPickerLabel('model','跟随默认设置'),'默认');
   assert.equal(ctx.compactPickerLabel('location','linux'),'linux');
+});
+
+test('composer keeps one submit action and distinguishes live input from queued delivery', () => {
+  const { ctx } = fixture(true);
+  const label = {}, send = {
+    classList: { toggle(_, enabled) { send.icon = enabled; } },
+    querySelector: () => label, setAttribute(key, value) { send[key] = value; },
+  };
+  ctx.$ = id => id === '#chat-send' ? send : null;
+  ctx.syncChatDraftButtons = () => {};
+  ctx.updateChatStopControl = () => {};
+  vm.runInContext(html.slice(html.indexOf('function updateChatSendState('), html.indexOf('function registerChatInSidebar(')), ctx);
+  ctx.updateChatSendState(ctx.chatView);
+  assert.equal(send.icon, true);
+  assert.equal(send['aria-label'], '插入消息');
+  assert.match(send.title, /Ctrl\+Enter/);
+  ctx.chatView.run.nativeAttached = true;
+  ctx.updateChatSendState(ctx.chatView);
+  assert.doesNotMatch(send.title, /Ctrl\+Enter/);
+  ctx.chatView.engine = 'codex';
+  ctx.updateChatSendState(ctx.chatView);
+  assert.equal(send.icon, false);
+  assert.equal(label.textContent, '排队');
+  ctx.chatView.run = null;
+  ctx.updateChatSendState(ctx.chatView);
+  assert.equal(send.icon, true);
+  assert.equal(send['aria-label'], '发送');
+  assert.equal(label.textContent, '');
 });

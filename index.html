@@ -237,7 +237,7 @@ function userGuideSections() {
       [copy('机器人没回', 'The bot does not reply', 'ボットが応答しない'), copy('在「连接电脑」查看是否有有效 IM 主节点，再检查「远程接入」实际连接状态、权限和消息记录。成员可达不代表已经取得主节点租约。', 'Check for a valid IM leader under Computers, then inspect the actual IM connection, access rules and message records. Reachable peers do not by themselves imply a valid leader lease.', 'マシン接続画面で有効な IM リーダーを確認し、チャットアプリの接続状態、権限、メッセージ履歴を確認してください。マシン間で疎通できてもリースを取得済みとは限りません。')],
       [copy('工作目录不存在', 'Working directory does not exist', '作業ディレクトリが存在しない'), copy('核对卡片上的执行机器，以及「项目文件夹」中这台机器的真实路径。不要在 Linux 上创建一个同名 Mac 路径来绕过检查。', 'Check the execution machine and its real path under Project folders. Do not create a Mac-shaped path on Linux just to bypass validation.', '実行マシンと、そのマシンのプロジェクトフォルダーの実際のパスを確認してください。Linux で同名の Mac 用パスを作る必要はありません。')],
       [copy('执行机器离线', 'Execution machine offline', '実行マシンがオフライン'), copy('下一轮会尝试转到有效 IM 主节点。检查目标机器的项目映射和 CLI；对话检查点可接续，但文件、未提交改动和原生会话不会自动复制。', 'Restore the machine’s node or panel service, network and CLI. Other machines can run new tasks but do not automatically acquire its files or native sessions.', '次のターンは有効な IM リーダーで再開を試みます。対象マシンのプロジェクト割り当てと CLI を確認してください。チェックポイントは引き継げますが、ファイルや未コミットの変更、CLI の会話は自動コピーされません。')],
-      [copy('502 / 上游超时', '502 / upstream timeout', '502 / 上流のタイムアウト'), copy('检查代理账号、网络和上游服务，再到「抓包」查看请求状态与耗时。抓包需要请求经过代理；未接入的历史调用无法补抓。', 'Check the provider account, network and upstream service, then inspect request status and timing in Inspector. Only requests routed through the proxy can be captured; past uncaptured calls cannot be recovered.', 'プロキシアカウント、ネットワーク、上流サービスを調べ、リクエスト診断で状態と所要時間を確認してください。プロキシを経由したリクエストのみ記録されます。')],
+      [copy('502 / 上游超时', '502 / upstream timeout', '502 / 上流のタイムアウト'), copy('检查代理账号、网络和上游服务，再到「请求诊断」查看请求状态与耗时。记录请求需要经过代理；未接入的历史调用无法补抓。', 'Check the provider account, network and upstream service, then inspect request status and timing in Inspector. Only requests routed through the proxy can be captured; past uncaptured calls cannot be recovered.', 'プロキシアカウント、ネットワーク、上流サービスを調べ、リクエスト診断で状態と所要時間を確認してください。プロキシを経由したリクエストのみ記録されます。')],
     ], target: 'proxy', infra: 'machines', action: copy('查看电脑连接', 'Check connected computers', 'マシンの接続を見る') },
     { id: 'data', title: copy('数据保存、更新和能力边界', 'Data, updates and boundaries', 'データの保存、更新、機能の範囲'), lead: copy('项目源码和用户数据分开保存。改仓库目录或更新代码，不需要清空用户数据。', 'Source code and user data are stored separately. Renaming a checkout or updating code does not require clearing user data.', 'ソースとユーザーデータは別々に保存します。リポジトリの移動やコードの更新でデータを消去する必要はありません。'), steps: [
       copy('应用数据目录可由 MY_AGENTS_HOME 指定；旧安装继续兼容原数据目录。原生 CLI 历史、项目和 worktree 仍属于各自机器。迁移前先备份配置、会话与抓包数据。', 'MY_AGENTS_HOME can set the app data directory; legacy installations retain compatible data locations. Native histories, projects and worktrees remain on their machines. Back up configuration, sessions and captures before migration.', 'データの場所は MY_AGENTS_HOME で指定できます。旧環境のデータも利用できます。CLI 履歴、プロジェクト、作業ツリーは各マシンに属します。移行前に設定、会話、通信記録をバックアップしてください。'),
@@ -253,7 +253,7 @@ function agentInstallPrompt() {
 function renderUserGuide() {
   $('#empty').style.display = 'none'; $('#metabar').style.display = 'none';
   $('#render').style.display = 'block'; $('#render').classList.add('wide');
-  $('#title').firstChild.textContent = rt('使用指南', 'User guide', '利用ガイド'); $('#fpath').textContent = '';
+  $('#title').firstChild.textContent = t('tabs').guide; $('#fpath').textContent = '';
   const sections = userGuideSections();
   const terms = rows => `<dl>${rows.map(([title, body]) => `<div><dt>${esc(title)}</dt><dd>${esc(body)}</dd></div>`).join('')}</dl>`;
   $('#render').innerHTML = `${viewHeading('guide')}<div class="user-guide"><div class="guide-search"><label for="guide-search">${esc(rt('查找使用方法', 'Find instructions', '使い方を探す'))}</label><input id="guide-search" type="search" placeholder="${esc(rt('搜索指南，如「模型」', 'Search the guide, e.g. models', '「モデル」などでガイドを検索'))}"><select id="guide-jump" aria-label="${esc(rt('跳至章节','Jump to section', 'セクションへ移動'))}"><option value="">${esc(rt('章节目录','Contents', '目次'))}</option>${sections.map(section => `<option value="${esc(section.id)}">${esc(section.title)}</option>`).join('')}</select></div><p id="guide-result" role="status"></p><div class="guide-sections">${sections.map((section, index) => `<details class="guide-section" id="guide-${section.id}" ${index === 0 ? 'open' : ''}><summary>${esc(section.title)}</summary><div class="guide-section-body"><p>${esc(section.lead)}</p>${section.steps ? `<ol>${section.steps.map(step => `<li>${esc(step)}</li>`).join('')}</ol>` : ''}${section.rows ? terms(section.rows) : ''}${section.groups ? section.groups.map(group => `<h4>${esc(group.title)}</h4>${terms(group.rows)}`).join('') : ''}${section.note ? `<p class="guide-note">${esc(section.note)}</p>` : ''}${section.manuals ? `<p><a href="https://github.com/13days/my-agents/blob/main/docs/user-guide.md" target="_blank" rel="noopener noreferrer">${esc(rt('完整使用手册', 'Full user guide', '利用マニュアル'))}</a> · <a href="https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md" target="_blank" rel="noopener noreferrer">${esc(rt('集群搭建手册', 'Cluster setup', 'クラスター構築ガイド'))}</a> · <a href="https://github.com/13days/my-agents/blob/main/docs/agent-install.md" target="_blank" rel="noopener noreferrer">${esc(rt('Agent 安装协议', 'Agent installation protocol', 'Agent インストール手順'))}</a></p><pre class="guide-install-prompt" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(agentInstallPrompt())}</pre><button type="button" class="btn" data-guide-copy-install>${esc(rt('复制给 Agent 安装', 'Copy Agent installation request', 'Agent 用のインストール手順をコピー'))}</button>` : ''}${section.target ? `<button type="button" class="btn" data-guide-target="${section.target}" data-guide-channel="${section.channel || ''}" data-guide-infra="${section.infra || ''}">${esc(section.action)} →</button>` : ''}</div></details>`).join('')}</div><p id="guide-no-results" class="route-muted" hidden>${esc(rt('没有匹配内容，请换一个关键词。', 'No matches. Try another keyword.', '一致する内容がありません。別の言葉で検索してください。'))}</p></div>`;
@@ -1963,7 +1963,7 @@ async function renderProductPage(type) {
   if(type==='policy')return window.MyAgentsSchedulesUI?.renderPolicyPage({ container: $('#render'), api, esc, rt, toast });
   const root = $('#render'), titles = t('tabs');
   const tile = (target, description, title = titles[target]) =>
-    `<button class="product-tile" data-product-target="${target}"><strong>${esc(title)}</strong><span>${esc(description)}</span><span aria-hidden="true">→</span></button>`;
+    `<button type="button" class="product-tile" ${target === 'appearance' ? 'popovertarget="displayPanel"' : `data-product-target="${target}"`}><strong>${esc(title)}</strong><span>${esc(description)}</span><span aria-hidden="true">→</span></button>`;
   let body;
   try {
     if (type === 'connections') {
@@ -1974,6 +1974,7 @@ async function renderProductPage(type) {
         <p class="product-note">${ui('机器人连接与个人聊天读取需分别授权。','Reading personal chats requires separate authorization from connecting a bot.','ボットの接続と個人チャットの読み取りには個別の認可が必要です。')}</p>`;
     } else {
       body = `<div class="product-grid">
+        ${tile('appearance', ui('调整字号、主题、背景和语言。','Choose text size, theme, wallpaper and language.','文字サイズ、テーマ、壁紙、言語を変更します。'), ui('字号与外观', 'Text size & appearance', '文字サイズと外観'))}
         ${tile('config', ui('管理个人偏好及项目约定。','Manage preferences and project instructions.','個人設定とプロジェクトの指示を管理します。'), ui('偏好与指令','Preferences and instructions','設定と指示'))}
         ${tile('connections', ui('远程接入、电脑与 AI 账号。','Remote access, computers and AI accounts.','リモートアクセス、マシン、AI アカウント。'))}
         ${tile('schedules', ui('配置按 Cron 定时触发的后台任务。','Schedule background work with Cron.','Cron でバックグラウンドタスクを設定します。'))}
@@ -1984,7 +1985,7 @@ async function renderProductPage(type) {
         ${tile('stats', ui('查看每条对话的 Token 消耗与估算费用。','Review token usage and estimated cost per conversation.','会話ごとのトークン使用量と推定費用を確認します。'))}</div></section>`;
     }
     if(state.type!==type)return;
-    root.innerHTML=`<section class="product-page"><header><h1>${titles[type]}</h1>${type === 'settings' ? `<button type="button" class="btn" popovertarget="displayPanel">${esc(ui('字号与外观', 'Text size & appearance', '文字サイズと外観'))}</button>` : ''}</header>${body}</section>`;
+    root.innerHTML=`<section class="product-page"><header><h1>${titles[type]}</h1></header>${body}</section>`;
     root.querySelectorAll('[data-product-target]').forEach(b=>b.onclick=()=>switchType(b.dataset.productTarget));
   }catch(e){if(state.type===type)root.innerHTML=`<p role="alert">${esc(e.message)}</p>`;}
 }
@@ -4024,8 +4025,6 @@ const panelCopy = {
   confirmClear: ['确认清空','Confirm clear','クリアする'],
   message: ['消息','Message','メッセージ'],
   stop: ['停止任务', 'Stop task', 'タスクを停止'],
-  interruptTitle: ['中断当前回复，立即处理这条消息', 'Interrupt the current reply and process this message', '進行中の応答を中断してこのメッセージを処理'],
-  interrupt: ['中断并发送', 'Interrupt & send', '中断して送信'],
   send: ['发送', 'Send', '送信'],
   keyboard: ['回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line', 'Enter で送信 · Shift + Enter で改行'],
   attach: ['添加图片','Attach images','画像を追加'],
@@ -5779,7 +5778,7 @@ function renderChat(position = null) {
     <details class="chat-monitors" id="chat-monitors" data-session="${esc(v.sessionId || '')}" hidden><summary>${icon('inspector')}<strong></strong><span class="monitor-name"></span><small></small>${icon('chevron')}</summary><ul></ul></details>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"><div class="chat-transcript"></div></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" data-i18n-title="top" data-i18n-aria-label="top">↑</button><button type="button" id="chat-scroll-bottom" data-i18n-title="bottom" data-i18n-aria-label="bottom">↓</button></div></div>
     <form class="chat-compose${launch ? '' : ' chat-dock'}" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" data-i18n-aria-label="resize" aria-controls="chat-prompt" data-i18n-title="resizeHint"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending data-i18n="clearPending"></button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p data-i18n="clearExplanation"></p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel data-i18n="cancel"></button><button type="button" class="btn" data-queue-accept data-i18n="confirmClear"></button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div>${launch ? '' : '<div class="composer-line">'}<textarea data-i18n-aria-label="message" data-i18n-title="keyboard" autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" data-i18n-placeholder="${existing ? 'continuePrompt' : 'newPrompt'}"></textarea>${launch ? '' : chatStatus}
-      <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${launch ? '＋' : icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}${launch ? chatStatus : ''}${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden></button><button class="btn" type="button" id="chat-steer" data-i18n-title="interruptTitle" hidden data-i18n="interrupt"></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-insert" d="M20 5v7a3 3 0 0 1-3 3H4m5-5-5 5 5 5"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
+      <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${launch ? '＋' : icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}${launch ? chatStatus : ''}${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
     ${launch ? '' : '</div>'}</form>
   </section>`;
   applyPanelCopy($('#render'));
@@ -5904,11 +5903,10 @@ function renderChat(position = null) {
   $('#chat-prompt').onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
-    if (e.ctrlKey && !$('#chat-steer').hidden) submitChat('steer');
+    if (e.ctrlKey && canInterruptChat(chatView)) submitChat('steer');
     else $('#chat-form').requestSubmit();
   };
   $('#chat-form').onsubmit = e => { e.preventDefault(); return submitChat(); };
-  $('#chat-steer').onclick = () => submitChat('steer');
   v.attachments ||= [];
   paintChatAttachments(v);
   const addImages = async files => {
@@ -6204,11 +6202,15 @@ function paintChatAttachments(v) {
 function supportsLiveInput(v) {
   return can(v.engine, 'liveInput');
 }
+function canInterruptChat(v) {
+  const run = v.run;
+  return !!run && !run.stopped && !run.ended && !run.nativeAttached && !run.taskState?.nativeAttached
+    && !can(v.engine, 'steer', 'queue') && Array.from(run.turns.values()).some(turn => !turn.finished);
+}
 function syncChatDraftButtons(v) {
   const prompt = $('#chat-prompt'); prompt.fitDraft?.();
   const disabled = !!v.readingImages || (!prompt.value.trim() && !v.attachments?.length);
   $('#chat-send').disabled = disabled;
-  $('#chat-steer').disabled = disabled;
 }
 function updateChatSendState(v) {
   if (chatView !== v || !$('#chat-send')) return;
@@ -6221,12 +6223,16 @@ function updateChatSendState(v) {
   const liveInput = running && supportsLiveInput(v);
   const sendLabel = running ? (liveInput ? rt('插入消息', 'Insert message', 'メッセージを挿入') : rt('排队发送', 'Queue message', '順番に送信')) : rt('发送', 'Send', '送信');
   const send = $('#chat-send');
-  send.classList.toggle('send-icon', !running);
-  send.classList.toggle('send-live', liveInput);
-  send.querySelector('span').textContent = running ? sendLabel : '';
+  const queue = running && !liveInput;
+  send.classList.toggle('send-icon', !queue);
+  send.querySelector('span').textContent = queue ? rt('排队', 'Queue', '順番待ち') : '';
   send.setAttribute('aria-label', sendLabel);
-  send.title = running ? (liveInput ? (native ? rt('立即投递给原终端，原终端会在下一个可处理节点接收', 'Deliver to the original terminal now; it will consume the message at the next available point', '元の端末に直ちに転送します。端末は次に処理可能な時点で受け取ります') : rt('回车插入当前任务，Ctrl+Enter 中断并立即发送', 'Enter to insert into this task, Ctrl+Enter to interrupt and send now', 'Enter で現在のタスクに挿入、Ctrl+Enter で中断してすぐに送信')) : rt('等当前回复完成后发送', 'Send after the current reply', '現在の応答が終わったら送信')) : sendLabel;
-  $('#chat-steer').hidden = !running || native || can(v.engine, 'steer', 'queue');
+  const hint = native && liveInput
+    ? rt('发送到原终端，终端就绪时接收', 'Deliver to the terminal when ready', '端末が受信可能になった時点で反映')
+    : queue ? rt('当前回复结束后发送', 'Send after this reply', '応答が終わったら送信') : sendLabel;
+  send.title = canInterruptChat(v)
+    ? hint + ' · ' + rt('Ctrl+Enter 中断当前回复并发送', 'Ctrl+Enter to interrupt and send', 'Ctrl+Enter で中断して送信')
+    : hint;
   updateChatStopControl(v);
 }
 function registerChatInSidebar(v, prompt) {

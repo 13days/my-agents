@@ -14,7 +14,7 @@ test('bridge display extracts the prompt and hides internal context without expo
 test('native history retains IM user boundaries and does not glue answers across turns',t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'relay-history-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const file=path.join(dir,'session.jsonl');
  const assistant=text=>({type:'assistant',message:{content:[{type:'text',text}]}});
- const rows=[{type:'user',message:{content:'首次提问'}},assistant('第一轮'),{type:'user',isMeta:true,message:{content:'Skill instructions'}},relay('接下来呢'),assistant('第二轮'),relay('查到关键问题了吗'),assistant('第三轮')];
+ const rows=[{type:'user',message:{content:'首次提问'}},assistant('第一轮'),{type:'user',isMeta:true,message:{content:'Skill instructions'}},relay('接下来呢'),assistant('第二轮'),relay('查到关键问题了吗'),assistant('第三轮'),{type:'user',isCompactSummary:true,message:{content:'internal summary'}}];
  fs.writeFileSync(file,rows.map(JSON.stringify).join('\n'));
  const source=fs.readFileSync(path.join(__dirname,'../server.js'),'utf8');
  const c=vm.createContext({ ...require('../core/claude-monitors'), ...require('../engines/claude/result'),...require('../message-timing'),...require('../core/incremental-jsonl'),visiblePromptText:require('../conversation-state').visiblePromptText,claudeRelayMessage,fs,path,Buffer,normalizeTitle:x=>x,isCodexSession:()=>false,readHistory:()=>[],transcriptPathFor:()=>file,transcriptHead:()=>({cwd:dir}),CLAUDE_DIR:dir});

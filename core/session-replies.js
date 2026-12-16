@@ -50,7 +50,7 @@ function codexReply(state, row, id) {
   }
 }
 function claudeReply(state, row, id) {
-  if (row.isSidechain || row.isMeta || row.parent_tool_use_id || (row.sessionId && row.sessionId !== id)) return;
+  if (row.isSidechain || row.isCompactSummary || row.isMeta || row.parent_tool_use_id || (row.sessionId && row.sessionId !== id)) return;
   if (row.cwd) state.cwd = row.cwd;
   if (row.type === 'system' && row.subtype === 'turn_duration') {
     if (state.pendingReply) {

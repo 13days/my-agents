@@ -129,6 +129,13 @@ test('a copied Claude response never imports a capture explicitly owned by anoth
   assert.equal(trace.turns[0].rounds.length, 0);
 });
 
+test('Claude compaction is replay context and never impersonates the next user', t => {
+  const { fp, store } = fixture(t, [user('Question'), { ...user('internal summary'), isCompactSummary: true }, user('Follow-up')]);
+  const { turns } = claudeReplay(fp, store, 's');
+  assert.deepEqual(turns.filter(turn => turn.role === 'user').map(turn => turn.text), ['Question', 'Follow-up']);
+  assert.ok(turns.some(turn => turn.role === 'context' && turn.contexts.some(c => c.text === 'internal summary')));
+});
+
 test('Claude skill lists and loaded instructions are visible as reminders once per injection', t => {
   const { isReplayReminder } = require('../conversation-state');
   const listing = '- guide: project guide', body = 'Base directory for this skill: /skills/guide\n' + sr('example in documentation');

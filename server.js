@@ -711,7 +711,7 @@ function transcriptHead(fp) {
   for (const line of text.split('\n')) {
     let d; try { d = JSON.parse(line); } catch { continue; }
     if (!head.cwd && d.cwd) head.cwd = d.cwd;
-    if (!head.title && !d.isSidechain) {
+    if (!head.title && !d.isSidechain && !d.isCompactSummary) {
       const relay = claudeRelayMessage(d);
       const t = relay?.text || (d.type === 'user' && !d.isMeta && transcriptUserText(d.message?.content));
       if (t) head.title = normalizeTitle(t);
@@ -747,7 +747,7 @@ function latestTranscriptPrompt(fp) {
         for (let i = lines.length - 1; i >= (start ? 1 : 0); i--) {
           let d; try { d = JSON.parse(lines[i]); } catch { continue; }
           const relay = claudeRelayMessage(d);
-          if (d.isSidechain || (!relay && (d.type !== 'user' || d.isMeta || !d.message))) continue;
+          if (d.isSidechain || d.isCompactSummary || (!relay && (d.type !== 'user' || d.isMeta || !d.message))) continue;
           const content = d.message?.content;
           const title = normalizeTitle(relay?.text || transcriptUserText(content));
           const hasImage = Array.isArray(content) && content.some(b => b.type === 'image');
@@ -833,7 +833,7 @@ function sessionMessages(id, options = {}) {
     let d; try { d = JSON.parse(line); } catch { return; }
     consumeMonitorRow(monitors, d);
     const relay = claudeRelayMessage(d);
-    if (d.isSidechain || (d.isMeta && !relay)) return;
+    if (d.isSidechain || d.isCompactSummary || (d.isMeta && !relay)) return;
     if (d.type === 'system' && d.subtype === 'turn_duration') {
       const last = messages.at(-1); const duration = d.durationMs ?? d.duration_ms;
       if (last?.role === 'assistant' && typeof duration === 'number' && duration >= 0) last.durationMs = duration;
@@ -2198,12 +2198,16 @@ const sessionDirectory = require('./core/session-directory').createSessionDirect
   local: listSessions, localList: listPanelSessions, selfId: machineId,
   peers: () => registry.nodes().filter(node => node.id !== 'local' && node.peer).map(node => ({ id: node.id, peer: clusterNetwork?.peer(node.id) || node.peer })),
 });
+// Execution connection IDs cannot be opened as conversations.
+function runningSessionIds() {
+  return [...new Set([...manager.running(), ...executionRuntime.running({ sessionIds: true })])];
+}
 let sessionTitleRevision = 0;
 // Catalog scans can parse many native transcripts. Keep them off the HTTP and gateway event loop.
 async function listPanelSessions() {
   const rows = await historyWorker.read('sessionList', {
     titleRevision: sessionTitleRevision,
-    running: [...manager.running(), ...executionRuntime.running({ sessionIds: true })],
+    running: runningSessionIds(),
     proxyRuns: accountRouter.sessions().items.filter(row => row.running).map(row => row.id),
   });
   return rows.map(row => {
@@ -3845,7 +3849,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (type === 'chat' && ['POST', 'GET'].includes(req.method)) {
       const id = parts[2] ? decodeURIComponent(parts[2]) : '';
-      if (req.method === 'GET' && parts.length === 3 && id === 'status') return sendJSON(res, 200, { running: [...manager.running(), ...executionRuntime.running()] });
+      if (req.method === 'GET' && parts.length === 3 && id === 'status') return sendJSON(res, 200, { running: runningSessionIds() });
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'events') {
         const run = manager.get(id);
         if (!run) return sendJSON(res, 404, { error: '此任务已结束，请重新打开会话查看结果' });

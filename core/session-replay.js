@@ -211,7 +211,7 @@ function claudeReplay(fp, store, sessionId) {
       const input = row.isMeta && !relay ? replayInstructions('claude', 'context', msg?.content) : replayInput(relay ? relay.text : msg?.content);
       if (relay?.source === 'feishu') input.contexts.unshift({ kind: 'feishu', text: '', source: 'transcript' });
       const before = turns.length;
-      appendInput(turns, ts, input, row.isMeta && !relay);
+      appendInput(turns, ts, input, row.isCompactSummary || (row.isMeta && !relay));
       if (turns.length > before && turns.at(-1).role === 'user') currentUser = turns.at(-1);
       return;
     }
