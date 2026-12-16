@@ -481,3 +481,44 @@ test('a slow native-terminal probe is retried instead of failing the turn', asyn
   assert.equal(await registry.adapter('echo', 'slow').nativeSessionAvailable('s1'), true);
   assert.equal(probes, 3);
 });
+
+for (const [busy, explicit] of [[true, true], [true, false], [false, true]]) test(
+  'changed ' + (explicit ? 'selected' : 'default') + ' model ' + (busy ? 'keeps active execution and delivers follow-up once' : 'replaces an idle executor'), async t => {
+  const runtime = require('../node/execution-runtime').createExecutionRuntime();
+  const launches = [], inputs = [], closed = [];
+  const engine = echoEngine();
+  engine.open = async options => {
+    launches.push(options.model);
+    let current = '';
+    return {
+      ready: Promise.resolve(options.sessionId),
+      submit(id, input) { inputs.push(input.prompt); current = id; options.emit('turn', { id }); },
+      close() { closed.push(options.model); options.onClosed(); },
+      stop() { this.close(); },
+      get currentId() { return current; }, get busy() { return !!current; }, pendingCount: 0,
+    };
+  };
+  async function connect() {
+    const [a,b] = pairTransports(), hub = createPeer(a), registry = createRegistry();
+    registry.addNode({ id:'local', host:createLocalHost() });
+    serveNode({ peer:createPeer(b), host:createLocalHost(), engines:[engine], id:'worker', runtime });
+    await attachRemoteNode({ peer:hub, registry, log:{ warn() {} } });
+    return { hub, registry };
+  }
+  const first = await connect();
+  const sessionId = 'thread-on-node', cwd = os.tmpdir();
+  const original = await first.registry.adapter('echo','worker').open({ sessionId, cwd, model:'', emit(){}, onIdle(){}, onClosed(){} });
+  await original.ready;
+  if (busy) { original.submit('first', {prompt:'original'}); await until(() => runtime.running().length === 1); }
+  first.hub.close();
+  const second = await connect();
+  t.after(() => { second.hub.close(); runtime.shutdown(); });
+  const manager = createSessionManager({ registry:second.registry, resolveModel:()=> 'ok-model', history:{ ownerOf:()=>null, messages:()=>null, touch(){} } });
+  const { run } = await manager.start({ engine:'echo', node:'worker', sessionId, cwd, model:explicit ? 'ok-model' : '', prompt:'follow-up' });
+  await until(() => inputs.includes('follow-up'));
+  assert.deepEqual(inputs, busy ? ['original','follow-up'] : ['follow-up']);
+  assert.deepEqual(launches, busy ? [''] : ['', 'ok-model']);
+  assert.deepEqual(closed, busy ? [] : ['']);
+  assert.equal(run.job.meta.model, busy ? '' : 'ok-model');
+  assert.equal(run.job.meta.requestedModel, busy ? '' : 'ok-model');
+});

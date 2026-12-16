@@ -113,7 +113,9 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   });
   if (runtime) peer.handle('session.find', ({ engine, sessionId }) => {
     const record = [...retained.records.values()].find(row => row.engine === engine && row.sessionId === sessionId && !row.closed && sessions.has(row.sid));
-    return record ? { sid: record.sid, model: record.model } : null;
+    if (!record) return null;
+    const snapshot = state(sessions.get(record.sid));
+    return { sid: record.sid, model: record.model, busy: !!(snapshot.busy || snapshot.currentId || snapshot.pendingCount) };
   });
   if (runtime) peer.handle('session.attach', ({ sid, after }) => runtime.attach(ownerId, sid, peer, after));
   peer.handle('session.stop', ({ sid }) => { sessions.get(sid)?.stop(); return true; });

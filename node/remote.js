@@ -94,8 +94,12 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
       owns: sessionId => probe('engine.owns', { engine: engine.id, id: sessionId }),
       nativeSessionAvailable: sessionId => probeNative(engine.id, sessionId),
       async open(options) {
-        const existing = options.resume && info.runtimeCapabilities?.sessionRecovery ? await probe('session.find', { engine: engine.id, sessionId: options.sessionId }) : null;
-        if (existing && (existing.model || '') !== (options.model || '')) throw new Error('执行器保留的任务使用其他模型，请先连接原任务并结束当前执行后再切换模型');
+        const retained = options.resume && info.runtimeCapabilities?.sessionRecovery ? await probe('session.find', { engine: engine.id, sessionId: options.sessionId }) : null;
+        // A changed default must not strand a live turn. Older executors do not
+        // report busy, so prefer attaching unless idle was positively confirmed.
+        // session.open rechecks ownership in runtime.claim before replacing idle work.
+        const changed = retained && (retained.model || '') !== (options.model || '');
+        const existing = changed && retained.busy === false ? null : retained;
         // Do not register a not-yet-opened sid for recovery during these async checks.
         const nativeOnly = !existing && (options.nativeOnly || (!!options.resume && !!options.sessionId && await probeNative(engine.id, options.sessionId)));
         const env = !existing && routeEnv && !nativeOnly ? await routeEnv(options) : null;
@@ -118,6 +122,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
         const send = (method, params = {}) => connection.peer.call(method, { sid, ...params }).catch(e => { if (!done) options.emit('warning', { warning: `${host.label}：${e.message}` }); });
         return {
           ready, routed: !!opened?.routed, nativeAttached: !!opened?.nativeAttached,
+          ...(existing && changed ? { retainedModel: existing.model || '' } : {}),
           submit(turnId, input, steer, onAccept, waitForDelivery = false) {
             if (done) throw inputClosed();
             // Optimistic state until the node reports back, so busy checks stay accurate.
