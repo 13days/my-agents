@@ -4177,11 +4177,29 @@ function bindChatDock(v, panel, locationButton) {
       button.setAttribute('aria-label', button.title);
     }
   };
+  const shell = panel.closest('.chat-shell');
+  const header = panel.parentElement;
+  function position() {
+    const button = buttons[v.dockSection];
+    if (!button || !button.isConnected || panel.hidden) return;
+    const anchor = button.getBoundingClientRect(), origin = header.getBoundingClientRect();
+    panel.style.setProperty('--anchor-x', (anchor.left + anchor.width / 2 - origin.left) + 'px');
+    panel.style.bottom = (origin.top - anchor.top + 8) + 'px';
+    panel.style.maxHeight = Math.max(0, anchor.top - shell.getBoundingClientRect().top - 18) + 'px';
+  }
+  const resize = new ResizeObserver(position);
+  panel.closeDock = () => { if (!panel.hidden) show(''); };
   function show(key) {
+    resize.disconnect();
     v.dockSection = key;
     v.settingsOpen = key === 'model';
     panel.hidden = !key;
-    panel.dataset.picker = key;
+    // Keep the previous contents during the exit transition.
+    if (key) {
+      panel.dataset.picker = key;
+      position();
+      for (const item of [shell, context, $('#chat-form'), ...Object.values(buttons)]) resize.observe(item);
+    } else if (!panel.dataset.picker) panel.dataset.picker = 'location';
     panel.scrollTop = 0;
     for (const [name, button] of Object.entries(buttons)) button.setAttribute('aria-expanded', String(key === name));
     if (v.settingsOpen) { paintChatModel(v); refreshChatModelState(v, { fresh:true }); loadChatModels(); }
@@ -4190,7 +4208,13 @@ function bindChatDock(v, panel, locationButton) {
   for (const [key, button] of Object.entries(buttons)) {
     button.className = 'composer-picker';
     button.dataset.picker = key;
-    button.onclick = () => show(v.dockSection === key ? '' : key);
+    button.onclick = event => {
+      show(v.dockSection === key ? '' : key);
+      if (!panel.hidden && event.detail === 0) {
+        const first = [...panel.querySelectorAll('button:not(:disabled),input,summary')].find(el => el.getClientRects().length);
+        first?.focus({preventScroll:true});
+      }
+    };
     controls.append(button);
   }
   const escape = event => {
@@ -4893,7 +4917,7 @@ function paintChatTrail(v) {
   trail.onclick = event => {
     const field = event.target.closest('button')?.dataset.field;
     if (!field) return;
-    if ($('#chat-settings-panel')?.dataset.picker !== 'location') $('#chat-settings-toggle').click();
+    if ($('#chat-settings-panel')?.hidden || $('#chat-settings-panel')?.dataset.picker !== 'location') $('#chat-settings-toggle').click();
     const select = document.getElementById(field);
     (select?.closest('.panel-select')?.querySelector('.panel-select-trigger') || select || $('#chat-settings-toggle')).focus();
   };
@@ -4907,6 +4931,7 @@ function rememberChatPage() {
   stopChatHistoryFollow();
   if(state.type!=='sessions'||!$('#chat-messages'))return;
   $('#chat-messages')?.inputNavigator?.close();
+  $('#chat-settings-panel')?.closeDock?.();
   const confirmation = $('#chat-native-queue [data-queue-confirm]');
   if (confirmation && !confirmation.hidden) $('#chat-native-queue [data-queue-cancel]')?.click();
   const actions = $('#chat-toolbar > .chat-top-actions');
@@ -5248,6 +5273,11 @@ function closePanelSelects(e) {
 window.addEventListener('resize', closePanelSelects);
 document.addEventListener('scroll', closePanelSelects, true);
 
+document.addEventListener('pointerdown', event => {
+  if (!event.target.closest('#chat-settings-panel,.composer-pickers,#chat-trail,.panel-select-menu')) {
+    $('#chat-settings-panel')?.closeDock?.();
+  }
+});
 function syncChatPicker(select) { panelSelects.get(select)?.sync(); }
 function enhanceChatPicker(select) { enhancePanelSelect(select); }
 document.addEventListener('keydown', event => {
@@ -5639,6 +5669,7 @@ function refreshChatLanguage(v, position = null) {
 }
 function renderChat(position = null) {
   chatScrollObserver?.disconnect();
+  $('#chat-settings-panel')?.closeDock?.();
   const v = chatView, chatModel = chatModelChoice(v), existing = !!v.sessionId, engineName = engineLabel(v.engine);
   const launch = !existing && !v.messages.length;
   const enginePicker = `<select id="chat-engine-picker" data-i18n-aria-label="engine">${ENGINES.map(item => `<option value="${esc(item.id)}"${item.id === v.engine ? ' selected' : ''}>${esc(item.label)}</option>`).join('')}</select>`;
