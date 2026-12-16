@@ -3,9 +3,9 @@
 const fs = require('node:fs');
 const { updateJsonLines, detachString } = require('./incremental-jsonl');
 const { codexRecord, codexSkipFor, codexAssistantText } = require('../engines/codex/sessions');
-const { scanReply, mergeLink, markdownLinks, mediaPath } = require('../conversation-state').links;
+const { scanReply, mergeLink, markdownLinks, replyFilePath, absoluteMedia } = require('../conversation-state').links;
 
-const skipCodex = codexSkipFor(new Set(['session_meta', 'response_item', 'event_msg']), {
+const skipCodex = codexSkipFor(new Set(['session_meta', 'turn_context', 'response_item', 'event_msg']), {
   response_item: new Set(['message']), event_msg: new Set(['task_complete']),
 });
 
@@ -18,21 +18,26 @@ function collect(state, text, timestamp) {
     if (fence || !line.includes('](')) continue;
     for (const match of line.matchAll(markdownLinks)) {
       if (!match[4]) continue;
-      const file = mediaPath(match[4].replace(/^<|>$/g, ''));
-      if (file) state.media.add(detachString(file));
+      const file = replyFilePath(match[4].replace(/^<|>$/g, ''));
+      if (!file) continue;
+      const path = detachString(file);
+      if (absoluteMedia(path)) state.media.set(path, path);
+      else if (state.cwd) state.media.set(path, { path, cwd:state.cwd });
     }
   }
 }
-function emptyReply() { return { items:new Map(), media:new Set() }; }
+function emptyReply() { return { items:new Map(), media:new Map(), cwd:'' }; }
 function codexReply(state, row, id) {
   const record = codexRecord(row);
   if (!record) return;
   const { kind, p, ts } = record;
   if (kind === 'session_meta') {
+    state.cwd = p.cwd || '';
     state.ignore = !!p.source?.subagent || !!(p.id && p.id !== id);
     state.phase = '';
   }
   if (state.ignore) return;
+  if (kind === 'turn_context' && p.cwd) state.cwd = p.cwd;
   if (kind === 'response_item' && p.type === 'message' && p.role === 'assistant') {
     state.phase = p.phase || p.channel || '';
     if (p.recipient && p.recipient !== 'all') { state.phase = 'tool'; return; }
@@ -46,10 +51,11 @@ function codexReply(state, row, id) {
 }
 function claudeReply(state, row, id) {
   if (row.isSidechain || row.isMeta || row.parent_tool_use_id || (row.sessionId && row.sessionId !== id)) return;
+  if (row.cwd) state.cwd = row.cwd;
   if (row.type === 'system' && row.subtype === 'turn_duration') {
     if (state.pendingReply) {
       for (const item of state.pendingReply.items.values()) mergeLink(state.items, item);
-      for (const file of state.pendingReply.media) state.media.add(file);
+      for (const [path, entry] of state.pendingReply.media) state.media.set(path, entry);
     }
     state.pendingReply = null;
   }
@@ -63,6 +69,7 @@ function claudeReply(state, row, id) {
   if (['end_turn', 'stop_sequence'].includes(msg.stop_reason)) collect(state, text, row.timestamp);
   else if (!msg.stop_reason) {
     state.pendingReply = emptyReply();
+    state.pendingReply.cwd = state.cwd;
     collect(state.pendingReply, text, row.timestamp);
   }
 }
@@ -75,8 +82,9 @@ function createReplyReader(claudeFile, codexFile, harnessHistory) {
       const history = await harnessHistory(id, { since, repliesOnly: true });
       if (!history || history.unchanged) return history;
       const state = emptyReply();
+      state.cwd = history.project;
       for (const m of history.messages) collect(state, m.text, m.timestamp);
-      return { revision: history.revision, items: [...state.items.values()], media: [...state.media] };
+      return { revision: history.revision, items: [...state.items.values()], media: [...state.media.values()] };
     }
     const stat = fs.statSync(file, { throwIfNoEntry: false });
     if (!stat) return null;
@@ -88,7 +96,7 @@ function createReplyReader(claudeFile, codexFile, harnessHistory) {
     if (!state) return null;
     cache.delete(file); cache.set(file, state);
     if (cache.size > 8) cache.delete(cache.keys().next().value);
-    return { revision, items: [...state.items.values()], media: [...state.media] };
+    return { revision, items: [...state.items.values()], media: [...state.media.values()] };
   };
 }
 module.exports = { createReplyReader };

@@ -3434,7 +3434,7 @@ function messageLinks(source, markdown = false, verification = '', sessionId = '
     if (markdown && match[1] !== undefined) html = '<code>' + esc(match[1]) + '</code>';
     else if (markdown && match[2] !== undefined) {
       const label = match[3], href = match[4].replace(/^<|>$/g,'');
-      const media = ConversationState.links.mediaPath(href);
+      const media = ConversationState.links.replyFilePath(href);
       if (match[2] === '!') html = markdownImage(label, href, verification, sessionId, media);
       else if (media) html = mediaLink(label, media, sessionId);
       else {
@@ -3486,7 +3486,7 @@ function messageVerificationUrl(source) {
 let lastDeviceQR;
 function mediaLink(label, file, sessionId, image = false) {
   if (!sessionId) return esc(label);
-  const download = !image && /下载|下載|\bdownload\b|ダウンロード/i.test(label);
+  const download = /\.zip$/i.test(file) || !image && /下载|下載|\bdownload\b|ダウンロード/i.test(label);
   const url = '/api/sessions/' + encodeURIComponent(sessionId) + '/media?path=' + encodeURIComponent(file) + (download ? '&download=1' : '') + '&lang=' + encodeURIComponent(lang);
   const content = image ? `<img class="message-image" loading="lazy" src="${esc(url)}" alt="${esc(label)}">` : esc(label);
   const action = download ? 'download' : 'target="_blank" rel="noopener noreferrer"';

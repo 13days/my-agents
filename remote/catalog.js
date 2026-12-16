@@ -131,7 +131,7 @@ group('sessions', [
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要','','read'],
   ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。Claude 原生历史附本会话的 monitors','?source=transcript, before, since, limit','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
-  ['media','GET','sessions/:id/media','从执行机器读取最终回复中链接的图片、音频或视频，返回二进制内容，支持 Range','?path, download=1','owner'],
+  ['media','GET','sessions/:id/media','从执行机器读取最终回复链接的媒体、文档或 ZIP，支持相对路径和 Range','?path, download=1','owner'],
   ['merge-preview','GET','sessions/:id/merge-preview','预览将源会话合入目标会话的轮数、字数和窗口压缩方式（支持增量去重）','?source, maxChars?, full?','read'],
   ['merge','POST','sessions/:id/merge','将源会话的新增上下文增量合入目标会话（不重复）','sourceId, note?, messageId?, maxChars?, full?'],
   ['duplicate-preview','GET','sessions/:id/duplicate-preview','预览基于当前会话创建独立副本的拷贝方式（Claude/Codex 优先原生工程拷贝，跨引擎降级摘要迁移）与历史规模','?engine?, machineId?, maxChars?','read'],

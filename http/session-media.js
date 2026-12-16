@@ -24,9 +24,16 @@ async function serveMedia(req, res, source, path, download) {
       return res.end();
     }
     const { start, end } = span;
+    const type = mediaType(path);
+    if (type === 'application/zip') download = true;
+    if (type.startsWith('text/html')) {
+      // Interactive standalone reports run in an opaque origin with no access
+      // to panel credentials, external resources or network APIs.
+      res.setHeader('Content-Security-Policy', "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    }
     const name = encodeURIComponent(basename(path)).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16));
     res.writeHead(range ? 206 : 200, {
-      'Content-Type':mediaType(path), 'Content-Length':end - start + 1, ETag:etag,
+      'Content-Type':type, 'Content-Length':end - start + 1, ETag:etag,
       'Content-Disposition':(download ? 'attachment' : 'inline') + "; filename*=UTF-8''" + name,
       'X-Content-Type-Options':'nosniff', 'Cross-Origin-Resource-Policy':'same-origin',
       'Referrer-Policy':'no-referrer',

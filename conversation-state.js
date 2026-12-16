@@ -248,8 +248,11 @@
     for (const source of entry.sources) if (!old.sources.includes(source)) old.sources.push(source);
   }
   // Use the same Markdown targets for rendering and authorizing media on the executor.
-  const markdownLinks = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\((<[^>\n]+>|(?:file:\/\/|sandbox:)?\/(?!\/)(?:[^()\n"]|\([^()\n]*\))*[^()\s"]|[^)\s]+)(?:[ \t]+"[^"\n]*")?\)|(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
+  const markdownLinks = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\((<[^>\n]+>|(?:(?:file:\/\/|sandbox:)?\/|\.\/)(?!\/)(?:[^()\n"]|\([^()\n]*\))*[^()\s"]|[^)\s]+)(?:[ \t]+"[^"\n]*")?\)|(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
   const mediaTypes = {
+    zip:'application/zip', html:'text/html; charset=utf-8', htm:'text/html; charset=utf-8',
+    md:'text/plain; charset=utf-8', txt:'text/plain; charset=utf-8',
+    json:'text/plain; charset=utf-8', jsonl:'text/plain; charset=utf-8',
     jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', gif:'image/gif', webp:'image/webp',
     mp4:'video/mp4', m4v:'video/mp4', mov:'video/quicktime', webm:'video/webm',
     mp3:'audio/mpeg', m4a:'audio/mp4', wav:'audio/wav', ogg:'audio/ogg',
@@ -258,12 +261,24 @@
     const ext = /\.([a-z0-9]+)$/i.exec(file)?.[1].toLowerCase();
     return Object.hasOwn(mediaTypes, ext) ? mediaTypes[ext] : '';
   }
+  function absoluteMedia(file) {
+    return file.startsWith('/') && /^(image|audio|video)\//.test(mediaType(file));
+  }
   function mediaPath(target) {
-    if (typeof target !== 'string' || !/^(?:file:\/\/|sandbox:)?\/(?!\/)/i.test(target)) return '';
-    let file = target.replace(/^(?:file:\/\/|sandbox:)/i, '');
-    try { file = decodeURIComponent(file); } catch { return ''; }
-    if (file.length > 4096 || /[\x00-\x1f\x7f\\]|\/\.|\/\//.test(file) || /^\/(?:assets|docs|api|themes|vendor)\//.test(file)) return '';
-    return mediaType(file) ? file : '';
+    const file = replyFilePath(target);
+    return absoluteMedia(file) ? file : '';
+  }
+  // The executor resolves documents and relative paths against the original turn's directory.
+  function replyFilePath(target) {
+    if (typeof target !== 'string') return '';
+    target = target.replace(/^(?:file:\/\/|sandbox:)(?=\/)/i, '');
+    let file;
+    try { file = decodeURIComponent(target); } catch { return ''; }
+    if (!mediaType(file) || file.length > 4096 || /[\x00-\x1f\x7f\\]|\/\//.test(file)) return '';
+    if (!absoluteMedia(file) && /[:?#]/.test(file)) return '';
+    if (file.startsWith('/') !== target.startsWith('/') || /^\/(?:assets|docs|api|themes|vendor)\//.test(file)) return '';
+    if (file.replace(/^\.?\//,'').split('/').some(part => !part || part.startsWith('.'))) return '';
+    return file;
   }
   function scanReply(value, at, map) {
     if (typeof value !== 'string' || !/https?:\/\//i.test(value)) return;
@@ -527,5 +542,5 @@
     return [...rows.values()].sort((a,b) => (b.createdAt || b.observedAt || 0) - (a.createdAt || a.observedAt || 0) || (b.order || 0) - (a.order || 0));
   }
 
-  return { monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

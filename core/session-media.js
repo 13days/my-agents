@@ -1,7 +1,8 @@
 const fs = require('node:fs');
+const paths = require('node:path');
 const { createHash } = require('node:crypto');
 const { validId } = require('./session-links');
-const { mediaType } = require('../conversation-state').links;
+const { mediaType, absoluteMedia } = require('../conversation-state').links;
 
 const CHUNK = 1024 * 1024;
 const missing = () => Object.assign(Error('文件不存在，或未在本会话的最终回复中提供'), { status:404 });
@@ -9,6 +10,9 @@ const missing = () => Object.assign(Error('文件不存在，或未在本会话�
 function matchesHeader(type, bytes) {
   const tag = bytes.toString('latin1');
   switch (type) {
+    case 'application/zip': return tag.startsWith('PK\x03\x04') || tag.startsWith('PK\x05\x06');
+    case 'text/html; charset=utf-8':
+    case 'text/plain; charset=utf-8': return !bytes.includes(0);
     case 'image/jpeg': return tag.startsWith('\xff\xd8\xff');
     case 'image/png': return tag.startsWith('\x89PNG\r\n\x1a\n');
     case 'image/gif': return /^GIF8[79]a/.test(tag);
@@ -28,16 +32,27 @@ function matchesHeader(type, bytes) {
 // The browser cannot select a machine or supply a directory to search.
 function createMediaReader(readPaths) {
   return async function open({ id, path, offset }) {
-    if (!validId(id) || Object.hasOwn(Object.prototype, id) || typeof path !== 'string' ||
-        !mediaType(path) || !(await readPaths(id, offset !== undefined)).includes(path)) throw missing();
+    if (!validId(id) || Object.hasOwn(Object.prototype, id) || typeof path !== 'string' || !mediaType(path)) throw missing();
+    const records = await readPaths(id, offset !== undefined);
+    const entry = records.find(item => item === path || item.path === path);
+    if (!entry) throw missing();
     let file;
     try {
-      file = await fs.promises.open(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      let target = path;
+      if (typeof entry === 'object') {
+        if (!paths.isAbsolute(entry.cwd)) throw missing();
+        const root = await fs.promises.realpath(entry.cwd);
+        const relative = paths.relative(entry.cwd, paths.resolve(entry.cwd, path));
+        if (!relative || paths.isAbsolute(relative) || relative.split(paths.sep).some(part => part.startsWith('.'))) throw missing();
+        target = paths.join(root, relative);
+        if (await fs.promises.realpath(paths.dirname(target)) !== paths.dirname(target)) throw missing();
+      } else if (!absoluteMedia(path)) throw missing();
+      file = await fs.promises.open(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
       const stat = await file.stat();
       if (!stat.isFile() || !stat.size) throw missing();
       const header = Buffer.alloc(12);
-      await file.read(header, 0, header.length, 0);
-      if (!matchesHeader(mediaType(path), header)) throw missing();
+      const { bytesRead } = await file.read(header, 0, header.length, 0);
+      if (!matchesHeader(mediaType(path), header.subarray(0, bytesRead))) throw missing();
       const version = createHash('sha256').update([stat.dev,stat.ino,stat.size,stat.mtimeMs].join(':')).digest('hex');
       return { file, size:stat.size, version };
     } catch {

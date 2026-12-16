@@ -112,3 +112,49 @@ for (const remote of [false,true]) test((remote ? 'remote' : 'local') + ' media 
     await assert.rejects(source.stream(0,10).next(), {status:404});
   }
 });
+
+test('relative reply files use the recorded turn directory, including remote reads, and cannot escape it', async t => {
+  const { dir } = fixture(t);
+  const cwd = path.join(dir,'work');
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(dir,'outside.md'),'outside');
+  fs.symlinkSync(dir,path.join(cwd,'escape'));
+  fs.symlinkSync(path.join(dir,'outside.md'),path.join(cwd,'alias.md'));
+  const files = new Map([['./制作 包.zip','PK\x03\x04zip'],['./分镜.html','<script>show()</script>'],
+    ['剧本.md','剧本'],['./脚本.json','{}'],['./逐镜.jsonl','{}\n{}'],['./手册.md','手册']]);
+  for (const [name, content] of files) fs.writeFileSync(path.join(cwd,name),content);
+  const text = [...files.keys(),'./escape/outside.md','./alias.md',path.join(dir,'outside.md')].map(name=>'[作品](<'+name+'>)').join('\n');
+  const log = path.join(dir,'log');
+  fs.writeFileSync(log,[
+    {type:'session_meta',payload:{id,cwd:dir}},
+    {type:'turn_context',payload:{cwd}},
+    {type:'response_item',payload:{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text}]}},
+    {type:'turn_context',payload:{cwd:dir}},
+  ].map(row=>JSON.stringify(row)).join('\n')+'\n');
+  const read = createReplyReader(()=>'',()=>log);
+  const open = createMediaReader(async id=>(await read(id)).media);
+  const [a,b] = pairTransports(), peer = createPeer(a);
+  serveNode({peer:createPeer(b),host:{},engines:[],history:{media:open}});
+  t.after(()=>peer.close());
+  const server = http.createServer(async (req,res)=>{
+    const file = new URL(req.url,'http://localhost').searchParams.get('file');
+    await serveMedia(req,res,await remoteMedia(peer,{id,path:file}),file,false);
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.close();server.closeAllConnections()});
+  for (const [name,content] of files) {
+    const response = await fetch('http://127.0.0.1:'+server.address().port+'/?file='+encodeURIComponent(name));
+    assert.equal(await response.text(),content);
+    if (name.endsWith('.zip')) assert.match(response.headers.get('content-disposition'), /^attachment/);
+    else if (name.endsWith('.html')) {
+      const policy = response.headers.get('content-security-policy');
+      assert.match(policy,/sandbox allow-scripts; default-src 'none'/);
+      assert.doesNotMatch(policy,/allow-same-origin/);
+    } else assert.equal(response.headers.get('content-type'),'text/plain; charset=utf-8');
+  }
+  for (const target of ['./escape/outside.md','./alias.md',path.join(dir,'outside.md'),'./unknown.md'])
+    await assert.rejects(open({id,path:target}),{status:404});
+  for (const target of ['../outside.md','./%2e%2e/secret.json','./.credentials/private.json','//host/file.zip','https://site/report.html'])
+    assert.equal(links.replyFilePath(target),'');
+});

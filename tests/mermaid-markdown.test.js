@@ -57,3 +57,11 @@ test('chat media links preserve the execution path and distinguish watching, dow
   assert.doesNotMatch(ctx.md(input), /href=|src=/);
   assert.match(ctx.md('[观看](https://example.org/video.mp4)','session-abc'),/href="https:\/\/example.org\/video.mp4"/);
 });
+
+test('relative deliverables in Markdown tables open on the execution machine', () => {
+  const files = ['./电影创作/作品.zip','./电影创作/分镜.html','./电影创作/剧本.md','./电影创作/脚本.json','./电影创作/逐镜.jsonl'];
+  const result = ctx.md('| 文件 | 说明 |\n|---|---|\n'+files.map(file=>'| [作品]('+file+') | 说明 |').join('\n'),'session-abc');
+  for (const file of files) assert.ok(result.includes('/api/sessions/session-abc/media?path='+encodeURIComponent(file)));
+  assert.equal((result.match(/download=1/g)||[]).length,1);
+  assert.doesNotMatch(result, /href="\.\//);
+});
