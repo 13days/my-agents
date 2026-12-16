@@ -1794,6 +1794,30 @@ body[data-section="sessions"] #toolbar { container:session-tools / inline-size; 
   #toolbar .session-tool { min-width:34px; min-height:34px; }
   #toolbar #libraryToggle { align-items:center; justify-content:center; padding:0; }
 }
+#toolbar #session-more { display:none; }
+#session-actions {
+  position:fixed; inset:auto 8px auto auto; margin:0; width:min(13rem,calc(100vw - 16px));
+  max-height:calc(100dvh - 72px); overflow:auto; overscroll-behavior:contain; padding:5px;
+  background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:14px;
+  box-shadow:0 10px 32px #0002;
+}
+#session-actions button {
+  display:flex; align-items:center; gap:12px; width:100%; min-height:44px; padding:7px 12px;
+  color:inherit; background:transparent; border:0; border-radius:9px; font-size:.875rem;
+}
+#session-actions button svg { width:18px; height:18px; color:var(--muted); flex:none; }
+#session-actions .chat-links-count { margin-inline-start:auto; color:var(--muted); }
+#session-actions button:is(:hover,:focus-visible), #toolbar:has(#session-actions:popover-open) #session-more { background:var(--hover); }
+@container session-tools (max-width:34rem) {
+  #toolbar :is(#split-open,#chat-detail,#displayToggle,#chat-links > summary) { display:none; }
+  #toolbar #session-more { display:inline-flex; }
+  #toolbar #session-more svg { width:20px; height:20px; }
+  #toolbar:has(.chat-top-actions) #toolbarIdentity { flex-direction:column; align-items:stretch; gap:1px; line-height:1.2; }
+  #toolbar:has(.chat-top-actions) #chat-trail { max-width:100%; gap:4px; }
+  #toolbar #chat-trail button { padding:0; font-size:.6875rem; }
+  #toolbar #chat-trail i:last-child { display:none; }
+  #toolbar #chat-links > section { max-width:calc(100% - 16px); }
+}
 #displayPanel { position:fixed; inset:auto 10px auto auto; margin:0; width:23rem; max-width:calc(100vw - 20px); max-height:calc(100dvh - 75px); overflow:auto; overscroll-behavior:contain; padding:14px; border:1px solid var(--border); border-radius:16px; color:var(--text); background:var(--panel); box-shadow:0 8px 28px #0003; }
 #displayPanel:popover-open { display:grid; gap:8px; grid-template-columns:minmax(0,1fr); }
 .theme-section { padding-bottom:12px; margin-bottom:3px; border-bottom:1px solid var(--border); }
@@ -1885,6 +1909,8 @@ body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.cha
 .chat-settings-extra { grid-column:1 / -1; }
 .chat-settings-extra:empty { display:none; }
 @media (max-width:560px) {
+  body[data-section="sessions"] { --session-toolbar-height:max(50px,2.75rem); }
+  body[data-section="sessions"] #toolbar :is(#mobile-nav-open,#libraryToggle,#workspace-search,#session-more) { width:38px; height:40px; padding:0; }
   body[data-section="sessions"] #toolbar { height:var(--session-toolbar-height); min-height:var(--session-toolbar-height); flex-shrink:0; padding-inline:7px; }
   body[data-section="sessions"] #sidebar, body[data-section="sessions"][data-library-open="true"] #libraryBackdrop { top:var(--session-toolbar-height); }
 }
@@ -2154,8 +2180,20 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
   .composer-pickers { max-width:100%; }
 }
 @container chat-dock (max-width:30rem) {
-  .composer-line { grid-template-columns:minmax(0,1fr); padding-inline:6px; }
-  .composer-context { grid-row:2; }
+  .composer-line { padding-inline:6px; }
+  #render .composer-picker { gap:2px; padding-inline:3px; min-height:38px; }
+  .composer-line:has(:is(#chat-stop,#chat-steer):not([hidden])) { grid-template-columns:minmax(0,1fr); }
+  .composer-line:has(:is(#chat-stop,#chat-steer):not([hidden])) .chat-compose-footer {
+    grid-column:1; grid-row:3; flex-wrap:nowrap; align-items:stretch; gap:6px;
+  }
+  #render .composer-line .chat-compose-footer:has(:is(#chat-stop,#chat-steer):not([hidden])) .btn:not(#chat-attach) {
+    flex:1 1 0; min-width:0; padding:5px 3px; margin:0; justify-content:center;
+    line-height:1.25; white-space:normal; overflow-wrap:anywhere; text-wrap:balance;
+  }
+  #chat-stop::before { flex:none; }
+}
+@container chat-dock (max-width:17rem) {
+  .composer-line { grid-template-columns:minmax(0,1fr); }
   .composer-line .chat-compose-footer { grid-column:1; grid-row:3; flex-wrap:wrap; justify-content:flex-end; }
   .composer-line #chat-attach { margin-inline-end:auto; }
 }

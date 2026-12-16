@@ -116,6 +116,8 @@ applyFontScale(savedFontScale);
     <button type="button" id="split-close" class="split-control" hidden>×</button>
     <button type="button" id="workspace-search" class="workspace-tool session-tool" aria-haspopup="dialog" aria-label="搜索对话"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></svg><span>搜索</span></button>
     <button type="button" id="displayToggle" class="session-tool" popovertarget="displayPanel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 18 7 5l5 13M4 13h6M15 10q6-3 6 2v6m0-5c-9-1-7 8 0 4"/></svg><span id="displayLabel">显示</span></button>
+    <button type="button" id="session-more" class="session-tool" popovertarget="session-actions" data-i18n-aria-label="sessionActions" data-i18n-title="sessionActions"></button>
+    <div id="session-actions" popover="auto" role="group" data-i18n-aria-label="sessionActions"></div>
     <div id="displayPanel" popover="auto" role="group" aria-labelledby="displayLabel">
       <section class="theme-section">
         <div class="theme-heading"><strong id="themeLabel">主题</strong><span id="themeCurrent"></span></div>
@@ -3923,8 +3925,41 @@ function changeFontScale(step) {
 }
 $('#fontSmaller').onclick = () => changeFontScale(-1);
 $('#fontLarger').onclick = () => changeFontScale(1);
+const sessionMore = $('#session-more'), sessionActions = $('#session-actions');
+sessionMore.innerHTML = icon('more');
+function positionToolbarPopover(panel, trigger) {
+  const rect = trigger.getBoundingClientRect();
+  panel.style.top = (rect.bottom + 6) + 'px';
+  panel.style.right = Math.max(8, document.documentElement.clientWidth - rect.right) + 'px';
+}
+sessionActions.addEventListener('beforetoggle', event => {
+  if (event.newState !== 'open') return;
+  positionToolbarPopover(sessionActions, sessionMore);
+  sessionActions.replaceChildren();
+  // The active conversation owns the actions, including handlers restored from the page cache.
+  for (const selector of ['#chat-detail', '#chat-links > summary', '#split-open', '#displayToggle']) {
+    const source = $('#toolbar ' + selector);
+    if (!source || source.closest('[hidden]') || (splitFrame && source.id === 'displayToggle')) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.append(source.querySelector('svg').cloneNode(true), source.querySelector('span').textContent);
+    const count = source.querySelector('.chat-links-count');
+    if (count) button.append(count.cloneNode(true));
+    button.onclick = () => {
+      sessionActions.hidePopover();
+      if (!source.isConnected) return;
+      sessionMore.focus({ preventScroll:true });
+      source.click();
+      if (source.parentElement?.matches('#chat-links[open]')) $('#chat-links section').focus({ preventScroll:true });
+    };
+    sessionActions.append(button);
+  }
+});
+new ResizeObserver(() => {
+  if (!sessionMore.offsetWidth && sessionActions.matches(':popover-open')) sessionActions.hidePopover();
+}).observe(sessionMore);
 $('#displayPanel').addEventListener('beforetoggle', event => {
-  if (event.newState === 'open') $('#displayPanel').style.top = ($('#displayToggle').getBoundingClientRect().bottom + 5) + 'px';
+  if (event.newState === 'open') positionToolbarPopover(event.target, sessionMore.offsetWidth ? sessionMore : $('#displayToggle'));
 });
 $('#themeGallery').onchange = event => {
   applyTheme(event.target.value);
@@ -3965,6 +4000,7 @@ const panelCopy = {
   viewSource: ['查看源码', 'View source', 'ソースを表示'],
   hideSource: ['收起源码', 'Hide source', 'ソースを閉じる'],
   engine: ['引擎', 'Engine', 'エンジン'],
+  sessionActions: ['更多操作', 'More actions', 'その他の操作'],
   details: ['详情', 'Details', '詳細'],
   launch: ['今天想做点什么？', 'What would you like to work on?', '今日は何をしましょうか？'],
   chooseFolder: ['选择项目文件夹','Choose project folder', 'プロジェクトフォルダーを選択'],
@@ -4957,6 +4993,7 @@ function chatDetailButton() {
   return `<button type="button" class="session-tool" id="chat-detail" data-i18n-title="details" data-i18n-aria-label="details">${icon('details')}<span data-i18n="details"></span></button>`;
 }
 function mountChatToolbar() {
+  if (sessionActions.matches(':popover-open')) sessionActions.hidePopover();
   const actions = $('#render .chat-shell:not(.chat-launch) .chat-settings > .chat-top-actions');
   $('#chat-toolbar').replaceChildren(...(actions ? [actions] : []));
   if (actions) paintChatTrail(chatView);
@@ -5316,7 +5353,7 @@ function syncChatPicker(select) { panelSelects.get(select)?.sync(); }
 function enhanceChatPicker(select) { enhancePanelSelect(select); }
 document.addEventListener('keydown', event => {
   const menu = document.querySelector('#chat-links[open]');
-  if (menu && event.key === 'Escape') { menu.open = false; menu.querySelector('summary').focus({ preventScroll: true }); }
+  if (menu && event.key === 'Escape') { menu.open = false; (sessionMore.offsetWidth ? sessionMore : menu.querySelector('summary')).focus({ preventScroll: true }); }
 });
 document.addEventListener('pointerdown', e => { document.querySelectorAll('.session-menu[open], #chat-links[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }); });
 function openWebWindow(url) {
@@ -5714,7 +5751,7 @@ function renderChat(position = null) {
   const chatStatus = `${launch ? '' : '<span id="chat-observed" role="status" hidden></span>'}<span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? `<div class="chat-launch-heading"><img src="/assets/my-agents.png" alt="" width="40" height="40"><h2 data-i18n="launch"></h2></div>` : ''}
-    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}</button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
+    <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}</button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section tabindex="-1"><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
       ${launch ? '' : `<div class="chat-field"><span data-i18n="engine"></span>${engine}</div>`}
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-editor"><select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small></div><div id="chat-model-status" role="status" hidden></div></div>

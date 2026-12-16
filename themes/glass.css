@@ -94,12 +94,12 @@
 [data-skin="glass"] :is(dialog, [popover], .session-menu-actions, .chat-links > section, #chat-settings-panel) {
   --panel:var(--glass-solid);
 }
-[data-skin="glass"] :is(dialog, #displayPanel, .panel-select-menu, .session-menu-actions, .chat-links > section),
+[data-skin="glass"] :is(dialog, #displayPanel, #session-actions, .panel-select-menu, .session-menu-actions, .chat-links > section),
 [data-skin="glass"] body[data-nav-preview="true"] #navMenu,
 [data-skin="glass"] body[data-sidebar-preview="true"] #sidebar {
   background:var(--glass-sheen), var(--glass-popup); border-color:var(--glass-rim); box-shadow:var(--glass-float);
 }
-[data-skin="glass"] :is(#displayPanel, .panel-select-menu, .split-picker, .conversation-finder) { border-radius:17px; }
+[data-skin="glass"] :is(#displayPanel, #session-actions, .panel-select-menu, .split-picker, .conversation-finder) { border-radius:17px; }
 @media (max-width:560px) {
   [data-skin="glass"] body[data-library-open="true"] #sidebar { background:var(--glass-sheen), var(--glass-popup); }
 }
@@ -110,7 +110,7 @@
       -webkit-backdrop-filter:blur(5px) saturate(1.18); backdrop-filter:blur(5px) saturate(1.18);
     }
   }
-  [data-skin="glass"] :is(.composer-line, .chat-launch > .chat-compose, #displayPanel, .panel-select-menu, .chat-links > section,
+  [data-skin="glass"] :is(.composer-line, .chat-launch > .chat-compose, #displayPanel, #session-actions, .panel-select-menu, .chat-links > section,
     .session-menu-actions, .conversation-finder[open]) {
     -webkit-backdrop-filter:blur(12px) saturate(1.18); backdrop-filter:blur(12px) saturate(1.18);
   }
@@ -142,7 +142,7 @@
     --glass-edge:none; --glass-lift:none; --glass-float:0 0 0 transparent;
   }
   [data-skin="glass"] body > #navrail, [data-skin="glass"] body:not([data-sidebar-preview="true"]) > #sidebar,
-  [data-skin="glass"] :is(.composer-line, .chat-launch > .chat-compose, #displayPanel, .panel-select-menu,
+  [data-skin="glass"] :is(.composer-line, .chat-launch > .chat-compose, #displayPanel, #session-actions, .panel-select-menu,
     .chat-links > section, .session-menu-actions, .conversation-finder[open], #modal, #wmodal),
   [data-skin="glass"] dialog::backdrop, [data-skin="glass"] #route-dialog::backdrop {
     -webkit-backdrop-filter:none; backdrop-filter:none;

@@ -3,9 +3,17 @@ const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 function setup(){
  const nodes={toolbar:{replaceChildren(...children){this.children=children;}},render:{childNodes:[],replaceChildren(...children){this.childNodes=children;}},box:{style:{},scrollTop:120,scrollHeight:600,clientHeight:100,querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0}),updateScrollControls(){}},title:{firstChild:{textContent:'Conversation'}},path:{textContent:'/project'}};
  const context={stopChatHistoryFollow(){context.followStops++;},followStops:0,installWindowControls(){},state:{type:'sessions',items:[]},chatView:{sessionId:'a',messages:[]},chatScrollObserver:null,ResizeObserver:class{observe(){} disconnect(){}},chatChrome(){},updateChatStopControl(){},refreshOpenChat(){context.refreshes++;},startChatHistoryFollow(){context.follows++;},follows:0,refreshes:0,$:id=>({'#chat-toolbar':nodes.toolbar,'#render':nodes.render,'#chat-messages':nodes.box,'#title':nodes.title,'#fpath':nodes.path}[id])};
+ context.sessionActions={matches:()=>false};
  context.ConversationState=require('../conversation-state');
  vm.createContext(context);vm.runInContext(html.slice(html.indexOf('function listedConversation('),html.indexOf('function renderList(')),context);vm.runInContext(html.slice(html.indexOf('function captureChatPosition('),html.indexOf('let chatView =')),context);return {context,nodes,run:code=>vm.runInContext(code,context)};
 }
+test('switching conversations dismisses actions bound to the prior conversation', () => {
+ const {context,run}=setup();
+ let open=true;
+ context.sessionActions={matches:selector=>selector===':popover-open'&&open,hidePopover:()=>{open=false;}};
+ run('mountChatToolbar()');
+ assert.equal(open,false);
+});
 test('restoring a cached conversation reuses live input nodes and refreshes without waiting',()=>{
  const {context,nodes,run}=setup();const input={value:'unsent draft',selectionStart:4,onclick(){return 'still bound';}};nodes.render.childNodes=[input];run('rememberChatPage()');nodes.render.childNodes=[];context.chatView={sessionId:'b'};nodes.box.scrollTop=0;
  assert.equal(run("restoreChatPage('a')"),true);assert.equal(context.chatView.sessionId,'a');assert.equal(nodes.render.childNodes[0],input);assert.equal(input.value,'unsent draft');assert.equal(input.onclick(),'still bound');assert.equal(nodes.box.scrollTop,120);assert.equal(context.refreshes,1);assert.equal(context.follows,1);assert.equal(context.chatView.needsReconcile,false);
