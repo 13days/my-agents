@@ -111,3 +111,14 @@ test('path references use recent structured inputs only, not commands or multili
     {input:{command:'src/command'}}, {input:{path:'src/old.js'}}, {input:{directory:'src/bad\ntext'}}]}];
   assert.deepEqual(paths(messages,'SRC'), ['src/New.js','src/old.js']);
 });
+
+test('side question submits only to the fresh fork and never mixes with unrelated input', () => {
+  const {sendSideQuestion} = require('../chat-actions');
+  const sent = [];
+  const input = { value:'', dispatchEvent(){}, form:{requestSubmit(){ sent.push(input.value); }} };
+  assert.equal(sendSideQuestion({sessionId:'old'},'fork',input,'hello'),false);
+  assert.equal(sendSideQuestion({sessionId:'fork',attachments:[{}]},'fork',input,'hello'),false);
+  assert.equal(sendSideQuestion({sessionId:'fork'},'fork',input,'hello'),true);
+  assert.equal(sendSideQuestion({sessionId:'fork'},'fork',input,'another'),false);
+  assert.deepEqual(sent,['hello']);
+});

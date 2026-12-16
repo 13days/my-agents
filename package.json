@@ -74,8 +74,6 @@
     "session-library.js",
     "chat-timeline.js",
     "chat-timeline.css",
-    "chat-outbox.js",
-    "chat-outbox.css",
     "chat-window.js",
     "chat-window.css",
     "chat-actions.js",

@@ -46,20 +46,20 @@ test('normalized input includes cache once, no output, incomplete or invented co
   }
 });
 
-test('annotation replaces one pending attachment and persists through existing draft capture', () => {
+test('annotation replaces one pending attachment before direct submission', () => {
   const vm = require('node:vm');
   const paint = html.slice(html.indexOf('function paintChatAttachments('),html.indexOf('function supportsLiveInput('));
   const gallery = {replaceChildren(){},append(){}};
   const original = {mimeType:'image/jpeg',data:'AA=='}, next = {mimeType:'image/png',data:'AQ=='};
-  const callbacks = []; let captured;
-  const v = {attachments:[original,original],outbox:{capture(){ captured = v.attachments.slice(); }}};
+  const callbacks = [];
+  const v = {attachments:[original,original]};
   const ctx = {v,chatView:v,$:()=>gallery,rt:s=>s,updateChatSendState(){},
     document:{createElement:()=>({isConnected:true,append(){},setAttribute(){}})},
     ChatInsights:{annotate:(p,i,t,fn)=>callbacks.push(fn)}};
   vm.runInNewContext(paint + '\npaintChatAttachments(v)',ctx);
-  callbacks[1](next); assert.deepEqual(captured,[original,next]);
+  callbacks[1](next); assert.deepEqual(v.attachments,[original,next]);
   callbacks[1](original); assert.deepEqual(v.attachments,[original,next]);
-  assert.equal(require('../core/chat-input').imageContent(captured)[1].source.data,next.data);
+  assert.equal(require('../core/chat-input').imageContent(v.attachments)[1].source.data,next.data);
 });
 
 test('activity only expires started monitors and respects explicit results', () => {

@@ -117,7 +117,7 @@ group('panel', [
   ['health','GET','health','运行版本、集群与任务状态','','read'],
   ['clean','POST','health/clean','执行磁盘清理'],
   ['settings','GET','panel-config','读取面板偏好'], ['configure','PUT','panel-config','更新面板偏好','JSON 配置对象'],
-  ['views','GET','agent-views','网页工作区和交互视图链接（含远程接入下的飞书、企业微信、外部 Agent 和「浏览器打开」，以及按工具区分账号、终端和用量的接入页、支持中文、英文、日文即时切换并保留草稿和运行状态的对话视图（窄屏通过「更多操作」打开详情、产物、分屏和显示设置，同步历史或加载更早消息时保持阅读位置）、按浏览器保存选择的主题画廊和自选背景图（在显示菜单上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
+  ['views','GET','agent-views','网页工作区和交互视图链接（含远程接入下的飞书、企业微信、外部 Agent 和「浏览器打开」，以及按工具区分账号、终端和用量的接入页、支持中文、英文、日文即时切换并保留当前输入和运行状态的对话视图（窄屏通过「更多操作」打开详情、产物、分屏和显示设置，同步历史或加载更早消息时保持阅读位置）、按浏览器保存选择的主题画廊和自选背景图（在显示菜单上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
   ['themes','GET','themes','列出面板主题、多语言名称、明暗模式、可选的预览色 preview 和公共配色标记 palette','','read'],
   ['network','GET','panel-network','读取当前面板的局域网监听、重启能力及任务阻塞状态（单机可用）','','owner'],
   ['enable-lan','POST','panel-network','主人确认开启当前面板局域网访问，持久化并空闲重启；其他设备仍需登录','enabled: true','owner'],
@@ -132,7 +132,7 @@ group('access', [
 group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
   ['list','GET','sessions','列出会话名称、标签和运行状态，可停止的托管轮次带 stopTarget。新会话以引擎确认的 ID 为准。自动名称取用户正文或任务主题。等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
-  ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗支持调用记录和筛选。网页支持跨页查找、引用、@ 最近路径、图片标注、任务与上下文诊断；标签页草稿不跨端同步','','read'],
+  ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗支持调用记录和筛选。网页支持跨页查找、引用、@ 最近路径、图片标注、任务与上下文诊断；网页直接提交消息，不保存本地草稿','','read'],
   ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。跨机器历史按 previousSessionId 逐段独立分页。Claude 原生历史附本会话的 monitors。view=inputs 只返回用户输入、时间和原消息位置。pending=1 同时读取已排队但未执行的托管输入。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs, pending=1','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
   ['media','GET','sessions/:id/media','从执行机器读取最终回复链接的媒体、文档或 ZIP，支持相对路径和 Range','?path, download=1','owner'],

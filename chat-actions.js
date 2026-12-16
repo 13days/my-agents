@@ -1,4 +1,4 @@
-// Per-conversation actions. Never send a turn or replay the source transcript.
+// Per-conversation actions. Only an explicit side question submits a new turn. Never replay the source transcript.
 const ChatActions = (() => {
   const rows = ':scope > article.chat-message';
   const offset = view => view.historyBefore || 0;
@@ -248,7 +248,8 @@ const ChatActions = (() => {
       const ask = action === 'ask', dialog = modal(copy[action], copy.close);
       const question = el('textarea'), submit = el('button', copy[action], 'btn primary'), footer = el('div','','session-dialog-footer');
       question.placeholder = rt('输入旁支问题','Your side question','分岐先での質問'); question.setAttribute('aria-label',question.placeholder);
-      dialog.append(el('p',rt('复制到这条回复为止，共用工作目录。不会自动发送。','Copy through this reply in the same working directory. Nothing is sent automatically.','この回答までを同じ作業ディレクトリに複製します。自動送信されません。')), el('blockquote', message.text.slice(0,220)));
+      if (ask) submit.textContent = rt('创建分支并发送','Fork and send','分岐して送信');
+      dialog.append(el('p',rt('复制到这条回复为止，共用工作目录。','Copy through this reply in the same working directory.','この回答までを同じ作業ディレクトリに複製します。')), el('blockquote', message.text.slice(0,220)));
       if (ask) { dialog.append(question); submit.disabled = true; question.oninput = () => { submit.disabled = !question.value.trim(); }; }
       footer.append(submit); dialog.append(footer); dialog.showModal(); (ask ? question : submit).focus();
       submit.onclick = async () => {
@@ -268,12 +269,21 @@ const ChatActions = (() => {
         if (!navigate) return;
         await openSessionChat(id);
         const input = document.getElementById('chat-prompt');
-        if (ask && current()?.sessionId === id && input) insert(input, question.value);
+        if (ask && !sendSideQuestion(current(), id, input, question.value)) {
+          toast(rt('分支已创建，问题未发送。请在新分支中核对。','Fork created. Question not sent. Check the new conversation.', '分岐を作成しました。質問は未送信です。'), false);
+        }
       };
     });
     return { refresh };
   }
-  return { mount, decorate, quote, scan, locate, fork, insert, paths, scanStages };
+  function sendSideQuestion(view, id, input, text) {
+    if (!view || view.sessionId !== id || !input?.form || input.value || view.attachments?.length || view.readingImages) return false;
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles:true }));
+    input.form.requestSubmit();
+    return true;
+  }
+  return { mount, decorate, sendSideQuestion, quote, scan, locate, fork, insert, paths, scanStages };
 })();
 if (typeof module === 'object' && module.exports) module.exports = ChatActions;
 else globalThis.ChatActions = ChatActions;
