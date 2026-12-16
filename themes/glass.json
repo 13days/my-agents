@@ -5,5 +5,6 @@
     "ja": "リキッドグラス"
   },
   "scheme": "system",
+  "preview": ["#beeafb", "#91b1ed", "#203f64", "#145cab"],
   "order": 40
 }

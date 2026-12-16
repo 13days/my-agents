@@ -117,10 +117,13 @@ applyFontScale(savedFontScale);
     <button type="button" id="workspace-search" class="workspace-tool" aria-haspopup="dialog" aria-label="搜索对话"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></svg></button>
     <button type="button" id="displayToggle" popovertarget="displayPanel"><span aria-hidden="true">Aa</span><span id="displayLabel">显示</span></button>
     <div id="displayPanel" popover="auto" role="group" aria-labelledby="displayLabel">
+      <section class="theme-section">
+        <div class="theme-heading"><strong id="themeLabel">主题</strong><span id="themeCurrent"></span></div>
+        <div id="themeGallery" role="radiogroup" aria-labelledby="themeLabel"></div>
+      </section>
       <div class="display-row"><span id="fontScaleLabel">全局字号</span><div id="fontScaleControls" role="group" aria-labelledby="fontScaleLabel">
         <button type="button" id="fontSmaller" aria-label="缩小字号">−</button><output id="fontScaleValue" aria-live="polite">100%</output><button type="button" id="fontLarger" aria-label="放大字号">＋</button>
       </div></div>
-      <div class="display-row"><label for="themeSelect">主题</label><select id="themeSelect"><option value="">跟随系统</option></select></div>
       <div class="display-row" id="wallpaperRow" hidden><span id="wallpaperLabel">背景图</span><div id="wallpaperControls" role="group" aria-labelledby="wallpaperLabel">
         <button type="button" id="wallpaperChoose"><span class="wallpaper-swatch" aria-hidden="true"></span><span id="wallpaperAction">上传图片</span></button>
         <button type="button" id="wallpaperReset" hidden>恢复默认</button>
@@ -3878,14 +3881,33 @@ if (['today','tasks'].includes(localStorage.getItem('panel-section'))) localStor
 // ---------- 语言切换 ----------
 const wallpaper = window.createPanelWallpaper?.(ui);
 function syncThemeControl() {
-  const select = $('#themeSelect');
-  select.setAttribute('aria-label', ui('外观主题','Appearance','テーマ'));
-  select.replaceChildren(...themes.map(theme => {
+  const gallery = $('#themeGallery');
+  $('#themeLabel').textContent = ui('主题', 'Theme', 'テーマ');
+  themes.forEach((theme, index) => {
+    let tile = gallery.children[index];
+    if (!tile) {
+      tile = document.createElement('label');
+      tile.className = 'theme-tile';
+      tile.innerHTML = '<input type="radio" name="appearance-theme"><span class="theme-sample" aria-hidden="true"></span><span class="theme-name"></span>';
+      tile.firstElementChild.value = theme.id;
+      const sample = tile.querySelector('.theme-sample');
+      const schemes = !theme.preview && theme.scheme === 'system' ? ['light','dark'] : [theme.scheme];
+      for (const scheme of schemes) {
+        const pane = document.createElement('span');
+        pane.className = 'theme-mini';
+        pane.dataset.scheme = scheme;
+        pane.innerHTML = '<i></i><i></i><i></i>';
+        theme.preview?.forEach((color, i) => pane.style.setProperty(['--canvas','--rail','--ink','--tint'][i], color));
+        sample.append(pane);
+      }
+      gallery.append(tile);
+    }
     const label = theme.label[lang] ?? theme.label.en ?? theme.label.zh ?? Object.values(theme.label)[0];
-    return new Option(label, theme === defaultTheme ? '' : theme.id);
-  }));
-  select.value = themePreference || '';
-  syncChatPicker(select);
+    tile.lastElementChild.textContent = label;
+    const selected = theme.id === (themePreference ?? defaultTheme?.id);
+    tile.firstElementChild.checked = selected;
+    if (selected) $('#themeCurrent').textContent = label;
+  });
 }
 function syncFontControl() {
   $('#fontScaleValue').value = fontScale + '%';
@@ -3902,8 +3924,9 @@ $('#fontLarger').onclick = () => changeFontScale(1);
 $('#displayPanel').addEventListener('beforetoggle', event => {
   if (event.newState === 'open') $('#displayPanel').style.top = ($('#displayToggle').getBoundingClientRect().bottom + 5) + 'px';
 });
-$('#themeSelect').onchange = event => {
+$('#themeGallery').onchange = event => {
   applyTheme(event.target.value);
+  syncThemeControl();
   try { if (themePreference) localStorage.setItem('panel-theme', themePreference); else localStorage.removeItem('panel-theme'); } catch {}
 };
 systemTheme.addEventListener('change', () => applyTheme(themePreference));
@@ -4003,7 +4026,6 @@ function applyLang() {
   $('#fontScaleLabel').textContent = ui('全局字号', 'Text size', '文字サイズ');
   $('#fontSmaller').setAttribute('aria-label', ui('缩小字号', 'Decrease text size', '文字を小さく'));
   $('#fontLarger').setAttribute('aria-label', ui('放大字号', 'Increase text size', '文字を大きく'));
-  $('#displayPanel label[for="themeSelect"]').textContent = ui('主题', 'Theme', 'テーマ');
   $('#displayPanel label[for="langSel"]').textContent = ui('语言', 'Language', '言語');
   document.documentElement.lang = lang;
   const sel = $('#langSel');

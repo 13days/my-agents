@@ -72,6 +72,22 @@ test('palette themes provide localized names and readable foregrounds', () => {
   }
 });
 
+test('gallery accepts four colors and keeps themes with invalid previews selectable', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-gallery-'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const colors = ['#eff8fa', '#e4f3f5', '#223344', '#126679'];
+  const previews = { ocean:colors, short:colors.slice(1), unsafe:[...colors.slice(1), 'url(example)'] };
+  for (const [id, preview] of Object.entries(previews)) {
+    const manifest = { label:{ en:id }, scheme:'light', baseOnly:true, preview };
+    fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify(manifest));
+  }
+  const warnings = [];
+  const catalog = loadPanelThemes(dir, message => warnings.push(message));
+  const themes = JSON.parse(embedded(catalog.render(html)));
+  assert.deepEqual(themes.map(theme => theme.preview), [colors, undefined, undefined]);
+  assert.equal(warnings.length, 2);
+});
+
 test('drop-in manifests drive the rendered catalog and the asset allowlist', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-themes-'));
   t.after(() => fs.rmSync(dir, { recursive:true, force:true }));

@@ -5,5 +5,6 @@
     "ja": "スケッチブック"
   },
   "scheme": "light",
+  "preview": ["#fcf8ec", "#f5e4b1", "#302e28", "#694084"],
   "order": 30
 }

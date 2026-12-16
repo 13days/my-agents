@@ -5,6 +5,7 @@
     "ja": "黒曜石"
   },
   "scheme": "dark",
+  "preview": ["#151619", "#262b30", "#e6e8eb", "#79c8c4"],
   "order": 60,
   "palette": true
 }

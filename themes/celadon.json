@@ -5,6 +5,7 @@
     "ja": "青磁"
   },
   "scheme": "light",
+  "preview": ["#f3f5f0", "#d7e7dc", "#213632", "#315d58"],
   "order": 70,
   "palette": true
 }

@@ -5,6 +5,7 @@
     "ja": "オーロラ"
   },
   "scheme": "dark",
+  "preview": ["#161c2c", "#353761", "#eef0fe", "#a5a1fc"],
   "order": 80,
   "palette": true
 }

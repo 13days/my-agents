@@ -14,13 +14,18 @@ function loadPanelThemes(directory, warn = console.warn) {
     const id = path.basename(file, '.json');
     try {
       if (!/^[a-z][a-z0-9-]*$/.test(id)) throw Error('Invalid theme ID');
-      const { label, scheme, order = 100, palette = false, default: isDefault = false, baseOnly = false } =
+      const { label, scheme, preview, order = 100, palette = false, default: isDefault = false, baseOnly = false } =
         JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));
       if (!['system', 'light', 'dark'].includes(scheme)) throw Error('Unknown color scheme');
       if (!Number.isFinite(order) || typeof isDefault !== 'boolean' || typeof baseOnly !== 'boolean' || typeof palette !== 'boolean') throw Error('Invalid theme options');
       const names = label && typeof label === 'object' && !Array.isArray(label) ? Object.values(label) : [];
       if (!names.length || names.some(name => typeof name !== 'string' || !name.trim())) throw Error('Expected localized theme names');
       const theme = { id, label, scheme, order };
+      if (preview !== undefined) {
+        if (Array.isArray(preview) && preview.length === 4 && preview.every(c => typeof c === 'string' && /^#[a-f0-9]{6}$/i.test(c))) {
+          theme.preview = preview;
+        } else warn('Ignoring invalid theme preview for ' + id);
+      }
       if (palette) theme.palette = true;
       if (isDefault) theme.default = true;
       if (!baseOnly) {

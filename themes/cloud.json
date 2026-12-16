@@ -5,6 +5,7 @@
     "ja": "雲霞"
   },
   "scheme": "light",
+  "preview": ["#f6f3ee", "#e6dfd5", "#282d30", "#526b78"],
   "order": 50,
   "palette": true
 }
