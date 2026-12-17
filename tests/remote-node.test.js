@@ -594,7 +594,7 @@ test('cluster resumes reuse the last verified directory but the executor validat
   const runtime = require('../node/execution-runtime').createExecutionRuntime();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'verified-resume-'));
   const store = require('../core/run-store').createRunStore({dir});
-  const project = path.join(dir,'project'); fs.mkdirSync(project);
+  const project = path.join(fs.realpathSync(dir),'project'); fs.mkdirSync(project);
   serveNode({ peer:worker, host:createLocalHost(), engines:[engine], id:'worker', runtime });
   let probes=0;
   worker.handle('host.resolveDir', ({dir}) => { probes++; return createLocalHost().resolveDir(dir); });
@@ -748,4 +748,31 @@ test('a lost stop response is not success; reattach replays the actual exit once
   assert.deepEqual(receipts, [{stopped:true}]);
   assert.equal(await session.stopConfirmed(),false);
   assert.equal(stops, 1);
+});
+
+test('remote writer refusal reaches the original daemon only after a confirmed not_sent receipt', async t => {
+  const engine = echoEngine(), open = engine.open;
+  let loaded = false, attempts = 0;
+  engine.id = 'codex';
+  engine.nativeSessionAvailable = async () => loaded;
+  engine.open = async options => {
+    if (options.nativeOnly) return {...await open(options), nativeAttached:true};
+    let reject;
+    return {
+      ready:new Promise((_,fail)=>{ reject=fail; }),
+      submit() {
+        attempts++;
+        loaded = true;
+        reject(Object.assign(Error('occupied'), {status:409, delivery:'not_sent',code:'CODEX_WRITER_BUSY'}));
+      },
+      stop(){ options.onClosed(); }, close(){ options.onClosed(); }
+    };
+  };
+  const {manager,hubPeer} = await connected(engine);
+  t.after(()=>{manager.shutdown(); hubPeer.close();});
+  const {run} = await manager.start({engine:'codex',sessionId:'thread-on-node',node:'devbox',cwd:os.tmpdir(),prompt:'hello'});
+  await until(()=>run.job.events.some(e=>e.event==='done'));
+  assert.equal(attempts,1);
+  assert.equal(run.job.meta.nativeAttached,true);
+  assert.deepEqual(run.job.events.filter(e=>e.event==='text').map(e=>e.data.text),['echo:hello']);
 });

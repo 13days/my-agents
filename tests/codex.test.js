@@ -130,7 +130,7 @@ test('an occupied Codex thread is never silently forked or replayed', async () =
   const idled = new Promise(resolve => { idle = resolve; });
   const runner = createCodexRunner({ cli: 'codex', cwd: '/work', threadId: 'busy-1', spawnImpl, emit: (event, data) => events.push([event, data]), onIdle: () => idle() });
   runner.submit('first-turn', { prompt: 'hello' });
-  await assert.rejects(runner.ready, /未复制会话/);
+  await assert.rejects(runner.ready, {status:409, code:'CODEX_WRITER_BUSY', delivery:'not_sent', message:/未复制会话/});
   await idled;
   assert.equal(spawned.length, 1);
   assert.equal(spawned[0].args[1], 'resume');
@@ -162,7 +162,7 @@ test('Codex Responses captures expose system prompt, flattened tools, transcript
   // ChatGPT 订阅后端的 SSE 可能没有 event-stream 类型：按正文识别
   const untyped = extractResponses(request, 'event: response.created\n' + response, false);
   assert.equal(untyped.outText, 'Hi there'); assert.equal(untyped.usage.output_tokens, 7); assert.equal(untyped.finished, 'response.completed');
-  assert.match(explainCodexError('thread/resume failed: thread x already has an active writer'), /^这个 Codex 会话正在别处打开[\s\S]*active writer$/);
+  assert.match(explainCodexError('thread/resume failed: thread x already has an active writer'), /^原 Codex 会话正被占用[^\n]+$/);
   assert.equal(explainCodexError('something else'), 'something else'); assert.equal(explainCodexError(''), '');
   assert.deepEqual(codexArgs({ threadId: 't', cwd: '/w', images: ['/tmp/a.png'] }).slice(0, 4), ['exec', 'resume', '-i', '/tmp/a.png']);
 });
@@ -276,4 +276,17 @@ test('Codex keeps fallback model metadata in diagnostics and surfaces revoked lo
   assert.deepEqual(events.filter(([e])=>e==='diagnostic').map(([,d])=>d.code), ['service_tier_omitted','model_metadata_fallback']);
   const terminal = events.find(([e])=>e==='done')[1];
   assert.equal(terminal.isError,true); assert.ok(terminal.error.includes(auth)); assert.match(terminal.error,/codex login/);
+});
+
+test('writer diagnostics after activity or for a different id do not prove non-delivery', async () => {
+  for (const active of [true,false]) {
+    const {spawnImpl}=fakeSpawn(({child})=>{
+      if(active) emitLines(child,[{type:'turn.started'}]);
+      child.stderr.write('thread-store conflict: thread '+(active?'busy-1':'other')+' already has an active writer');
+      child.stdout.end(); setImmediate(()=>child.emit('close',1,null));
+    });
+    const runner=createCodexRunner({cli:'codex',cwd:'/work',threadId:'busy-1',spawnImpl,emit(){}});
+    runner.submit('message-id',{prompt:'hello'});
+    await assert.rejects(runner.ready,err=>!err.delivery && !err.code);
+  }
 });

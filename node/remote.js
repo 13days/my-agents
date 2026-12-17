@@ -117,7 +117,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
   route('session.event', (proxy, { event, data }) => proxy.options.emit(event, data));
   route('session.idle', proxy => proxy.options.onIdle());
   route('session.ready', (proxy, { id: realId }) => proxy.resolveReady(realId));
-  route('session.failed', (proxy, { error }) => proxy.rejectReady(new Error(error)));
+  route('session.failed', (proxy, { error, code, status, delivery }) => proxy.rejectReady(Object.assign(new Error(error), { code, status, delivery })));
   route('session.accepted', (proxy, { turnId }) => { const accept = proxy.accepts.get(turnId); proxy.accepts.delete(turnId); accept?.(); });
   route('session.closed', (proxy, data) => proxy.closed(data));
 
@@ -144,6 +144,9 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
         // session.open rechecks ownership in runtime.claim before replacing idle work.
         const changed = retained && ((retained.model || '') !== (options.model || '') || (retained.effort || '') !== (options.effort || ''));
         const existing = changed && retained.busy === false ? null : retained;
+        if (options.recoveringWriter && existing) {
+          throw Object.assign(new Error('原执行连接仍在释放，请稍后重试'), { status:409, delivery:'not_sent', code:'CODEX_WRITER_BUSY' });
+        }
         // Do not register a not-yet-opened sid for recovery during these async checks.
         const nativeOnly = !existing && (options.nativeOnly || (!!options.resume && !!options.sessionId && await probeNative(engine.id, options.sessionId)));
         const routed = !existing && routeEnv && !nativeOnly;

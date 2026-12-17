@@ -1480,6 +1480,15 @@ function friendlyError(error, status) {
 async function responseError(res) {
   const data = await res.json().catch(() => ({}));
   const error = new Error(data.error || res.statusText || 'HTTP ' + res.status); error.status = res.status; if (data.error) error.serverMessage = data.error;
+  // Older panels returned a 503 followed by several copies of the CLI diagnostics.
+  if (data.delivery !== 'unknown' && (data.code === 'CODEX_WRITER_BUSY' ||
+      (res.status === 503 && /thread-store conflict: thread [\w-]+ already has an active writer/.test(data.error)))) {
+    return Object.assign(new Error(ui('原 Codex 会话被占用。请在原终端继续，或等它释放会话后重试。',
+      'Codex is using this chat. Continue in the original terminal or retry after it releases the chat.',
+      '元の Codex 端末で続けるか、会話が解放されてから再試行してください。')), {
+      friendly:true, status:409, code:'CODEX_WRITER_BUSY', retryable:false
+    });
+  }
   return friendlyError(error, res.status);
 }
 
@@ -4843,7 +4852,7 @@ function openMergeSessionDialog(target) {
   dialog.showModal();
   search.focus();
 }
-function openDuplicateSessionDialog(source) {
+function openDuplicateSessionDialog(source, initialNote = '') {
   const sourceId = source?.key || source?.sessionId;
   if (!sourceId) return;
   const sourceMeta = (state.items || []).find(it => it.key === sourceId) || source;
@@ -4897,9 +4906,17 @@ function openDuplicateSessionDialog(source) {
   document.body.append(dialog);
   const titleInput = dialog.querySelector('#dup-title');
   const noteInput = dialog.querySelector('#dup-note');
+  noteInput.value = initialNote;
   const preview = dialog.querySelector('#dup-preview');
   const errEl = dialog.querySelector('#dup-error');
   const submitBtn = dialog.querySelector('#dup-submit');
+  const updateLabel = () => {
+    submitBtn.textContent = noteInput.value.trim()
+      ? rt('创建副本并发送', 'Create copy and send', '複製して送信')
+      : rt('创建副本', 'Create copy', '複製を作成');
+  };
+  noteInput.oninput = updateLabel;
+  updateLabel();
   dialog.querySelector('#dup-close').onclick = () => dialog.close();
   dialog.querySelector('#dup-cancel').onclick = () => dialog.close();
   (async () => {
@@ -4958,7 +4975,7 @@ function openDuplicateSessionDialog(source) {
     } catch (err) {
       errEl.textContent = err.message; errEl.hidden = false;
       submitBtn.disabled = false;
-      submitBtn.textContent = rt('创建副本', 'Create copy', '複製を作成');
+      updateLabel();
     }
   };
   dialog.onclose = () => dialog.remove();
@@ -6562,7 +6579,7 @@ function registerChatInSidebar(v, prompt) {
   if (!v.sessionId) v.sessionId = ConversationState.createChatId();
   if (!state.items.some(item => item.key === v.sessionId)) {
     const name = ConversationState.preferredTitle(prompt).slice(0, 80) || rt('图片对话', 'Image conversation', '画像を含む会話');
-    v.optimisticItem = { key: v.sessionId, name, description: `${v.cwd.split('/').filter(Boolean).pop() || '/'} · ${new Date().toLocaleDateString('sv-SE')}`, origin: 'user', titleSource: 'auto', engine: v.engine, machineId: v.machineId, cwd: v.cwd, last: Date.now() };
+    v.optimisticItem = { key: v.sessionId, name, description: `${(v.cwd || '').split('/').filter(Boolean).pop() || '/'} · ${new Date().toLocaleDateString('sv-SE')}`, origin: 'user', titleSource: 'auto', engine: v.engine, machineId: v.machineId, cwd: v.cwd, last: Date.now() };
     state.items.unshift(v.optimisticItem);
     sessionListRevision++;
     $('#title').firstChild.textContent = name;
@@ -7129,7 +7146,8 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     resolveFinished();
     if (failure) {
       rejectReady(failure);
-      run.statusCopy = [failure.message];
+      run.statusCopy = failure.code === 'CODEX_WRITER_BUSY'
+        ? ['会话占用中', 'Chat in use', '会話は使用中です'] : [failure.message];
       run.turns.forEach(item => { if (!item.finished) item.finish('⚠ ' + failure.message); });
     }
     rejectReady(new Error(rt('会话连接已结束', 'Session connection ended', 'セッション接続が終了しました')));
@@ -7141,6 +7159,17 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (v.run === run) { v.run = null; if (run.nativeAttached && visible()) { v.followRevision = ''; paintNativeQueue(v, null, v.messages); } }
     delete status.dataset.activity;
     updateChatSendState(v); if (visible()) { status.finalCopy = run.lastStatus ? run.statusCopy : ['完成', 'Done', '完了']; status.textContent = rt(...status.finalCopy); }
+    if (visible() && failure?.code === 'CODEX_WRITER_BUSY' && !run.metaSeen && !reconnect && v.sessionId && !v.switchMachine && !images?.length) {
+      const copy = document.createElement('button');
+      copy.type = 'button'; copy.className = 'btn';
+      copy.textContent = rt('在副本中继续…', 'Continue in a copy…', '複製で続ける…');
+      copy.onclick = () => {
+        if (chatView !== v || v.run) return;
+        if (v.attachments?.length || v.readingImages) return toast(rt('副本首条指令只支持文字，请先移除图片', 'Remove images before copying this text', '画像を削除してから複製してください'), false);
+        openDuplicateSessionDialog(v, $('#chat-prompt').value);
+      };
+      status.append(' ', copy);
+    }
   }
 }
 function updateChatContent(box, paint) {

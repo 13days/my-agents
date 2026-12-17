@@ -232,86 +232,104 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       if (transfer.sessionId) { sessionId = transfer.sessionId; known = true; }
     }
     const nativeOnly = !handoff && known && !!await engine.nativeSessionAvailable?.(sessionId);
-    let model = typeof input.model === 'string' && input.model.trim() && engine.validModel(input.model.trim()) ? input.model.trim() : '';
-    const requestedModel = model;
-    if (nativeOnly) { model = ''; effort = ''; }
-    else if (!model && resolveModel) model = await resolveModel({ engine: engineId, sessionId: sessionId || requested, accountId: input.accountId, node: nodeId }) || '';
-    const buffered = [];
-    let run = null, idleTimer;
-    const emit = (event, data) => {
-      const payload = { timestamp: new Date().toISOString(), ...data, ...(session?.currentId && !data.messageId ? { messageId: session.currentId } : {}) };
-      if (!run) return void buffered.push([event, payload]);
-      if (run.job.closed || run.stopped) return;
-      if ((event === 'tool' || event === 'tool_result') && resolveToolModel) {
-        const observed = resolveToolModel(run.id, payload.callId || payload.id);
-        if (observed?.model && (observed.modelSource === 'response' || payload.modelSource !== 'response')) Object.assign(payload, observed);
-      }
-      run.job.publish(event, payload);
-      try { history.record?.(run.id, event, payload); } catch (error) { log.warn?.(error.message); }
-    };
-    const armIdle = () => {
-      clearTimeout(idleTimer);
-      if (!session || session.busy) return;
-      idleTimer = setTimeout(() => {
-        if (!session.busy) {
-          if (run) run.closing = true;
-          session.close();
-        }
-      }, idleMs);
-      idleTimer.unref?.();
-    };
-    let resolveClosed, sessionEnded = false;
-    const closed = new Promise(resolve => { resolveClosed = resolve; });
-    const onClosed = (receipt) => {
-      sessionEnded = true; resolveClosed();
-      clearTimeout(idleTimer);
-      if (!run || run.job.closed) return;
-      if (receipt?.stopped) markStopped(run);
-      history.record?.(run.id, 'end', {}); run.job.close();
-      const current = run;
-      const retention = setTimeout(() => { if (current && runs.get(current.id) === current) runs.delete(current.id); }, retentionMs);
-      retention.unref?.();
-    };
-    let session;
-    cancelled();
-    session = await engine.open({ host, sessionId, resume: known, nativeOnly, cwd, model, effort, useAccountModel: !requestedModel && !nativeOnly, accountId: input.accountId, emit, onIdle: armIdle, onClosed });
-    if (preparation.controller.signal.aborted) { session.close(); cancelled(); }
-    const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });
-    let realId, readyTimer;
-    try {
-      if (transfer) emit('warning', { kind: 'session_handoff', messageId: turn.messageId, warning: transfer.warning });
-      emit('input', { id: turn.messageId, prompt: turn.prompt, images: turn.images });
-      if (session.retainedModel !== undefined) {
-        model = session.retainedModel;
-        const effortChanged = effort !== (session.retainedEffort || '');
-        effort = session.retainedEffort || '';
-        if ((requestedModel || effortChanged) && !nativeOnly) emit('warning', { messageId: turn.messageId, kind: 'retained_model', warning: '已接续正在执行的任务，本次追加沿用原模型和推理强度。任务空闲后可切换。' });
-      }
-      session.submit(turn.messageId, turn, false);
-      realId = await Promise.race([session.ready, new Promise((_, reject) => { readyTimer = setTimeout(() => reject(httpError(503, `${engine.meta.label} 启动超时（${Math.round(readyTimeoutMs / 1000)} 秒内未创建会话）`)), readyTimeoutMs); readyTimer.unref?.(); })]);
-    } catch (e) {
-      const pending = buffered.find(([event, data]) => event === 'error' && data.delivery === 'unknown' && data.messageId === turn.messageId);
-      if (pending) throw Object.assign(httpError(503, pending[1].error), { delivery: 'unknown' });
-      session.stop();
-      throw e.status ? e : httpError(503, e.message);
-    } finally { clearTimeout(readyTimer); preparation.controller.signal.removeEventListener('abort', cancelLaunch); }
-    cancelled();
-    if (handoff && (realId === requested || (transfer.sessionId && realId !== transfer.sessionId))) {
-      session.stop();
-      throw httpError(409, '目标会话标识不符，投递结果未知，请核对后再继续，未自动重发');
+    try { return await launch(nativeOnly); }
+    catch (error) {
+      // A terminal may load the thread between the initial probe and CLI resume.
+      // Only a proven non-delivery can switch to that same thread's native queue.
+      if (engineId !== 'codex' || !known || handoff || nativeOnly ||
+          error.code !== 'CODEX_WRITER_BUSY' || error.delivery !== 'not_sent') throw error;
+      cancelled();
+      const loaded = await engine.nativeSessionAvailable?.(sessionId);
+      cancelled();
+      if (!loaded) throw error;
+      return launch(true, true);
     }
-    if (requested && realId !== requested) { aliases.set(requested, realId); if (location?.handoff) handoffAliases.add(requested); }
-    history.touch(realId, { engine: engineId, node: host.id, ...(location?.machineId ? { machineId: location.machineId } : {}), cwd, worktree, workspaceId: location?.workspaceId, handoff: location?.handoff, prompt: turn.prompt, created: !known });
 
-    const jobMeta = { ...(resumeFrom && { resumedFrom: resumeFrom }), conversationId: record?.conversationId || realId, ...(session.proxyMode && {proxyMode:session.proxyMode}), routed: !!session.routed, nativeAttached: !!session.nativeAttached, engine: engineId, node: host.id, machineId: location?.machineId, workspaceId: location?.workspaceId, handoff: location?.handoff, cwd, worktree, effort: session.nativeAttached ? '' : effort, model: session.nativeAttached ? '' : model, requestedModel: session.retainedModel !== undefined && requestedModel ? model : requestedModel, sessionId: realId, jobId: record?.id || crypto.randomUUID() };
-    rememberDirectory(jobMeta);
-    if (record) runStore.update(record.id, { state: 'running', sessionId: realId, engine: engineId, node: host.id, jobMeta });
-    const job = createChatJob(jobMeta, { journal: record ? runStore.journal(record.id) : null });
-    run = { id: realId, engine: engineId, node: host.id, job, session, closed, baseHistory, baseMessages: baseHistory?.messages || [], stopped: false, requestedId: requested };
-    runs.set(realId, run);
-    for (const [event, data] of buffered.splice(0)) emit(event, data);
-    if (sessionEnded) onClosed();
-    return { sessionId: realId, run };
+    // Each attempt owns its callbacks and pre-ready events. Late events from
+    // the rejected CLI must never close or appear in the attached session.
+    async function launch(nativeOnly, recoveringWriter = false) {
+      let model = typeof input.model === 'string' && input.model.trim() && engine.validModel(input.model.trim()) ? input.model.trim() : '';
+      const requestedModel = model;
+      if (nativeOnly) { model = ''; effort = ''; }
+      else if (!model && resolveModel) model = await resolveModel({ engine: engineId, sessionId: sessionId || requested, accountId: input.accountId, node: nodeId }) || '';
+      const buffered = [];
+      let run = null, idleTimer;
+      const emit = (event, data) => {
+        const payload = { timestamp: new Date().toISOString(), ...data, ...(session?.currentId && !data.messageId ? { messageId: session.currentId } : {}) };
+        if (!run) return void buffered.push([event, payload]);
+        if (run.job.closed || run.stopped) return;
+        if ((event === 'tool' || event === 'tool_result') && resolveToolModel) {
+          const observed = resolveToolModel(run.id, payload.callId || payload.id);
+          if (observed?.model && (observed.modelSource === 'response' || payload.modelSource !== 'response')) Object.assign(payload, observed);
+        }
+        run.job.publish(event, payload);
+        try { history.record?.(run.id, event, payload); } catch (error) { log.warn?.(error.message); }
+      };
+      const armIdle = () => {
+        clearTimeout(idleTimer);
+        if (!session || session.busy) return;
+        idleTimer = setTimeout(() => {
+          if (!session.busy) {
+            if (run) run.closing = true;
+            session.close();
+          }
+        }, idleMs);
+        idleTimer.unref?.();
+      };
+      let resolveClosed, sessionEnded = false;
+      const closed = new Promise(resolve => { resolveClosed = resolve; });
+      const onClosed = (receipt) => {
+        sessionEnded = true; resolveClosed();
+        clearTimeout(idleTimer);
+        if (!run || run.job.closed) return;
+        if (receipt?.stopped) markStopped(run);
+        history.record?.(run.id, 'end', {}); run.job.close();
+        const current = run;
+        const retention = setTimeout(() => { if (current && runs.get(current.id) === current) runs.delete(current.id); }, retentionMs);
+        retention.unref?.();
+      };
+      let session;
+      cancelled();
+      session = await engine.open({ host, sessionId, resume: known, nativeOnly, recoveringWriter, cwd, model, effort, useAccountModel: !requestedModel && !nativeOnly, accountId: input.accountId, emit, onIdle: armIdle, onClosed });
+      if (preparation.controller.signal.aborted) { session.close(); cancelled(); }
+      const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });
+      let realId, readyTimer;
+      try {
+        if (transfer) emit('warning', { kind: 'session_handoff', messageId: turn.messageId, warning: transfer.warning });
+        emit('input', { id: turn.messageId, prompt: turn.prompt, images: turn.images });
+        if (session.retainedModel !== undefined) {
+          model = session.retainedModel;
+          const effortChanged = effort !== (session.retainedEffort || '');
+          effort = session.retainedEffort || '';
+          if ((requestedModel || effortChanged) && !nativeOnly) emit('warning', { messageId: turn.messageId, kind: 'retained_model', warning: '已接续正在执行的任务，本次追加沿用原模型和推理强度。任务空闲后可切换。' });
+        }
+        session.submit(turn.messageId, turn, false);
+        realId = await Promise.race([session.ready, new Promise((_, reject) => { readyTimer = setTimeout(() => reject(httpError(503, `${engine.meta.label} 启动超时（${Math.round(readyTimeoutMs / 1000)} 秒内未创建会话）`)), readyTimeoutMs); readyTimer.unref?.(); })]);
+      } catch (e) {
+        const pending = buffered.find(([event, data]) => event === 'error' && data.delivery === 'unknown' && data.messageId === turn.messageId);
+        if (pending) throw Object.assign(httpError(503, pending[1].error), { delivery: 'unknown' });
+        if (e.code === 'CODEX_WRITER_BUSY') await session.stop();
+        else session.stop();
+        throw e.status ? e : httpError(503, e.message);
+      } finally { clearTimeout(readyTimer); preparation.controller.signal.removeEventListener('abort', cancelLaunch); }
+      cancelled();
+      if (handoff && (realId === requested || (transfer.sessionId && realId !== transfer.sessionId))) {
+        session.stop();
+        throw httpError(409, '目标会话标识不符，投递结果未知，请核对后再继续，未自动重发');
+      }
+      if (requested && realId !== requested) { aliases.set(requested, realId); if (location?.handoff) handoffAliases.add(requested); }
+      history.touch(realId, { engine: engineId, node: host.id, ...(location?.machineId ? { machineId: location.machineId } : {}), cwd, worktree, workspaceId: location?.workspaceId, handoff: location?.handoff, prompt: turn.prompt, created: !known });
+
+      const jobMeta = { ...(resumeFrom && { resumedFrom: resumeFrom }), conversationId: record?.conversationId || realId, ...(session.proxyMode && {proxyMode:session.proxyMode}), routed: !!session.routed, nativeAttached: !!session.nativeAttached, engine: engineId, node: host.id, machineId: location?.machineId, workspaceId: location?.workspaceId, handoff: location?.handoff, cwd, worktree, effort: session.nativeAttached ? '' : effort, model: session.nativeAttached ? '' : model, requestedModel: session.retainedModel !== undefined && requestedModel ? model : requestedModel, sessionId: realId, jobId: record?.id || crypto.randomUUID() };
+      rememberDirectory(jobMeta);
+      if (record) runStore.update(record.id, { state: 'running', sessionId: realId, engine: engineId, node: host.id, jobMeta });
+      const job = createChatJob(jobMeta, { journal: record ? runStore.journal(record.id) : null });
+      run = { id: realId, engine: engineId, node: host.id, job, session, closed, baseHistory, baseMessages: baseHistory?.messages || [], stopped: false, requestedId: requested };
+      runs.set(realId, run);
+      for (const [event, data] of buffered.splice(0)) emit(event, data);
+      if (sessionEnded) onClosed();
+      return { sessionId: realId, run };
+    }
   }
 
   // Serialize changes per job. A delayed executor acknowledgement cannot edit its successor.

@@ -270,3 +270,7 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 `workspaces check` 和启动准备中的目录、会话存在性和终端状态查询可经受信的非见证成员转发一跳。执行机不变；任务查找、启动、输入、工作区创建和审批不经第三方重放。同机同目录续聊可复用上次启动记录，新进程启动前仍在执行机核验路径。
 
 `chat start` 返回 `delivery:not_sent` 表示准备探测未通过，恢复后可用新 `messageId` 提交原输入。`delivery:unknown` 表示启动、接续或提交未获确认；先用 `jobs list`、会话历史和运行状态核对，不能仅因超时再次发送。已进入事件流时，查看对应 `error` 事件；`chat send` 补充输入也可能收到投递状态。后台任务用 `jobs show` 查看异常投递标记，或用 `jobs result` 指定 `--message-id` 核对该轮。网页沿用自动草稿恢复规则，不会后台重发。
+
+## Codex 写入冲突
+
+当原终端在启动期间加载同一会话，面板会在确认原请求未投递后重新检查一次原生队列。仍无法接入时，`chat.start` 返回 HTTP 409、`code=CODEX_WRITER_BUSY`、`delivery=not_sent`。在原终端继续，或等待释放后手动重试。不要对投递未知的请求自动重发。

@@ -521,3 +521,46 @@ test('reading a historical job does not replace the current session owner', asyn
   assert.ok(manager.get(old.id).recovered); assert.equal(manager.get(sessionId),run);
   assert.ok(manager.running().includes(sessionId)); assert.equal(manager.stop(sessionId),true);
 });
+
+test('a rejected Codex resume rechecks only the original native queue and isolates old callbacks', async t => {
+  for (const state of ['loaded','unavailable','unknown']) {
+    const {manager,registry,opened} = setup();
+    t.after(()=>manager.shutdown());
+    const adapter = fakeEngine('codex','discovered',opened);
+    const open = adapter.open;
+    let probes=0, submissions=0, late;
+    adapter.nativeSessionAvailable=async()=>++probes===2 && state!=='unavailable';
+    adapter.open=async options=>{
+      if (options.nativeOnly) {
+        assert.equal(options.sessionId,'existing-thread');
+        assert.equal(options.model,'');
+        const session=await open(options);
+        return {...session,nativeAttached:true};
+      }
+      late=options;
+      return {
+        ready:Promise.reject(Object.assign(Error('busy'),{code:'CODEX_WRITER_BUSY',delivery:state==='unknown'?'unknown':'not_sent',status:409})),
+        submit(){ submissions++; options.emit('error',{error:'busy'}); },
+        stop(){ options.onClosed(); }
+      };
+    };
+    registry.register(adapter);
+    const start=manager.start({engine:'codex',sessionId:'existing-thread',prompt:'continue',cwd:os.tmpdir(),model:'override'});
+    if(state==='loaded'){
+      const {run}=await start;
+      late.onClosed();
+      assert.equal(run.job.closed,false);
+      assert.equal(run.job.meta.nativeAttached,true);
+      assert.equal(run.id,'existing-thread');
+      assert.equal(opened.length,1);
+      assert.equal(run.job.events.filter(x=>x.event==='input').length,1);
+      assert.ok(!run.job.events.some(x=>x.event==='error'));
+    } else {
+      await assert.rejects(start,{status:409,code:'CODEX_WRITER_BUSY'});
+      assert.equal(opened.length,0);
+    }
+    assert.equal(probes,state==='unknown'?1:2);
+    assert.equal(submissions,1);
+    await settle();
+  }
+});

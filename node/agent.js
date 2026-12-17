@@ -114,7 +114,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     } catch (error) { notify('session.failed', { error: error.message }); notify('session.closed'); throw error; }
     if (routeEnv && !session.nativeAttached) session.proxyMode = proxyPlan ? 'executor' : 'relay';
     sessions.set(sid, session);
-    Promise.resolve(session.ready).then(realId => notify('session.ready', { id: realId }), e => notify('session.failed', { error: e?.message || String(e) }));
+    Promise.resolve(session.ready).then(realId => notify('session.ready', { id: realId }), e => notify('session.failed', { error: e?.message || String(e), ...(e?.delivery === 'not_sent' && { delivery:e.delivery, code:e.code, status:e.status }) }));
     return { proxyMode: session.proxyMode, routed: !!session.routed, nativeAttached: !!session.nativeAttached };
   });
   peer.handle('session.submit', ({ sid, turnId, input, steer, accept }) => {

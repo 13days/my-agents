@@ -71,7 +71,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     try { proc = spawnImpl(cli, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (e) { for (const file of files) fs.rm(file, { force: true }, () => {}); finish({ error: `无法启动 Codex：${e.message}` }); return; }
     child = proc;
-    let buffer = '', completed = false, failed = '';
+    let buffer = '', completed = false, failed = '', started = false;
     const tools = new Set(), summaries = new Map();
     const prefix = `${entry.id.slice(0, 8)}-`;
     const warn = message => {
@@ -81,6 +81,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     };
     const line = text => {
       let msg; try { msg = JSON.parse(text); } catch { return; }
+      if (/^(thread\.started|turn\.|item\.)/.test(msg.type)) started = true;
       if (msg.type === 'thread.started' && msg.thread_id) {
         if (!threadId) { threadId = msg.thread_id; onThread?.(threadId); resolveReady(threadId); }
       } else if (msg.type === 'item.started' || msg.type === 'item.updated' || msg.type === 'item.completed') {
@@ -127,6 +128,14 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
       if (buffer.trim()) line(buffer.trim());
       for (const file of files) fs.rm(file, { force: true }, () => {});
       child = null;
+      // Only an explicit rejection for this exact thread, before any turn activity,
+      // proves that it is safe to submit to the original daemon instead.
+      if (!threadId && resumeId && !started && !stopped && !entry.interrupted && !signal && code > 0 &&
+          (stderr + '\n' + failed).includes('thread-store conflict: thread ' + resumeId + ' already has an active writer')) {
+        const error = Object.assign(new Error(writerHint), { status:409, code:'CODEX_WRITER_BUSY', delivery:'not_sent' });
+        rejectReady(error);
+        return finish({ error:error.message });
+      }
       if (!threadId) rejectReady(new Error(explainCodexError(failed || spawnError || stderr.trim().slice(-2000)) || `Codex 未能创建会话（${signal || `状态码 ${code}`}）`));
       if (entry.interrupted || stopped) return finish({ interrupted: true });
       if (failed) return finish({ error: failed });
@@ -168,14 +177,14 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     get stderr() { return stderr; },
   };
 }
-// CLI 原始报错前补一句能操作的中文说明
+const writerHint = '原 Codex 会话正被占用，消息未发送。请在原终端继续，或等任务结束并退出该会话后重试。未复制会话。';
 const ERROR_HINTS = [
-  [/already has an active writer/, '这个 Codex 会话正在别处打开，但当前节点未连接到它的原生 daemon。请检查原会话所在机器的 Codex daemon；本次未复制会话，也未关闭原终端。'],
   [/modelProviderMismatch|your current provider is/, '这个会话创建时用的模型提供方与当前不同，无法续接。请新开一个对话。'],
   [/\b401\b|Unauthorized|not logged in/i,'Codex 登录可能已失效，请在终端运行 codex login 后重试。'],
 ];
 function explainCodexError(error) {
   if (!error) return error;
+  if (/already has an active writer/i.test(error)) return '原 Codex 会话正被占用，请在原终端核对进度后继续。';
   const login = codexLoginHint(error);
   if (login !== error) return login;
   const hint = ERROR_HINTS.find(([re]) => re.test(error))?.[1];

@@ -4026,7 +4026,7 @@ const server = http.createServer(async (req, res) => {
         return subscribeChat(run, req, res, url);
       } catch (e) {
         if (!e.status) console.warn('会话启动失败：', e.message);
-        return sendJSON(res, e.status || 400, { error: e.message, ...(e.delivery && {delivery:e.delivery}) });
+        return sendJSON(res, e.status || 400, { error: e.message, ...(e.delivery && {delivery:e.delivery}), ...(e.code === 'CODEX_WRITER_BUSY' && {code:e.code}) });
       } finally { pendingChatInputs--; }
     }
 

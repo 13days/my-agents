@@ -32,6 +32,7 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
     if (url.endsWith('/model-state')) return route.fulfill({json:{sessionId:'saved',engine:'codex',mode:'panel',effort:'medium'}});
     if (url === '/api/chat' && req.method()==='POST') {
       sent.push(req.postDataJSON());
+      if (sent.length > 1) return route.fulfill({status:503,json:{error:'thread-store conflict: thread saved already has an active writer'}});
       return route.fulfill({status:400,json:{error:'fixture'}});
     }
     if (url.startsWith('/api/')) return route.fulfill({json:{items:[],routes:{},accounts:[]}});
@@ -123,6 +124,18 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
   await prompt.press('Enter');
   assert.equal(await prompt.inputValue(),'续聊\n');
   assert.equal(sent.length,1);
+  await prompt.fill('review this change');
+  await page.locator('#chat-send').tap();
+  const recovery = page.locator('#chat-status button');
+  await recovery.waitFor({state:'visible'});
+  assert.equal(await prompt.inputValue(),'review this change');
+  assert.doesNotMatch(await page.locator('#chat-status').innerText(),/503|active writer/);
+  await recovery.tap();
+  assert.equal(await page.locator('#dup-note').inputValue(),'review this change');
+  assert.equal(await page.locator('#dup-submit').innerText(),'Create copy and send');
+  await page.locator('#dup-cancel').tap();
+  assert.equal(sent.length,2);
+  assert.equal(await prompt.inputValue(),'review this change');
   // Check actual hit areas, including when stop and queue are visible together.
   await page.setViewportSize({width:320,height:740});
   for (const scale of [85,100,150]) {
