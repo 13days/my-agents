@@ -2158,7 +2158,7 @@ function renderList({ revealCurrent = false } = {}) {
     .filter(it => !kw || (state.type === 'sessions' ? (it.stages || [it]).some(row => kw.trim().split(/\s+/).every(word => [row.name, row.description, row.key, row.cwd, row.gitBranch, ...sessionTagView.forItem(it).map(tag => tag.name)].filter(Boolean).join(' ').toLowerCase().includes(word))) : it.name.toLowerCase().includes(kw) || (it.description || '').toLowerCase().includes(kw)));
   if (state.type === 'sessions') visibleItems.sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
   const isSessionList = state.type === 'sessions';
-  const ordinary = isSessionList ? sessionLibrary.layout(visibleItems,fragment,makeRow,revealCurrent) : visibleItems;
+  const ordinary = isSessionList ? sessionLibrary.layout(visibleItems,fragment,makeRow) : visibleItems;
   const isCurrent = item => item.key === state.current || item.stages?.some(stage => stage.key === state.current);
   const pageKey = JSON.stringify([state.type, state.resourceEngine, state.scope, state.origin, kw, sessionEngine, sessionLibrary.mode(), sessionTagView.filterKey()]);
   const samePage = listPage.key === pageKey;

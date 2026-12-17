@@ -180,7 +180,7 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 ### 对话文件夹与收藏
 
-`my-agents remote folders list` 的 `folders` 包含全部文件夹。「收藏」是始终保留的默认文件夹，`defaultFolderId` 指向它。`locations` 将会话 ID 映射到唯一的文件夹 ID。`marks` 为旧客户端提供默认文件夹成员的收藏时间。`folders edit` 使用管理授权。
+`my-agents remote folders list` 的 `folders` 包含全部文件夹。网页的展开和收起状态保存在当前浏览器中。连到同一面板的其他设备可以独立设置。「收藏」是始终保留的默认文件夹，`defaultFolderId` 指向它。`locations` 将会话 ID 映射到唯一的文件夹 ID。`marks` 为旧客户端提供默认文件夹成员的收藏时间。`folders edit` 使用管理授权。
 
 ```bash
 my-agents remote folders edit --action create --name 产品需求

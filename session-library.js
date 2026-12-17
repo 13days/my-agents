@@ -1,25 +1,42 @@
-// Folder membership is shared by the panel. Expansion belongs to this page instance.
+// Folder membership is shared by the panel. Only explicit open/close choices persist in this browser.
 function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow, activeId = null }) {
   let catalog = ConversationState.sessionFolderCatalog();
-  const expanded = new Set(), userCollapsed = new Set(), limits = new Map(), batchSize = 80;
-  let mode = localStorage.getItem('panel-session-grouping') === 'tags' ? 'tags' : 'list';
-  const keys = item => tags.keys(item);
-  function ensureDefaultOpen() {
-    if (catalog.defaultFolderId) {
-      const defKey = 'folder:' + catalog.defaultFolderId;
-      if (!userCollapsed.has(defKey)) expanded.add(defKey);
+  const expansionKey = 'panel-session-expansion';
+  const preferences = new Map(), expanded = new Set(), limits = new Map(), batchSize = 80;
+  let mode = 'list';
+  try {
+    if (localStorage.getItem('panel-session-grouping') === 'tags') mode = 'tags';
+    const saved = JSON.parse(localStorage.getItem(expansionKey) || '{}');
+    for (const [key, open] of Object.entries(saved)) {
+      if (/^(folder|tag):/.test(key) && typeof open === 'boolean') preferences.set(key, open);
     }
+  } catch { /* Storage can be unavailable or contain an invalid preference. */ }
+  function saveExpansion() {
+    try { localStorage.setItem(expansionKey, JSON.stringify(Object.fromEntries(preferences))); }
+    catch { /* Keep the in-memory choice when browser storage is full. */ }
   }
-  ensureDefaultOpen();
+  const keys = item => tags.keys(item);
+  function isOpen(key) {
+    return preferences.get(key) ?? (key === 'folder:' + catalog.defaultFolderId || expanded.has(key));
+  }
   function sync(next) {
     if (!next || next.revision < catalog.revision) return false;
     next = ConversationState.sessionFolderCatalog(next);
     if (next.revision === catalog.revision && JSON.stringify(next.locations) === JSON.stringify(catalog.locations) && JSON.stringify(next.folders) === JSON.stringify(catalog.folders)) {
-      ensureDefaultOpen();
       return false;
     }
+    if (next.revision >= 0) {
+      const current = new Set(next.folders.map(folder => 'folder:' + folder.id));
+      let removed = false;
+      for (const folder of catalog.folders) {
+        const key = 'folder:' + folder.id;
+        if (current.has(key)) continue;
+        expanded.delete(key); limits.delete(key);
+        if (preferences.delete(key)) removed = true;
+      }
+      if (removed) saveExpansion();
+    }
     catalog = next;
-    ensureDefaultOpen();
     return true;
   }
   function location(item) {
@@ -51,7 +68,8 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       b.setAttribute('aria-pressed',String(value === mode));
       b.onclick = () => {
         if (mode === value) return;
-        mode = value; localStorage.setItem('panel-session-grouping',mode);
+        mode = value;
+        try { localStorage.setItem('panel-session-grouping',mode); } catch { /* Page only. */ }
         toolbar(host,true); changed(); b.focus({preventScroll:true});
       };
     }
@@ -135,7 +153,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     }
     section.append(header,body);
     const draw = () => {
-      const open = expanded.has(key);
+      const open = isOpen(key);
       toggle.setAttribute('aria-expanded',String(open)); body.hidden = !open;
       body.replaceChildren();
       if (open) {
@@ -148,8 +166,8 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       }
     };
     toggle.onclick = () => {
-      if (expanded.has(key)) { expanded.delete(key); userCollapsed.add(key); }
-      else { expanded.add(key); userCollapsed.delete(key); }
+      preferences.set(key, !isOpen(key));
+      saveExpansion();
       draw();
     };
     if (onDrop) {
@@ -179,7 +197,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     }
     append(0,limits.get(key) || batchSize);
   }
-  function layout(items,fragment,makeRow,revealCurrent) {
+  function layout(items,fragment,makeRow) {
     const buckets = new Map();
     const add = (id,item) => { if (!buckets.has(id)) buckets.set(id,[]); buckets.get(id).push(item); };
     if (mode === 'tags') {
@@ -201,14 +219,12 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       const id = location(item);
       if (id) add(id,item); else ordinary.push(item);
     }
-    ensureDefaultOpen();
     const currentId = activeId?.() || '';
     for (const folder of catalog.folders) {
       const rows = buckets.get(folder.id) || [], key = 'folder:'+folder.id;
-      if (currentId && (revealCurrent || !userCollapsed.has(key))) {
+      if (currentId && preferences.get(key) !== false) {
         const at = rows.findIndex(item => item.key === currentId || keys(item).includes(currentId));
         if (at >= 0) {
-          userCollapsed.delete(key);
           expanded.add(key);
           if (at >= (limits.get(key) || batchSize)) limits.set(key, (Math.floor(at / batchSize) + 1) * batchSize);
         }
