@@ -1,25 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
 const { rotateLogCopyTruncate } = require('./safe-fs');
-
-const exec = promisify(execFile);
-
-async function dirSizeBytes(dir) {
-  let total = 0;
-  let entries;
-  try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return 0; }
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) total += await dirSizeBytes(full);
-    else if (entry.isFile()) {
-      try { total += (await fs.promises.stat(full)).size; } catch {}
-    }
-  }
-  return total;
-}
 
 async function pruneOldFiles(root, maxAgeMs, nowMs) {
   let reclaimedBytes = 0, removed = 0;
@@ -83,12 +65,13 @@ async function pruneOrphanTmps(dir, nowMs, maxAgeMs = 60 * 60 * 1000) {
   return { removed, reclaimedBytes };
 }
 
-// Inspect workspaces/: only auto-remove failed half-created directories (>2h without .git)
-// or idle (>worktreeTtlDays) worktrees that are strictly clean (no uncommitted changes and
-// no unmerged commits vs their merge-base). Dirty worktrees are NEVER deleted automatically.
-async function inspectAndCleanWorkspaces(baseDir, { nowMs, worktreeTtlDays = 7, activePaths = new Set(), gitExec = exec } = {}) {
-  const dirtyWorktrees = [];
-  let removed = 0, reclaimedBytes = 0, totalWorktrees = 0;
+// Workspaces are user data, not a cache. Neither age nor a clean Git status
+// proves that a directory is disposable (ignored files, detached HEAD, other
+// processes, non-Git projects). Report stale paths without walking their trees.
+async function inspectAndCleanWorkspaces(baseDir, { nowMs, worktreeTtlDays = 7, activePaths = new Set() } = {}) {
+  const dirtyWorktrees = [], active = [...activePaths].filter(Boolean);
+  const removed = 0, reclaimedBytes = 0;
+  let totalWorktrees = 0;
   let repos;
   try { repos = await fs.promises.readdir(baseDir, { withFileTypes: true }); } catch { return { removed, reclaimedBytes, totalWorktrees, dirtyWorktrees }; }
   const ttlMs = worktreeTtlDays * 24 * 60 * 60 * 1000;
@@ -101,39 +84,12 @@ async function inspectAndCleanWorkspaces(baseDir, { nowMs, worktreeTtlDays = 7, 
       if (!child.isDirectory()) continue;
       const target = path.join(repoDir, child.name);
       totalWorktrees++;
-      if (activePaths.has(target)) continue;
+      if (active.some(cwd => cwd === target || cwd.startsWith(target + path.sep))) continue;
       let st;
-      try { st = await fs.promises.stat(target); } catch { continue; }
+      try { st = await fs.promises.lstat(target); } catch { continue; }
       const ageMs = nowMs - st.mtimeMs;
-      const gitMarker = path.join(target, '.git');
-      if (!fs.existsSync(gitMarker)) {
-        if (ageMs >= 2 * 60 * 60 * 1000) {
-          const bytes = await dirSizeBytes(target);
-          try { await fs.promises.rm(target, { recursive: true, force: true }); removed++; reclaimedBytes += bytes; totalWorktrees--; } catch {}
-        }
-        continue;
-      }
-      if (ageMs < ttlMs) continue;
-      let dirty = true;
-      try {
-        const status = (await gitExec('git', ['-C', target, 'status', '--porcelain'], { timeout: 10000 })).stdout.trim();
-        if (!status) {
-          // Check if the worktree branch has any commits not reachable from origin/HEAD or main/master.
-          const unpushed = (await gitExec('git', ['-C', target, 'log', '--branches', '--not', '--remotes', '--oneline', '-n', '1'], { timeout: 10000 })).stdout.trim();
-          dirty = !!unpushed;
-        }
-      } catch {
-        dirty = true;
-      }
-      if (dirty) {
-        const bytes = await dirSizeBytes(target);
-        dirtyWorktrees.push({ path: target, bytes, ageDays: Math.floor(ageMs / 86400000) });
-      } else {
-        const bytes = await dirSizeBytes(target);
-        try {
-          await fs.promises.rm(target, { recursive: true, force: true });
-          removed++; reclaimedBytes += bytes; totalWorktrees--;
-        } catch {}
+      if (st.isDirectory() && ageMs >= ttlMs) {
+        dirtyWorktrees.push({ path:target, ageDays:Math.floor(ageMs / 86400000), reviewOnly:true });
       }
     }
   }
@@ -189,7 +145,7 @@ function createDiskJanitor({ dir, claudeDir = dir, tmpDir = os.tmpdir(), interva
         detail.capturesReclaimedBytes = capReclaimed || 0;
       }
 
-      // 6. Inspect & safely clean idle clean worktrees (never auto-delete dirty worktrees).
+      // 6. Report only. Even emergency cleanup must not remove user directories.
       const activePaths = new Set(hooks.activeWorktreePaths?.() || []);
       const ws = await inspectAndCleanWorkspaces(path.join(dir, 'workspaces'), { nowMs, worktreeTtlDays: emergency ? 3 : 7, activePaths });
       reclaimedBytes += ws.reclaimedBytes;

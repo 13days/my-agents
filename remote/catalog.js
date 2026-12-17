@@ -122,7 +122,7 @@ function group(area, rows) {
 }
 group('panel', [
   ['health','GET','health','运行版本、集群与任务状态','','read'],
-  ['clean','POST','health/clean','执行磁盘清理'],
+  ['clean','POST','health/clean','执行磁盘清理，工作区只报告、不删除'],
   ['settings','GET','panel-config','读取面板偏好'], ['configure','PUT','panel-config','更新面板偏好','JSON 配置对象'],
   ['views','GET','agent-views','网页工作区和交互视图链接（含远程接入下的飞书、企业微信、外部 Agent 和「浏览器打开」，以及按工具区分账号、终端和用量的接入页、支持中文、英文、日文即时切换并保留当前输入和运行状态的对话视图（新对话与续聊共用项目和引擎面包屑及输入工具栏，可选机器、目录、模型和代理账号，Codex 与 Claude Code 可在模型旁或模型浮窗选择推理强度，窄屏通过「更多操作」打开详情、产物、分屏和显示设置，同步历史或加载更早消息时保持阅读位置）、按浏览器保存选择的主题画廊和自选背景图（在显示菜单上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
   ['themes','GET','themes','列出面板主题、多语言名称、明暗模式、可选的预览色 preview 和公共配色标记 palette','','read'],
@@ -161,11 +161,11 @@ group('tags', [['list','GET','session-tags','列出标签、会话绑定和 AI �
 group('search', [['messages','GET','search','跨项目搜索历史问答','?q (必填), engine, before','read']]);
 group('jobs', [
   ['submit','POST','agent-jobs','后台启动或接续并返回持久任务标识。新任务默认使用原目录','prompt, messageId (重试键), sessionId?, engine?, machineId?, workspaceId?, cwd?, model?, worktree? (默认 false)','project'],
-  ['show','GET','agent-jobs/:id','读取指定任务的状态、异常投递标记及会话链接','','project'],
-  ['result','GET','agent-jobs/:id/result','读取指定一轮的答复、错误和产物','?messageId (默认首轮)','project'],
+  ['show','GET','agent-jobs/:id','读取整个任务的状态、异常投递标记及会话链接；有待执行消息时保持运行中','','project'],
+  ['result','GET','agent-jobs/:id/result','按消息读取指定一轮的答复、错误和产物','?messageId (默认首轮)','project'],
   ['events','GET','agent-jobs/:id/events','分页读取指定任务持久事件','?after (数字游标), limit','project'],
-  ['input','POST','agent-jobs/:id/input','向同一运行中的任务补充消息','prompt, messageId, mode? (insert/queue/steer)','project'],
-  ['stop','POST','agent-jobs/:id/stop','按任务标识停止对应执行','','project'],
+  ['input','POST','agent-jobs/:id/input','向同一运行中的任务补充消息，等待投递回执，结果未知时先核对任务','prompt, messageId, mode? (insert/queue/steer)','project'],
+  ['stop','POST','agent-jobs/:id/stop','按任务标识停止对应执行，远程运行中的会话需等待执行机关闭回执','','project'],
   ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors），对应网页「会话动态 → 子任务 / 监控」。规划步骤来自已加载的会话工具记录，上下文用量来自请求诊断','?localOnly=1','read'],
 ]);
 group('chat', [
@@ -173,9 +173,9 @@ group('chat', [
   ['active','GET','chat/status','列出运行中会话 ID，面板主人可查询集群执行器、代理模式、控制连接和失联轮次 stopTarget','?cluster=1','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
   ['effort','POST','chat/:id/effort','变更当前代理任务后续模型请求的推理强度，applied=false 时保留原设置','jobId, effort (low|medium|high|xhigh，空字符串恢复默认)'],
   ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息，投递未知时先核对记录','prompt, messageId, mode?, jobId?, resumeIfClosed?'],
-  ['stop','POST','chat/:id/stop','停止会话任务，可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次；失联执行器仅限面板主人且必须传三项','jobId?, messageId?, nativeAttached?'],
+  ['stop','POST','chat/:id/stop','停止会话任务，远程运行中的会话需等待关闭回执；可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次；失联执行器仅限面板主人且必须传三项','jobId?, messageId?, nativeAttached?'],
   ['permission','POST','chat/:id/permission','回答引擎的审批请求','id, behavior'],
-  ['clear-pending','POST','chat/:id/clear-pending','清理待接收输入','ids[]'],
+  ['clear-pending','POST','chat/:id/clear-pending','清理待接收输入；需断开远端会话时等待关闭回执','ids[]'],
 ]);
 group('workspaces', [
   ['list','GET','workspaces','已配置的项目、机器和目录'],['save','PUT','workspaces','更新项目映射或默认目录','projects[], previousProjects? | directory | defaultMachine'],
@@ -240,8 +240,8 @@ group('assistant', [
   ...[['review','处理建议','action, sessionId?'],['feedback','记录核对反馈','反馈对象'],['learning','调整学习记录','enabled']].map(([n,s,b])=>[n,'POST','heartflow/'+n+'/:id',s,b]),
 ]);
 group('agent-auth',[['start','POST','agent-auth/start','发起外部 Agent 设备码配对','name?, clientHost?, role?, publicKey?, coldStart?'],['inspect','GET','agent-auth/inspect/:code','查询配对核对码公开信息','','read'],['poll','POST','agent-auth/poll','轮询配对审批状态并一次性换取凭据','deviceCode'],['fulfill','POST','agent-auth/fulfill','冷启动向暗号板回传端到端加密凭据','userCode, sealed'],['approve','POST','agent-auth/approve','批准外部 Agent 接入','userCode, role?, workspaceId?'],['deny','POST','agent-auth/deny','拒绝外部 Agent 接入','userCode']]);
-group('selfheal',[['status','GET','selfheal','自愈状态：故障、修复、上线进度和配置','','read'],['config','PUT','selfheal','调整自愈配置','enabled?, autoFix?, threshold?, maxPerDay?, engine?'],['fix','POST','selfheal/fix/:id','立即为某个故障起草修复'],['review','POST','selfheal/review','批准、驳回或暂缓修复','id, decision'],['deploy','POST','selfheal/deploy','把指定提交灰度上线到所有节点','target']]);
-group('updates',[['status','GET','updates','当前安装与更新状态','','read'],['check','POST','updates/check','检查 GitHub / npm'],['apply','POST','updates/apply','安排空闲时更新','target']]);
+group('selfheal',[['status','GET','selfheal','自愈状态：故障、修复、上线进度和配置，区分 node.runningCommit 与 node.diskCommit','','read'],['config','PUT','selfheal','调整自愈配置','enabled?, autoFix?, threshold?, maxPerDay?, engine?'],['fix','POST','selfheal/fix/:id','立即为某个故障起草修复'],['review','POST','selfheal/review','批准、驳回或暂缓修复','id, decision'],['deploy','POST','selfheal/deploy','把指定提交灰度上线到所有节点','target']]);
+group('updates',[['status','GET','updates','当前安装与更新状态','','read'],['check','POST','updates/check','检查 GitHub / npm'],['apply','POST','updates/apply','安排空闲时更新，安装与重启前暂停接收新任务','target']]);
 group('usage', ['stats','usage','wrapped','voyage','statusline','live'].map(n=>[n,'GET',n,'读取 '+n+' 用量或回顾',n==='wrapped'?'?machineId, days':['stats','voyage'].includes(n)?'?machineId':'','read']));
 group('reports', [
   ['machines','GET','reports/machines','列出各电脑及支持的报告','','read'],
@@ -262,12 +262,12 @@ group('policy', [
   ['save','PUT','policy','保存全局安全策略规则并同步集群','rules: { allow[], ask[], deny[] }'],
 ]);
 group('schedules', [
-  ['list','GET','schedules','列出定时任务与最近触发状态','','read'],
-  ['create','POST','schedules','创建定时任务（默认禁用，需显式启用）','name, cron, prompt, tz?, enabled?, restartPolicy?, accessGrants?, notifyFeishu?'],
-  ['update','PUT','schedules/:id','更新定时任务配置','name?, cron?, prompt?, tz?, enabled?, restartPolicy?, accessGrants?'],
-  ['enable','POST','schedules/:id/enable','启用定时任务'],
+  ['list','GET','schedules','列出本机计划与最近触发状态，返回 localOnly、canRun；切主不迁移','','read'],
+  ['create','POST','schedules','在当前主节点创建定时任务（默认禁用，需显式启用）','name, cron, prompt, tz?, enabled?, restartPolicy?, accessGrants?, notifyFeishu?'],
+  ['update','PUT','schedules/:id','在当前主节点更新本机计划配置','name?, cron?, prompt?, tz?, enabled?, restartPolicy?, accessGrants?'],
+  ['enable','POST','schedules/:id/enable','在当前主节点启用本机计划'],
   ['disable','POST','schedules/:id/disable','禁用定时任务'],
-  ['run','POST','schedules/:id/run','立即手动触发一次定时任务'],
+  ['run','POST','schedules/:id/run','在当前主节点立即手动触发一次本机计划'],
   ['remove','DELETE','schedules/:id','删除定时任务'],
   ['history','GET','schedules/:id/history','查看定时任务执行历史与事件','?limit','read'],
 ]);

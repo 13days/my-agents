@@ -309,7 +309,12 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
         turn = { model, pinned:!!pinned };
         entry.active.add(turn); entry.latest = turn; entry.lastAt = Date.now();
         live.set(sessionId, entry);
-        res.once('close', () => { entry.active.delete(turn); entry.lastAt = Date.now(); });
+        res.once('close', () => {
+          // latest may outlive the request. Never retain the attempt and its buffers there.
+          turn.switchTo = null;
+          entry.active.delete(turn);
+          entry.lastAt = Date.now();
+        });
       }
       let lastAttemptCaptured = false;
       const fail = (code, message) => {

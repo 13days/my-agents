@@ -735,7 +735,8 @@ body[data-nav-preview="true"] #navToggle { background: var(--hover); }
 .is-expanded-window > .window-expand { display: none; }
 @media (max-width: 560px) { .expanded-dialog { width: calc(100vw - 12px); height: calc(100dvh - 12px); } .expanded-dialog-content { padding: 16px; } }
 
-.expandable-window:is(.card, .chart, .route-account, .chat-message, .bubble) { padding-right: 44px; }
+.expandable-window:is(.card, .chart, .route-account, .chat-message, .bubble),
+#render .chart.expandable-window:is([data-sched], [data-sched-form]) { padding-right: 44px; }
 
 /* Search the current capture, including lazy and collapsed content blocks. */
 .capture-search { display:flex; align-items:center; gap:4px; flex:0 1 400px; min-width:210px; border:1px solid var(--border); border-radius:8px; padding:4px 6px; background:var(--code-bg); }

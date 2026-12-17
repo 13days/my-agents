@@ -81,8 +81,17 @@ function createAccountVault({ dir, secret, fallbackSecret, nodeId, now = Date.no
   }
   state.leases ||= {}; state.codexAccounts ||= {}; state.claudeAccounts ||= {}; state.preferences ||= {};
   function claim(id, until) { state.leases[id] = { holder: nodeId, until, revision: ++state.clock, writer: nodeId }; persist(); }
+  function grantHash(auth) {
+    const grant = auth?.claudeAiOauth?.refreshToken || auth?.tokens?.refresh_token;
+    return typeof grant === 'string' && grant ? digest(grant) : '';
+  }
+  function matchesPrevious(id, auth) {
+    const previousHash = state.rotations[id]?.previousHash;
+    // An explicit import is not a rotation. Two missing grants never match.
+    return !!previousHash && previousHash === grantHash(auth);
+  }
   function rotate(id, auth, previous) {
-    state.rotations[id] = { auth, previousHash: previous?.claudeAiOauth?.refreshToken || previous?.tokens?.refresh_token ? digest(previous.claudeAiOauth?.refreshToken || previous.tokens.refresh_token) : '', revision: ++state.clock, writer: nodeId, at: now() }; persist();
+    state.rotations[id] = { auth, previousHash: grantHash(previous), revision: ++state.clock, writer: nodeId, at: now() }; persist();
   }
   function importCodex(auth, { name = '', origin = nodeId, explicit = false } = {}) {
     const { accountId } = require('./codex-credentials');
@@ -134,9 +143,8 @@ function createAccountVault({ dir, secret, fallbackSecret, nodeId, now = Date.no
   };
   function credential(id, auth) {
     const rotation = state.rotations[id];
-    const grant=auth?.claudeAiOauth?.refreshToken || auth?.tokens?.refresh_token;
-    return rotation && (grant && rotation.previousHash===digest(grant) || issued(rotation.auth)>=issued(auth)) ? rotation.auth : auth;
+    return rotation && (matchesPrevious(id, auth) || issued(rotation.auth) >= issued(auth)) ? rotation.auth : auth;
   }
-  return { generation: () => generation, observe, merge, rotate, credential, importClaude, configureClaude, claudeAccounts: () => state.claudeAccounts, importCodex, configureCodex, preference, preferences: () => state.preferences, codexAccounts: () => state.codexAccounts, claim, rotation: id => state.rotations[id], matchesPrevious: (id, auth) => state.rotations[id]?.previousHash === digest(auth?.claudeAiOauth?.refreshToken || auth?.tokens?.refresh_token), lease: id => state.leases[id], export: () => seal({ ...state, observed: '' }), origins: () => state.origins, file };
+  return { generation: () => generation, observe, merge, rotate, credential, importClaude, configureClaude, claudeAccounts: () => state.claudeAccounts, importCodex, configureCodex, preference, preferences: () => state.preferences, codexAccounts: () => state.codexAccounts, claim, rotation: id => state.rotations[id], matchesPrevious, lease: id => state.leases[id], export: () => seal({ ...state, observed: '' }), origins: () => state.origins, file };
 }
 module.exports = { createAccountVault };

@@ -195,4 +195,45 @@ function createHeartflow({store,source,analyze,sessions,dispatch,observe=()=>nul
     },
   };
 }
-module.exports={createHeartflow};
+// Heartflow polls accepted actions. Keep only bounded per-message cursors and
+// the answer tail; a stopped job has no messageId on its final stop event.
+function createDeliveryObserver(runs) {
+  const cursors = new Map();
+  return ({messageId}) => {
+    const record = runs.byDelivery(messageId);
+    if (!record) return null;
+    const ids = {sessionId:record.sessionId,runId:record.id};
+    let item = cursors.get(messageId);
+    if (item?.runId !== record.id) item = {runId:record.id, seq:0, state:'accepted', result:'', error:''};
+    const journal = runs.journal(record.id);
+    for (;;) {
+      const before = item.seq;
+      for (const {seq,event,data} of journal.read(before,128)) {
+        item.seq = seq;
+        if ((data.messageId || data.id) !== messageId) continue;
+        if (event === 'text') item.result = (item.result + (data.text || '')).slice(-8000);
+        else if (event === 'input' || event === 'turn') {
+          item.state = event === 'turn' ? 'running' : 'accepted'; item.error = '';
+        } else if (event === 'error' || event === 'done' || event === 'stopped') {
+          item.state = data.delivery === 'unknown' || data.terminalTakeover ? 'unknown'
+            : event === 'done' && !data.isError && !data.terminalInterrupted ? 'completed' : 'failed';
+          item.error = data.error || '';
+        }
+      }
+      if (item.seq === before) break;
+    }
+    let {state,error,result} = item;
+    cursors.delete(messageId);
+    if (state !== 'completed' && state !== 'failed') {
+      if (['cancelled','failed'].includes(record.state)) {
+        state = 'failed'; error = record.state === 'cancelled' ? '任务已停止' : record.error || '任务执行失败';
+      } else {
+        if (record.state === 'unknown' || state === 'unknown') { state = 'unknown'; error = '任务结果待核对；未自动重发'; }
+        cursors.set(messageId,item);
+        if (cursors.size > 128) cursors.delete(cursors.keys().next().value);
+      }
+    }
+    return {...ids,state,error,result};
+  };
+}
+module.exports={createHeartflow,createDeliveryObserver};

@@ -66,7 +66,7 @@ function createRemoteIMTurns({ peers, call, ownerOf = () => '', intervalMs = 100
       if (!sessionId) return false;
       const owner = await findOwner(sessionId);
       if (!owner) return false;
-      const res = await call(owner, 'sessions.imStop', { sessionId, input }, { timeout: 8000 }).catch(() => null);
+      const res = await call(owner, 'sessions.imStop', { sessionId, input }, { timeout: 8000 });
       return !!res?.stopped;
     },
     watch(sessionId, listener, { onEnd } = {}) {

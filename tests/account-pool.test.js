@@ -85,6 +85,25 @@ test('credentials replicate encrypted, survive owner loss and restart, and never
   assert.throws(() => createAccountVault({ dir: worker.home, secret: 'wrong-key', nodeId: 'worker' }), /无法解密/);
 });
 
+test('access-only logins survive repeated imports and restart without matching a previous grant', async t => {
+  const login = { tokens: { account_id: 'same-user', access_token: 'access-only' } };
+  const node = fixture(t).add('local', login);
+  const writes = [];
+  node.options.codex.updated = (...args) => writes.push(args);
+  for (let i = 0; i < 2; i++) node.pool.importCodex(structuredClone(login));
+  const pool = createAccountPool(node.options);
+  await pool.refresh();
+  const id = accountId(login, 'chatgpt');
+  assert.equal(pool.codexStatus().accounts.length, 1);
+  assert.equal(pool.codexRoute('chatgpt').headers.authorization, 'Bearer access-only');
+  assert.equal(pool.vault.matchesPrevious(id, login), false);
+  pool.vault.rotate(id, auth('rotated'), auth('previous'));
+  assert.equal(pool.vault.matchesPrevious(id, login), false);
+  assert.equal(pool.vault.matchesPrevious(id, auth('previous')), true);
+  await pool.refresh();
+  assert.deepEqual(writes, []);
+});
+
 test('replicas retain concurrent imports and explicit deletion beats stale offline snapshots', async t => {
   const f = fixture(t), a = f.add('a', auth('shared')), b = f.add('b', auth('shared'));
   const account = (id, token) => ({ id, name: id, url: 'https://api.example.test', token, enabled: true, authType: 'bearer', modelMap: {} });

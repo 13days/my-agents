@@ -200,7 +200,13 @@ function createCaptureStore(file, options) {
       if (needsNewline && segment.bytes) fs.writeSync(fd,'\n');
       needsNewline = false;
       const offset = fs.fstatSync(fd).size;
-      fs.writeFileSync(fd,data);
+      try { fs.writeFileSync(fd,data); }
+      catch (error) {
+        // A partial append must not swallow the next record on recovery.
+        // Keep the torn line for diagnosis; fence it even on an immediate retry.
+        needsNewline = true;
+        throw error;
+      }
       accept(String(rec.id),captureEntry(rec,offset,data.length),segment);
       revision++;
     } finally { segment.bytes=fs.fstatSync(fd).size; fs.closeSync(fd); }

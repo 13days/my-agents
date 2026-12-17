@@ -158,6 +158,19 @@ test('capture-store backs off on ENOSPC without throwing and disk-janitor never 
   const report = await janitor.runOnce({ emergency: false });
   assert.equal(fs.existsSync(dirtyWt), true, 'dirty worktree must NEVER be auto-deleted');
   assert.equal(report.dirtyWorktrees.length, 1);
+  const clean = path.join(wtParent,'clean'), plain = path.join(wtParent,'plain');
+  execFileSync('git', ['-C',repo,'worktree','add','-q','--detach',clean,'HEAD']);
+  fs.mkdirSync(path.join(repo,'.git/info'),{recursive:true});
+  fs.appendFileSync(path.join(repo,'.git/info/exclude'),'\nlocal-only\n');
+  fs.writeFileSync(path.join(clean,'local-only'),'keep'); fs.mkdirSync(plain);
+  for (const cwd of [clean,plain]) fs.utimesSync(cwd,oldTime,oldTime);
+  const safe = createDiskJanitor({dir,claudeDir:dir,tmpDir:path.join(dir,'tmp'),hooks:{activeWorktreePaths:()=>[path.join(dirtyWt,'src')]}});
+  for (const emergency of [false,true]) {
+    const result = await safe.runOnce({emergency});
+    assert.deepEqual(result.dirtyWorktrees.map(x=>x.path).sort(),[clean,plain]);
+    assert.ok(result.dirtyWorktrees.every(x=>x.reviewOnly));
+    assert.ok(fs.existsSync(plain)); assert.equal(fs.readFileSync(path.join(clean,'local-only'),'utf8'),'keep');
+  }
 });
 
 test('health-monitor enforces hysteresis/confirmation and cluster-alert prevents alert storms', async () => {
@@ -238,4 +251,33 @@ test('large disks with ample free space (e.g. 85 GiB free at 86% used) do not tr
   });
   for (let i = 0; i < 5; i++) mon.sample();
   assert.equal(mon.snapshot().level, 'green');
+});
+
+test('a torn capture cannot swallow the immediate retry after segment reclamation', t => {
+  const file = path.join(tmpDir(t,'torn-'),'captures.jsonl'), options = {segmentBytes:256,maxBytes:1024};
+  const store = createCaptureStore(file,options); store.load();
+  store.append({id:1,responseBody:'x'.repeat(220)}); store.append({id:2,responseBody:'second'});
+  const write = fs.writeFileSync; let partial = false;
+  try {
+    fs.writeFileSync = (fd,data,...args) => {
+      if (!partial && typeof fd === 'number' && Buffer.isBuffer(data)) {
+        partial = true; fs.writeSync(fd,data,0,10); throw Object.assign(Error('full'),{code:'ENOSPC'});
+      }
+      return write(fd,data,...args);
+    };
+    assert.equal(store.append({id:3,responseBody:'recovered'}),true);
+  } finally { fs.writeFileSync = write; }
+  assert.equal(partial,true);
+  const reopened = createCaptureStore(file,options); reopened.load(); assert.equal(reopened.get(3).responseBody,'recovered');
+});
+
+test('Heartflow follows an appended message through a lost receipt, recovery and stop', t => {
+  const runs = require('../core/run-store').createRunStore({dir:tmpDir(t,'heart-observe-')});
+  const observe = require('../core/heartflow').createDeliveryObserver(runs);
+  const run = runs.begin({}, {messageId:'first'}), journal = runs.journal(run.id);
+  const d = {messageId:'second'};
+  journal.append('input',{id:'first'}); journal.append('error',{...d,delivery:'unknown'});
+  assert.equal(observe(d).state,'unknown'); journal.append('turn',d);
+  assert.equal(observe(d).state,'running'); journal.append('stopped',{});
+  assert.equal(observe(d).state,'failed');
 });

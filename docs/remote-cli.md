@@ -143,7 +143,7 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 ## 安全策略、定时任务、Skill 校验与 ACP
 
 - **安全策略**：`my-agents remote policy get` 读取全局 `allow` / `ask` / `deny` 规则，`my-agents remote policy save` 保存并同步集群（命中 `ask` 在面板与飞书卡片弹出审批）。
-- **定时任务**：`my-agents remote schedules list|create|update|enable|disable|run|remove|history` 管理单主节点 Cron 定时任务（默认禁用，需显式启用）。
+- **定时任务**：`my-agents remote schedules list|create|update|enable|disable|run|remove|history` 管理当前面板的本机 Cron 计划（默认禁用）。`list` 返回 `localOnly: true` 与 `canRun`。只有有效主节点可以创建、修改、启用和立即执行；其他节点仍可查看列表与历史、停用或删除。切主不会迁移计划、目录或授权；原节点重新成为主节点后恢复执行本机计划。自动触发先持久化当分钟的标记，同分钟重启不会自动重发；标记写入后、实际派发前崩溃可能漏跑，先查历史再决定是否手动补跑。
 - **Skill 校验与 ACP**：`my-agents skill validate [path] [--strict] [--json]` 校验 skill 元数据与工作区符号链接边界；`my-agents acp [--url <panel>]` 启动 stdio JSON-RPC 2.0 ACP 服务（通过 `MY_AGENTS_PANEL_URL` 和 `MY_AGENTS_TOKEN` 鉴权）。
 
 ## 按功能找命令
@@ -165,6 +165,10 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 面板主人可用 `GET /api/sessions/:id/model-state` 查询会话模型。传 `view=control` 只确认执行方式和上次的模型选择，传 `view=request` 只查最近调用记录。省略参数会同时返回两者。`mode=unknown` 表示本次无法确认，不能据此判断会话由面板控制。
 
 `chat active` 返回本机管理或执行的运行中会话 ID，执行节点使用引擎已确认的会话 ID。面板主人可在 `GET /api/chat/status` 加上 `?cluster=1` 获取集群去重后的 `running` 和各节点的 `sources`。节点的 `requests` 仅表示代理请求，`unavailable` 表示本次未取得状态。网页运行时，发送箭头补充当前任务，标有「排队」时会等当前回复结束。支持中断的托管会话可用 Ctrl+Enter 打断当前回复并发送。
+
+`jobs input` 和 `chat send` 向运行中的远端任务补充消息时会等待投递回执。`jobs show` 查看整个任务；同一任务还有待执行消息时，前一条完成不代表任务结束。查指定轮次用 `jobs result` 并传 `messageId`。`jobs stop` 和 `chat stop` 停止已运行的远端会话时等待执行机关闭回执，发送停止信号本身不算成功。超时或断线时先核对原任务，恢复连接后按原目标重试停止，不要重新投递输入。
+
+`panel clean` 只报告待人工检查的旧工作区，即使磁盘紧急清理也不自动删除工作区。`selfheal status` 的 `node.runningCommit` 是进程加载的提交，`node.diskCommit` 是磁盘提交。两者不一致时不能视为更新完成。面板空闲更新在安装和重启前暂停接收新任务；遇到 503 时先区分未发送与投递未知。控制连接可以重连到存活的执行器，但重启执行机面板进程不能保证原执行继续。
 
 网页输入区的圆形方块按钮直接停止当前托管任务及其排队消息。跨机器操作时，读取会话列表中 `stopTarget` 的 `jobId` 和 `messageId`，连同 `nativeAttached: false` 提交给 `POST /api/chat/:id/stop`。仅在返回 `stopped: true` 后确认已停止。若任务已切换，请刷新列表，避免误停下一轮。独立终端的「断开同步」只取消面板中等待投递的消息，终端继续运行。
 

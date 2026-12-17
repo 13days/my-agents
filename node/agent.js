@@ -13,17 +13,19 @@ const VERSION = require('../package.json').version;
 // Notifications (node → hub): session.event, session.idle, session.ready,
 // session.failed, session.accepted, session.closed. Each carries the session
 // state so the hub can answer currentId / busy synchronously.
-function serveNode({ peer, host, engines, id = os.hostname(), label = id, beforeOpen = () => {}, history = null, toolbox = null, reports = null, nativeLogins = null, runtime = null, executorProxy = null, ownerId = 'hub' }) {
+function serveNode({ peer, host, engines, id = os.hostname(), label = id, beforeOpen = () => {}, admitWork = () => {}, history = null, toolbox = null, reports = null, nativeLogins = null, runtime = null, executorProxy = null, ownerId = 'hub' }) {
   const byId = new Map(engines.map(engine => [engine.id, engine]));
   const retained = runtime?.bind(ownerId, peer);
   const worktrees = retained ? (retained.worktrees ||= new Map()) : new Map();
   peer.onClose(() => { if (!retained || !retained.peer || retained.peer === peer) for (const controller of worktrees.values()) controller.abort(); });
   const sessions = retained?.sessions || new Map();
+  const stopping = retained ? (retained.stopping ||= new WeakSet()) : new WeakSet();
   const engineOf = name => { const engine = byId.get(name); if (!engine) throw Object.assign(new Error(`节点上没有引擎：${name}`), { status: 400 }); return engine; };
   const sessionOf = sid => { const session = sessions.get(sid); if (!session) throw Object.assign(new Error('节点上的会话已结束'), { status: 409 }); return session; };
   const relay = retained?.relay || createRelayClient(peer);
   const state = session => ({ currentId: session?.currentId || '', pendingCount: session?.pendingCount || 0, busy: !!session?.busy });
   const handlePreparation = (method, handler) => peer.handle(method, async input => {
+    admitWork();
     if (!retained) return handler(input);
     retained.preparing++;
     try { return await handler(input); } finally { retained.preparing--; }
@@ -36,7 +38,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     machineRestart: false,
   };
   peer.handle('hello', () => ({
-    runtimeCapabilities: { validatesResumeDir: !!runtime, liveEffort: !!runtime, reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
+    runtimeCapabilities: { stopReceipt:true, validatesResumeDir: !!runtime, liveEffort: !!runtime, reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
     ...(typeof host.lanOrigin === 'function' ? { lanOrigin: host.lanOrigin() || '' } : {}),
     engines: engines.map(engine => {
       let cli = null;
@@ -107,7 +109,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
         host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: directory, effort, model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
         emit: (event, data) => notify('session.event', { event, data }),
         onIdle: () => notify('session.idle'),
-        onClosed: () => { if (!runtime) sessions.delete(sid); notify('session.closed'); },
+        onClosed: () => { if (!runtime) sessions.delete(sid); notify('session.closed', stopping.has(session) ? { stopped:true } : {}); },
       });
     } catch (error) { notify('session.failed', { error: error.message }); notify('session.closed'); throw error; }
     if (routeEnv && !session.nativeAttached) session.proxyMode = proxyPlan ? 'executor' : 'relay';
@@ -116,8 +118,11 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     return { proxyMode: session.proxyMode, routed: !!session.routed, nativeAttached: !!session.nativeAttached };
   });
   peer.handle('session.submit', ({ sid, turnId, input, steer, accept }) => {
+    admitWork();
     const session = sessions.get(sid);
     if (!session) throw Object.assign(new Error('节点上的会话已结束'), { status: 404 });
+    if (stopping.has(session)) throw Object.assign(Error('原执行正在停止'), { status:409 });
+    if (runtime?.record(ownerId, sid)?.closed) throw Object.assign(Error('原执行已结束'), { status:410 });
     session.submit(turnId, input, !!steer, accept ? () => {
       // Acceptance can precede the queue updating currentId. The reply or
       // reattach snapshot carries the authoritative post-submit state.
@@ -142,7 +147,15 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     return { sid: record.sid, model: record.model, effort: record.effort, busy: !!(snapshot.busy || snapshot.currentId || snapshot.pendingCount) };
   });
   if (runtime) peer.handle('session.attach', ({ sid, after }) => runtime.attach(ownerId, sid, peer, after));
-  peer.handle('session.stop', ({ sid }) => { sessions.get(sid)?.stop(); return true; });
+  peer.handle('session.stop', ({ sid, currentId }) => {
+    const session = sessions.get(sid);
+    if (!session || runtime?.record(ownerId, sid)?.closed) return false;
+    if (stopping.has(session)) return true;
+    if (currentId !== undefined && currentId !== (session.currentId || '')) return false;
+    stopping.add(session);
+    try { session.stop(); } catch (error) { stopping.delete(session); throw error; }
+    return true;
+  });
   peer.handle('session.close', ({ sid }) => { sessions.get(sid)?.close(); return true; });
   peer.handle('session.permission', ({ sid, requestId, behavior }) => { sessionOf(sid).respondPermission(requestId, behavior); return true; });
 

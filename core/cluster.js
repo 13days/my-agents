@@ -12,7 +12,11 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   const members = config.members || [], self = members.find(item => item.id === config.nodeId);
   if (!self) throw new Error('本机不在集群成员列表中');
   const voters = members.filter(item => item.voter !== false), quorum = Math.floor(voters.length / 2) + 1;
+  const eligible = id => voters.some(item => item.id === id && !item.witness);
   let saved = load(stateFile, { term: 0, votedFor: '', snapshotIndex: 0 });
+  // A heartbeat ACK is a promise to one leader, independent of role/term changes. Persist
+  // only changes of holder; after restart conservatively wait a full lease on the new clock.
+  let promisedUntil = saved.promisedLeader ? monotonicNow() + Math.max(leaseMs, saved.promisedMs || 0) : 0;
   let role = self.witness ? 'witness' : 'follower', leaderId = '', leaseUntil = 0, timer = null, heartbeat = null, leaseTimer = null, stopped = true, campaigning = false;
   let lastLeaderAt = monotonicNow(), preferred = config.preferred || '', snapshotChecksum = '', heartbeatBusy = false;
   const peerReports = new Map();
@@ -52,7 +56,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     if (snapshotCache && snapshotCache.sig === sig && snapshotCache.term === saved.term) return snapshotCache.snapshot;
     const files = Object.fromEntries(names.flatMap(name => { try { return [[name, fs.readFileSync(path.join(dir, name), 'utf8')]]; } catch { return []; } }));
     const checksum = crypto.createHash('sha256').update(JSON.stringify(files)).digest('hex');
-    if (checksum !== snapshotChecksum) { snapshotChecksum = checksum; saved.snapshotIndex++; persist(); }
+    if (checksum !== snapshotChecksum) { persist({ snapshotIndex: saved.snapshotIndex + 1 }); snapshotChecksum = checksum; }
     const snapshot = { term: saved.term, index: saved.snapshotIndex, checksum, files };
     snapshotCache = { sig, term: saved.term, snapshot };
     return snapshot;
@@ -64,7 +68,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     for (const name of syncNames()) if (botName.test(name) && !(name in (snapshot.files || {}))) fs.rmSync(path.join(dir, name), { force: true });
     for (const [name, content] of Object.entries(snapshot.files || {})) atomicWriteFile(path.join(dir, name), content, { mode: 0o600, dirMode: 0o700 });
     snapshotCache = null;
-    saved.snapshotIndex = snapshot.index; snapshotChecksum = snapshot.checksum; persist(); await gateway.reload?.(); return true;
+    persist({ snapshotIndex: snapshot.index }); snapshotChecksum = snapshot.checksum; await gateway.reload?.(); return true;
   };
   // One snapshot transfer per follower at a time, with a timeout sized to the payload. On a slow link
   // (e.g. a laptop on VPN) a fixed 3s timeout re-sent the full snapshot every heartbeat, stacking
@@ -107,10 +111,26 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     }
     return { term: snapshot.term, index: snapshot.index, checksum: snapshot.checksum, files };
   };
-  const persist = () => { try { atomic(stateFile, saved); } catch (error) { log.warn?.('集群状态保存失败：' + error.message); } };
+  // Do not expose an unpersisted vote/ACK if a write fails.
+  function persist(patch) {
+    const next = { ...saved, ...patch };
+    atomic(stateFile, next);
+    saved = next;
+  }
+  const promised = () => monotonicNow() < promisedUntil;
+  function acknowledge(id, duration) {
+    const ms = Math.max(leaseMs, Number.isFinite(duration) ? duration : 0, promised() ? saved.promisedMs : 0);
+    if (saved.promisedLeader !== id || saved.promisedMs !== ms) persist({ promisedLeader: id, promisedMs: ms });
+    promisedUntil = monotonicNow() + ms;
+  }
   const gatewayStop = async () => { if (role === 'leader') role = 'fenced'; leaseUntil = 0; clearTimeout(leaseTimer); await gateway.stop(); };
-  const runCampaign = opts => { campaign(opts).catch(error => { campaigning = false; log.warn?.('集群选主异常：' + error.message); }); };
-  const resetElection = () => { clearTimeout(timer); if (stopped || self.witness) return; const delay = electionMinMs + Math.floor(random() * electionMinMs); timer = setTimeout(() => runCampaign(), delay); timer.unref?.(); };
+  const runCampaign = opts => { campaign(opts).catch(error => { campaigning = false; resetElection(); log.warn?.('集群选主异常：' + error.message); }); };
+  const resetElection = () => {
+    clearTimeout(timer);
+    if (stopped || !eligible(config.nodeId) || role === 'leader') return;
+    const delay = Math.max(electionMinMs, promisedUntil - monotonicNow()) + Math.floor(random() * electionMinMs);
+    timer = setTimeout(() => runCampaign(), delay); timer.unref?.();
+  };
   const validLeader = () => !stopped && role === 'leader' && monotonicNow() < leaseUntil;
   const watchLease = () => {
     clearTimeout(leaseTimer);
@@ -126,8 +146,9 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   };
   const observeTerm = async term => {
     if (!(term > saved.term)) return false;
-    saved.term = term; saved.votedFor = ''; persist();
-    await gatewayStop(); role = self.witness ? 'witness' : 'follower'; leaderId = ''; resetElection();
+    persist({ term, votedFor: '' });
+    await gatewayStop();
+    if (saved.term === term && !stopped) { role = self.witness ? 'witness' : 'follower'; leaderId = ''; resetElection(); }
     return true;
   };
   async function heartbeatRound() {
@@ -153,16 +174,22 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     } finally { heartbeatBusy = false; }
   }
   async function campaign({ handover = false } = {}) {
-    if (stopped || self.witness || campaigning) return;
+    if (stopped || !eligible(config.nodeId) || campaigning || role === 'leader' || role === 'fenced') return;
+    if (promised()) { resetElection(); return; }
+    clearTimeout(timer);
+    const startingTerm = saved.term;
     campaigning = true;
     if (!handover) {
     // A stale rejoining member must not keep increasing everyone else's term.
     const preliminary = await network.broadcast('cluster.preVote', { candidateId: config.nodeId, snapshotIndex: saved.snapshotIndex }, { timeout: 1000 });
     const peerTerm = Math.max(saved.term, ...preliminary.filter(item => item.status === 'fulfilled').map(item => Number(item.value.value?.term) || 0));
-    if (await observeTerm(peerTerm) || stopped) { campaigning = false; return; }
+    // The implicit self vote must still be free after awaiting the pre-votes.
+    if (!stopped && !promised() && saved.term === startingTerm && peerTerm > startingTerm) await observeTerm(peerTerm);
+    if (stopped || saved.term !== startingTerm || promised()) { campaigning = false; resetElection(); return; }
     if (1 + preliminary.filter(item => item.status === 'fulfilled' && item.value.value?.granted && voters.some(v => v.id === item.value.id)).length < quorum) { campaigning = false; resetElection(); return; }
     }
-    role = 'candidate'; leaderId = ''; saved.term++; saved.votedFor = config.nodeId; persist();
+    persist({ term: saved.term + 1, votedFor: config.nodeId });
+    role = 'candidate'; leaderId = '';
     const electionTerm = saved.term;
     const results = await network.broadcast('cluster.requestVote', { term: saved.term, candidateId: config.nodeId, snapshotIndex: saved.snapshotIndex }, { timeout: 1000 });
     const higher = Math.max(saved.term, ...results.filter(r => r.status === 'fulfilled').map(r => Number(r.value.value?.term) || 0));
@@ -175,18 +202,24 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     else { role = 'follower'; resetElection(); }
     campaigning = false;
   }
-  network.handle('cluster.preVote', (_, request) => ({ term: saved.term, granted: !validLeader() && !(leaderId && monotonicNow() - lastLeaderAt < leaseMs) && voters.some(item => item.id === request.candidateId && !item.witness) && request.snapshotIndex >= saved.snapshotIndex }));
-  network.handle('cluster.requestVote', async (_, request) => {
-    if (!voters.some(item => item.id === request.candidateId) || request.term < saved.term) return { term: saved.term, granted: false };
+  const canVote = (from, request) => !stopped && self.voter !== false && from === request.candidateId && eligible(from) && !validLeader() && !promised();
+  network.handle('cluster.preVote', (from, request) => ({ term: saved.term, granted: canVote(from, request) && request.snapshotIndex >= saved.snapshotIndex }));
+  network.handle('cluster.requestVote', async (from, request) => {
+    // Reject before observing the term: a candidate cannot erase an ACK by raising its term.
+    if (!canVote(from, request) || request.term < saved.term) return { term: saved.term, granted: false };
     await observeTerm(request.term);
+    if (request.term !== saved.term || !canVote(from, request)) return { term: saved.term, granted: false };
     if (request.snapshotIndex < saved.snapshotIndex) return { term: saved.term, granted: false, reason: 'snapshot_behind' };
     const granted = !saved.votedFor || saved.votedFor === request.candidateId;
-    if (granted) { saved.votedFor = request.candidateId; persist(); lastLeaderAt = monotonicNow(); resetElection(); }
+    if (granted) { persist({ votedFor: request.candidateId }); resetElection(); }
     return { term: saved.term, granted };
   });
-  network.handle('cluster.heartbeat', async (_, request) => {
-    if (request.term < saved.term) return { term: saved.term, accepted: false };
-    if (request.term > saved.term || role === 'leader' && request.leaderId !== config.nodeId) { saved.term = request.term; saved.votedFor = ''; persist(); await gatewayStop(); }
+  network.handle('cluster.heartbeat', async (from, request) => {
+    const conflict = () => stopped || validLeader() || (promised() && saved.promisedLeader !== from);
+    if (from !== request.leaderId || !eligible(from) || request.term < saved.term || conflict()) return { term: saved.term, accepted: false };
+    if (request.term > saved.term) await observeTerm(request.term);
+    if (request.term !== saved.term || conflict()) return { term: saved.term, accepted: false };
+    acknowledge(from, request.leaseMs);
     peerReports.set(request.leaderId, { gateway: request.gateway, at: now() });
     leaderId = request.leaderId; role = self.witness ? 'witness' : 'follower'; lastLeaderAt = monotonicNow(); resetElection();
     if (request.owners && typeof request.owners === 'object') owners = request.owners;
@@ -199,28 +232,48 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     try { full = decodeSnapshot(snapshot); } catch (error) { if (error.needFull) return { term: saved.term, applied: false, needFull: true, snapshotIndex: saved.snapshotIndex }; throw error; }
     return { term: saved.term, applied: await applySnapshot(full), snapshotIndex: saved.snapshotIndex };
   });
-  network.handle('cluster.transfer', async (_, request) => {
-    if (request.target !== config.nodeId || self.witness || (request.snapshotIndex || 0) > saved.snapshotIndex) return { accepted: false };
-    if (request.term >= saved.term) { saved.term = request.term; saved.votedFor = ''; persist(); clearTimeout(timer); setTimeout(() => runCampaign({ handover: true }), 0); }
+  // Only the authenticated leader we acknowledged can release its promise, once, for the
+  // next term. Advance the term to reject delayed heartbeats from before gatewayStop().
+  function release(from, request) {
+    if (stopped || from !== leaderId || from !== saved.promisedLeader || request.term !== saved.term + 1 || !eligible(request.target)) return false;
+    persist({ term: request.term, votedFor: '', promisedLeader: '', promisedMs: 0 });
+    promisedUntil = 0; leaderId = '';
+    resetElection();
+    return true;
+  }
+  network.handle('cluster.release', (from, request) => ({ accepted: release(from, request) }));
+  network.handle('cluster.transfer', (from, request) => {
+    if (request.target !== config.nodeId || campaigning || (request.snapshotIndex || 0) > saved.snapshotIndex || !release(from, request)) return { accepted: false };
+    clearTimeout(timer);
+    timer = setTimeout(() => runCampaign({ handover: true }), 0);
     return { accepted: true };
   });
   network.handle('cluster.move', (_, request) => { if (!validLeader()) throw new Error('当前节点没有有效主节点租约'); return transfer(request.target); });
   async function transfer(target) {
     if (!validLeader()) { if (leaderId && monotonicNow() - lastLeaderAt < leaseMs) return network.call(leaderId, 'cluster.move', { target }, { timeout: 5000 }); throw Object.assign(new Error('当前没有已确认的主节点，请先恢复集群通信'), { status: 409 }); }
     if (!canTransfer()) throw Object.assign(new Error('存在运行中的任务，请等待任务完成后移交 IM 主节点'), { status: 409 });
-    const member = members.find(item => item.id === target && !item.witness);
-    if (!member) throw new Error('目标节点不存在或不能承载网关');
+    if (!eligible(target)) throw new Error('目标节点不存在或不能承载网关');
     if (target === config.nodeId) return status();
     // Leadership transfer (Raft TimeoutNow): stop the gateway first so its last state is final, push
     // that state to the target, then let the target campaign immediately. Followers that recently
     // heard from us would refuse a pre-vote, and a target one snapshot behind would lose every
     // vote, so without this the next leader was whoever won a later election, often us again.
-    preferred = target; await gatewayStop(); role = 'follower'; clearTimeout(timer);
+    const term = saved.term;
+    preferred = target; await gatewayStop();
+    if (stopped || saved.term !== term || role !== 'fenced') throw new Error('主节点已切换，请重试');
+    role = 'follower'; leaderId = ''; clearTimeout(timer);
     try {
       const snapshot = localSnapshot();
       const synced = await network.call(target, 'cluster.snapshot', snapshot, { timeout: 15000 });
-      if ((synced?.snapshotIndex || 0) < snapshot.index) throw new Error('目标节点未能同步最新状态');
-      const result = await network.call(target, 'cluster.transfer', { target, term: saved.term + 1, snapshotIndex: snapshot.index }, { timeout: 3000 });
+      if (stopped || saved.term !== term || (synced?.snapshotIndex || 0) < snapshot.index) throw new Error('目标节点未能同步最新状态');
+      const handoff = { target, term: term + 1, snapshotIndex: snapshot.index };
+      // Larger quorums also need votes from other followers. Let the releases reach them
+      // before the target solicits votes over a potentially faster link.
+      const others = voters.filter(voter => voter.id !== target && voter.id !== config.nodeId);
+      const releases = Promise.allSettled(others.map(voter => network.call(voter.id, 'cluster.release', handoff, { timeout: 1000 })));
+      if (quorum > 2) await releases;
+      if (stopped || saved.term !== term) throw new Error('主节点已切换，请重试');
+      const result = await network.call(target, 'cluster.transfer', handoff, { timeout: 3000 });
       if (!result.accepted) throw new Error('目标节点拒绝接管');
     } catch (error) { resetElection(); throw error; }
     // Stay out of the election long enough for the target to win it.
@@ -242,7 +295,11 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
       members: members.map(item => ({ ...item, online: online.has(item.id), role: item.id === leader || validLeader() && item.id === config.nodeId ? 'leader' : item.witness ? 'witness' : 'follower', gatewayStatus: item.id === config.nodeId ? gatewayPhase() : !online.has(item.id) ? 'unknown' : peerReports.get(item.id)?.gateway || 'unknown' })) };
   }
   async function start() { stopped = false; network.start(); await gateway.stop(); resetElection(); }
-  async function stop() { stopped = true; clearTimeout(timer); clearTimeout(leaseTimer); clearInterval(heartbeat); network.stop(); await gateway.stop(); }
+  async function stop() {
+    stopped = true; clearTimeout(timer); clearInterval(heartbeat); network.stop();
+    await gatewayStop();
+    role = self.witness ? 'witness' : 'follower'; leaderId = '';
+  }
   // '' when no other panel is known to hold the session. Our own live runs always win over the
   // replicated table, which can lag one heartbeat behind.
   function ownerOf(sessionId) {

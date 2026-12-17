@@ -276,6 +276,42 @@ test('a token-count rate limit cannot switch inference or overwrite session acti
   assert.equal(f.router.sessions().items[0].fallback,false);
 });
 
+test('completed and cancelled turns release the live switch callback but retain session metadata', async t => {
+  const maps = require('../core/bounded-map');
+  const create = maps.createBoundedMap;
+  let live;
+  t.mock.method(maps, 'createBoundedMap', options => {
+    const map = create(options);
+    if (options.maxEntries === 500) live = map;
+    return map;
+  });
+  const id = '11111111-1111-4111-8111-111111111111';
+  const body = { model: 'test', metadata: { user_id: 'user_session_' + id } };
+  let disconnected;
+  const closed = new Promise(resolve => { disconnected = resolve; });
+  const f = await fixture(t, [(req, res, raw) => {
+    if (!JSON.parse(raw).stream) return res.end('done');
+    res.on('close', disconnected);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: start\n\n');
+  }]);
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
+  const checkReleased = () => {
+    const entry = live.get(id);
+    assert.equal(entry.active.size, 0);
+    assert.equal(typeof entry.latest.switchTo === 'function', false);
+    assert.equal(entry.latest.accountId, 'a0');
+    assert.equal(entry.latest.lastStatus, 200);
+  };
+  await (await f.send(body)).text();
+  checkReleased();
+  const stream = await f.send({ ...body, stream: true });
+  assert.equal(typeof live.get(id).latest.switchTo, 'function');
+  await stream.body.cancel();
+  await closed;
+  checkReleased();
+});
+
 test('changing a session preference preserves its active stream and uses the new account on the next request', async t => {
   let finish;
   const f = await fixture(t, [(req,res) => {

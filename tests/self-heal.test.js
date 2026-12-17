@@ -86,6 +86,102 @@ test('a node that cannot come up healthy stops the rollout and every updated nod
   assert.match(events.at(-1).text, /上线停止.*devbox/s);
 });
 
+async function waitFor(check) {
+  for (let i = 0; i < 200; i++) {
+    if (await check()) return;
+    await new Promise(r => setTimeout(r, 10));
+  }
+  assert.fail('等待更新状态超时');
+}
+
+test('a pre-staged target is restart-only, serialized, and checks blockers again after draining', async t => {
+  const root = repo(), dir = tmp('staged'), base = sh(root, 'rev-parse', 'HEAD');
+  const target = commit(root, 'a.js', 'module.exports = 2;');
+  const drains = [];
+  let busy = true, restarts = 0;
+  const node = createNodeUpdater({ dir, root, commit: base, pollMs: 5, log: {}, busy: () => busy ? ['task'] : [],
+    setDraining(value) { drains.push(value); if (drains.length === 1) busy = true; },
+    restart() { restarts++; throw Error('restart unavailable'); } });
+  t.after(() => node.stop());
+  const before = await node.status();
+  assert.equal(before.commit, base); assert.equal(before.diskCommit, target);
+  const updating = node.update({ target, rolloutId: 'first' });
+  await assert.rejects(node.update({ target }), { status: 409 });
+  assert.equal((await updating).restartOnly, true);
+  await assert.rejects(node.update({ target }), { status: 409 });
+  await assert.rejects(node.rollback({ to: base, target, rolloutId: 'first' }), /不符/);
+  assert.deepEqual(drains, []);
+  busy = false;
+  await waitFor(() => drains.length >= 2);
+  assert.equal(restarts, 0);
+  busy = false;
+  await waitFor(async () => (await node.status()).phase === 'restart_failed');
+  assert.deepEqual(drains, [true, false, true, false]);
+  assert.equal(restarts, 1);
+  assert.equal(sh(root, 'rev-parse', 'HEAD'), target);
+  const current = createNodeUpdater({ dir, root, commit: target, busy: () => [] });
+  assert.equal((await current.update({ target })).already, true);
+});
+
+test('cancelling a busy staged update neither restarts the running base nor keeps a stale timer', async t => {
+  const root = repo(), dir = tmp('cancel'), previous = sh(root, 'rev-parse', 'HEAD');
+  const target = commit(root, 'a.js', 'module.exports = 2;');
+  sh(root, 'reset', '--keep', previous);
+  let busy = true, restarts = 0;
+  const node = createNodeUpdater({ dir, root, commit: previous, busy: () => busy, pollMs: 5, restart: () => restarts++ });
+  t.after(() => node.stop());
+  await node.update({ target, rolloutId: 'cancel' });
+  assert.equal((await node.status()).phase, 'waiting_idle');
+  await node.rollback({ target, to: previous, rolloutId: 'cancel' });
+  busy = false;
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal((await node.status()).phase, 'rolled_back');
+  assert.equal(sh(root, 'rev-parse', 'HEAD'), previous);
+  assert.equal(restarts, 0);
+});
+
+test('stale rollback requests and a stale boot guard cannot reset a newer checkout', async t => {
+  const root = repo(), dir = tmp('stale'), previous = sh(root, 'rev-parse', 'HEAD');
+  const target = commit(root, 'a.js', 'module.exports = 2;');
+  const file = path.join(dir, 'panel-selfheal-node.json');
+  const state = { target, previous, rolloutId: 'new', phase: 'confirmed' };
+  fs.writeFileSync(file, JSON.stringify(state));
+  const node = createNodeUpdater({ dir, root, commit: target, busy: () => [] });
+  t.after(() => node.stop());
+  await assert.rejects(node.rollback({ to: previous, target, rolloutId: 'old' }), /不符/);
+  await assert.rejects(node.rollback({ to: target, target, rolloutId: 'new' }), /不符/);
+  const newer = commit(root, 'a.js', 'module.exports = 3;');
+  await assert.rejects(node.rollback({ to: previous, target, rolloutId: 'new' }), /变化/);
+  fs.writeFileSync(file, JSON.stringify({ ...state, phase: 'booting', boots: 3 }));
+  assert.equal(bootGuard({ dir, root }).phase, 'rollback_failed');
+  assert.equal(sh(root, 'rev-parse', 'HEAD'), newer);
+});
+
+test('rollout ignores stale confirmation and never rolls back already or restart-only peers', async () => {
+  const dir = tmp('coordinator'), target = 'a'.repeat(40), base = 'b'.repeat(40);
+  let rolloutId, polls = 0, rollbacks = 0;
+  const members = () => ['already', 'staged', 'bad'].map(id => ({ id, online: true, label: id }));
+  const call = async (id, method, params) => {
+    if (method === 'selfheal.rollback') { rollbacks++; return; }
+    if (id === 'bad') throw Error('offline');
+    if (method === 'selfheal.update') {
+      assert.equal(params.bundle, null);
+      if (id === 'already') return { already: true };
+      rolloutId = params.rolloutId;
+      return { restartOnly: true, previous: base };
+    }
+    if (id === 'already') return { commit: target, diskCommit: target };
+    if (!rolloutId) return { commit: base, diskCommit: target };
+    return { commit: target, diskCommit: target, rolloutId: ++polls === 1 ? 'old' : rolloutId, phase: 'confirmed' };
+  };
+  const rollout = createRollout({ dir, selfId: 'self', members, call, pollMs: 5, waitMs: 500, push: false });
+  rollout.start({ target });
+  await waitFor(() => !rollout.busy());
+  assert.match(rollout.status().error, /offline/);
+  assert.equal(polls, 2); assert.equal(rollbacks, 0);
+  assert.deepEqual(rollout.status().done, []);
+});
+
 test('the boot guard rolls back a version that keeps crashing before it confirms', () => {
   const root = repo(), dir = tmp('boot');
   const previous = sh(root, 'rev-parse', 'HEAD');

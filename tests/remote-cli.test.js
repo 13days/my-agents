@@ -26,11 +26,15 @@ test('pairing codes expire, are single use, and revocation survives reopening th
 test('catalog covers panel route families and statically addressed web actions', () => {
   const root=path.resolve(__dirname,'..'),source=fs.readFileSync(path.join(root,'server.js'),'utf8');
   const handler=source.slice(source.indexOf('const server = http.createServer'),source.indexOf('if (!TYPES[type])'));
+  assert.match(match('GET','schedules').summary, /localOnly、canRun/);
+  assert.equal(match('POST','schedules/example/run').access, 'manage');
+  assert.match(match('POST','chat/example/stop').summary, /关闭回执/);
+  assert.match(match('GET','selfheal').summary, /runningCommit.*diskCommit/);
   const families=new Set(operations.map(op=>op.path.split('/')[0]));
   for(const [,family] of handler.matchAll(/(?:type|parts\[1\]) === '([\w-]+)'/g))assert.ok(families.has(family),'missing family '+family);
   assert.equal(new Set(operations.map(op=>op.name)).size,operations.length);
   for(const op of operations)assert.equal(match(op.method,op.path.replace(/:\w+/g,'example')).name,op.name);
-  for(const file of ['index.html','feishu-ui.js','wecom-ui.js','heartflow-ui.js','health-ui.js']){
+  for(const file of ['index.html','feishu-ui.js','wecom-ui.js','heartflow-ui.js','health-ui.js','schedules-ui.js']){
     const ui=fs.readFileSync(path.join(root,file),'utf8');
     for(const [,method,raw] of ui.matchAll(/\bapi\(\s*['"](GET|POST|PUT|PATCH|DELETE)['"]\s*,\s*['"]([\w/.-]+)(?:\?[^'"]*)?['"]\s*[,)]/g)){
       assert.ok(match(method,raw) || raw==='capabilities',method+' '+raw+' in '+file);

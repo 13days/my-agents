@@ -493,3 +493,31 @@ test('a live effort change and a detached web follow-up keep the same job, CLI a
   assert.equal((await manager.setEffort(sessionId,{jobId,effort:'low'})).applied,false);
   assert.equal(run.job.meta.effort,'');
 });
+
+test('parallel owner checks claim an existing session once and recheck draining', async t => {
+  const {registry,opened,manager:initial} = setup(); initial.shutdown();
+  let draining = false;
+  const manager = createSessionManager({registry, history:{ownerOf:()=>null,messages:()=>({messages:[]}),touch(){}},remoteOwner:async()=>null,
+    admitWork(){ if(draining) throw Object.assign(Error('draining'), {status:503}); }});
+  t.after(()=>manager.shutdown());
+  const start = messageId => manager.start({sessionId:'existing-thread',cwd:os.tmpdir(),messageId,prompt:'test'});
+  const pending = start('before-drain'); draining = true;
+  await assert.rejects(pending,{status:503}); draining = false;
+  const results = await Promise.allSettled([start('message-first'),start('message-second')]);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(results.find(x=>x.status==='rejected').reason.status,409); assert.equal(opened.length,1);
+});
+
+test('reading a historical job does not replace the current session owner', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'history-owner-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const runStore = require('../core/run-store').createRunStore({dir});
+  const {registry,manager:initial} = setup(); initial.shutdown();
+  const manager = createSessionManager({registry,runStore,history:{ownerOf:()=>null,messages:()=>({messages:[]}),touch(){}}});
+  t.after(()=>manager.shutdown());
+  const old = runStore.begin({sessionId:'existing-thread',state:'completed'}, {messageId:'message-old'});
+  runStore.update(old.id,{sessionId:'existing-thread',state:'completed'});
+  const {run,sessionId} = await manager.start({sessionId:'existing-thread',cwd:dir,messageId:'message-new',prompt:'test'});
+  assert.ok(manager.get(old.id).recovered); assert.equal(manager.get(sessionId),run);
+  assert.ok(manager.running().includes(sessionId)); assert.equal(manager.stop(sessionId),true);
+});

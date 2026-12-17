@@ -246,11 +246,17 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     if (op.name==='jobs.result') {
       const id=url.searchParams.get('messageId') || row.messageId;
       if (id!==row.messageId && !row.messageIds?.includes(id) && !row.uncertainIds?.includes(id)) throw fail(404,'此任务没有该轮消息');
-      let text='', artifacts=[], error=row.error, truncated=false, finished=false;
+      let text='', artifacts=[], error=id===row.messageId ? row.error : undefined, truncated=false, finished=false;
+      let provisional = false;
       const max=256*1024;
       for await (const event of runs.eventRows(row.id)) {
         const data=event.data;
         if ((data.messageId||data.id)!==id) continue;
+        // A lost RPC reply is not a turn failure once the executor confirms it.
+        // Keep the raw error in jobs.events but withdraw it from this result.
+        if (provisional && ['input','turn','done'].includes(event.event)) {
+          provisional=false; finished=false; error=undefined; artifacts=[];
+        }
         if (event.event==='text' && typeof data.text==='string') {
           if (text.length+data.text.length>max) truncated=true;
           text+=data.text.slice(0,Math.max(0,max-text.length));
@@ -260,6 +266,7 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
             truncated = data.finalText.length > max;
             text = data.finalText.slice(0, max);
           }
+          provisional=event.event==='error' && data.delivery==='unknown';
           finished=true;error=data.error||error;artifacts=data.replyArtifacts||[];
         }
       }
@@ -270,9 +277,9 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
       const input=await body(req,30*1024*1024);
       if (!input.messageId || !/^[-\w]{8,100}$/.test(input.messageId) || !['insert','queue','steer',undefined].includes(input.mode)) throw fail(400,'需要有效 messageId 和投递模式');
       if (!row.sessionId || manager.current(row.sessionId)?.job.meta.jobId!==row.id) throw fail(409,'任务已结束或已被另一轮取代');
-      return display(202,await manager.continueInput(row.sessionId,{prompt:input.prompt,images:input.images,messageId:input.messageId,mode:input.mode||'insert'}));
+      return display(202,await manager.continueInput(row.sessionId,{jobId:row.id,prompt:input.prompt,images:input.images,messageId:input.messageId,mode:input.mode||'insert'}));
     }
-    if (op.name==='jobs.stop') return display(200,{stopped:manager.stop(row.sessionId||row.id,{jobId:row.id}),jobId:row.id});
+    if (op.name==='jobs.stop') return display(200,{stopped:await manager.stop(row.sessionId||row.id,{jobId:row.id}),jobId:row.id});
     if (op.name==='jobs.events') {
       const after=Number(url.searchParams.get('after')||0), limit=Number(url.searchParams.get('limit')||100);
       const format = url.searchParams.get('format') || 'raw';

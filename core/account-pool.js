@@ -50,10 +50,16 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     const localClaudeId = id => typeof id === 'string' && id.startsWith(localPrefix) ? id.slice(localPrefix.length) : id;
     if (claudeRouting) accounts.applyPoolRouting?.({ ...claudeRouting, selected: localClaudeId(claudeRouting.selected || ''), order: Array.isArray(claudeRouting.order) ? claudeRouting.order.map(localClaudeId) : [] });
     for (const localClaude of claude.readAll?.() || [claude.read()]) {
-      if (localClaude) { const id = claudeCredentials.claudeAccountId(localClaude), fresh = vault.credential(id,localClaude); if (fresh !== localClaude && vault.matchesPrevious(id,localClaude)) claude.updated?.(localClaude,fresh); }
+      if (!localClaude?.claudeAiOauth?.refreshToken) continue;
+      const id = claudeCredentials.claudeAccountId(localClaude);
+      const fresh = vault.rotation(id)?.auth;
+      if (fresh && fresh !== localClaude && vault.matchesPrevious(id, localClaude)) claude.updated?.(localClaude, fresh);
     }
     for (const localAuth of codex.readAll?.() || [codex.read()]) {
-      if (localAuth?.tokens?.access_token) { const id = accountId(localAuth, 'chatgpt'), fresh = vault.credential(id, localAuth); if (fresh !== localAuth && vault.matchesPrevious(id, localAuth)) codex.updated?.(localAuth, fresh); }
+      if (!localAuth?.tokens?.access_token || !localAuth.tokens.refresh_token) continue;
+      const id = accountId(localAuth, 'chatgpt');
+      const fresh = vault.rotation(id)?.auth;
+      if (fresh && fresh !== localAuth && vault.matchesPrevious(id, localAuth)) codex.updated?.(localAuth, fresh);
     }
   }
   function exchange(snapshot) {

@@ -10,7 +10,7 @@
 
   async function renderSchedulesPage({ container, api, esc, rt, toast }) {
     container.innerHTML = `<section class="product-page"><header><h1>${esc(rt('定时任务', 'Schedules', 'スケジュール'))}</h1></header><p role="status">${esc(rt('正在加载…', 'Loading…', '読み込み中…'))}</p></section>`;
-    let items = [], ws = {}, eng = {};
+    let items = [], ws = {}, eng = {}, canRun = true;
     async function load() {
       const [schedRes, wsRes, engRes] = await Promise.all([
         api('GET', 'schedules'),
@@ -18,6 +18,7 @@
         api('GET', 'engines').catch(() => ({})),
       ]);
       items = schedRes.items || [];
+      canRun = schedRes.canRun !== false;
       ws = wsRes || {};
       eng = engRes || {};
       paint();
@@ -29,7 +30,7 @@
       const engines = eng.engines || [];
       const listHtml = items.length ? items.map(s => {
         const hist = historyMap[s.id];
-        return `<article class="chart" data-sched="${esc(s.id)}" style="margin-bottom:12px;padding:14px 16px">
+        return `<article class="chart" data-sched="${esc(s.id)}" style="margin-bottom:12px;padding-block:14px;padding-left:16px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
             <div>
               <strong>${s.enabled ? '🟢' : '⚪'} ${esc(s.name)}</strong>
@@ -50,8 +51,10 @@
 
       container.innerHTML = `<section class="product-page">
         <header><h1>${esc(rt('定时任务', 'Schedules', 'スケジュール'))}</h1><a class="btn" href="/tasks">${esc(rt('查看会话监控', 'View session monitors', '会話モニターを表示'))}</a></header>
-        <p class="product-muted">${esc(rt('由集群主节点按 Cron 定时触发后台任务，避免多台电脑重复执行。也可在飞书发送 /schedule 查看或新建。', 'Triggered once per schedule on the cluster leader. Also manageable in Feishu via /schedule.', 'クラスターのリーダーが Cron でタスクを起動し、マシン間での重複実行を防ぎます。Feishu の /schedule でも確認・作成できます。'))}</p>
-        <form class="chart" data-sched-form style="padding:16px;margin-bottom:18px;display:grid;gap:10px">
+        <p class="product-muted">${esc(!canRun
+          ? rt('当前不是主节点。这里只能查看、停用或删除本机计划。请在主节点创建和运行计划；切主不会迁移计划。', 'Not the leader. View, disable or delete local schedules here. Create and run on the leader. Schedules do not migrate.', '主ノードではありません。ローカルの確認・無効化・削除のみ可能です。作成と実行は主ノードで行ってください。切替時に移行されません。')
+          : rt('仅主节点执行本机计划。切主不会迁移计划；原节点重新成为主节点后会恢复执行。', 'Only the leader runs its local schedules. They do not migrate and resume when this node leads again.', '主ノードはローカルの予定のみ実行します。切替時には移行せず、再び主ノードになると再開します。'))}</p>
+        <form class="chart" data-sched-form style="padding-block:16px;padding-left:16px;margin-bottom:18px;display:grid;gap:10px">
           <h3 style="margin:0">${esc(rt('新建定时任务', 'New schedule', 'スケジュールを作成'))}</h3>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px">
             <label>${esc(rt('任务名称', 'Name', 'タスク名'))}<input name="name" required maxlength="80" placeholder="${esc(rt('例如：每日代码巡检', 'e.g. Daily repo check', '例：毎日のコードレビュー'))}" style="width:100%"></label>
@@ -74,6 +77,10 @@
       </section>`;
 
       const form = container.querySelector('[data-sched-form]');
+      if (!canRun) {
+        for (const field of form.elements) field.disabled = true;
+        for (const button of container.querySelectorAll('[data-act="enable"], [data-act="run"]')) button.disabled = true;
+      }
       form.elements.preset.onchange = () => {
         if (form.elements.preset.value !== 'custom') form.elements.cron.value = form.elements.preset.value;
         else form.elements.cron.focus();

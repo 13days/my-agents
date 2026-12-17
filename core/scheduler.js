@@ -88,7 +88,8 @@ function matchesCron(expr, ts, tz = 'Asia/Shanghai') {
 function createScheduler({ dir, now = Date.now, canRun = () => true, dispatch = null, onNotify = null, tickMs = 30000 }) {
   const root = path.join(dir, 'schedules');
   const schedules = new Map();
-  const lastFiredMinute = new Map();
+  // Object identity fences late completions even if an id is deleted and reused in the same millisecond.
+  const activeRuns = new Map();
   let timer = null;
 
   function scheduleDir(id) { return path.join(root, id); }
@@ -96,6 +97,7 @@ function createScheduler({ dir, now = Date.now, canRun = () => true, dispatch = 
   function eventsFile(id) { return path.join(scheduleDir(id), 'events.jsonl'); }
 
   function loadAll() {
+    activeRuns.clear();
     schedules.clear();
     let names = [];
     try { names = fs.readdirSync(root); } catch (e) { if (e.code !== 'ENOENT') throw e; }
@@ -103,7 +105,11 @@ function createScheduler({ dir, now = Date.now, canRun = () => true, dispatch = 
       if (!SCHEDULE_ID_RE.test(name)) continue;
       try {
         const meta = JSON.parse(fs.readFileSync(metaFile(name), 'utf8'));
-        if (meta && meta.id === name) schedules.set(name, meta);
+        if (meta && meta.id === name) {
+          // Older files have only the completion time; conservatively skip that minute on upgrade.
+          if (meta.lastFiredMinute === undefined) meta.lastFiredMinute = Number.isFinite(meta.lastRunAt) ? Math.floor(meta.lastRunAt / 60000) : null;
+          schedules.set(name, meta);
+        }
       } catch {}
     }
   }
@@ -163,6 +169,7 @@ function createScheduler({ dir, now = Date.now, canRun = () => true, dispatch = 
       ...(input.notifyFeishu ? { notifyFeishu: input.notifyFeishu } : {}),
       createdAt: now(),
       updatedAt: now(),
+      lastFiredMinute: null,
       lastRunAt: null,
       lastStatus: null,
     };
@@ -196,9 +203,9 @@ function createScheduler({ dir, now = Date.now, canRun = () => true, dispatch = 
 
   function remove(id) {
     if (!schedules.has(id)) throw Object.assign(new Error('定时任务不存在'), { status: 404 });
-    schedules.delete(id);
-    lastFiredMinute.delete(id);
     fs.rmSync(scheduleDir(id), { recursive: true, force: true });
+    schedules.delete(id);
+    activeRuns.delete(id);
     return { removed: true, id };
   }
 
@@ -207,34 +214,46 @@ function createScheduler({ dir, now = Date.now, canRun = () => true, dispatch = 
     if (!item) throw Object.assign(new Error('定时任务不存在'), { status: 404 });
     const messageId = `sched-${id}-${now()}`;
     appendEvent(id, { event: 'triggered', manual, messageId });
+    const run = {};
+    activeRuns.set(id, run);
+    function finish(fields, event) {
+      const current = schedules.get(id);
+      if (!current || activeRuns.get(id) !== run) return false;
+      persist({ ...current, ...fields, lastRunAt: now(), updatedAt: now() });
+      appendEvent(id, { ...event, messageId });
+      return current === item;
+    }
     try {
       const outcome = dispatch ? await dispatch(item, { messageId, manual }) : { jobId: null, status: 'dispatched' };
       const status = outcome?.error ? 'failed' : (outcome?.status || 'dispatched');
-      persist({ ...item, lastRunAt: now(), lastStatus: status, lastJobId: outcome?.jobId || null, updatedAt: now() });
-      appendEvent(id, { event: 'completed', status, jobId: outcome?.jobId || null, ...(outcome?.error ? { error: outcome.error } : {}) });
-      if (onNotify && item.notifyFeishu) {
+      const jobId = outcome?.jobId || null;
+      const unchanged = finish({ lastStatus: status, lastJobId: jobId, lastError: outcome?.error || null },
+        { event: 'completed', status, jobId, ...(outcome?.error ? { error: outcome.error } : {}) });
+      if (unchanged && onNotify && item.notifyFeishu) {
         try { await onNotify(item, outcome); } catch {}
       }
       return { triggered: true, id, messageId, outcome };
     } catch (error) {
-      persist({ ...item, lastRunAt: now(), lastStatus: 'failed', lastError: error.message, updatedAt: now() });
-      appendEvent(id, { event: 'failed', error: error.message });
+      finish({ lastStatus: 'failed', lastError: error.message }, { event: 'failed', error: error.message });
       return { triggered: false, id, messageId, error: error.message };
+    } finally {
+      if (activeRuns.get(id) === run) activeRuns.delete(id);
     }
   }
 
   async function tick() {
     if (!canRun()) return [];
     const ts = now();
+    const minute = Math.floor(ts / 60000);
     const fired = [];
     for (const item of schedules.values()) {
-      if (!item.enabled) continue;
-      const parts = datePartsInZone(ts, item.tz);
-      if (lastFiredMinute.get(item.id) === parts.minuteKey) continue;
-      if (matchesCron(item.cron, ts, item.tz)) {
-        lastFiredMinute.set(item.id, parts.minuteKey);
-        fired.push(await trigger(item.id, { manual: false }));
-      }
+      if (!item.enabled || item.lastFiredMinute === minute || !matchesCron(item.cron, ts, item.tz)) continue;
+      // A previous dispatch may have awaited past a lease/minute boundary. Never rewind a newer tick.
+      if (!canRun() || Math.floor(now() / 60000) !== minute) break;
+      // Reserve durably before dispatch: a crash in between can miss a run, but cannot replay it.
+      persist({ ...item, lastFiredMinute: minute });
+      if (!canRun()) break;
+      fired.push(await trigger(item.id, { manual: false }));
     }
     return fired;
   }

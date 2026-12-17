@@ -26,25 +26,112 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
       open.set(id, Date.parse(data.timestamp) || Date.now());
       queued.set(id, { id, prompt:data.prompt || '', imageCount:data.images?.length || 0 });
     }
-    else if (event === 'turn') queued.delete(id);
+    else if (event === 'turn') {
+      if (id && !open.has(id)) open.set(id, Date.parse(data.timestamp) || Date.now());
+      queued.delete(id);
+    }
     else if (event === 'stopped' || event === 'end') { queued.clear(); open.clear(); }
     else if (event === 'done' || event === 'error') {
-      // A follow-up with no receipt must not finish the already-running turn.
-      if (data.delivery === 'unknown' && id && !open.has(id)) return;
-      const finished = open.has(id) ? id : open.keys().next().value;
+      // Some engines emit both error and done for one ID. Never consume the
+      // next queued input when that terminal event is duplicated.
+      const finished = id || open.keys().next().value;
       queued.delete(finished);
-      open.delete(finished);
+      open.delete(finished); waits.delete(finished); started.delete(finished);
     }
   };
-  const write = (res, event, data, seq) => { if (!res.destroyed && !res.writableEnded) res.write(`${seq ? 'id: ' + (meta.jobId ? meta.jobId + ':' : '') + seq + '\n' : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
-  const writeFor = (res, format, event, data, seq) => {
+  function frame(format, event, data, seq) {
     if (format === 'standard') {
       const projected = projectStandardEvent({ event, data, seq }, meta);
-      if (projected) write(res, projected.event, projected, seq);
-      return;
+      if (!projected) return '';
+      event = projected.event; data = projected;
     }
-    write(res, event, data, seq);
-  };
+    const id = seq ? `id: ${meta.jobId ? meta.jobId + ':' : ''}${seq}\n` : '';
+    return `${id}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  }
+  // Read one page at a time; never hold the whole journal for each tab.
+  function* replayFrames(after, displayMeta, format) {
+    const end = sequence;
+    const disk = (after !== null || truncated) && journalHealthy;
+    const snapshot = disk ? null : events.slice();
+    // Live text is coalesced in place, so freeze the only mutable tail.
+    if (snapshot?.at(-1)?.event === 'text') {
+      const last = snapshot.at(-1);
+      snapshot[snapshot.length - 1] = { ...last, data:{ ...last.data } };
+    }
+    yield format === 'standard' ? frame('raw', 'init', makeInitEvent(displayMeta)) : frame('raw', 'meta', displayMeta);
+    let lastEvent, cursor = after || 0;
+    do {
+      const page = disk ? journal.read(cursor, 128) : snapshot;
+      const before = cursor;
+      for (const row of page) {
+        if (row.seq <= cursor || row.seq > end) continue;
+        cursor = row.seq; lastEvent = row.event;
+        yield frame(format, row.event, row.data, row.seq);
+      }
+      if (!disk || cursor === before) break;
+    } while (cursor < end);
+    if (format !== 'standard') yield frame('raw', 'replay_end', {});
+    if (closed && lastEvent !== 'end' && end === sequence) yield frame(format, 'end', {});
+  }
+  function subscribe(res, after = null, displayMeta = meta, { format = 'raw' } = {}) {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.socket?.setNoDelay(true); res.flushHeaders?.();
+    const replay = replayFrames(after, displayMeta, format);
+    const queue = [];
+    let drainTimer, replaying = true, blocked = false, bytes = 0, ended = closed, disposed = false;
+    const heartbeat = setInterval(() => {
+      if (!blocked && !replaying && !disposed && !res.destroyed) send(': keep-alive\n\n');
+    }, 15000);
+    heartbeat.unref();
+    function cleanup() {
+      if (disposed) return;
+      disposed = true; clearTimeout(drainTimer); clearInterval(heartbeat); subscribers.delete(res);
+      res.off?.('close', cleanup); res.off?.('drain', pump); queue.length = 0; replay.return();
+    }
+    function disconnect() { cleanup(); res.destroy(); }
+    function send(text) {
+      if (!text || disposed) return;
+      let writable;
+      try { writable = res.write(text); } catch { return disconnect(); }
+      if (!disposed && writable === false) {
+        drainTimer = setTimeout(disconnect, 30000);
+        drainTimer.unref?.();
+        blocked = true;
+        res.once('drain', pump);
+      }
+    }
+    function pump() {
+      if (disposed || res.destroyed || res.writableEnded) return cleanup();
+      clearTimeout(drainTimer); blocked = false;
+      let budget = 128;
+      while (!disposed && replaying && !blocked && budget-- > 0) {
+        let item;
+        try { item = replay.next(); } catch { return disconnect(); }
+        if (item.done) { replaying = false; break; }
+        send(item.value);
+      }
+      if (blocked || disposed) return;
+      if (replaying) return void setImmediate(pump);
+      while (queue.length && !blocked) {
+        const text = queue.shift(); bytes -= Buffer.byteLength(text); send(text);
+      }
+      if (!disposed && ended && !queue.length) { cleanup(); res.end(); }
+    }
+    res.on('close', cleanup);
+    if (!closed) subscribers.set(res, {
+      push(event, data, seq) {
+        const text = frame(format, event, data, seq);
+        if (!text) return;
+        if (!blocked && !replaying) return send(text);
+        bytes += Buffer.byteLength(text);
+        // A lagging client must resume by cursor, not grow the panel heap.
+        if (bytes > 1024 * 1024 || queue.length >= 1024) { cleanup(); res.destroy(); return; }
+        queue.push(text);
+      },
+      finish() { ended = true; if (!replaying && !queue.length) { cleanup(); res.end(); } },
+    });
+    pump();
+  }
   const sizeOf = item => { try { return Buffer.byteLength(JSON.stringify(item.data)); } catch { return 256; } };
   const remember = (event, data, seq) => {
     sequence = Math.max(sequence, seq);
@@ -67,7 +154,16 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
       truncated = true;
     }
   };
-  if (recovered && journal) for (const row of journal.read()) { remember(row.event, row.data, row.seq); track(row.event, row.data); }
+  if (recovered && journal) {
+    for (;;) {
+      const before = sequence;
+      for (const row of journal.read(before, 128)) {
+        if (row.seq <= sequence) continue;
+        remember(row.event, row.data, row.seq); track(row.event, row.data);
+      }
+      if (sequence === before) break;
+    }
+  }
   return {
     meta,
     events,
@@ -96,35 +192,15 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
         journalHealthy = false; persistenceError = error.code || 'WRITE_FAILED';
         const warning = { kind: 'storage_error', messageId: data.messageId || data.id, warning: '磁盘写入失败，任务进度暂保留在内存；请保留原会话并检查磁盘空间', timestamp: new Date().toISOString() }, warningSeq = ++sequence;
         remember('warning', warning, warningSeq);
-        for (const [res, fmt] of subscribers) writeFor(res, fmt, 'warning', warning, warningSeq);
+        for (const sub of subscribers.values()) sub.push('warning', warning, warningSeq);
         for (const listener of listeners) { try { listener('warning', warning); } catch {} }
         seq = ++sequence;
       }
       remember(event, data, seq); track(event, data); lastEventAt = Date.now();
-      for (const [res, fmt] of subscribers) writeFor(res, fmt, event, data, seq);
+      for (const sub of subscribers.values()) sub.push(event, data, seq);
       for (const listener of listeners) { try { listener(event, data); } catch {} }
     },
-    subscribe(res, after = null, displayMeta = meta, { format = 'raw' } = {}) {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-      res.socket?.setNoDelay(true); res.flushHeaders?.();
-      if (format === 'standard') write(res, 'init', makeInitEvent(displayMeta));
-      else write(res, 'meta', displayMeta);
-      const replay = (after !== null || truncated) && journalHealthy ? journal.read(after || 0) : after !== null ? events.filter(item => item.seq > after) : events;
-      for (const item of replay) writeFor(res, format, item.event, item.data, item.seq);
-      if (format !== 'standard') write(res, 'replay_end', {});
-      if (closed) {
-        // A restarted panel can recover a completed journal without an explicit end,
-        // or the reconnect cursor may already be past it. The subscriber must stop following.
-        if (replay.at(-1)?.event !== 'end') writeFor(res, format, 'end', {});
-        res.end();
-      }
-      else {
-        subscribers.set(res, format);
-        const heartbeat = setInterval(() => { if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n'); }, 15000);
-        heartbeat.unref();
-        res.on('close', () => { clearInterval(heartbeat); subscribers.delete(res); });
-      }
-    },
+    subscribe,
     listen(listener) {
       for (const item of events) listener(item.event, item.data);
       if (!closed) listeners.add(listener);
@@ -134,7 +210,7 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
       if (closed) return;
       this.abandon('会话连接已结束，本轮没有收到完成结果；请查看最近对话核对后再继续');
       this.publish('end', {}); closed = true;
-      for (const res of subscribers.keys()) if (!res.destroyed) res.end();
+      for (const sub of subscribers.values()) sub.finish();
       subscribers.clear();
       listeners.clear();
     },

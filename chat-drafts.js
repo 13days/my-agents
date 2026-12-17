@@ -10,12 +10,29 @@
   const content = d => d.text.length || d.images.length;
 
 
+  // Same-tab split frames reuse the parent cache. An identity token also
+  // distinguishes deletion from a later save in the same millisecond.
+  const revisions = new WeakMap();
   function store(getStorage, clock = Date.now) {
     // Keep oversized drafts usable through DOM eviction without writing partial/stale copies.
     const memory = new Map();
+    let storage;
+    try { storage = getStorage(); } catch {}
+    const versions = revisions.get(storage) || new Map();
+    if (storage) revisions.set(storage, versions);
+    function changed(k) {
+      versions.delete(k);
+      versions.set(k, {});
+      if (versions.size > limit * 4) versions.delete(versions.keys().next().value);
+    }
+    function version(id) {
+      const k = key(id);
+      if (!versions.has(k)) changed(k);
+      return versions.get(k);
+    }
     const key = id => prefix + JSON.stringify(id || null);
     function remove(id) {
-      memory.delete(id);
+      changed(key(id)); memory.delete(id);
       try { getStorage().removeItem(key(id)); } catch {}
     }
     function sweep() {
@@ -24,10 +41,10 @@
         const k = s.key(i);
         if (!k?.startsWith(prefix)) continue;
         const at = Number(s.getItem(k)?.slice(0, 13));
-        if (!at || clock() - at >= lifetime) s.removeItem(k);
+        if (!at || clock() - at >= lifetime) { changed(k); s.removeItem(k); }
         else entries.push([k, at]);
       }
-      entries.sort((a,b) => b[1] - a[1]).slice(limit).forEach(([k]) => s.removeItem(k));
+      entries.sort((a,b) => b[1] - a[1]).slice(limit).forEach(([k]) => { changed(k); s.removeItem(k); });
     }
     try { sweep(); } catch {}
     function read(id) {
@@ -37,7 +54,7 @@
         const data = JSON.parse(raw.slice(14));
         if (clock() - Number(raw.slice(0,13)) < lifetime && valid(data)) return data;
       } catch {}
-      remove(id);
+      if (raw) remove(id);
       return empty();
     }
     function save(id, draft) {
@@ -46,7 +63,7 @@
       try {
         const s = getStorage();
         const fresh = !s.getItem(key(id));
-        s.setItem(key(id), raw);
+        s.setItem(key(id), raw); changed(key(id));
         if (fresh) sweep();
         memory.delete(id);
         return true;
@@ -57,15 +74,28 @@
         return false;
       }
     }
-    return { save, read, remove, volatile: id => memory.has(id) };
+    return { save, read, remove, version, volatile: id => memory.has(id) };
   }
 
   function bind(cache, view, refresh, warn) {
     let id = view.sessionId, input, timer, warned = false, revision = 0, disposed = false;
-    let snapshot = cache.read(id);
+    let snapshot = cache.read(id), version = cache.version(id);
+    function unchanged() {
+      return input.value === snapshot.text && view.attachments.length === snapshot.images.length &&
+        snapshot.images.every((x,i) => x === view.attachments[i]);
+    }
+    function sync() {
+      if (disposed || version === cache.version(id) || (input && !unchanged())) return false;
+      clearTimeout(timer);
+      snapshot = cache.read(id); version = cache.version(id); revision++;
+      if (input) { restore(); refresh(); }
+      return true;
+    }
     function capture() {
       clearTimeout(timer);
       if (disposed || !input) return;
+      // Cursor movement and cached DOM eviction must not overwrite another view.
+      if (sync()) return;
       if (snapshot.text === input.value && snapshot.start === input.selectionStart &&
           snapshot.end === input.selectionEnd && snapshot.direction === input.selectionDirection &&
           snapshot.images.length === view.attachments.length && snapshot.images.every((x,i) => x === view.attachments[i])) return;
@@ -73,6 +103,7 @@
         end: input.selectionEnd, direction: input.selectionDirection };
       if (cache.save(id, snapshot)) warned = false;
       else if (!warned) { warned = true; warn(); }
+      version = cache.version(id);
     }
     function restore() {
       input.value = snapshot.text;
@@ -81,7 +112,7 @@
     }
     function mount(next) {
       if (input) capture();
-      input = next;
+      sync(); input = next;
       restore();
       function schedule(event) {
         if (input !== next || disposed) return;
@@ -89,6 +120,7 @@
         clearTimeout(timer);
         timer = setTimeout(capture, 200);
       }
+      input.addEventListener('focus', () => { if (input === next) sync(); });
       input.addEventListener('input', schedule);
       input.addEventListener('select', schedule);
       input.addEventListener('keyup', schedule);
@@ -100,6 +132,7 @@
       cache.remove(id);
       id = next;
       if (content(snapshot)) cache.save(id, snapshot);
+      version = cache.version(id);
     }
     // A submission is never a replayable draft. Restore only into an untouched composer.
     function take() {
@@ -107,17 +140,21 @@
       const sent = snapshot, token = ++revision;
       clearTimeout(timer);
       cache.remove(id);
-      snapshot = empty();
+      snapshot = empty(); version = cache.version(id);
       return () => {
-        if (disposed || token !== revision || input.value || view.attachments.length || view.readingImages) return;
+        if (disposed || token !== revision || version !== cache.version(id) || input.value || view.attachments.length || view.readingImages) return;
         snapshot = sent;
-        restore(); cache.save(id, sent); refresh();
+        restore(); cache.save(id, sent); version = cache.version(id); refresh();
       };
     }
     function dispose() { disposed = true; clearTimeout(timer); cache.remove(id); }
-    return { mount, capture, take, rekey, dispose };
+    return { mount, capture, sync, take, rekey, dispose };
   }
   if (typeof module !== 'undefined' && module.exports) { module.exports = { store, bind }; return; }
+  if (root.frameElement?.matches('iframe.split-frame') && root.parent.ChatDrafts) {
+    root.ChatDrafts = root.parent.ChatDrafts;
+    return;
+  }
   const cache = store(() => root.sessionStorage);
   root.ChatDrafts = { bind: (...args) => bind(cache, ...args), remove: cache.remove };
 })(globalThis);

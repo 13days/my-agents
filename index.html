@@ -5209,6 +5209,7 @@ function restoreChatPage(key) {
   chatScrollObserver?.disconnect();chatView=cached.view;
   chatChrome(listedConversation(key)?.name||cached.title,cached.path);
   $('#render').replaceChildren(...cached.nodes);
+  chatView.autoDraft?.sync();
   if (chatView.attachmentsChanged) {
     chatView.attachmentsChanged = false;
     paintChatAttachments(chatView); updateChatSendState(chatView);
@@ -6729,7 +6730,7 @@ async function sendChat(mode = 'auto') {
   if (v.run?.restoring) { try { await v.run.ready; } catch { return; } }
   if (v.stopRequest && !await v.stopRequest) return;
   if (v.run?.stopped || v.run?.ended) await v.run.finished;
-  if (!unchanged() || original == null) return;
+  if (!unchanged() || original == null || v.autoDraft?.sync()) return;
   const prompt = original.trim();
   if ((!prompt && !v.attachments?.length) || v.readingImages || v.changingModel) return;
   const images = (v.attachments || []).slice();

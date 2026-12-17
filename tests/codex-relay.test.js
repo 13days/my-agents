@@ -208,6 +208,112 @@ test('a connection reset fails over to another pooled account and records the fa
   assert.equal(fixed.status, 502); await fixed.text(); assert.equal(sent.length, 3, 'an explicit account is never replaced');
 });
 
+for (const code of [429, 503, 502]) {
+  test(`truncated ${code} ${code === 502 ? 'egress' : 'pool'} response settles once without replay`, async t => {
+    const captures = [];
+    let hits = 0, resolves = 0, egressCalls = 0;
+    const upstream = http.createServer((req, res) => {
+      hits++;
+      req.resume();
+      res.writeHead(code, { 'content-length': 100, connection: 'close' });
+      res.end('partial upstream error');
+    });
+    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+    const url = 'http://127.0.0.1:' + upstream.address().port;
+    const https = { request() {
+      const req = new PassThrough(); req.setTimeout = () => {};
+      req.on('finish', () => req.emit('error', new Error('offline before connect')));
+      return req;
+    } };
+    const proxy = createCodexProxy({ request: { http, https }, record: (...args) => captures.push(args), relay: {
+      token: 'pool', resolve: async () => {
+        resolves++;
+        return { id: 'one', accountId: 'one', headers: {}, upstream: code === 502 ? undefined : url };
+      },
+      egress: () => ++egressCalls === 1 ? { id: 'remote', url, token: 'test' } : null,
+    } });
+    const server = http.createServer(proxy.handle);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { for (const s of [server, upstream]) { s.closeAllConnections(); s.close(); } });
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/backend-api/codex/responses`, {
+      method: 'POST', headers: { authorization: 'Bearer pool', 'session-id': 'thread' }, body: '{}', signal: AbortSignal.timeout(3000),
+    });
+    assert.equal(response.status, 422);
+    assert.match((await response.json()).error.message, /未自动重发/);
+    assert.deepEqual([hits, resolves, egressCalls], [1, 1, code === 502 ? 1 : 0]);
+    assert.deepEqual(captures.map(args => args[1]), code === 502 ? [502, 502] : [code]);
+    assert.equal(captures.at(-1)[4].toString(), 'partial upstream error');
+    assert.equal(captures.at(-1)[10].incomplete, true);
+    assert.equal(proxy.sessions()[0].running, false);
+  });
+}
+
+test('a capture limit is not a transport interruption; a complete rejection can still fail over', async t => {
+  const limit = 256 * 1024;
+  const previous = process.env.MY_AGENTS_MAX_CAPTURE_BYTES;
+  process.env.MY_AGENTS_MAX_CAPTURE_BYTES = String(limit);
+  t.after(() => {
+    if (previous === undefined) delete process.env.MY_AGENTS_MAX_CAPTURE_BYTES;
+    else process.env.MY_AGENTS_MAX_CAPTURE_BYTES = previous;
+  });
+  const captures = [];
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    if (req.url.startsWith('/a/')) { res.writeHead(503); return res.end(Buffer.alloc(limit + 100)); }
+    res.end('ok');
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const proxy = createCodexProxy({ record: (...args) => captures.push(args), relay: {
+    token: 'pool', resolve: async (_mode, _session, excluded) => {
+      const id = excluded.length ? 'b' : 'a';
+      return { id, upstream: `http://127.0.0.1:${upstream.address().port}/${id}`, headers: {} };
+    },
+  } });
+  const server = http.createServer(proxy.handle);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { for (const s of [server, upstream]) { s.closeAllConnections(); s.close(); } });
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/backend-api/codex/responses`, {
+    method: 'POST', headers: { authorization: 'Bearer pool' }, body: '{}', signal: AbortSignal.timeout(3000),
+  });
+  assert.equal(await response.text(), 'ok');
+  assert.deepEqual(captures.map(args => [args[1], args[4].length, args[10].incomplete]), [[503, limit, true], [200, 2, false]]);
+});
+
+test('a failed Codex stream preserves its partial capture and never retries or ends successfully', async t => {
+  const captures = [];
+  let fail, attempts = 0;
+  const https = { request(options, callback) {
+    attempts++;
+    const req = new PassThrough(); req.setTimeout = () => {};
+    req.on('finish', () => {
+      const response = new PassThrough();
+      Object.assign(response, { statusCode: 200, headers: { 'content-type': 'text/event-stream' }, complete: false });
+      callback(response);
+      response.write('data: start\n\n');
+      fail = () => {
+        req.emit('error', new Error('connection reset'));
+        response.destroy(new Error('stream interrupted'));
+      };
+    });
+    return req;
+  } };
+  const proxy = createCodexProxy({ request: { https }, record: (...args) => captures.push(args), relay: {
+    token: 'pool', resolve: async () => ({ id: 'one', headers: {} }),
+  } });
+  const server = http.createServer(proxy.handle);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/backend-api/codex/responses`, {
+    method: 'POST', headers: { authorization: 'Bearer pool' }, body: '{}', signal: AbortSignal.timeout(3000),
+  });
+  const reader = response.body.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value), 'data: start\n\n');
+  fail();
+  await assert.rejects(reader.read(), { name: 'TypeError' });
+  assert.equal(attempts, 1);
+  assert.deepEqual(captures.map(args => [args[1], args[4].toString(), args[5], args[10].incomplete]), [[200, 'data: start\n\n', true, true]]);
+});
+
 test('an exhausted egress with HTTP 502 still follows account-pool failover', async t => {
   const failed = await proxyWith({ token: 'egress', resolve: async () => ({ id: 'broken', accountId: 'broken', headers: codexCredentials(AUTH, 'chatgpt') }) }, 502);
   t.after(failed.close);

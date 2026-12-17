@@ -56,6 +56,28 @@ async function waitFor(predicate, timeout = 7000) {
     await new Promise(resolve => setTimeout(resolve, 20));
   }
 }
+test('panel installation excludes rollouts and node updates, and releases drain on failure', async t => {
+  const dir = temp(t), target = 'a'.repeat(40), drains = [];
+  const rollout = require('../core/self-heal/rollout').createRollout({ dir, push:false });
+  const node = require('../core/self-heal/node-update').createNodeUpdater({ dir });
+  const installer = { source:async () => 'git', github:async () => ({ value:target, newer:true }), npm:async () => ({}),
+    prepare:async () => {}, install:async () => {}, head:async () => 'c'.repeat(40) };
+  let restarts = 0;
+  const updates = createPanelUpdates({ dir, installer, setDraining:value => drains.push(value), restart:() => restarts++ });
+  t.after(() => updates.stop());
+  await updates.check();
+  updates.apply(target);
+  assert.throws(() => rollout.start({ target }), { status:409 });
+  await assert.rejects(node.update({ target }), { status:409 });
+  await waitFor(() => updates.status().job.phase === 'failed');
+  assert.equal(restarts,0); assert.deepEqual(drains,[true,false]);
+  assert.match(updates.status().job.error,/磁盘版本/);
+  fs.writeFileSync(path.join(dir,'panel-selfheal-node.json'), JSON.stringify({ phase:'booting', target }));
+  assert.throws(() => updates.apply(target), { status:409 });
+  fs.unlinkSync(path.join(dir,'panel-selfheal-node.json'));
+  updates.apply(target);
+});
+
 test('a persisted update resumes after startup without another click or notification', async t => {
   const dir = temp(t), build = { version:'1.0.0', gitCommit:'' };
   fs.writeFileSync(path.join(dir, 'panel-update-install.json'), JSON.stringify({ source:'npm', from:'1.0.0', target:'1.1.0', phase:'queued' }));

@@ -20,6 +20,114 @@ const ID = /^[\w-]{8,100}$/;
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'unknown']);
 const RUN_KINDS = new Set(['foreground', 'background', 'daemon']);
 function normalizeKind(kind) { return RUN_KINDS.has(kind) ? kind : 'foreground'; }
+const CHUNK = 64 * 1024, PAGE_BYTES = 1024 * 1024;
+// Byte boundaries, not JS string offsets: a UTF-8 character may straddle reads.
+// Only a single line (e.g. an image input) can exceed the chunk size here.
+function scanRows(fd, start, size, consume) {
+  let parts = [];
+  for (let pos = start; pos < size;) {
+    const buffer = Buffer.allocUnsafe(Math.min(CHUNK, size - pos));
+    const n = fs.readSync(fd, buffer, 0, buffer.length, pos);
+    if (!n) break;
+    let from = 0;
+    while (from < n) {
+      const nl = buffer.indexOf(10, from), complete = nl >= 0 && nl < n;
+      const end = complete ? nl : n;
+      const part = buffer.subarray(from, end);
+      if (!complete && pos + n < size) { parts.push(part); break; }
+      const line = parts.length ? Buffer.concat([...parts, part]) : part;
+      parts = [];
+      from = end + Number(complete);
+      if (!line.length) continue;
+      let row;
+      try { row = JSON.parse(line.toString('utf8')); } catch { continue; }
+      if (row && consume(row, pos + from, complete) === false) return;
+    }
+    pos += n;
+  }
+}
+
+// Checkpoints hold the high-water sequence *through* a complete line. Even a
+// journal with gaps or malformed rows can be resumed by the original seq > after.
+function journalIndex(file) {
+  const points = [];
+  const open = new Set();
+  let sequence = 0, indexed = 0, stat;
+  function track(event, data) {
+    if (event === 'session.accepted') { if (data?.turnId) open.add(data.turnId); return; }
+    // An executor may report error + done without inner message IDs. In
+    // that case both refer to the envelope's currentId, not two queue slots.
+    const currentId = event === 'session.event' && data?.state?.currentId;
+    if (event === 'session.event') {
+      event = data?.event;
+      data = data?.data;
+    }
+    const id = data?.messageId || data?.id || currentId;
+    if (event === 'input' || event === 'turn') { if (id) open.add(id); }
+    else if (event === 'done' || event === 'error') open.delete(id || open.values().next().value);
+    else if (event === 'stopped' || event === 'end' || event === 'session.failed') open.clear();
+  }
+  function index(row, end, complete) {
+    if (end <= indexed) return;
+    sequence = Math.max(sequence, Number(row.seq) || 0);
+    track(row.event, row.data);
+    indexed = end;
+    const last = points.at(-1);
+    if (complete && (end - (last?.end || 0) >= CHUNK || sequence - (last?.seq || 0) >= 128)) {
+      points.push({ seq: sequence, end });
+    }
+  }
+  function check(fd) {
+    const next = fs.fstatSync(fd);
+    if (stat && (next.ino !== stat.ino || next.dev !== stat.dev || next.size < stat.size ||
+        (next.size === stat.size && stat.mtimeMs != null && next.mtimeMs !== stat.mtimeMs))) {
+      points.length = sequence = indexed = 0; open.clear();
+    }
+    stat = next;
+    return next.size;
+  }
+  function read(after = 0, limit = Infinity) {
+    const rows = [];
+    if (limit <= 0) return rows;
+    let fd;
+    try { fd = fs.openSync(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return rows; throw e; }
+    try {
+      const size = check(fd);
+      if (indexed === size && after >= sequence) return rows;
+      let lo = 0, hi = points.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (points[mid].seq <= after) lo = mid + 1; else hi = mid;
+      }
+      const start = lo ? points[lo - 1].end : 0;
+      scanRows(fd, start, size, (row, end, complete) => {
+        index(row, end, complete);
+        if (row.seq > after) {
+          rows.push(row);
+          if (rows.length >= limit || (Number.isFinite(limit) && end - start >= PAGE_BYTES)) return false;
+        }
+      });
+      return rows;
+    } finally { fs.closeSync(fd); }
+  }
+  function append(fd, event, data, timestamp) {
+    let size = check(fd);
+    // A page read may have indexed only a prefix of an existing journal.
+    if (indexed < size) scanRows(fd, indexed, size, index);
+    if (size) {
+      const tail = Buffer.allocUnsafe(1); fs.readSync(fd, tail, 0, 1, size - 1);
+      if (tail[0] !== 10) { fs.writeSync(fd, '\n'); size++; }
+    }
+    const row = { seq: sequence + 1, event, data: trimJournalData(event, data), timestamp };
+    const bytes = Buffer.from(JSON.stringify(row) + '\n');
+    fs.writeFileSync(fd, bytes);
+    stat = { dev: stat.dev, ino: stat.ino, size: size + bytes.length };
+    index(row, stat.size, true);
+    return row.seq;
+  }
+  return { read, append, get pending() { return open.size > 0; } };
+}
+
 function createRunStore({ dir, now = Date.now }) {
   const root = path.join(dir, 'runs'), records = new Map(), journals = new Map(), unreadable = [];
   const previousSessions = new Map(), detachedCache = new Map();
@@ -59,40 +167,61 @@ function createRunStore({ dir, now = Date.now }) {
   function update(id, patch) {
     const old = records.get(id); if (!old) throw new Error('任务不存在');
     const row = { ...old, ...patch, id, updatedAt: now() };
-    atomic(path.join(root, id, 'meta.json'), row); records.set(id, row); indexRecord(row); return row;
+    atomic(path.join(root, id, 'meta.json'), row);
+    if (old.sessionId !== row.sessionId) deindexRecord(old);
+    records.set(id, row); indexRecord(row); return row;
   }
   function journal(id) {
     if (journals.has(id)) return journals.get(id);
     if (!records.has(id)) throw new Error('任务不存在');
-    const file = path.join(root, id, 'events.jsonl'); let sequence = 0;
-    const read = (after = 0) => {
-      let body = ''; try { body = fs.readFileSync(file, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-      const rows = []; for (const line of body.split('\n')) { if (!line) continue; try { const row = JSON.parse(line); sequence = Math.max(sequence, row.seq || 0); if (row.seq > after) rows.push(row); } catch {} } return rows;
-    };
-    read();
-    const value = { read, append(event, data) {
+    const file = path.join(root, id, 'events.jsonl'), index = journalIndex(file);
+    const value = { read: index.read, append(event, data) {
       const messageId = data.messageId || data.id;
-      if (event === 'input' && messageId) update(id, { messageIds: [...new Set([...(records.get(id).messageIds || []), messageId])] });
-      const row = { seq: ++sequence, event, data: trimJournalData(event, data), timestamp: now() };
-      const fd = fs.openSync(file, 'a+', 0o600);
-      try {
-        const size = fs.fstatSync(fd).size;
-        if (size) { const tail = Buffer.alloc(1); fs.readSync(fd, tail, 0, 1, size - 1); if (tail[0] !== 10) fs.writeSync(fd, '\n'); }
-        fs.writeFileSync(fd, JSON.stringify(row) + '\n');
-        if (['input','done','error','stopped','end'].includes(event) || ['input','done','error'].includes(data.event)) fs.fsyncSync(fd);
-      } finally { fs.closeSync(fd); }
       const current = records.get(id);
-      const doneState = data.isError ? 'failed' : data.terminalInterrupted ? 'cancelled' : data.terminalTakeover ? 'unknown' : 'completed';
-      const state = event === 'input' || event === 'turn' ? 'running' : event === 'done' ? doneState : event === 'error' ? (data.delivery === 'unknown' ? 'unknown' : 'failed') : event === 'stopped' ? 'cancelled' : event === 'end' && !TERMINAL.has(current.state) ? 'unknown' : current.state;
-      // Reserve lost receipts separately: they block duplicate submissions but
-      // are not proof of acceptance. Replayed input resolves only its own id.
+      const patch = {};
+      const confirmed = ['input','turn','done'].includes(event) && current.uncertainIds?.includes(messageId);
       if (event === 'error' && data.delivery === 'unknown' && messageId) {
-        update(id, { state, delivery: 'unknown', uncertainIds: [...new Set([...(current.uncertainIds || []), messageId])] });
-      } else if (['input', 'turn', 'done'].includes(event) && current.uncertainIds?.includes(messageId)) {
-        const uncertainIds = current.uncertainIds.filter(mid => mid !== messageId);
-        update(id, { state, uncertainIds, delivery: uncertainIds.length ? 'unknown' : undefined });
-      } else if (state !== current.state) update(id, { state });
-      return row.seq;
+        patch.delivery = 'unknown';
+        patch.uncertainIds = [...new Set([...(current.uncertainIds || []), messageId])];
+      } else if (confirmed) {
+        patch.uncertainIds = current.uncertainIds.filter(mid => mid !== messageId);
+        patch.delivery = patch.uncertainIds.length ? 'unknown' : undefined;
+      }
+      // Keep the id reserved even if the first proof of acceptance is turn/done.
+      if ((event === 'input' || confirmed) && messageId && !current.messageIds?.includes(messageId)) {
+        patch.messageIds = [...(current.messageIds || []), messageId];
+      }
+      // Reserve an input before writing the journal, including on a failed disk write.
+      if (event === 'input') update(id, { ...patch, state: 'running' });
+      const fd = fs.openSync(file, 'a+', 0o600);
+      let seq;
+      try {
+        seq = index.append(fd, event, data, now());
+        if (['input','done','error','stopped','end','session.closed','session.failed','session.accepted'].includes(event) || ['input','done','error'].includes(data.event)) fs.fsyncSync(fd);
+      } finally { fs.closeSync(fd); }
+      if (event === 'input') return seq;
+      // Project the executor envelope only for state; replay the exact original
+      // notification (including nested data, sid and controller sequence).
+      const kind = event === 'session.event' ? data.event : event;
+      const payload = event === 'session.event' ? data.data || {} : data;
+      let state = current.state;
+      if (kind === 'session.ready') {
+        if (data.id && data.id !== current.sessionId) patch.sessionId = data.id;
+        if (state === 'preparing') state = 'running';
+      } else if (kind === 'session.failed') state = 'failed';
+      else if (kind === 'session.closed') {
+        if (data.stopped) state = 'cancelled';
+        else if (!TERMINAL.has(state)) state = index.pending ? 'unknown' : 'completed';
+      } else if (kind === 'session.accepted' || kind === 'input' || kind === 'turn') state = 'running';
+      else if (kind === 'done' || kind === 'error') {
+        if (index.pending) state = 'running';
+        else if (kind === 'error') state = payload.delivery === 'unknown' ? 'unknown' : 'failed';
+        else state = payload.isError ? 'failed' : payload.terminalInterrupted ? 'cancelled' : payload.terminalTakeover ? 'unknown' : 'completed';
+      } else if (kind === 'stopped') state = 'cancelled';
+      else if (kind === 'end' && !TERMINAL.has(state)) state = 'unknown';
+      else if (event.startsWith('session.') && state === 'preparing') state = 'running';
+      if (state !== current.state || Object.keys(patch).length) update(id, { ...patch, state });
+      return seq;
     } };
     journals.set(id, value); return value;
   }
@@ -155,6 +284,7 @@ function createRunStore({ dir, now = Date.now }) {
     },
     eventRows,
     byId: id => records.get(id),
+    byDelivery: id => records.get(messageIndex.get(id)),
     byMessage: id => {
       const runId = messageIndex.get(id);
       if (runId) {
@@ -196,10 +326,10 @@ function createRunStore({ dir, now = Date.now }) {
     sessionJobs: id => [...(sessionIndex.get(id) || [])],
     acceptedByJob: (jobId, messageId) => !!records.get(jobId)?.messageIds?.includes(messageId),
     hasMessage: id => messageIndex.has(id),
-    find: id => [...records.values()].reverse().filter(row => [row.id, row.sessionId, row.conversationId].includes(id)).sort((a,b) => b.createdAt - a.createdAt)[0],
+    find: id => records.get(id) || [...records.values()].reverse().filter(row => [row.id, row.sessionId, row.conversationId].includes(id)).sort((a,b) => b.createdAt - a.createdAt)[0],
     list: () => [...records.values()].sort((a,b) => b.createdAt - a.createdAt).map(({ input, ...row }) => ({ ...row, prompt: input?.prompt || '' })),
     recover() { for (const row of records.values()) if (!TERMINAL.has(row.state)) { const reason = '服务重启，执行结果待核对；未自动重新执行'; update(row.id, { state: 'unknown', reason }); journal(row.id).append('warning', { kind: 'recovery', warning: reason }); journal(row.id).append('end', { state: 'unknown' }); } },
-    prune({ maxAgeMs = 14 * 24 * 60 * 60 * 1000, maxRuns = 500, maxBytes = 64 * 1024 * 1024, protectedIds = new Set() } = {}) {
+    prune({ maxAgeMs = 14 * 24 * 60 * 60 * 1000, maxRuns = 500, maxBytes = 64 * 1024 * 1024, protectedIds = new Set(), executor = false } = {}) {
       const cutoff = now() - maxAgeMs;
       const dirBytes = id => {
         let total = 0;
@@ -215,7 +345,15 @@ function createRunStore({ dir, now = Date.now }) {
       // Remove oldest terminal runs first when past age, count, or byte budget.
       for (let i = all.length - 1; i >= 0; i--) {
         const { row, bytes } = all[i];
-        if (!TERMINAL.has(row.state) || protectedIds.has(row.id) || (row.sessionId && protectedIds.has(row.sessionId))) continue;
+        if (protectedIds.has(row.id) || (row.sessionId && protectedIds.has(row.sessionId)) || (row.sid && protectedIds.has(row.sid))) continue;
+        // Only the executor knows which claims can still reattach. Orphaned
+        // executor journals (including legacy preparing rows) are not resumable
+        // after restart. Never relax the terminal check for ordinary chat jobs.
+        const claim = executor && row.sid && row.owner && row.messageId === `${row.owner}:${row.sid}`;
+        if (!claim && !TERMINAL.has(row.state)) continue;
+        if (claim && row.executorPid && row.executorPid !== process.pid) {
+          try { process.kill(row.executorPid, 0); continue; } catch (e) { if (e.code !== 'ESRCH') continue; }
+        }
         const ts = row.updatedAt || row.createdAt || 0;
         const expired = maxAgeMs > 0 && ts < cutoff;
         const overCount = kept > maxRuns;

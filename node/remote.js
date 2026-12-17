@@ -27,7 +27,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
   if (!recoveries.has(registry)) recoveries.set(registry, new Map());
   const saved = recoveries.get(registry).get(id);
   const sessions = saved?.sessions || new Map(); // sid → proxy state
-  const connection = saved?.connection || {}; connection.peer = peer;
+  const connection = saved?.connection || {}; connection.peer = peer; connection.stopReceipt = !!info.runtimeCapabilities?.stopReceipt;
   if (info.runtimeCapabilities?.sessionRecovery) recoveries.get(registry).set(id, { sessions, connection });
   // Only retry reads before submission. A recovering executor rebinds connection.peer
   // after hello. Never replay open, createWorktree or submit on an ambiguous failure.
@@ -80,13 +80,46 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
 
   if (routing?.target) serveRelay({ peer, target: routing.target });
 
-  const route = (method, fn) => peer.on(method, params => { const proxy = sessions.get(params.sid); if (proxy) { if (params.seq && params.seq <= (proxy.lastSeq || 0)) return; if (params.seq) proxy.lastSeq = params.seq; if (params.state) Object.assign(proxy.state, params.state); fn(proxy, params); } });
+  // Mixed-version peers may send a small terminal event ahead of an earlier
+  // fragmented frame. Commit only a contiguous cursor, including across reconnects.
+  const route = (method, apply) => peer.on(method, params => {
+    let fn = apply;
+    if (connection.peer !== peer) return;
+    const proxy = sessions.get(params.sid);
+    if (!proxy) return;
+    const last = proxy.lastSeq || 0;
+    if (params.seq && params.seq <= last) return;
+    if (params.seq > last + 1) {
+      if (!proxy.gaps) {
+        proxy.gaps = new Map(); proxy.gapBytes = 0;
+        proxy.gapTimer = setTimeout(() => { if (connection.peer === peer) peer.close(); }, 30000);
+        proxy.gapTimer.unref?.();
+      }
+      if (proxy.gaps.has(params.seq)) return;
+      const bytes = Buffer.byteLength(JSON.stringify(params));
+      if (proxy.gaps.size >= 512 || (proxy.gapBytes += bytes) > 4 * 1024 * 1024) return peer.close();
+      proxy.gaps.set(params.seq, { fn, params, bytes });
+      return;
+    }
+    for (;;) {
+      if (params.seq) proxy.lastSeq = params.seq;
+      if (params.state) Object.assign(proxy.state, params.state);
+      fn(proxy, params);
+      const next = proxy.gaps?.get(proxy.lastSeq + 1);
+      if (!next) break;
+      proxy.gaps.delete(proxy.lastSeq + 1);
+      proxy.gapBytes -= next.bytes;
+      if (!proxy.gaps.size) proxy.clearGap();
+      fn = next.fn; params = next.params;
+    }
+    if (proxy.closedSnapshot && !proxy.gaps) proxy.closed();
+  });
   route('session.event', (proxy, { event, data }) => proxy.options.emit(event, data));
   route('session.idle', proxy => proxy.options.onIdle());
   route('session.ready', (proxy, { id: realId }) => proxy.resolveReady(realId));
   route('session.failed', (proxy, { error }) => proxy.rejectReady(new Error(error)));
   route('session.accepted', (proxy, { turnId }) => { const accept = proxy.accepts.get(turnId); proxy.accepts.delete(turnId); accept?.(); });
-  route('session.closed', proxy => proxy.closed());
+  route('session.closed', (proxy, data) => proxy.closed(data));
 
   const probeNative = (engine, id) => probe('engine.nativeSession', { engine, id });
   for (const engine of info.engines || []) {
@@ -122,20 +155,41 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
         let resolveReady, rejectReady, done = false;
         const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
         ready.catch(() => {});
+        const submissions = new AbortController();
         const proxy = {
           options, state: { currentId: '', pendingCount: 0, busy: false }, accepts: new Map(), resolveReady, rejectReady,
-          closed() { if (done) return; done = true; sessions.delete(sid); rejectReady(new Error('会话已结束')); options.onClosed(); },
+          clearGap() { clearTimeout(proxy.gapTimer); proxy.gaps = null; },
+          applySnapshot(snapshot) {
+            if (snapshot.sessionId) resolveReady(snapshot.sessionId);
+            if (snapshot.state) Object.assign(proxy.state, snapshot.state);
+            if (!snapshot.closed) return;
+            if (proxy.gaps) proxy.closedSnapshot = true;
+            else proxy.closed();
+          },
+          closed(receipt) {
+            if (done) return;
+            proxy.clearGap(); done = true; sessions.delete(sid);
+            if (receipt?.stopped) submissions.abort();
+            rejectReady(new Error('会话已结束'));
+            const stopped = receipt?.stopped === true || (!!receipt && !connection.stopReceipt && !!proxy.confirmStop);
+            proxy.confirmStop?.(stopped);
+            options.onClosed({ stopped });
+          },
         };
         sessions.set(sid, proxy);
         let opened;
         try {
-          if (existing) { opened = await connection.peer.call('session.attach', { sid, after: 0 }); if (opened.sessionId) proxy.resolveReady(opened.sessionId); if (opened.state) Object.assign(proxy.state, opened.state); } else {
-          opened = await connection.peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, effort: options.effort, useAccountModel: options.useAccountModel, nativeOnly, ...(plan ? { proxyPlan: plan } : {}), ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
+          if (existing) {
+            opened = await connection.peer.call('session.attach', { sid, after: 0 });
+            proxy.applySnapshot(opened);
+          } else {
+            opened = await connection.peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, effort: options.effort, useAccountModel: options.useAccountModel, nativeOnly, ...(plan ? { proxyPlan: plan } : {}), ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
           }
         }
         catch (e) {
+          proxy.clearGap();
           sessions.delete(sid);
-          if (e.code === 'NODE_TIMEOUT' || e.code === 'NODE_DISCONNECTED') {
+          if (e.delivery !== 'not_sent' && (e.code === 'NODE_TIMEOUT' || e.code === 'NODE_DISCONNECTED')) {
             e.delivery = 'unknown';
             e.message += '；执行器启动或接续结果未知，请先核对任务，未自动重发';
           }
@@ -157,18 +211,18 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
             const confirm = !!onAccept || !!info.runtimeCapabilities?.sessionRecovery;
             if (confirm) proxy.accepts.set(turnId, () => { accepted = true; onAccept?.(); });
             // A rejected turn (e.g. images sent to a native terminal) must end that turn, not look like a retry.
-            const delivery = connection.peer.call('session.submit', { sid, turnId, input, steer, accept: confirm }).then(state => {
+            const delivery = connection.peer.call('session.submit', { sid, turnId, input, steer, accept: confirm }, { signal:submissions.signal }).then(state => {
               if (!onAccept) proxy.accepts.delete(turnId);
               if (state) Object.assign(proxy.state, state);
             }, e => {
-              if (e.code === 'NODE_TIMEOUT' || e.code === 'NODE_DISCONNECTED') {
+              if (e.delivery !== 'not_sent' && (e.code === 'NODE_TIMEOUT' || e.code === 'NODE_DISCONNECTED')) {
                 // A sequenced acceptance is authoritative even if the RPC reply was lost.
                 if (accepted) return;
                 e.delivery = 'unknown';
                 e.message += '；投递结果未知，请先核对会话，未自动重发';
               }
               // Retain callbacks and optimistic state for replay on a recoverable link.
-              if (!e.delivery || !info.runtimeCapabilities?.sessionRecovery) {
+              if (e.delivery !== 'unknown' || !info.runtimeCapabilities?.sessionRecovery) {
                 proxy.accepts.delete(turnId);
                 if (proxy.state.currentId === turnId) { proxy.state.currentId = ''; proxy.state.busy = proxy.state.pendingCount > 0; }
                 else proxy.state.pendingCount = Math.max(0, proxy.state.pendingCount - 1);
@@ -183,7 +237,19 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
             });
             if (waitForDelivery) return delivery;
           },
-          stop: () => send('session.stop'),
+          async stopConfirmed() {
+            if (done) return false;
+            let timer;
+            const confirmed = new Promise(resolve => { proxy.confirmStop = resolve; });
+            const signal = connection.peer.call('session.stop', { sid, currentId:proxy.state.currentId || '' }, { timeout:6000 });
+            try {
+              return await Promise.race([
+                confirmed, signal.then(accepted => accepted === true ? confirmed : false),
+                new Promise((_, reject) => { timer = setTimeout(() => reject(Error('等待执行器退出超时')), 7000); timer.unref?.(); }),
+              ]);
+            } finally { clearTimeout(timer); delete proxy.confirmStop; }
+          },
+          stop() { submissions.abort(); return send('session.stop'); },
           close: () => send('session.close'),
           respondPermission: (requestId, behavior) => send('session.permission', { requestId, behavior }),
           get currentId() { return proxy.state.currentId; },
@@ -198,14 +264,17 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
     try {
       const snapshot = await peer.call('session.attach', { sid, after: proxy.lastSeq || 0 });
       if (connection.peer !== peer || peer.closed) break;
-      if (snapshot.state) Object.assign(proxy.state, snapshot.state);
-      if (snapshot.closed) proxy.closed();
+      proxy.applySnapshot(snapshot);
+    } catch (error) {
+      if (connection.peer !== peer || peer.closed) break;
+      if (error.code === 'NODE_TIMEOUT' || error.status === 503) { peer.close(); break; }
+      proxy.options.emit('warning', { kind: 'recovery_unknown', warning: error.message });
+      proxy.closed();
     }
-    catch (error) { if (connection.peer !== peer || peer.closed) break; proxy.options.emit('warning', { kind: 'recovery_unknown', warning: error.message }); proxy.closed(); }
   }
   peer.onClose(() => {
     if (connection.peer !== peer) return;
-    for (const proxy of [...sessions.values()]) { if (info.runtimeCapabilities?.sessionRecovery) proxy.options.emit('warning', { kind: 'node_reconnecting', warning: `节点 ${host.label} 控制连接暂时断开，任务保留在执行器，正在等待重连` }); else { proxy.options.emit('error', { error: `节点 ${host.label} 连接已断开` }); proxy.closed(); } }
+    for (const proxy of [...sessions.values()]) { proxy.clearGap(); proxy.closedSnapshot = false; if (info.runtimeCapabilities?.sessionRecovery) proxy.options.emit('warning', { kind: 'node_reconnecting', warning: `节点 ${host.label} 控制连接暂时断开，任务保留在执行器，正在等待重连` }); else { proxy.options.emit('error', { error: `节点 ${host.label} 连接已断开` }); proxy.closed(); } }
     if (registry.node(id) === node) registry.removeNode(id);
     log.warn?.(`节点 ${id} 已断开`);
   });

@@ -88,16 +88,17 @@ function createRelayClient(initialPeer, { reconnectable = false } = {}) {
       }
       const link = peer;
       const rid = crypto.randomUUID();
+      const controller = new AbortController();
       pending.set(rid, res);
-      res.on('close', () => { if (pending.delete(rid)) link.notify('relay.abort', { rid }); });
-      link.call('relay.request', { rid, method: req.method, path: req.url, headers: req.headers, body: Buffer.concat(chunks).toString('base64') }, { timeout: 30000 })
+      res.on('close', () => { if (pending.delete(rid)) { controller.abort(); link.notify('relay.abort', { rid }); } });
+      link.call('relay.request', { rid, method: req.method, path: req.url, headers: req.headers, body: Buffer.concat(chunks).toString('base64') }, { timeout: 30000, signal: controller.signal })
         .then(() => {
           if (link === peer) { lastAckAt = Date.now(); failures = cooldownUntil = 0; }
         }, e => {
           if (link !== peer || !pending.has(rid)) return;
           if (++failures >= 2) cooldownUntil = Date.now() + 60000;
           link.notify('relay.abort', { rid });
-          finish(rid, `代理转发未收到确认：${e.message}`);
+          finish(rid, `代理转发未收到确认：${e.message}`, e.delivery === 'not_sent');
         });
     });
   };

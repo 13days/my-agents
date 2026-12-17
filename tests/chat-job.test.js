@@ -100,3 +100,31 @@ test('queued prompts survive event eviction and leave the queue in execution ord
   job.publish('stopped', {});
   assert.deepEqual(job.queuedInputs(), []);
 });
+
+test('duplicate terminal A never consumes queued B', () => {
+  const job = createChatJob({});
+  for (const id of ['a','b']) job.publish('input',{id});
+  for (const event of ['error','done']) job.publish(event,{messageId:'a'});
+  assert.deepEqual(job.openTurns(),['b']); assert.equal(job.queuedInputs()[0].id,'b');
+});
+
+test('SSE drains a stable replay before live output and closes once', async () => {
+  const job = createChatJob({}), res = subscriber(), write = res.write;
+  for (let i=0; i<280; i++) job.publish('status',{i});
+  res.write = text => write(text) !== 1;
+  job.subscribe(res); job.publish('status',{i:280}); job.close();
+  assert.equal(res.frames.length,1); res.emit('drain');
+  await require('node:events').once(res,'close');
+  assert.deepEqual(res.frames.filter(x => x.includes('event: status')).map(x => JSON.parse(x.split('data: ')[1]).i),Array.from({length:281},(_,i)=>i));
+  assert.equal(res.frames.filter(x=>x.includes('event: end')).length,1);
+  assert.equal(res.listenerCount('drain'),0);
+});
+
+test('slow consumer queue is bounded and isolated', () => {
+  const job = createChatJob({}), slow = subscriber(), fast = subscriber();
+  slow.write = () => false; slow.destroy = () => { slow.destroyed = true; slow.emit('close'); };
+  job.subscribe(slow); job.subscribe(fast);
+  for (let i=0;i<17;i++) job.publish('tool_result',{output:'a'.repeat(65536)});
+  job.close(); assert.ok(slow.destroyed); assert.equal(slow.listenerCount('drain'),0);
+  assert.equal(fast.frames.filter(x=>x.includes('event: tool_result')).length,17); assert.ok(fast.writableEnded);
+});

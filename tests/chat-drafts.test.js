@@ -38,3 +38,17 @@ test('quota errors leave no stale draft and preserve current input in memory', (
   storage.setItem = () => { throw Error('quota'); }; input.value='new'; draft.capture();
   assert.equal(cache.read('a').text,'new'); assert.equal(reload().read('a').text,'');
 });
+
+test('cached selection and late failure cannot replace a split composer or revive a sent draft', () => {
+  const { draft, input, view, reload } = setup(); draft.capture();
+  const other = reload(), otherView = {sessionId:'a',attachments:[]}, field = new EventTarget();
+  field.setSelectionRange = (selectionStart, selectionEnd, selectionDirection) => Object.assign(field,{selectionStart,selectionEnd,selectionDirection});
+  const split = bind(other, otherView, () => {}, () => {}); split.mount(field);
+  field.value = 'split'; split.capture(); input.setSelectionRange(1,1,'none'); draft.capture();
+  assert.equal(input.value,'split'); assert.equal(reload().read('a').text,'split');
+  split.take(); field.value = ''; otherView.attachments = [];
+  draft.sync(); assert.equal(input.value,''); assert.deepEqual(view.attachments,[]);
+  input.value = 'mine'; const failed = draft.take(); input.value = '';
+  field.value = 'newer'; split.capture(); failed();
+  assert.equal(input.value,''); assert.equal(reload().read('a').text,'newer');
+});

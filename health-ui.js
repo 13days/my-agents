@@ -21,7 +21,7 @@
     if (st.level === 'yellow') notices.push(rt('资源偏紧', 'Under pressure', 'リソース不足'));
     if (st.degradation?.capturesPaused || st.degradation?.worktreesBlocked) notices.push(rt('已开启自动保护', 'Automatic protection active', '自動保護が有効'));
     const count = st.dirtyWorktrees?.count;
-    if (count) notices.push(rt(`${count} 个未清理工作区`, `${count} uncleaned workspaces`, `未削除の作業ツリー ${count} 件`));
+    if (count) notices.push(rt(`${count} 个旧工作区待人工检查`, `${count} old workspaces to review`, `要確認の古い作業ツリー ${count} 件`));
 
     return `<dl class="machine-metrics">${metrics.map(([name, value]) => `<div><dt>${esc(name)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>${notices.length ? `<small class="machine-health-note ${st.level === 'red' ? 'is-danger' : 'is-warning'}">${esc(notices.join(' · '))}</small>` : ''}`;
   };

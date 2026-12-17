@@ -414,6 +414,8 @@ test('a turn the node rejects ends with an error instead of an endless retry', a
   const error = run.job.events.find(e => e.event === 'error');
   assert.match(error.data.error, /云端开发机：原终端消息通道当前只支持文字/);
   assert.ok(!run.job.events.some(e => e.event === 'warning'), 'not reported as a retry');
+  await assert.rejects(manager.continueInput(sessionId, { jobId:run.job.meta.jobId, messageId:'rejected-image',
+    prompt:'look', images:[{mimeType:'image/png', data:png}], mode:'queue' }), /原终端消息通道当前只支持文字/);
   await until(() => !manager.busy(sessionId));
 });
 
@@ -659,4 +661,91 @@ for (const acknowledged of [true, false]) test(`lost submit reply: accepted=${ac
   assert.equal(accepted, 1);
   assert.equal(writes, 1);
   assert.equal(engine.opened.length, 1);
+});
+
+test('remote stop waits for real exit, and admission blocks work but not stop', async t => {
+  const engine = echoEngine(); let close, stops = 0;
+  engine.open = async options => ({ ready:Promise.resolve('thread-on-node'), submit(){}, currentId:'active-turn', busy:true,
+    stop(){ stops++; close = options.onClosed; }});
+  const {manager,hubPeer} = await connected(engine); t.after(()=>{ manager.shutdown(); hubPeer.close(); });
+  const {run,sessionId} = await manager.start({engine:'echo',node:'devbox',cwd:os.tmpdir(),messageId:'active-turn',prompt:'start'});
+  const stop = manager.stop(sessionId); await until(()=>stops===1);
+  assert.equal(run.stopped,false); assert.equal(manager.stop(sessionId),stop);
+  assert.throws(()=>manager.send(sessionId,{prompt:'later'}),{status:409});
+  close(); assert.equal(await stop,true); assert.equal(run.job.events.filter(e=>e.event==='stopped').length,1);
+  assert.equal(await hubPeer.call('session.stop',{sid:'absent'}),false);
+});
+
+test('draining executor refuses new work and keeps probes available', async t => {
+  const [left,right] = pairTransports(), peer = createPeer(left); t.after(()=>peer.close());
+  serveNode({peer:createPeer(right),host:createLocalHost(),engines:[echoEngine()],admitWork(){throw Object.assign(Error('draining'),{status:503, delivery:'not_sent'});}});
+  for (const method of ['host.createWorktree','session.open','session.submit']) await assert.rejects(peer.call(method,{}),{status:503,delivery:'not_sent'});
+  assert.equal(await peer.call('session.stop',{sid:'absent'}),false);
+});
+
+
+test('legacy out-of-order events resume from the contiguous cursor before applying a closed snapshot', async t => {
+  const registry = createRegistry(), events = [], cursors = [];
+  let sid;
+  async function connect() {
+    const [a,b] = pairTransports(), peer = createPeer(a), worker = createPeer(b);
+    t.after(() => peer.close());
+    worker.handle('hello', () => ({ id:'legacy', engines:[echoEngine()], runtimeCapabilities:{sessionRecovery:true} }));
+    worker.handle('session.open', input => { sid = input.sid; return {}; });
+    worker.handle('ping', () => true);
+    worker.handle('session.attach', ({after}) => {
+      cursors.push(after);
+      worker.notify('session.event', { sid, seq:2, event:'done' });
+      worker.notify('session.event', { sid, seq:2, event:'duplicate' });
+      worker.notify('session.closed', { sid, seq:3 });
+      return { closed:true };
+    });
+    await attachRemoteNode({peer, registry, log:{warn(){}}});
+    return {peer,worker};
+  }
+  const first = await connect();
+  await registry.adapter('echo','legacy').open({emit:event => events.push(event), onClosed:()=>events.push('closed')});
+  first.worker.notify('session.event', { sid, seq:2, event:'done' });
+  assert.equal(await first.peer.call('ping'), true);
+  assert.deepEqual(events, []);
+  first.peer.close();
+  const second = await connect();
+  assert.deepEqual(cursors, [0]);
+  assert.deepEqual(events, ['warning']);
+  await second.worker.notify('session.event', {sid, seq:1, event:'tool_result', data:{output:'x'.repeat(180000)}});
+  await until(()=>events.includes('closed'));
+  assert.deepEqual(events, ['warning','tool_result','done','closed']);
+});
+
+test('a lost stop response is not success; reattach replays the actual exit once', async t => {
+  const runtime = require('../node/execution-runtime').createExecutionRuntime();
+  const registry = createRegistry(), engine = echoEngine(), receipts = [];
+  let exit, stops = 0, sid;
+  engine.open = async options => ({ ready:Promise.resolve('native'), currentId:'active', busy:true,
+    stop() { stops++; exit = options.onClosed; }, close:options.onClosed });
+  async function connect(drop) {
+    const [a,b] = pairTransports(), peer = createPeer(a), send = b.send;
+    if (drop) b.send = text => {
+      const frame = JSON.parse(text);
+      if (frame.method === 'session.ready') sid = frame.params.sid;
+      if (frame.result === true) return b.close();
+      send(text);
+    };
+    serveNode({peer:createPeer(b),host:createLocalHost(),engines:[engine],id:'worker',runtime});
+    await attachRemoteNode({peer,registry,log:{warn(){}}});
+    return peer;
+  }
+  t.after(()=>{registry.node('worker')?.peer.close();runtime.shutdown();});
+  const peer = await connect(true);
+  const session = await registry.adapter('echo','worker').open({sessionId:'native', cwd:os.tmpdir(), emit(){}, onClosed:r=>receipts.push(r)});
+  await session.ready;
+  assert.equal(await peer.call('session.stop',{sid,currentId:'previous'}),false);
+  await assert.rejects(session.stopConfirmed(), {code:'NODE_DISCONNECTED'});
+  assert.deepEqual(receipts, []);
+  assert.equal(stops, 1);
+  exit();
+  await connect(false);
+  assert.deepEqual(receipts, [{stopped:true}]);
+  assert.equal(await session.stopConfirmed(),false);
+  assert.equal(stops, 1);
 });

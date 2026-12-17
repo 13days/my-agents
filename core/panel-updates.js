@@ -5,6 +5,7 @@ const exec = promisify(require('node:child_process').execFile);
 const pkg = require('../package.json');
 const { atomicWriteJson } = require('./safe-fs');
 const { buildInfo } = require('./build-info');
+const { reserveDeployment, createDrain } = require('./self-heal/node-update');
 
 const repository = pkg.repository.url;
 const registry = 'https://registry.npmjs.org';
@@ -110,11 +111,13 @@ function createInstaller({ root = path.resolve(__dirname, '..'), run, fetchJson 
       if (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version !== target) throw Error('安装后的版本与请求不符');
     } else throw Error('当前安装由外部工具管理，请使用原安装方式更新');
   }
-  return { source, github, npm, prepare, install };
+  return { source, github, npm, prepare, install, head: () => git('rev-parse', 'HEAD') };
 }
 
 function createPanelUpdates({ dir, build = buildInfo, installer = createInstaller(), now = Date.now,
-  busy = () => false, restart, notify = async () => {}, log = console }) {
+  busy = () => false, restart, setDraining, notify = async () => {}, log = console }) {
+  const { idle: noWork, drain } = createDrain(busy, setDraining);
+  let release;
   const file = path.join(dir, 'panel-update-install.json');
   const current = { version: build.version, commit: build.gitCommit };
   let state = { current, source: '', checkedAt: 0, github: null, npm: null, target: '', job: null };
@@ -151,19 +154,24 @@ function createPanelUpdates({ dir, build = buildInfo, installer = createInstalle
     }
     if (!expected || expected !== state.target || !['git','npm','npx'].includes(state.source)) throw Error('请先检查并选择当前可用的更新');
     const source = state.source, target = state.target;
-    saveJob({ source, target, from: runningVersion(source), phase: 'preparing', at: now() });
+    release = reserveDeployment(dir);
+    try { saveJob({ source, target, from: runningVersion(source), phase: 'preparing', at: now() }); }
+    catch (error) { release(); release = null; throw error; }
     resume();
     return state;
   }
   function resume() {
     const job = state.job;
     if (stopped || advancing || !['preparing','queued','installed'].includes(job?.phase)) return advancing;
-    const idle = () => !stopped && !busy();
+    const idle = () => !stopped && noWork();
     advancing = Promise.resolve().then(async () => {
+      release ||= reserveDeployment(dir); // recovered job
       if (job.phase === 'preparing') {
         await installer.prepare(job.source, job.target, build);
         saveJob({ ...job, phase: 'queued' });
       }
+      if (!idle()) return;
+      drain(true);
       if (!idle()) return;
       if (state.job.phase === 'queued') {
         saveJob({ ...job, phase: 'installing' });
@@ -171,10 +179,14 @@ function createPanelUpdates({ dir, build = buildInfo, installer = createInstalle
         saveJob({ ...job, phase: installed === false ? 'queued' : 'installed' });
         if (installed === false || !idle()) return;
       }
+      if (restart && job.source === 'git' && installer.head && await installer.head() !== job.target) throw Error('磁盘版本已变化，取消重启');
+      if (!idle()) return;
       saveJob({ ...job, phase: restart ? 'restarting' : 'manual' });
       if (restart) await restart();
     }).catch(error => saveJob({ ...job, phase: 'failed', error: error.message })).finally(() => {
       advancing = null;
+      if (stopped || state.job.phase !== 'restarting') drain(false);
+      if (stopped || !active()) { release?.(); release = null; }
       clearTimeout(retry);
       if (!stopped && ['queued','installed'].includes(state.job.phase)) {
         retry = setTimeout(resume, 3000);
@@ -195,6 +207,10 @@ function createPanelUpdates({ dir, build = buildInfo, installer = createInstalle
     initial = setTimeout(work, 10000); initial.unref();
     timer = setInterval(work, 60000); timer.unref();
   }
-  return { status: () => state, check, apply, start, stop() { stopped = true; clearTimeout(retry); clearTimeout(initial); clearInterval(timer); } };
+  return { status: () => state, check, apply, start, stop() {
+    stopped = true; clearTimeout(retry); clearTimeout(initial); clearInterval(timer);
+    if (!advancing) release?.();
+    drain(false);
+  } };
 }
 module.exports = { createInstaller, createPanelUpdates, newerRelease };

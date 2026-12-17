@@ -27,6 +27,96 @@ function fixture(spec, initial = {}, clocks = {}, timing = {}) {
   return { clusters, gateways, networks, dirs };
 }
 
+async function controlled(t, spec = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]) {
+  let clock = 0;
+  const timing = { monotonicNow: () => clock, electionMinMs: 60000, heartbeatMs: 60000, leaseMs: 10000 };
+  const f = fixture(spec, {}, {}, timing);
+  t.after(async () => {
+    await Promise.all(Object.values(f.clusters).map(c => c.stop()));
+    for (const dir of Object.values(f.dirs)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await Promise.all(Object.values(f.clusters).map(c => c.start()));
+  return { ...f, timing, advance: ms => { clock += ms; } };
+}
+
+test('an ACK holder cannot elect itself with a disconnected third voter before the old lease expires', async t => {
+  const { clusters: { a, b }, networks, advance } = await controlled(t);
+  networks.a.block('c');
+  await a.campaign(); // Only b ACKed a. c has no leader and would vote for b.
+  assert.ok(a.canStart());
+  networks.a.block('b');
+  advance(9999);
+  await b.campaign();
+  assert.equal(b.status().term, a.status().term);
+  assert.equal(b.canStart(), false);
+  assert.ok(a.canStart());
+  advance(1);
+  await b.campaign();
+  assert.equal(a.canStart(), false);
+  assert.ok(b.canStart());
+});
+
+test('a heartbeat arriving during pre-vote cancels the pending self vote', async t => {
+  const { clusters: { b }, networks } = await controlled(t);
+  const broadcast = networks.b.broadcast.bind(networks.b);
+  networks.b.broadcast = async (method, ...args) => {
+    const replies = await broadcast(method, ...args);
+    if (method === 'cluster.preVote') await networks.a.call('b', 'cluster.heartbeat', { term: 0, leaderId: 'a' });
+    return replies;
+  };
+  await b.campaign();
+  assert.equal(b.status().leader, 'a');
+  assert.equal(b.status().term, 0);
+});
+
+test('witness ACK survives restart and fences higher-term votes, conflicting heartbeats and forged releases', async t => {
+  const members = [{ id: 'a' }, { id: 'b' }, { id: 'w', witness: true }];
+  const { clusters, networks, dirs, timing, advance } = await controlled(t, members);
+  networks.a.block('b');
+  await clusters.a.campaign();
+  assert.ok(clusters.a.canStart());
+  const term = clusters.a.status().term;
+  const vote = { term: term + 1, candidateId: 'b', snapshotIndex: 10 };
+  const call = (method, params) => networks.b.call('w', 'cluster.' + method, params);
+  assert.equal((await call('release', { term: term + 1, target: 'b' })).accepted, false);
+  assert.equal((await call('requestVote', vote)).granted, false);
+  assert.equal((await call('heartbeat', { term: term + 1, leaderId: 'b' })).accepted, false);
+  assert.equal(clusters.w.status().term, term);
+  await clusters.w.stop();
+  clusters.w = createCluster({ dir: dirs.w, config: { nodeId: 'w', members }, network: networks.w, ...timing });
+  await clusters.w.start();
+  assert.equal((await call('requestVote', vote)).granted, false);
+  advance(timing.leaseMs);
+  assert.equal((await call('requestVote', vote)).granted, true);
+});
+
+test('failed persistence cannot authorize a heartbeat ACK, and renewals do not rewrite the state file', async t => {
+  const { networks, dirs } = await controlled(t);
+  const state = path.join(dirs.b, 'panel-cluster-state.json');
+  const beat = () => networks.a.call('b', 'cluster.heartbeat', { term: 0, leaderId: 'a' });
+  fs.mkdirSync(state);
+  await assert.rejects(beat());
+  await assert.rejects(beat());
+  fs.rmdirSync(state);
+  assert.equal((await beat()).accepted, true);
+  const inode = fs.statSync(state).ino;
+  assert.equal((await beat()).accepted, true);
+  assert.equal(fs.statSync(state).ino, inode);
+});
+
+test('explicit handoff releases a larger quorum only after fencing the old leader', async t => {
+  const { clusters, networks, gateways } = await controlled(t, ['a','b','c','d','e'].map(id => ({ id })));
+  await clusters.a.campaign();
+  const term = clusters.a.status().term;
+  assert.equal((await networks.c.call('b', 'cluster.transfer', { term: term + 1, target: 'b' })).accepted, false);
+  await clusters.a.transfer('b');
+  assert.equal(gateways.a.active, false);
+  for (let i = 0; i < 20 && !clusters.b.canStart(); i++) await sleep(5);
+  assert.ok(clusters.b.canStart());
+  assert.equal((await networks.a.call('c', 'cluster.heartbeat', { term, leaderId: 'a' })).accepted, false);
+  assert.equal(Object.values(clusters).filter(c => c.canStart()).length, 1);
+});
+
 test('three voters elect exactly one Feishu gateway leader', async t => {
   const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));

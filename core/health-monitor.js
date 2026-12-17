@@ -226,7 +226,7 @@ function createHealthMonitor({
       },
       dirtyWorktrees: {
         count: dirty.length,
-        totalMb: Math.round(dirty.reduce((sum, item) => sum + (item.bytes || 0), 0) / (1024 * 1024)),
+        totalMb: dirty.some(item => item.reviewOnly) ? null : Math.round(dirty.reduce((sum, item) => sum + (item.bytes || 0), 0) / (1024 * 1024)),
       },
       reasons: [...reasons],
     };

@@ -11,13 +11,13 @@ const { createNodeUpdater } = require('./node-update');
 
 const DEFAULTS = { enabled: true, autoFix: true, threshold: 2, maxPerDay: 6, cooldownMs: 6 * 3600 * 1000, engine: 'claude' };
 
-function createSelfHeal({ dir, root, selfId, runningCommit, isCoordinator, leader, network, members, startTask, waitTask, notifyOwner, busy, restart, connected, log = console, now = Date.now }) {
+function createSelfHeal({ dir, root, selfId, runningCommit, isCoordinator, leader, network, members, startTask, waitTask, notifyOwner, busy, setDraining, restart, connected, log = console, now = Date.now }) {
   const configFile = path.join(dir, 'panel-selfheal.json');
   const readConfig = () => { try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configFile, 'utf8')) }; } catch { return { ...DEFAULTS }; } };
   let config = readConfig();
   const incidentsFile = path.join(dir, 'panel-selfheal-incidents.json');
   const incidents = createIncidents({ load: () => { try { return JSON.parse(fs.readFileSync(incidentsFile, 'utf8')); } catch { return null; } }, save: value => atomicWriteJson(incidentsFile, value, { mode: 0o600 }), now });
-  const local = createNodeUpdater({ dir, root, busy, restart, connected, commit: runningCommit, log });
+  const local = createNodeUpdater({ dir, root, busy, setDraining, restart, connected, commit: runningCommit, log });
 
   const card = async ({ card: build, messageId }) => notifyOwner({ build: owner => build(owner, selfId), messageId });
   const rollout = createRollout({

@@ -22,7 +22,7 @@ function formatNodeLine(node) {
   if (st.degradation?.capturesPaused) flags.push('已暂停抓包');
   if (st.degradation?.worktreesBlocked) flags.push('已暂停新建独立工作区');
   if (st.degradation?.heartflowPaused) flags.push('已暂停后台整理');
-  if (st.dirtyWorktrees?.count) flags.push(`${st.dirtyWorktrees.count} 个未清理脏工作区(${fmtMb(st.dirtyWorktrees.totalMb)})`);
+  if (st.dirtyWorktrees?.count) flags.push(`${st.dirtyWorktrees.count} 个旧工作区待人工检查`);
   const extra = [...(st.reasons || []), ...flags];
   return `${meta.dot} **${node.label || node.id}**（${meta.label}）· ${parts.join(' · ')}${extra.length ? `\n   └ ${extra.join('；')}` : ''}`;
 }
@@ -31,9 +31,9 @@ function buildHealthCard(clusterView, { cleanResult = null } = {}) {
   const overall = LEVEL_META[clusterView?.overall] || LEVEL_META.green;
   const lines = (clusterView?.nodes || []).map(formatNodeLine);
   if (cleanResult) {
-    lines.push(`\n🧹 **安全清理完成**：共释放 **${fmtMb((cleanResult.reclaimedBytes || 0) / (1024 * 1024))}**（未触碰任何活跃任务与含未提交改动的工作区）`);
+    lines.push(`\n🧹 **安全清理完成**：共释放 **${fmtMb((cleanResult.reclaimedBytes || 0) / (1024 * 1024))}**（未自动删除工作区）`);
   }
-  lines.push('\n发送 `/health clean` 可立即执行一次安全清理（日志轮转、过期任务记录、过期图片与干净旧工作区）。');
+  lines.push('\n发送 `/health clean` 可立即执行一次安全清理（日志轮转、过期任务记录、过期图片；旧工作区只报告）。');
   return {
     config: { wide_screen_mode: true },
     header: {

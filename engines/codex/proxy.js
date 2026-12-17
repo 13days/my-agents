@@ -280,71 +280,97 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
       if (outgoing.length) headers['content-length'] = outgoing.length;
       observation?.begin({ ...attemptInfo, purpose: trace?.purpose || (turn ? 'model_request' : 'other'), upstreamId: selectedAccount?.accountId || '', upstreamName: selectedAccount?.label || '', model: attemptInfo.routing.actualModel });
       attemptInfo.routing.egress = delegatedURL ? egressTried.at(-1) || 'remote' : 'local';
-      let saved = false, connectTimer, connected = false;
+      let saved = false, connectTimer, connected = false, abortResponse;
+      const interrupted = () => {
+        if (res.destroyed) return;
+        if (res.headersSent) return res.destroy();
+        // A truncated rejection is not a confirmed failure. Don't invite a CLI replay either.
+        res.writeHead(turn ? 422 : 502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: turn ? '模型连接中断，投递结果未知，未自动重发' : '上游响应中断' } }));
+      };
       const save = (code, responseBody, stream, encoding, incomplete) => {
         if (saved) return; saved = true;
         try { record(req.url, code, Date.now() - started, outgoing, responseBody, stream, req.headers, encoding || '', selectedAccount?.accountId || (route.mode === 'chatgpt' ? 'codex-chatgpt' : 'codex-api'), selectedAccount?.label || (route.mode === 'chatgpt' ? 'Codex 订阅' : 'Codex API Key'), { ...attemptInfo, incomplete: !!incomplete }); } catch {}
       };
-      upstream = (target.protocol === 'https:' ? request.https : request.http).request({ ...upstreamNetwork, timeout: 10 * 60 * 1000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: target.pathname + target.search, method: req.method, headers }, response => {
+      const attemptRequest = (target.protocol === 'https:' ? request.https : request.http).request({ ...upstreamNetwork, timeout: 10 * 60 * 1000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: target.pathname + target.search, method: req.method, headers }, response => {
         clearTimeout(connectTimer);
-        if (delegatedURL && pooled && !relayedEgress && response.statusCode === 502 && egressTried.length) {
-          response.resume(); response.on('end', async () => {
-            save(502, Buffer.from(JSON.stringify({ error: '出网节点连接失败' })), false, '', true);
-            if (await useEgress() || await switchAccount(502)) send();
-            else if (!res.destroyed) { res.writeHead(502, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: '可用账号与出网节点均连接失败，请检查网络或稍后重试' })); }
-          }); return;
-        }
-        if (pooled && selectedAccount && retryableStatus(response.statusCode) && relay.resolve) {
-          const rejected = []; response.on('data', chunk => rejected.push(chunk));
-          response.on('end', async () => {
-            save(response.statusCode, Buffer.concat(rejected), false, response.headers['content-encoding'], false);
-            if (res.destroyed) return;
-            if (!await switchAccount(response.statusCode, response.headers['retry-after'])) { res.writeHead(response.statusCode, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'Codex 账号请求失败（HTTP ' + response.statusCode + '）。' + (failedAccounts.size ? '本轮尝试的账号：' + [...failedAccounts].join('、') + '。' : '') + '请在「AI 账号 → Codex」核对授权或额度。' } })); }
-            send();
-          });
-          return;
-        }
-        if (response.statusCode >= 200 && response.statusCode < 300) {
+        if (saved || res.destroyed) return response.destroy();
+        const code = response.statusCode;
+        const egressFailure = !!delegatedURL && pooled && !relayedEgress && code === 502 && egressTried.length > 0;
+        const buffered = egressFailure || (pooled && !!selectedAccount && retryableStatus(code) && !!relay.resolve);
+        const stream = String(response.headers['content-type'] || '').includes('event-stream');
+        // Complete egress failures use a synthetic capture; only keep a prefix for interruptions.
+        const maxCaptureBytes = egressFailure ? 256 * 1024 : Math.max(256 * 1024, Number(process.env.MY_AGENTS_MAX_CAPTURE_BYTES) || 32 * 1024 * 1024);
+        const captured = [];
+        let capturedBytes = 0, captureTruncated = false;
+        // A request error, aborted, error and close may all describe the same loss.
+        // Only concatenate once, and release the chunks before awaiting a new route.
+        const finishCapture = incomplete => {
+          if (!incomplete && egressFailure) save(502, Buffer.from(JSON.stringify({ error: '出网节点连接失败' })), false, '', true);
+          else save(code, Buffer.concat(captured, capturedBytes), stream, response.headers['content-encoding'], incomplete || captureTruncated);
+          captured.length = 0;
+        };
+        abortResponse = () => {
+          if (saved) return;
+          finishCapture(true);
+          interrupted();
+        };
+        response.on('aborted', abortResponse);
+        response.on('error', abortResponse);
+        response.on('close', abortResponse);
+        response.on('data', chunk => {
+          const remaining = maxCaptureBytes - capturedBytes;
+          if (chunk.length > remaining) captureTruncated = true;
+          if (remaining > 0) {
+            const part = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+            captured.push(part); capturedBytes += part.length;
+          }
+        });
+        response.on('end', async () => {
+          if (saved) return;
+          if (response.complete === false) return abortResponse();
+          if (!buffered && !res.destroyed) res.end();
+          finishCapture(false);
+          if (!buffered || res.destroyed) return;
+          if (egressFailure && await useEgress()) return send();
+          if (await switchAccount(code, response.headers['retry-after'])) return send();
+          if (res.destroyed) return;
+          res.writeHead(code, { 'content-type': 'application/json' });
+          if (egressFailure) return res.end(JSON.stringify({ error: '可用账号与出网节点均连接失败，请检查网络或稍后重试' }));
+          res.end(JSON.stringify({ error: { message: 'Codex 账号请求失败（HTTP ' + code + '）。' + (failedAccounts.size ? '本轮尝试的账号：' + [...failedAccounts].join('、') + '。' : '') + '请在「AI 账号 → Codex」核对授权或额度。' } }));
+        });
+        if (buffered) return;
+        if (code >= 200 && code < 300) {
           if (!delegatedURL) directUnavailableUntil = 0;
           relay?.accepted?.(relayedEgress && selectedAccount ? { ...selectedAccount, explicit: false } : selectedAccount, sessionId);
         }
-        const maxCaptureBytes = Math.max(256 * 1024, Number(process.env.MY_AGENTS_MAX_CAPTURE_BYTES) || 32 * 1024 * 1024);
-        const captured = [];
-        let capturedBytes = 0, captureTruncated = false;
         const out = {};
         for (const [k, v] of Object.entries(response.headers)) if (!HOP.has(k.toLowerCase()) || k.toLowerCase() === 'content-length') out[k] = v;
-        res.writeHead(response.statusCode, out);
-        const stream = String(response.headers['content-type'] || '').includes('event-stream');
-        response.on('data', c => {
-          if (capturedBytes < maxCaptureBytes) { captured.push(c); capturedBytes += c.length; }
-          else captureTruncated = true;
-          res.write(c);
-        });
-        response.on('end', () => { res.end(); save(response.statusCode, Buffer.concat(captured), stream, response.headers['content-encoding'], captureTruncated); });
-        response.on('close', () => save(response.statusCode, Buffer.concat(captured), stream, response.headers['content-encoding'], !response.complete || captureTruncated));
-        response.on('error', () => res.destroy());
+        res.writeHead(code, out);
+        response.pipe(res, { end: false });
       });
-      upstream.setTimeout(10 * 60 * 1000, () => upstream.destroy(new Error('upstream timeout')));
-      connectTimer = setTimeout(() => upstream.destroy(new Error('upstream connect timeout')), 12000); connectTimer.unref?.();
-      upstream.on('socket', socket => {
+      upstream = attemptRequest;
+      attemptRequest.setTimeout(10 * 60 * 1000, () => attemptRequest.destroy(new Error('upstream timeout')));
+      connectTimer = setTimeout(() => attemptRequest.destroy(new Error('upstream connect timeout')), 12000); connectTimer.unref?.();
+      attemptRequest.on('socket', socket => {
         const ready = () => { connected = true; clearTimeout(connectTimer); };
         if (!socket.connecting && (target.protocol !== 'https:' || socket.encrypted && !socket.secureConnecting)) ready();
         else socket.once(target.protocol === 'https:' ? 'secureConnect' : 'connect', ready);
       });
-      upstream.on('error', async e => {
+      attemptRequest.on('error', async e => {
         clearTimeout(connectTimer);
+        if (saved) return;
+        if (abortResponse) return abortResponse();
         save(connected && turn && !res.headersSent ? 422 : 502, Buffer.from(JSON.stringify({ error: e.message })), false, '', true);
-        if (connected && turn && !res.headersSent) {
-          res.writeHead(422, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ error: { message: '模型连接中断，投递结果未知，未自动重发' } }));
-        }
+        if (res.destroyed) return;
+        if (connected && turn) return interrupted();
         if (!res.headersSent && !delegatedURL) directUnavailableUntil = Date.now() + 5 * 60 * 1000;
         // Exhaust egress for this account, then follow the pool's routing policy.
         // No retries once response bytes have reached the caller.
         if (!res.headersSent && (await useEgress() || await switchAccount(502))) return send();
         if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '上游连接失败或超时' })); } else res.destroy();
       });
-      upstream.end(outgoing);
+      attemptRequest.end(outgoing);
       };
       if (directUnavailableUntil > Date.now()) useEgress().then(() => { if (!res.destroyed) send(); }); else send();
     });

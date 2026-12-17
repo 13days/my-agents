@@ -58,3 +58,91 @@ test('unknown follow-up is reserved across restart without claiming acceptance',
   assert.equal(restored.acceptedByJob(row.id, 'lost-reply'), false);
   assert.throws(() => restored.begin({}, {messageId:'lost-reply'}), {status:409});
 });
+
+test('only the last open turn settles a multi-input job, even after reopening a partial page', t => {
+  const dir = fixture(t), store = createRunStore({ dir });
+  const parent = store.begin({}, { messageId: 'parent' });
+  const { id } = store.begin({ parentRunId: parent.id }, { messageId: 'first' });
+  const j = store.journal(id);
+  j.append('input', { id: 'first' }); j.append('turn', { id: 'first' });
+  j.append('input', { id: 'second' }); j.append('input', { id: 'third' });
+  j.append('error', { messageId: 'lost', delivery: 'unknown' });
+  j.append('done', { messageId: 'first', continued: true });
+  assert.equal(store.byId(id).state, 'running');
+  assert.ok(store.hasBlockingChildren(parent.id));
+  assert.equal(store.prune({ maxRuns: 0 }).removed, 0);
+  const restored = createRunStore({ dir }), replay = restored.journal(id);
+  assert.deepEqual(replay.read(0, 1).map(r => r.seq), [1]);
+  assert.equal(replay.append('error', { messageId: 'second', error: 'rejected' }), 7);
+  replay.append('done', { messageId: 'second', isError: true });
+  assert.equal(restored.byId(id).state, 'running');
+  replay.append('done', { messageId: 'third' });
+  assert.equal(restored.byId(id).state, 'completed');
+  assert.equal(restored.hasBlockingChildren(parent.id), false);
+  assert.equal(restored.byId(id).delivery, 'unknown');
+  replay.append('turn', { id: 'lost' });
+  assert.equal(restored.byId(id).state, 'running');
+  assert.equal(restored.byId(id).delivery, undefined);
+  replay.append('done', { terminalInterrupted: true });
+  assert.equal(restored.byId(id).state, 'cancelled');
+  assert.ok(createRunStore({ dir }).acceptedByJob(id, 'lost'));
+});
+
+test('restart before the last queued turn finishes leaves an unknown job, not a success', t => {
+  const dir = fixture(t), store = createRunStore({ dir });
+  const { id } = store.begin({}, { messageId: 'first' }), journal = store.journal(id);
+  journal.append('input', { id: 'first' }); journal.append('input', { id: 'follow' });
+  journal.append('done', { messageId: 'first' });
+  const restored = createRunStore({ dir }); restored.recover();
+  assert.equal(restored.byId(id).state, 'unknown');
+  assert.equal(restored.journal(id).read(3).at(-1).event, 'end');
+});
+
+test('indexed pages preserve UTF-8, gaps, corrupt lines, missing newline and the next sequence', t => {
+  const dir = fixture(t), store = createRunStore({ dir });
+  const { id } = store.begin({}, { messageId: 'message-one' });
+  const file = path.join(dir, 'runs', id, 'events.jsonl');
+  const rows = Array.from({ length: 400 }, (_, i) => ({ seq: 2*i+1, event: 'text', data: { text: '消息𠜎'.repeat(i === 130 ? 120000 : 27) } }));
+  const lines = rows.map(r => JSON.stringify(r)); lines.splice(129, 0, '', '{broken');
+  fs.writeFileSync(file, lines.join('\r\n'));
+  const journal = store.journal(id), actual = [];
+  while (true) {
+    const page = journal.read(actual.at(-1)?.seq || 0, 40);
+    if (!page.length) break;
+    assert.ok(page.length <= 40);
+    actual.push(...page);
+  }
+  assert.deepEqual(actual, rows);
+  assert.deepEqual(journal.read(259), rows.slice(130));
+  assert.equal(journal.append('done', {}), 800);
+  fs.appendFileSync(file, '{"seq":801,');
+  assert.deepEqual(journal.read(800), []);
+  assert.equal(journal.append('end', {}), 801);
+  assert.deepEqual(createRunStore({ dir }).journal(id).read(799).map(r => r.event), ['done','end']);
+});
+
+test('incremental tail reads and empty polls do not rescan the file after cold indexing or append', t => {
+  const dir = fixture(t), store = createRunStore({ dir });
+  const { id } = store.begin({}, { messageId: 'message-one' });
+  const file = path.join(dir, 'runs', id, 'events.jsonl');
+  const row = seq => JSON.stringify({ seq, event:'text', data:{ text:'x'.repeat(1000) } }) + '\n';
+  fs.writeFileSync(file, Array.from({ length: 2000 }, (_, i) => row(i+1)).join(''));
+  const journal = store.journal(id);
+  assert.equal(journal.read(1990).length, 10);
+  const read = fs.readSync, whole = fs.readFileSync;
+  let bytes = 0;
+  t.mock.method(fs, 'readSync', (...args) => { const n = read(...args); bytes += n; return n; });
+  t.mock.method(fs, 'readFileSync', (target, ...args) => { assert.notEqual(target, file); return whole(target, ...args); });
+  for (let i = 0; i < 10; i++) assert.equal(journal.read(1999)[0].seq, 2000);
+  assert.ok(bytes < 1024 * 1024, `read ${bytes} bytes`);
+  bytes = 0;
+  assert.deepEqual(journal.read(2000), []);
+  assert.equal(bytes, 0);
+  fs.appendFileSync(file, row(2001));
+  assert.equal(journal.read(2000)[0].seq, 2001);
+  assert.equal(journal.append('text', { text:'new' }), 2002);
+  assert.equal(journal.read(2001)[0].data.text, 'new');
+  fs.writeFileSync(file, row(1));
+  assert.deepEqual(journal.read(1999), []);
+  assert.equal(journal.read()[0].seq, 1);
+});

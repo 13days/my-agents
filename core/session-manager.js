@@ -12,7 +12,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 //
 // Every run publishes the same event vocabulary (see core/events.js) into a
 // replayable job so a reconnecting client resumes where it left off.
-function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, resolveToolModel = null, runStore = null, remoteOwner = null, log = console }) {
+function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, resolveToolModel = null, runStore = null, remoteOwner = null, admitWork = () => {}, log = console }) {
   const runs = new Map(), resumingInputs = new Map();
   const aliases = new Map(), handoffAliases = new Set(), preparations = new Map();
   // Only successful opens establish canonical directories. Never reuse a hint
@@ -72,46 +72,52 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   };
 
   const MAX_RECOVERED_RUNS = 64;
-  function pruneRecovered() {
-    const recovered = [...runs.values()].filter(run => run.recovered);
-    const now = Date.now();
-    for (const run of recovered) {
-      if (now - (run.lastAccessAt || 0) >= retentionMs) runs.delete(run.id);
-    }
-    const remaining = [...runs.values()].filter(run => run.recovered).sort((a, b) => (a.lastAccessAt || 0) - (b.lastAccessAt || 0));
-    while (remaining.length > MAX_RECOVERED_RUNS) {
-      const oldest = remaining.shift();
-      if (oldest) runs.delete(oldest.id);
-    }
-  }
+  // Historical job IDs and conversation aliases must never replace live owners.
+  const snapshots = new Map();
   function get(id) {
-    const current = runs.get(resolveId(id));
-    if (current) { if (current.recovered) current.lastAccessAt = Date.now(); return current; }
-    const saved = runStore?.find(resolveId(id)); if (!saved?.sessionId) return null;
+    const resolved = resolveId(id), current = runs.get(resolved);
+    if (current) return current;
+    const saved = runStore?.find(resolved); if (!saved?.sessionId) return null;
+    const owner = runs.get(saved.sessionId);
+    if (owner?.job.meta.jobId === saved.id) return owner;
     if (!handoffAliases.has(id) && history.isOriginal?.(id) && saved.sessionId !== id) return null;
+    const now = Date.now();
+    for (const [key, cached] of snapshots) {
+      if (now - cached.lastAccessAt < retentionMs) break;
+      snapshots.delete(key);
+    }
+    const cached = snapshots.get(saved.id);
+    if (cached) {
+      cached.lastAccessAt = now;
+      snapshots.delete(saved.id); snapshots.set(saved.id, cached);
+      return cached;
+    }
     const job = createChatJob(saved.jobMeta || { sessionId: saved.sessionId, jobId: saved.id, conversationId: saved.conversationId }, { journal: runStore.journal(saved.id), recovered: true });
     const run = { id: saved.sessionId, engine: saved.engine, node: saved.node, job, recovered: true, lastAccessAt: Date.now() };
-    runs.set(run.id, run);
-    pruneRecovered();
+    snapshots.set(saved.id, run);
+    if (snapshots.size > MAX_RECOVERED_RUNS) snapshots.delete(snapshots.keys().next().value);
     return run;
   }
   function current(id) { return runs.get(resolveId(id)); }
-  function busy(id) { const run = current(id); return !!(live(run) && (run.session.currentId || run.session.pendingCount || run.session.busy)); }
+  function busy(id) { const run = current(id); return !!(live(run) && (run.stopping || run.session.currentId || run.session.pendingCount || run.session.busy)); }
 
   // Starts (or resumes) a session and its first turn. Resolves once the engine
   // knows the real session id, which may differ from the requested one.
   async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation, nativeHandoff } = {}) {
+    admitWork();
     // A draft identifies only this pending web request. Never treat its UI key
     // as an engine ID, a historical owner or a persistent conversation alias.
     const draftId = !input.sessionId && typeof input.draftId === 'string' && SESSION_ID.test(input.draftId) ? input.draftId : '';
     if (draftId && [...preparations.values()].some(item => item.draftId === draftId)) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
-    if (input.sessionId && [...preparations.values()].some(item => item.requestedId && resolveId(item.requestedId) === resolveId(input.sessionId))) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
     const turn = validateInput(input);
-    // Another panel holds this session's live run; the executor would refuse a second claim.
+    // Check the owner before registering a job, then revalidate the local claim
+    // after the only await. No async boundary between this check and set().
     if (input.sessionId && remoteOwner && input.switchMachine !== true && !live(runs.get(resolveId(input.sessionId)))) {
       const owner = await remoteOwner(resolveId(input.sessionId));
+      admitWork();
       if (owner) throw Object.assign(httpError(409, `此会话正在「${owner.label || owner.id}」面板上运行，请在该面板继续，或等本轮结束`), { code: 'OWNED_ELSEWHERE', ownerPanel: owner.id });
     }
+    if (input.sessionId && [...preparations.values()].some(item => item.requestedId && resolveId(item.requestedId) === resolveId(input.sessionId))) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
     const conversationId = runStore?.find(input.sessionId)?.conversationId || (typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? input.sessionId : crypto.randomUUID());
     const record = runStore?.begin({
       ...(agentRequest && { agentRequest }),
@@ -123,9 +129,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const preparingId = record?.id || crypto.randomUUID();
     const preparation = { id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, draftId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
     preparations.set(preparingId, preparation);
-    prepared?.(record);
-    try { return await startActual(input, turn, record, preparation, resumeFrom, authorizeLocation, agentRequest || authorizeLocation ? null : nativeHandoff); }
-    catch (error) {
+    try {
+      prepared?.(record);
+      return await startActual(input, turn, record, preparation, resumeFrom, authorizeLocation, agentRequest || authorizeLocation ? null : nativeHandoff);
+    } catch (error) {
       if (record) runStore.update(record.id, { state: preparation.controller.signal.aborted ? 'cancelled' : error.delivery === 'unknown' ? 'unknown' : 'failed',
         error: error.message, ...(error.delivery && {delivery:error.delivery}) });
       throw error;
@@ -162,7 +169,9 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     }
     cancelled();
 
+    preparation.cwd = cwd;
     let previous = requested && runs.get(requested);
+    if (previous?.stopping) throw httpError(409, '上一轮仍在停止，请稍后继续');
     if ((previous?.stopped || previous?.closing) && !previous.job.closed) {
       // SIGTERM and remote stop acknowledgements can precede the actual CLI exit.
       let timer;
@@ -191,7 +200,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       if (record) runStore.update(record.id, { state: 'preparing_workspace', cwd, node: nodeId, engine: engineId });
       worktree = await host.createWorktree(cwd, { signal: preparation.controller.signal, operationId: preparation.id });
       cancelled();
-      if (worktree) cwd = worktree.cwd;
+      if (worktree) preparation.cwd = cwd = worktree.cwd;
     }
     const handoff = location?.handoff;
     const baseHistory = known || (handoff && requested && owner) ? await history.messages(requested) : null;
@@ -253,10 +262,11 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     };
     let resolveClosed, sessionEnded = false;
     const closed = new Promise(resolve => { resolveClosed = resolve; });
-    const onClosed = () => {
+    const onClosed = (receipt) => {
       sessionEnded = true; resolveClosed();
       clearTimeout(idleTimer);
       if (!run || run.job.closed) return;
+      if (receipt?.stopped) markStopped(run);
       history.record?.(run.id, 'end', {}); run.job.close();
       const current = run;
       const retention = setTimeout(() => { if (current && runs.get(current.id) === current) runs.delete(current.id); }, retentionMs);
@@ -267,7 +277,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     session = await engine.open({ host, sessionId, resume: known, nativeOnly, cwd, model, effort, useAccountModel: !requestedModel && !nativeOnly, accountId: input.accountId, emit, onIdle: armIdle, onClosed });
     if (preparation.controller.signal.aborted) { session.close(); cancelled(); }
     const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });
-    let realId;
+    let realId, readyTimer;
     try {
       if (transfer) emit('warning', { kind: 'session_handoff', messageId: turn.messageId, warning: transfer.warning });
       emit('input', { id: turn.messageId, prompt: turn.prompt, images: turn.images });
@@ -278,13 +288,13 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
         if ((requestedModel || effortChanged) && !nativeOnly) emit('warning', { messageId: turn.messageId, kind: 'retained_model', warning: '已接续正在执行的任务，本次追加沿用原模型和推理强度。任务空闲后可切换。' });
       }
       session.submit(turn.messageId, turn, false);
-      realId = await Promise.race([session.ready, new Promise((_, reject) => setTimeout(() => reject(httpError(503, `${engine.meta.label} 启动超时（${Math.round(readyTimeoutMs / 1000)} 秒内未创建会话）`)), readyTimeoutMs).unref?.())]);
+      realId = await Promise.race([session.ready, new Promise((_, reject) => { readyTimer = setTimeout(() => reject(httpError(503, `${engine.meta.label} 启动超时（${Math.round(readyTimeoutMs / 1000)} 秒内未创建会话）`)), readyTimeoutMs); readyTimer.unref?.(); })]);
     } catch (e) {
       const pending = buffered.find(([event, data]) => event === 'error' && data.delivery === 'unknown' && data.messageId === turn.messageId);
       if (pending) throw Object.assign(httpError(503, pending[1].error), { delivery: 'unknown' });
       session.stop();
       throw e.status ? e : httpError(503, e.message);
-    } finally { preparation.controller.signal.removeEventListener('abort', cancelLaunch); }
+    } finally { clearTimeout(readyTimer); preparation.controller.signal.removeEventListener('abort', cancelLaunch); }
     cancelled();
     if (handoff && (realId === requested || (transfer.sessionId && realId !== transfer.sessionId))) {
       session.stop();
@@ -307,7 +317,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   // Serialize changes per job. A delayed executor acknowledgement cannot edit its successor.
   async function setEffort(id, { jobId, effort }) {
     const run = current(id);
-    const matches = () => live(run) && current(id) === run && run.id === id && !run.stopped && !run.closing && run.job.meta.jobId === jobId;
+    const matches = () => live(run) && current(id) === run && run.id === id && !run.stopped && !run.stopping && !run.closing && run.job.meta.jobId === jobId;
     if (!matches()) throw httpError(409, '执行任务已变化，未修改推理强度');
     const meta = run.job.meta;
     if (typeof effort !== 'string') throw httpError(400, '请指定推理强度');
@@ -335,7 +345,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   // Only explicit web follow-ups can join it. Never restart or steer on a stale view.
   async function joinRunning(input) {
     const id = input.sessionId, run = current(id);
-    if (!live(run) || run.id !== id || run.stopped || run.closing || !busy(id)) return null;
+    if (!live(run) || run.id !== id || run.stopped || run.stopping || run.closing || !busy(id)) return null;
     const meta = run.job.meta;
     if (input.switchMachine || (input.jobId && input.jobId !== meta.jobId) ||
         (input.engine && input.engine !== run.engine) || (input.machineId && meta.machineId && input.machineId !== meta.machineId) ||
@@ -354,8 +364,9 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   // Adds input to a live run; steering interrupts the active turn when supported.
   function send(id, input, waitForDelivery = false) {
+    admitWork();
     const run = get(id);
-    if (!live(run) || run.stopped || (input.jobId && run.job.meta.jobId !== input.jobId)) throw httpError(409, '这轮连接已结束，请在当前会话继续发送');
+    if (!live(run) || run.stopped || run.stopping || (input.jobId && run.job.meta.jobId !== input.jobId)) throw httpError(409, '这轮连接已结束，请在当前会话继续发送');
     const turn = validateInput(input);
     if (runStore?.hasMessage(turn.messageId)) {
       if (waitForDelivery && !runStore.acceptedByJob?.(run.job.meta.jobId, turn.messageId)) throw httpError(409, '此消息已有投递记录，请核对原任务');
@@ -375,7 +386,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   // A web follow-up carries the job the tab was following. Only a refusal before
   // acceptance may open a replacement. Simultaneous follow-ups share that opening.
   async function continueInput(id, input) {
-    if (input.resumeIfClosed !== true || !input.jobId || typeof input.messageId !== 'string' || !MESSAGE_ID.test(input.messageId)) return send(id, input);
+    if (input.resumeIfClosed !== true || !input.jobId || typeof input.messageId !== 'string' || !MESSAGE_ID.test(input.messageId)) return send(id, input, true);
     const previous = get(id);
     const receipt = run => ({ messageId: input.messageId, jobId: run.job.meta.jobId, reconnected: true });
     const acceptedBy = run => runStore?.acceptedByJob?.(run.job.meta.jobId, input.messageId) ||
@@ -423,6 +434,13 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     } finally { resumingInputs.delete(id); }
   }
 
+  function markStopped(run) {
+    if (run.stopped || run.job.closed) return;
+    run.stopped = true;
+    run.job.publish('stopped', {});
+    history.record?.(run.id, 'stopped', {});
+  }
+
   function stop(id, { jobId, messageId, nativeAttached } = {}) {
     const preparing = [...preparations.values()].find(item =>
       (item.id === id || item.conversationId === id || item.requestedId === id || (messageId && item.draftId && item.draftId === id)) && (!jobId || item.id === jobId || (messageId && item.resumeFrom === jobId)) && (!messageId || item.messageId === messageId));
@@ -436,9 +454,19 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       // Older clients use the first input as a run identifier, including when stopping later turns.
       return false;
     }
-    run.stopped = true;
-    run.job.publish('stopped', {});
-    history.record?.(run.id, 'stopped', {});
+    if (run.session.stopConfirmed) {
+      if (run.stopping) return run.stopping;
+      // A stop RPC acknowledges the signal, not exit. Only session.closed
+      // from this execution (also replayable after a disconnect) commits it.
+      run.stopping = run.session.stopConfirmed().catch(error => {
+        if (run.stopped) return true;
+        const warning = `未确认执行机已停止，请核对原任务后重试：${error.message}`;
+        run.job.publish('warning', { kind:'stop_unknown', warning });
+        throw httpError(503, warning);
+      }).finally(() => { run.stopping = null; });
+      return run.stopping;
+    }
+    markStopped(run);
     run.session.stop();
     return true;
   }
@@ -457,7 +485,12 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       const waiting = run.job.openTurns().filter(key => !confirmed.has(key));
       if (run.id !== id || run.engine !== 'claude' || !run.session.nativeAttached || run.job.meta.jobId !== jobId ||
           !waiting.length || waiting.some(key => !ids.includes(key))) throw httpError(409, '待接收队列已变化，请重新核对后清空');
-      if (!stop(id, { jobId, messageId: waiting[0], nativeAttached: true })) throw httpError(409, '投递状态已变化');
+      const stopped = stop(id, { jobId, messageId: waiting[0], nativeAttached: true });
+      if (stopped?.then) return stopped.then(ok => {
+        if (!ok) throw httpError(409, '投递状态已变化');
+        return runStore.dismissDetachedInputs(id, ids);
+      });
+      if (!stopped) throw httpError(409, '投递状态已变化');
     }
     return runStore.dismissDetachedInputs(id, ids);
   }
@@ -485,10 +518,12 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   return {
     start, send, setEffort, joinRunning, continueInput, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, get, current, busy, resolveId, sweepStalled,
+    activeWorktreePaths: () => [...preparations.values()].map(p => p.cwd)
+      .concat([...runs.values()].filter(live).map(run => run.job.meta.cwd)).filter(Boolean),
     tasks: () => runStore?.list() || [...preparations.values()],
     preparing: () => [...preparations.values()].map(({ controller, ...row }) => row),
     liveSessions: () => { const ids = new Set(); for (const run of runs.values()) if (live(run) && !run.stopped && run.session && (run.session.currentId || run.session.pendingCount || run.session.busy)) { ids.add(run.id); if (run.requestedId) ids.add(run.requestedId); } for (const item of preparations.values()) { if (item.requestedId) ids.add(item.requestedId); } return [...ids]; },
-    running: () => [...preparations.values()].map(item => item.conversationId).concat([...runs.values()].filter(run => live(run) && (run.session.currentId || run.session.pendingCount || run.session.busy)).map(run => run.id)),
+    running: () => [...preparations.values()].map(item => item.conversationId).concat([...runs.values()].filter(run => live(run) && (run.stopping || run.session.currentId || run.session.pendingCount || run.session.busy)).map(run => run.id)),
     shutdown() { clearInterval(stallTimer); for (const item of preparations.values()) item.controller.abort(); for (const run of runs.values()) if (live(run)) { try { run.session.stop(); } catch (e) { log.warn?.(e.message); } } },
   };
 }
