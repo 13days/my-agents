@@ -91,6 +91,8 @@ my-agents remote sessions messages SESSION_ID --source transcript --limit 5
 my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端的测试结果' --message-id review-mobile-001
 ```
 
+网页新对话的项目选择器合并 `workspaces.list` 中的项目和 `sessions.list` 中的仓库目录。选择次数和未发起对话的目录只保留在当前浏览器。远程调用用 `machineId` 配合 `workspaceId` 或 `cwd` 指定位置。
+
 网页新对话会记住当前浏览器上次手动选择的「独立工作区」或「原目录」。普通文件夹自动使用原目录，保留你的选择。接续已有会话时沿用原来的工作目录。
 
 用 `my-agents remote workspaces check --machine-id MACHINE_ID --path PROJECT_PATH --engine claude --session-id SESSION_ID` 在原机器上核对目录和会话。此检查不会切换机器。连接中断或超时时，面板会重试只读查询。若仍未能确认，请等连接恢复后再查，无需修改项目路径。面板不会因为检查失败自动创建新会话或重发任务。

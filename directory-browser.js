@@ -56,3 +56,144 @@ function chooseMachineDirectory(machine, { initial, reset = false } = {}) {
     dialog.showModal(); browse(initial || machine.defaultDirectory || '~');
   });
 }
+
+// Count selections independently of conversations. A folder picked before the
+// first send should remain available even if its draft is discarded.
+function launchProjectPath(value) {
+  return typeof value === 'string' ? value.replace(/([^/])\/+$/, '$1') : '';
+}
+function launchProjectHistory(selfId, choice) {
+  const key = 'panel-chat-projects:' + selfId;
+  let rows = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(saved)) rows = saved.filter(row => typeof row?.path === 'string' && typeof row.machineId === 'string' && Number.isSafeInteger(row.count) && Number.isFinite(row.last));
+  } catch {}
+  if (choice) {
+    const { machineId, path } = choice;
+    const index = rows.findIndex(row => row.machineId === machineId && row.path === path);
+    const count = index < 0 ? 0 : rows.splice(index, 1)[0].count;
+    rows.unshift({ machineId, path, count: count + 1, last: Date.now() });
+    try { localStorage.setItem(key, JSON.stringify(rows)); } catch {}
+  }
+  return rows;
+}
+function launchProjectRows(data, sessions, remembered, current) {
+  const machines = new Map(data.machines.map(m => [m.id, m]));
+  const rows = new Map();
+  function add(id, value, count = 0, last = 0, project) {
+    const machineId = !id || id === 'local' ? data.selfId : id;
+    const machine = machines.get(machineId), path = launchProjectPath(value);
+    if (!machine || !path) return;
+    const key = machineId + '\0' + path;
+    const row = rows.get(key) || { machineId, machine, path, name:path.split(/[\\/]/).filter(Boolean).pop() || path, count:0, last:0 };
+    if (project) { row.name = project.name; row.workspaceId = project.id; }
+    row.count += count;
+    row.last = Math.max(row.last, Number(last) || 0);
+    rows.set(key, row);
+  }
+  for (const project of data.config.projects) {
+    for (const [id, path] of Object.entries(project.paths)) add(id, path, 0, 0, project);
+  }
+  for (const s of sessions) add(s.machineId || s.node, s.repository || s.worktree?.repository || s.cwd, 1, s.last);
+  for (const row of remembered) add(row.machineId, row.path, row.count, row.last);
+  add(current.machineId, current.cwd);
+  return [...rows.values()].sort((a,b) => Number(b.machineId === current.machineId) - Number(a.machineId === current.machineId)
+    || b.count - a.count || b.last - a.last || a.name.localeCompare(b.name));
+}
+
+function bindLaunchProjects(panel, v, data, sync) {
+  const box = panel.querySelector('.launch-projects');
+  const search = box.querySelector('input'), list = box.querySelector('.launch-project-list');
+  const create = box.querySelector('#chat-create-project'), folder = box.querySelector('#chat-launch-folder');
+  const active = () => chatView === v && !v.sessionId && box.isConnected && panel.projects === picker;
+  const target = () => data.machines.find(m => m.id === v.machineId);
+  let rows = [], limit = 40;
+  function select(machineId, value, workspaceId) {
+    if (!active()) return;
+    const path = launchProjectPath(value);
+    const changed = machineId !== v.machineId;
+    v.machineId = machineId;
+    v.cwd = path;
+    v.workspaceId = workspaceId || data.config.projects.find(p => launchProjectPath(p.paths[machineId]) === path)?.id || '';
+    launchProjectHistory(data.selfId, { machineId, path });
+    sync();
+    if (changed) loadChatModels();
+    panel.closeDock();
+    $('#chat-project').focus({preventScroll:true});
+  }
+  function render(keepPosition = false) {
+    const scroll = keepPosition ? list.scrollTop : 0;
+    const focused = keepPosition && list.contains(document.activeElement) ? document.activeElement.project : null;
+    const query = search.value.trim().toLowerCase();
+    const matches = rows.filter(row => !query || [row.name,row.path,row.machine.label,row.machineId].some(value => value?.toLowerCase().includes(query)));
+    const content = document.createDocumentFragment();
+    for (const row of matches.slice(0, limit)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.project = row;
+      button.disabled = !row.machine.online;
+      button.title = row.path;
+      const selected = row.machineId === v.machineId && row.path === launchProjectPath(v.cwd);
+      button.setAttribute('aria-pressed', String(selected));
+      const machine = row.machine.label || row.machineId;
+      button.innerHTML = icon('folder') + '<span><strong>' + esc(row.name) + '</strong><small dir="ltr">' + esc(row.path)
+        + '</small></span><small>' + esc(machine + (button.disabled ? ' · ' + rt('离线','Offline','オフライン') : '')) + '</small><b aria-hidden="true">' + (selected ? '✓' : '') + '</b>';
+      button.onclick = () => select(row.machineId, row.path, row.workspaceId);
+      content.append(button);
+    }
+    if (!matches.length) content.append(rt('没有匹配的项目','No matching projects','該当するプロジェクトがありません'));
+    if (matches.length > limit) {
+      const more = document.createElement('button'); more.type = 'button';
+      more.textContent = rt('显示更多项目','Show more projects','さらに表示');
+      more.onclick = () => {
+        const first = limit; limit += 40; render(true);
+        list.children[first]?.focus({preventScroll:true});
+      };
+      content.append(more);
+    }
+    list.removeAttribute('data-i18n');
+    list.replaceChildren(content); list.scrollTop = scroll;
+    if (focused) [...list.children].find(el => el.project?.machineId === focused.machineId && el.project.path === focused.path)?.focus({preventScroll:true});
+  }
+  search.oninput = () => { limit = 40; render(); };
+  search.onkeydown = event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    const first = list.querySelector('button:enabled');
+    if (event.key === 'Enter') { event.preventDefault(); first?.click(); }
+    if (event.key === 'ArrowDown') { event.preventDefault(); first?.focus(); }
+  };
+  list.onkeydown = event => {
+    if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const items = [...list.querySelectorAll('button:enabled')];
+    const index = items.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
+    (index < 0 ? search : items[index])?.focus();
+  };
+  folder.onclick = async () => {
+    const machine = target();
+    const cwd = await chooseMachineDirectory(machine, { initial:v.cwd });
+    if (cwd && active() && target() === machine) select(machine.id, cwd);
+  };
+  create.onclick = () => {
+    const machine = target();
+    openMachineProject(machine, data.config.projects, '', async (input, entry) => {
+      const saved = await api('PUT','workspaces',input);
+      if (!active() || target() !== machine) return;
+      data.config = saved.config;
+      const project = data.config.projects.find(p => p.id === entry.id);
+      if (project?.paths[machine.id]) select(machine.id, project.paths[machine.id], project.id);
+    });
+  };
+  const picker = panel.projects = {
+    refresh(reset = false) {
+      if (!active()) return;
+      create.disabled = folder.disabled = !target()?.online;
+      if (panel.hidden || panel.dataset.picker !== 'project') return;
+      if (reset) { search.value = ''; limit = 40; }
+      const sessions = splitFrame ? parent.splitWorkspaceView.items() : state.items;
+      rows = launchProjectRows(data, sessions, launchProjectHistory(data.selfId), v);
+      render(!reset);
+    }
+  };
+}

@@ -178,7 +178,7 @@ group('chat', [
   ['clear-pending','POST','chat/:id/clear-pending','清理待接收输入；需断开远端会话时等待关闭回执','ids[]'],
 ]);
 group('workspaces', [
-  ['list','GET','workspaces','已配置的项目、机器和目录'],['save','PUT','workspaces','更新项目映射或默认目录','projects[], previousProjects? | directory | defaultMachine'],
+  ['list','GET','workspaces','已配置的项目、机器和目录。网页新对话还合并 sessions.list 的 repository 或 cwd，并按机器和目录记住选择'],['save','PUT','workspaces','创建或更新项目映射，或更改默认目录。新建项目时使用已有文件夹，提交完整项目列表和 previousProjects','projects[], previousProjects? | directory | defaultMachine'],
   ['browse','GET','workspaces/directories','浏览执行机器文件夹','?machineId, path, hidden, offset'],
   ['check','GET','workspaces/check','在指定机器上核对目录和原会话，超时可经受信节点只读探测，不切换执行机','?machineId, workspaceId, path, sessionId, engine'],
   ['projects','GET','projects','已知的项目目录','','read'],['choose','POST','choose-folder','在面板所在电脑打开目录选择器'],

@@ -47,7 +47,7 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
   const controls = () => view.locator('.composer-picker, .chat-compose-footer > button').evaluateAll(nodes =>
     nodes.map(node => node.dataset.picker || node.id || node.previousElementSibling?.id));
   const initial = await controls();
-  assert.deepEqual(initial.slice(0,4),['location','model','chat-quick-effort','route']);
+  assert.deepEqual(initial.slice(0,5),['location','project','model','chat-quick-effort','route']);
   assert.equal(await page.locator('#chat-settings-toggle').count(),0);
   assert.ok(await page.locator('#chat-trail').isVisible());
   assert.equal(await settings.isHidden(),true);
@@ -81,7 +81,11 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
   assert.equal(await page.locator('#chat-effort').inputValue(),'xhigh');
   const before = await page.locator('#chat-form').boundingBox();
   await page.locator('#chat-location').tap();
+  assert.ok(await page.locator('#chat-launch-folder').isHidden());
+  await page.locator('#chat-project').tap();
   assert.ok(await page.locator('#chat-launch-folder').isVisible());
+  assert.ok(await page.locator('#chat-create-project').isVisible());
+  await page.locator('#chat-location').tap();
   assert.ok(await page.locator('#chat-workspace').isVisible());
   assert.ok(await settings.isVisible());
   assert.deepEqual(await page.locator('#chat-form').boundingBox(),before);
@@ -118,7 +122,7 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
     renderChat();
   });
   await page.waitForFunction(()=>document.querySelector('#chat-quick-effort').value==='medium');
-  assert.deepEqual(await controls(),initial);
+  assert.deepEqual(await controls(),initial.filter(key=>key!=='project'));
   assert.ok(await button.isVisible());
   await prompt.fill('续聊');
   await prompt.press('Enter');

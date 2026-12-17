@@ -539,7 +539,7 @@ function createSplitWorkspace(app) {
   new ResizeObserver(() => { if (!resizing) layout(); }).observe(main);
   layout();
   return {
-    visible: app.visible, engines: app.engines, routes: app.routes, search: app.search,
+    visible: app.visible, engines: app.engines, routes: app.routes, search: app.search, items:app.items,
     item: frame => app.item(frame.dataset.session),
     multiple: () => app.visible() && typeof tree !== 'string',
     startDrag(row, event) { dragging = row; event.dataTransfer.setData(mime, row.key); surface.classList.add('split-dragging'); },
@@ -4045,12 +4045,15 @@ const panelCopy = {
   sessionActions: ['更多操作', 'More actions', 'その他の操作'],
   details: ['详情', 'Details', '詳細'],
   launch: ['今天想做点什么？', 'What would you like to work on?', '今日は何をしましょうか？'],
-  chooseFolder: ['选择项目文件夹','Choose project folder', 'プロジェクトフォルダーを選択'],
   artifactsTitle: ['会话产物', 'Saved conversation artifacts', '会話の成果物'],
   artifacts: ['产物', 'Artifacts', '成果物'],
   finalArtifacts: ['最终回复中的产物', 'Artifacts from final replies', '最終回答の成果物'],
   moreArtifacts: ['显示更多产物', 'Show more artifacts', 'さらに表示'],
   machine: ['运行任务的电脑', 'Computer to run tasks', 'タスクを実行するコンピューター'],
+  projectSearch: ['搜索项目、路径或电脑','Search projects, paths or computers','プロジェクト、パス、マシンを検索'],
+  projectCreate: ['创建新项目','Create project','新規プロジェクト'],
+  projectBrowse: ['选择文件夹','Choose folder','フォルダーを選択'],
+  projectLoading: ['正在读取项目…','Loading projects…','読み込み中…'],
   projectFolder: ['项目文件夹', 'Project folder', 'プロジェクトフォルダー'],
   refresh: ['刷新', 'Refresh', '更新'],
   model: ['模型', 'Model', 'モデル'],
@@ -4319,7 +4322,9 @@ function bindChatDock(v, panel) {
   controls.className = 'composer-pickers';
   context.append(controls);
   const buttons = {};
-  for (const key of ['location', 'model', 'route']) {
+  const launch = !!panel.querySelector('.launch-projects');
+  for (const key of ['location', 'project', 'model', 'route']) {
+    if (key === 'project' && !launch) continue;
     if (key === 'route' && panel.querySelector('.chat-route').hidden) continue;
     const button = document.createElement('button');
     button.type = 'button';
@@ -4328,13 +4333,16 @@ function bindChatDock(v, panel) {
   }
   const locationButton = buttons.location;
   locationButton.id = 'chat-location';
+  if (buttons.project) buttons.project.id = 'chat-project';
   panel.querySelector('.chat-route').append($('#chat-live'));
 
   locationButton.refreshSummary = () => {
     const values = chatDockSummary(v, routeOf(v.sessionId));
     const machine = $('#chat-machine');
     if (machine?.value && machine.value === v.machineId) values.location = machine.selectedOptions[0].dataset.name || machine.value;
-    const titles = { location:values.description, model:ui(...panelCopy.model), route:ui(...panelCopy.preferredProxy) };
+    const projectLabel = rt('项目','Project','プロジェクト');
+    values.project = v.projectName || v.cwd?.split(/[\\/]/).filter(Boolean).pop() || projectLabel;
+    const titles = { project:[projectLabel,v.cwd].filter(Boolean).join(' · '), location:values.description, model:ui(...panelCopy.model), route:ui(...panelCopy.preferredProxy) };
     for (const [key, button] of Object.entries(buttons)) {
       const label = button.querySelector('.picker-full'), compact = button.querySelector('.picker-short');
       const short = compactPickerLabel(key, values[key]);
@@ -4368,6 +4376,7 @@ function bindChatDock(v, panel) {
     // Keep the previous contents during the exit transition.
     if (key) {
       panel.dataset.picker = key;
+      if (key === 'project') panel.projects?.refresh(true);
       position();
       for (const item of [shell, context, $('#chat-form'), ...Object.values(buttons)]) resize.observe(item);
     } else if (!panel.dataset.picker) panel.dataset.picker = 'location';
@@ -4377,7 +4386,7 @@ function bindChatDock(v, panel) {
   }
   for (const [key, button] of Object.entries(buttons)) {
     button.className = 'composer-picker';
-    button.innerHTML = icon({ location:'machine', model:'model', route:'account' }[key])
+    button.innerHTML = icon({ location:'machine', project:'folder', model:'model', route:'account' }[key])
       + '<span class="picker-full"></span><span class="picker-short"></span>';
     button.dataset.picker = key;
     button.onclick = event => {
@@ -5171,12 +5180,13 @@ function paintChatTrail(v) {
   if (!trail) return;
   const folder = v.worktree?.repository && !v.switchMachine ? v.worktree.repository : v.cwd || '';
   const project = trail.querySelector('[data-field="chat-project-map"]');
-  project.textContent = folder.split(/[\\/]/).filter(Boolean).pop() || rt('项目', 'Project', 'プロジェクト');
+  project.textContent = (!v.sessionId && v.projectName) || folder.split(/[\\/]/).filter(Boolean).pop() || rt('项目', 'Project', 'プロジェクト');
   project.title = folder;
   trail.querySelector('[data-field="chat-engine-picker"]').textContent = engineLabel(v.engine);
   trail.onclick = event => {
     const field = event.target.closest('button')?.dataset.field;
     if (!field) return;
+    if (field === 'chat-project-map' && $('#chat-project')) { $('#chat-project').click(); return; }
     if ($('#chat-settings-panel')?.hidden || $('#chat-settings-panel')?.dataset.picker !== 'location') $('#chat-location').click();
     const select = document.getElementById(field);
     (select?.closest('.panel-select')?.querySelector('.panel-select-trigger') || select || $('#chat-location')).focus();
@@ -5330,6 +5340,7 @@ async function refreshSessionList() {
     const focusedId = focused?.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid;
     const focusedGroup = focused?.closest('[data-group-key]')?.dataset.groupKey;
     state.items = items; renderList(); list.scrollTop = scroll;
+    $('#chat-settings-panel')?.projects?.refresh();
     const selected = listedConversation(state.current);
     if ($('#chat-messages')) {
       if (selected) $('#title').firstChild.textContent = selected.name;
@@ -5789,16 +5800,20 @@ function chatWorkspaceControl(v, existing) {
 }
 async function loadChatExecution(v) {
   const machine = $('#chat-machine'), project = $('#chat-project-map'); if (!machine || !project) return;
+  const request = machine.loadingProjects = api('GET', 'workspaces');
   try {
-    const data = await api('GET', 'workspaces'); if (chatView !== v || !machine.isConnected) return;
+    const data = await request;
+    if (chatView !== v || !machine.isConnected || machine.loadingProjects !== request) return;
     const id = v.machineId === 'local' ? data.selfId : v.machineId || (!v.sessionId && data.config.defaultMachine) || data.selfId; v.machineId = id;
     if (!v.sessionId && !v.cwd) v.cwd = data.machines.find(item => item.id === id)?.defaultDirectory || '';
     v.workspaceId ||= data.config.projects.find(item => item.paths[id] === (v.worktree?.repository || v.cwd))?.id || '';
+    const panel = $('#chat-settings-panel');
     const folder = $('#chat-launch-folder');
     const syncProjects = () => {
       if (folder) {
+        v.projectName = data.config.projects.find(p => p.id === v.workspaceId)?.name || '';
         paintChatTrail(v);
-        folder.title = v.cwd; folder.disabled = !data.machines.find(item => item.id === machine.value)?.online;
+        panel.projects?.refresh();
       }
       project.innerHTML = `<option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option>` + data.config.projects.map(item => `<option value="${esc(item.id)}"${item.id === v.workspaceId ? ' selected' : ''}${item.paths[machine.value] ? '' : ' disabled'}>${esc(item.name)}${item.paths[machine.value] ? '' : ' · ' + esc(rt('此机器未配置目录', 'No path on this machine', 'このマシンにディレクトリが未設定'))}</option>`).join('');
       $('#chat-location')?.refreshSummary?.();
@@ -5823,16 +5838,19 @@ async function loadChatExecution(v) {
       if (v.switchMachine) { resetChatModelPicker(v); paintChatModel(v); loadChatModels(); }
       syncProjects();
     };
-    if (folder) folder.onclick = async () => {
-      const target = data.machines.find(item => item.id === machine.value);
-      const cwd = await chooseMachineDirectory(target, { initial: v.cwd });
-      if (!cwd || chatView !== v || v.machineId !== target.id) return;
-      v.cwd = cwd; v.workspaceId = data.config.projects.find(item => item.paths[target.id] === cwd)?.id || '';
-      syncProjects();
-    };
+    if (folder) bindLaunchProjects(panel, v, data, renderExecutionLabels);
     machine.onchange = change; project.onchange = change; renderExecutionLabels();
 
-  } catch { if ($('#chat-execution-hint')) $('#chat-execution-hint').textContent = rt('执行机器信息暂不可用；已有会话保持原执行位置。', 'Machine details are unavailable; existing sessions keep their execution location.', '実行マシンの情報を取得できません。既存の会話は元のマシンで続行します。'); }
+  } catch {
+    if (chatView !== v || !machine.isConnected || machine.loadingProjects !== request) return;
+    const list = $('.launch-project-list');
+    if (list) {
+      list.removeAttribute("data-i18n");
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.textContent = rt('项目加载失败，点此重试','Could not load projects. Retry','読み込み失敗。再試行');
+      retry.onclick = () => loadChatExecution(v); list.replaceChildren(retry);
+    }
+    if ($('#chat-execution-hint')) $('#chat-execution-hint').textContent = rt('执行机器信息暂不可用；已有会话保持原执行位置。', 'Machine details are unavailable; existing sessions keep their execution location.', '実行マシンの情報を取得できません。既存の会話は元のマシンで続行します。'); }
 }
 function updateChatMonitors(v, page) {
   if (v.engine !== 'claude') return;
@@ -6052,8 +6070,13 @@ function renderChat(position = null) {
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? launchHeading() : ''}
     <header class="chat-settings"><div class="chat-top-actions">${existing ? `<button type="button" class="session-tool" id="chat-activity-toggle" hidden>${icon('inspector')}<span></span></button>` : ''}${detail}<details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section tabindex="-1"><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
-    <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
-      ${launch ? `<button class="chat-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span data-i18n="chooseFolder"></span></button>` : ''}
+    <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"${launch ? ' hidden' : ''}><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
+      ${launch ? `<div class="launch-projects">
+        <input type="search" autocomplete="off" data-i18n-placeholder="projectSearch" data-i18n-aria-label="projectSearch">
+        <div class="launch-project-actions"><button type="button" id="chat-create-project" disabled>${icon('folderPlus')}<span data-i18n="projectCreate"></span></button>
+        <button type="button" id="chat-launch-folder" disabled>${icon('folder')}<span data-i18n="projectBrowse"></span></button></div>
+        <div class="launch-project-list" data-i18n="projectLoading"></div>
+      </div>` : ''}
       <div class="chat-field"><span data-i18n="engine"></span>${engine}</div>
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-editor"><select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select>
         <div id="chat-effort-row" hidden><label for="chat-effort"></label><select id="chat-effort">${effortOptions()}</select></div>
@@ -7649,7 +7672,10 @@ function openMachineProject(machine, projects, projectId, save) {
   };
   form.querySelector('[data-browse]').onclick = async () => {
     const chosen = await chooseMachineDirectory(machine, { initial: path.value.trim() });
-    if (chosen !== null) path.value = chosen;
+    if (chosen !== null) {
+      path.value = chosen;
+      if (!name.readOnly && !name.value.trim()) name.value = chosen.split(/[\\/]/).filter(Boolean).pop()?.slice(0,80) || '';
+    }
   };
   let saving = false;
   async function persist(remove) {
@@ -7664,7 +7690,7 @@ function openMachineProject(machine, projects, projectId, save) {
     const next = projects.flatMap(p => p.id !== entry.id ? [p] : Object.keys(paths).length ? [entry] : []);
     if (!project) next.push(entry);
     saving = true; form.inert = true; status.textContent = rt('正在保存…', 'Saving…', '保存中…');
-    try { await save({ projects: next, previousProjects: projects }); dialog.close(); }
+    try { await save({ projects: next, previousProjects: projects }, entry); dialog.close(); }
     catch (error) { status.textContent = error.message; }
     finally { saving = false; form.inert = false; }
   }
