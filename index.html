@@ -2179,6 +2179,7 @@ function renderList({ revealCurrent = false } = {}) {
         }
         div.querySelector('.ds').remove();
         div.dataset.running = String(!!it.running);
+        div.dataset.machine = it.machineId || '';
         if (it.stages) div.dataset.stages = it.stages.map(stage => stage.key).join(' ');
         div.dataset.description = [it.name, engineLabel(it.engine || LEGACY_ENGINE), it.machineId, it.repository || it.cwd, it.gitBranch].filter(Boolean).join(' · ');
       }
@@ -5100,10 +5101,43 @@ let routeEpoch = 0, routeWrites = 0;
 let routeInfo = null, routeTimer = null, sessionListEpoch = 0, sessionListRefreshing = false;
 const openChatRefreshes = new WeakSet();
 const ROUTE_MODES = { manual: ['手动', 'Manual', '手動'], failover: ['故障切换', 'Failover', 'フェイルオーバー'], 'round-robin': ['轮询', 'Round robin', 'ラウンドロビン'] };
+// A successful empty snapshot ends activity immediately. Keep a missing node's
+// last sample briefly, without letting stale directory rows resurrect finished runs.
+const activitySources = new Map();
+let activityTimer, activityController;
+function applyActivity(sources, now = Date.now()) {
+  const members = new Set(sources.map(source => source.id));
+  for (const id of activitySources.keys()) if (!members.has(id)) activitySources.delete(id);
+  for (const source of sources) {
+    if (source.unavailable) continue;
+    activitySources.set(source.id, { at:now, ids:new Set([...source.running, ...source.requests]) });
+  }
+}
+function sessionActive(ids, machine, fallback, now = Date.now()) {
+  for (const source of activitySources.values()) {
+    if (now - source.at < 12000 && ids.some(id => source.ids.has(id))) return true;
+  }
+  return !activitySources.has(machine) && fallback;
+}
+async function pollActivity(epoch) {
+  if (document.hidden || epoch !== sessionListEpoch || state.type !== 'sessions') return;
+  const controller = activityController = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  let sources;
+  try { ({ sources } = await api('GET','chat/status?cluster=1',null,{signal:controller.signal})); }
+  catch { /* Expire stale samples even when the panel itself is unreachable. */ }
+  finally { clearTimeout(timeout); }
+  if (epoch !== sessionListEpoch || state.type !== 'sessions' || document.hidden) return;
+  if (Array.isArray(sources)) applyActivity(sources);
+  activityTimer = setTimeout(() => pollActivity(epoch), 2500);
+  document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity);
+  updateChatStopControl(chatView);
+}
 function startRoutePoll() {
   if (splitFrame) return;
   stopRoutePoll();
   const epoch = sessionListEpoch;
+  pollActivity(epoch);
   const tick = async () => {
     if (state.type !== 'sessions' || epoch !== sessionListEpoch) return;
     if (!document.hidden) {
@@ -5114,7 +5148,7 @@ function startRoutePoll() {
   };
   tick();
 }
-function stopRoutePoll() { clearTimeout(routeTimer); routeTimer = null; sessionListEpoch++; }
+function stopRoutePoll() { clearTimeout(activityTimer); activityController?.abort(); clearTimeout(routeTimer); routeTimer = null; sessionListEpoch++; }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && state.type === 'sessions') startRoutePoll(); });
 async function refreshSessionList() {
   if (splitFrame) return;
@@ -5232,10 +5266,10 @@ function routeOptions(current) {
 function paintSessionActivity(el) {
   const id = el.dataset.sid, info = routeOf(id);
   const stages = el.dataset.stages?.split(' ') || [id];
-  const running = el.dataset.running === 'true' || stages.some(key => {
+  const running = stages.some(key => {
     const view = key === chatView.sessionId ? chatView : chatPageCache.get(key)?.view;
-    return (key === id ? info : routeOf(key))?.running || (view?.run && [...view.run.turns.values()].some(turn => !turn.finished));
-  });
+    return !!pendingChatTurn(view?.run);
+  }) || sessionActive(stages, el.dataset.machine, el.dataset.running === 'true' || stages.some(key => routeOf(key)?.running));
   el.classList.toggle('session-running', running);
   el.title = [el.dataset.description, info?.pinName || info?.accountName, running && rt('运行中', 'Running', '実行中')].filter(Boolean).join(' · ');
 }
@@ -6402,7 +6436,7 @@ function updateChatStopControl(v) {
   if (!button || chatView !== v) return;
   const run = v.run, turn = pendingChatTurn(run);
   const item = !turn && v.sessionId && state.items.find(item => item.key === v.sessionId);
-  const external = !turn && v.sessionId && (item?.running || routeOf(v.sessionId)?.running);
+  const external = !turn && v.sessionId && sessionActive([v.sessionId], item?.machineId || v.machineId, item?.running || routeOf(v.sessionId)?.running);
   const observed = $('#chat-observed');
   if (observed) {
     // A subscribed turn owns its live and terminal status, even if a directory poll still shows it running.
@@ -6415,7 +6449,7 @@ function updateChatStopControl(v) {
     if (observed.textContent !== label) observed.textContent = label;
   }
   const native = turn && (run.nativeAttached || run.taskState?.nativeAttached);
-  const target = observedStopTarget(v, item);
+  const target = external && observedStopTarget(v, item);
   button.hidden = !turn && !target;
   button.disabled = !!v.stopRequest;
   button.classList.toggle('stop-icon', !native);

@@ -162,7 +162,7 @@ group('jobs', [
 ]);
 group('chat', [
   ['start','POST','chat','启动会话并订阅 SSE。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
-  ['active','GET','chat/status','列出本机管理或执行中的会话 ID（去重）','','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
+  ['active','GET','chat/status','列出运行中会话 ID，面板主人可查询集群各节点状态','?cluster=1','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
   ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息','prompt, messageId, mode?, jobId?'],
   ['stop','POST','chat/:id/stop','停止会话任务，可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次','jobId?, messageId?, nativeAttached?'],
   ['permission','POST','chat/:id/permission','回答引擎的审批请求','id, behavior'],

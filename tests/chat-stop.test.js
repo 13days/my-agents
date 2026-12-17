@@ -16,7 +16,7 @@ function fixture(accepted = true) {
   const ctx = vm.createContext({ chatView, state: { items: [] }, $: id => id === '#chat-observed' ? observed : button, rt: zh => zh, routeOf: () => null, ConversationState: require('../conversation-state'),
     api: async (...args) => { calls.push(args); return { stopped: accepted }; },
     toast: text => notices.push(text), updateChatSendState() {}, refreshSessionList() {} });
-  vm.runInContext(source, ctx);
+  vm.runInContext(html.slice(html.indexOf('const activitySources ='), html.indexOf('async function pollActivity(')) + source, ctx);
   return { ctx, chatView, run, calls, notices, button, observed };
 }
 
@@ -93,4 +93,65 @@ test('click sends the active message id once and reports a stop only on acknowle
     assert.equal(!!run.stopped, accepted);
     assert.equal(notices.length, accepted ? 0 : 1);
   }
+});
+
+test('activity follows the executor across requests, short outages and stale directory refreshes', () => {
+  const { ctx, chatView, observed } = fixture();
+  chatView.run = null;
+  const id = chatView.sessionId;
+  const sample = (running, requests = []) => [{ id:'panel', running:[], requests }, { id:'node', running, requests:[] }];
+  ctx.applyActivity(sample([id], [id]), 100);
+  ctx.applyActivity(sample([id]), 200);
+  assert.equal(ctx.sessionActive(['previous', id], 'node', false, 201), true);
+  ctx.applyActivity([{ id:'panel', running:[], requests:[] }, { id:'node', unavailable:true }], 500);
+  assert.equal(ctx.sessionActive([id], 'node', false, 8000), true);
+  assert.equal(ctx.sessionActive([id], 'node', true, 12300), false);
+  assert.equal(ctx.sessionActive([id], 'legacy', true, 12300), true);
+  ctx.state.items = [{ key:id, machineId:'node', running:true, stopTarget:{jobId:'old',messageId:'old'} }];
+  ctx.applyActivity(sample([id]));
+  ctx.updateChatStopControl(chatView);
+  assert.equal(observed.hidden, false);
+  ctx.applyActivity(sample([]));
+  ctx.updateChatStopControl(chatView);
+  assert.equal(observed.hidden, true);
+  assert.equal(ctx.sessionActive([id], 'node', true), false);
+});
+
+test('an aborted page cache cannot keep a pinned merged conversation green', () => {
+  const { ctx, run } = fixture();
+  ctx.chatPageCache = new Map([['old', { view:{run} }]]);
+  vm.runInContext(html.slice(html.indexOf('function paintSessionActivity('), html.indexOf('function paintRoutes(')), ctx);
+  const row = { dataset:{sid:'new', stages:'old new', machine:'mac', running:'true'}, classList:{toggle(_, value){ row.green=value; }} };
+  ctx.applyActivity([{ id:'mac', running:[], requests:[] }]);
+  ctx.paintSessionActivity(row);
+  assert.equal(row.green, true);
+  run.abort.abort();
+  ctx.paintSessionActivity(row);
+  assert.equal(row.green, false);
+  ctx.applyActivity([{ id:'mac', running:['old'], requests:[] }]);
+  ctx.paintSessionActivity(row);
+  assert.equal(row.green, true);
+});
+
+test('cluster activity deduplicates controller and executor, with separate proxy signals and offline nodes', async () => {
+  const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const ctx = vm.createContext({
+    machineId: () => 'hub', runningSessionIds: () => ['a'],
+    accountRouter:{sessions:()=>({items:[{id:'c',running:true}]})},
+    codexProxy:{sessions:()=>[{id:'d',running:true}]},
+    subscriptionProxy:{sessions:()=>[{id:'e',running:false}]},
+    codexBridge:{sessions:()=>[{sessionId:'c',running:true}]},
+    clusterConfig:{members:[{id:'hub'},{id:'remote'},{id:'down'},{id:'vote',witness:true}]},
+    clusterNetwork:{peer:()=>true,call:async id=>{
+      if (id==='down') throw Error('timeout');
+      return {running:['a','b'],requests:[]};
+    }},
+  });
+  vm.runInContext(server.slice(server.indexOf('function localActivity()'), server.indexOf('let sessionTitleRevision')), ctx);
+  const result = await ctx.clusterActivity();
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {running:['a','b'],sources:[
+    {id:'hub',running:['a'],requests:['c','d']},
+    {id:'remote',running:['a','b'],requests:[]},
+    {id:'down',unavailable:true},
+  ]});
 });

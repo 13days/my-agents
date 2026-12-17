@@ -2211,6 +2211,28 @@ const sessionDirectory = require('./core/session-directory').createSessionDirect
 function runningSessionIds() {
   return [...new Set([...manager.running(), ...executionRuntime.running({ sessionIds: true })])];
 }
+// Read execution state without waiting for transcript indexing or task history.
+function localActivity() {
+  const rows = [...accountRouter.sessions().items, ...codexProxy.sessions(), ...subscriptionProxy.sessions(), ...codexBridge.sessions()];
+  const requests = [...new Set(rows.filter(row => row.running).map(row => row.id || row.sessionId).filter(Boolean))];
+  return { running: runningSessionIds(), requests };
+}
+let activityRead;
+async function clusterActivity() {
+  const self = machineId();
+  const others = (clusterConfig?.members || []).filter(m => !m.witness && m.id !== self);
+  const sources = await Promise.all(others.map(async ({ id }) => {
+    try {
+      if (clusterNetwork?.peer(id)) {
+        const data = await clusterNetwork.call(id, 'panel.activity', {}, { timeout: 1500 });
+        if (Array.isArray(data?.running) && Array.isArray(data.requests)) return { id, running:data.running, requests:data.requests };
+      }
+    } catch { /* A missed sample is distinct from an idle executor. */ }
+    return { id, unavailable:true };
+  }));
+  sources.unshift({ id:self, ...localActivity() });
+  return { running:[...new Set(sources.flatMap(source => source.running || []))], sources };
+}
 let sessionTitleRevision = 0;
 // Catalog scans can parse many native transcripts. Keep them off the HTTP and gateway event loop.
 async function listPanelSessions() {
@@ -3866,7 +3888,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (type === 'chat' && ['POST', 'GET'].includes(req.method)) {
       const id = parts[2] ? decodeURIComponent(parts[2]) : '';
-      if (req.method === 'GET' && parts.length === 3 && id === 'status') return sendJSON(res, 200, { running: runningSessionIds() });
+      if (req.method === 'GET' && parts.length === 3 && id === 'status') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (url.searchParams.get('cluster') !== '1') return sendJSON(res, 200, { running: runningSessionIds() });
+        if (grant && grant.role !== 'owner') return sendJSON(res, 403, { error: '仅限面板主人查看集群运行状态' });
+        activityRead ||= clusterActivity().finally(() => { activityRead = null; });
+        return sendJSON(res, 200, await activityRead);
+      }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'events') {
         const run = manager.get(id);
         if (!run) return sendJSON(res, 404, { error: '此任务已结束，请重新打开会话查看结果' });
@@ -4763,6 +4791,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   clusterNetwork.handle('sessions.watchPoll', (_, { id }) => imWatchHost.poll(id));
   clusterNetwork.handle('sessions.watchClose', (_, { id }) => imWatchHost.close(id));
   clusterNetwork.handle('sessions.imStop', (_, { sessionId, input }) => ({ stopped: manager.stop(sessionId, input || {}) }));
+  clusterNetwork.handle('panel.activity', localActivity);
   clusterNetwork.handle('panel.monitors', () => historyWorker.read('monitors'));
   clusterNetwork.handle('panel.tasks', () => ({ items: manager.tasks(), preparing: manager.preparing(), machineId: machineId() }));
   clusterNetwork.handle('agentAccess.pair', (_, input) => {
