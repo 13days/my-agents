@@ -16,7 +16,8 @@ async function freePort() {
     const packed = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', temp], { encoding: 'utf8' }))[0];
     execFileSync('tar', ['-xzf', path.join(temp, packed.filename), '-C', temp]);
     const cwd = path.join(temp, 'package');
-    for (const asset of ['assets/my-agents.png', 'vendor/qr.js', 'scripts/ensure-node.sh',
+    for (const asset of ['assets/my-agents.png', 'vendor/qr.js', 'chat-code.js', 'chat-code-worker.js',
+      'vendor/highlight/highlight.min.js', 'vendor/highlight/LICENSE', 'scripts/ensure-node.sh',
       'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',
       'wecom-ui.js', 'toolbox-ui.mjs', 'reports-ui.js', 'session-library.js',
       'chat-timeline.js', 'chat-timeline.css', 'chat-window.js', 'chat-window.css', 'chat-drafts.js', 'chat-actions.js', 'chat-actions.css', 'chat-insights.js', 'chat-insights.css',

@@ -725,7 +725,7 @@ function transcriptHead(fp) {
 }
 // 用户消息里真正由人输入的文本（排除工具返回、命令回显等系统注入内容）
 function isChatAsset(pathname) {
-  return /^\/chat-(?:timeline|actions|insights|window|drafts)\.(?:js|css)$/.test(pathname);
+  return /^\/chat-(?:timeline|actions|insights|window|drafts|code|code-worker)\.(?:js|css)$/.test(pathname);
 }
 function transcriptUserText(content) {
   const text = typeof content === 'string' ? content
@@ -3401,7 +3401,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth.redeemAccessLink(key, res)) return sendJSON(res, 401, { error: '链接已使用或已失效，请在原面板重新复制。' });
       return sendJSON(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && (isChatAsset(url.pathname) || ['/remote/access-ui.js', '/toolbox-ui.mjs', '/panel-wallpaper.js', '/reports-ui.js', '/session-library.js', '/schedules-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/qr.js'].includes(url.pathname))) {
+    if (req.method === 'GET' && (isChatAsset(url.pathname) || ['/remote/access-ui.js', '/toolbox-ui.mjs', '/panel-wallpaper.js', '/reports-ui.js', '/session-library.js', '/schedules-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/highlight/highlight.min.js', '/vendor/qr.js'].includes(url.pathname))) {
       const assetPath = path.join(__dirname, url.pathname.slice(1));
       const assetType = url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript';
       const stream = fs.createReadStream(assetPath);

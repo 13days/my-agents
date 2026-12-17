@@ -1251,6 +1251,7 @@ function createConversationSearch() {
 <script src="/feishu-ui.js"></script>
 
 <script src="/mermaid-ui.js"></script>
+<script src="/chat-code.js"></script>
 <script src="/vendor/qr.js"></script>
 <script>
 // Keep existing /im bookmarks and the last selected entry point.
@@ -3556,13 +3557,17 @@ function md(src, sessionId = '', verification = messageVerificationUrl(src), liv
   while (i < lines.length) {
     const l = lines[i];
     // 代码块
-    if (/^```/.test(l)) {
-      const language = l.slice(3).trim().toLowerCase();
+    const fence = l.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      const token = fence[2].trim().split(/\s+/, 1)[0].toLowerCase();
+      const language = /^[a-z0-9][a-z0-9_+#.-]{0,31}$/.test(token) ? token : '';
+      const closes = new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$');
       let buf = []; i++;
-      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      while (i < lines.length && !closes.test(lines[i])) buf.push(lines[i++]);
       const complete = i < lines.length;
       i++;
-      const code = `<pre><code>${esc(buf.join('\n'))}</code></pre>`;
+      const attrs = language === 'mermaid' ? '' : ` data-language="${language}"${complete ? '' : ' data-incomplete'}`;
+      const code = `<pre${attrs}><code>${esc(buf.join('\n'))}</code></pre>`;
       html += language === 'mermaid' && complete
         ? `<section class="mermaid-block" data-mermaid-pending><div class="mermaid-toolbar"><span class="mermaid-status" data-i18n="diagram">${ui(...panelCopy.diagram)}</span><button type="button" class="mermaid-toggle" data-i18n="viewSource" aria-expanded="false">${ui(...panelCopy.viewSource)}</button></div><div class="mermaid-canvas" data-i18n-aria-label="diagramCanvas" aria-label="${ui(...panelCopy.diagramCanvas)}"></div><div class="mermaid-source">${code}</div></section>`
         : code;
@@ -3609,7 +3614,7 @@ function md(src, sessionId = '', verification = messageVerificationUrl(src), liv
     // 段落
     let buf = [l];
     i++;
-    while (i < lines.length && lines[i].trim() && !/^(#|```|\s*([-*+]|\d+\.)\s|\s*>|\s*-{3,}\s*$)/.test(lines[i]) && !lines[i].includes('|')) {
+    while (i < lines.length && lines[i].trim() && !/^(#| {0,3}(?:```|~~~)|\s*([-*+]|\d+\.)\s|\s*>|\s*-{3,}\s*$)/.test(lines[i]) && !lines[i].includes('|')) {
       buf.push(lines[i]); i++;
     }
     html += `<p>${inline(buf.join(' '))}</p>`;
@@ -8372,6 +8377,11 @@ function installWindowControls(root) {
     host.append(button);
     if (node.matches('pre')) { const copy = codeCopyButton(node); copy.classList.add('window-copy'); host.append(copy); }
     node.windowExpandButton = button;
+    if (node.matches('pre[data-language]')) {
+      host.classList.add('code-window');
+      host.dataset.language = node.dataset.language;
+      globalThis.ChatCode?.observe(node);
+    }
   }
 }
 const windowObserver = new MutationObserver(records => {

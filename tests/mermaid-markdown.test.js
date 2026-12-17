@@ -21,7 +21,7 @@ test('complete Mermaid fences become diagrams with escaped source', () => {
 
 test('streaming fences wait for completion; ordinary code stays code', () => {
   assert.doesNotMatch(md('```mermaid\nflowchart TD\n A --> B'), /data-mermaid-pending/);
-  assert.equal(md('```js\nconst a = "<b>";\n```'), '<pre><code>const a = &quot;&lt;b&gt;&quot;;</code></pre>');
+  assert.equal(md('```js\nconst a = "<b>";\n```'), '<pre data-language="js"><code>const a = &quot;&lt;b&gt;&quot;;</code></pre>');
   assert.match(md('before\n\n```MERMAID\nflowchart TD\n A-->B\n```\n\nafter'), /<p>after<\/p>/);
 });
 
@@ -72,4 +72,12 @@ test('video links play during streaming without requesting unfinished images or 
   assert.equal(out.match(/class="message-video-link"/g).length,1);
   assert.match(out,/download=1/);
   assert.doesNotMatch(out, /<img|img\.png/);
+});
+
+test('code fences keep language, text and completion distinct from Markdown and Mermaid', () => {
+  assert.equal(md('```Go title=demo.go\n  return false\n```'), '<pre data-language="go"><code>  return false</code></pre>');
+  assert.match(md('intro\n  ~~~sql\nselect 1'), /<pre data-language="sql" data-incomplete>/);
+  assert.match(md('````md\n```go\nx\n```\n````'), /<code>```go\nx\n```<\/code>/);
+  assert.doesNotMatch(md('```x" onmouseover="run()\n<img>\n```'), /onmouseover|<img>/);
+  assert.doesNotMatch(md('```mermaid\nflowchart TD\n```'), /data-language/);
 });

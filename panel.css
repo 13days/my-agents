@@ -3280,3 +3280,44 @@ html[data-split-pane] :is(#workspace-search,#mobile-nav-open) { display:none !im
 [data-palette] #render .chat-tool pre { background:var(--code-bg); color:var(--text); }
 [data-palette] .chat-tool[data-state="error"] summary { color:var(--danger); }
 [data-palette] .composer-line:focus-within { border-color:var(--accent); }
+
+/* Markdown fences share one compact, non-scrolling toolbar. */
+#render .code-window {
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
+  margin:12px 0; padding:4px 6px 0; gap:0 4px; border-radius:10px;
+  border:1px solid color-mix(in srgb,var(--text) 12%,transparent);
+  background:color-mix(in srgb,var(--text) 4%,transparent);
+}
+.code-window::before {
+  content:attr(data-language); margin-inline-start:8px; overflow:hidden; text-overflow:ellipsis;
+  color:var(--muted); font:600 .6875rem/1.5 var(--mono); text-transform:uppercase; letter-spacing:.045em;
+}
+#render .code-window > :is(.window-expand,.window-copy) {
+  position:static; height:1.875rem; min-height:0; display:inline-flex; align-items:center; justify-content:center;
+  border:0; border-radius:6px; box-shadow:none; color:var(--muted); background:transparent; padding:0 .5rem;
+}
+#render .code-window > .window-copy { grid-area:1/2; font-size:.75rem; }
+#render .code-window > .window-expand { grid-area:1/3; width:1.875rem; }
+#render .code-window > button:is(:hover,:focus-visible) { background:var(--hover); color:var(--text); }
+#render .code-window > pre[data-language] {
+  grid-area:2/1/3/-1; min-width:0; margin:3px 0 0; padding:10px 8px 13px !important;
+  border:0; border-radius:0; border-top:1px solid color-mix(in srgb,var(--text) 10%,transparent);
+  background:transparent; line-height:1.7;
+}
+@media (pointer:coarse) {
+  #render .code-window > :is(.window-expand,.window-copy) { min-height:40px; min-width:40px; }
+}
+pre[data-language] {
+  --syntax-keyword:#7637a1; --syntax-string:#126149; --syntax-name:#185397;
+  --syntax-literal:#914016; --syntax-note:#52616c; --syntax-removed:#a43138;
+}
+[data-theme="dark"] pre[data-language] {
+  --syntax-keyword:#d2afff; --syntax-string:#8cdbbd; --syntax-name:#8cc9ff;
+  --syntax-literal:#ffbd87; --syntax-note:#a2adba; --syntax-removed:#ffa5a9;
+}
+pre[data-language] :is(.hljs-keyword,.hljs-tag,.hljs-selector-tag,.hljs-meta) { color:var(--syntax-keyword); }
+pre[data-language] :is(.hljs-string,.hljs-regexp,.hljs-addition,.hljs-template-string) { color:var(--syntax-string); }
+pre[data-language] :is(.hljs-title,.hljs-type,.hljs-built_in,.hljs-attr,.hljs-attribute,.hljs-name,.hljs-section) { color:var(--syntax-name); }
+pre[data-language] :is(.hljs-number,.hljs-literal,.hljs-symbol,.hljs-variable,.hljs-selector-class) { color:var(--syntax-literal); }
+pre[data-language] :is(.hljs-comment,.hljs-quote) { color:var(--syntax-note); }
+pre[data-language] .hljs-deletion { color:var(--syntax-removed); }
