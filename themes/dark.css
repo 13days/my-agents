@@ -1,17 +1,26 @@
-/* Warm charcoal. Champagne is reserved for interactive details. */
+/* Ink black, graphite surfaces and low-chroma silver controls. */
 :root[data-theme="dark"][data-palette] {
-  --bg:#161615; --bg2:#1c1c1a; --panel:#232321; --panel2:#2b2b28; --code-bg:#191918;
-  --text:#eeede8; --muted:#b5b3aa; --faint:#a5a398; --border:#363632; --border-strong:#51514b;
-  --accent:#dfbf8e; --accent2:#f1d7ad; --accent-ink:#282116; --annotation:#c9d6cc;
-  --green:#8bc7a5; --danger:#f19b8d; --orange:#efb177;
-  --hover:#2c2c29; --selected:#3a3227;
-  --surface-nav:#191918; --surface-library:#1e1e1c; --surface-toolbar:#191918;
-  --surface-reply:#21211f; --surface-question:#302c25; --surface-composer:#252522;
-  --highlight:inset 0 1px #ffffff08; --lift:0 12px 32px #09090866;
+  --bg:#090a0b; --bg2:#101113; --panel:#17181b; --panel2:#202125; --code-bg:#0d0e10;
+  --text:#d6d7da; --muted:#a0a3aa; --faint:#93969e; --border:#25262a; --border-strong:#393b40;
+  --accent:#b1bac6; --accent2:#d0d7e0; --accent-ink:#13161a; --annotation:#b3c6ce;
+  --green:#80b69c; --danger:#e09594; --orange:#d3ae84;
+  --filter-active:#303237; --hover:#1c1d20; --selected:#25272b;
+  --surface-nav:#0d0e10; --surface-library:#111214; --surface-toolbar:#0d0e10;
+  --surface-reply:#111214; --surface-question:#191c20; --surface-composer:#151619;
+  --highlight:inset 0 1px #ffffff05; --lift:0 12px 32px #03040599;
 }
-[data-theme="dark"] .engine-filter { background:var(--bg); }
-[data-theme="dark"] .engine-filter button[aria-pressed="true"] { background:var(--border); }
-[data-theme="dark"] .tab.active .cnt { background:var(--accent-glow); }
+[data-theme="dark"] :is(.session-dialog,#route-dialog,#modal .box,.route-connect,#toast,#tip) {
+  color:var(--text); background:var(--panel); border-color:var(--border-strong);
+}
+[data-theme="dark"] :is(.view-heading h1,.view-heading h2,.cards .card .v) {
+  color:var(--text); background:none; -webkit-text-fill-color:currentColor;
+}
+[data-theme="dark"] #render :is(li,th,blockquote) { color:var(--text); }
+[data-theme="dark"] #render blockquote { background:var(--bg2); border-color:var(--border-strong); }
+[data-theme="dark"] :is(.library-header #newbtn,.library-header #newbtn:hover) {
+  background:var(--selected); border-color:var(--border-strong); color:var(--text);
+}
+[data-theme="dark"] .library-header #newbtn:hover:not(:disabled) { background:var(--border-strong); }
 [data-theme="dark"] :is(#chat-prompt,#search)::placeholder { color:var(--faint); opacity:1; }
 [data-theme="dark"] .chat-dock { background:var(--surface-toolbar); }
 [data-theme="dark"] :focus-visible { outline-color:var(--accent); }

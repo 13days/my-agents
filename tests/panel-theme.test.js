@@ -69,7 +69,7 @@ test('palette themes provide localized names and readable foregrounds', () => {
     const colors = Object.fromEntries(Array.from(css.matchAll(/--([\w-]+):\s*#([\da-f]{6})\b/gi),
       ([,name,hex]) => [name, luminance(hex)]));
     for (const [fg,bg] of [['text','bg'], ['muted','bg'], ['faint','panel'], ['accent-ink','accent'],
-      ['accent2','selected'], ['annotation','code-bg']]) {
+      ['accent2','selected'], ['annotation','code-bg'], ...(id === 'dark' ? [['muted','surface-library'], ['text','surface-reply'], ['text','surface-question'], ['faint','surface-composer'], ['muted','surface-nav']] : [])]) {
       const a = colors[fg], b = colors[bg];
       assert.ok((Math.max(a,b) + .05) / (Math.min(a,b) + .05) >= 4.5, id + ' ' + fg + ' on ' + bg);
     }
@@ -152,4 +152,11 @@ test('split panes leave wallpaper storage, decoding and motion listeners to the 
     document: { documentElement },
   });
   assert.equal(createWallpaper(), null);
+});
+
+test('dark gallery colors match the workspace', () => {
+  const css = fs.readFileSync(path.join(root, 'themes/dark.css'), 'utf8');
+  const { preview } = JSON.parse(fs.readFileSync(path.join(root, 'themes/dark.json'), 'utf8'));
+  const colors = Object.fromEntries(Array.from(css.matchAll(/--([\w-]+):\s*(#[\da-f]{6})\b/gi), ([,name,value]) => [name,value]));
+  assert.deepEqual(preview, ['bg','panel','text','accent'].map(name => colors[name]));
 });

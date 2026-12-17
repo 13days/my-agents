@@ -1,4 +1,4 @@
-/* Pale glaze with a subtle cross-grain and a cinnabar seal. */
+/* Pale glaze with a subtle cross-grain. */
 :root[data-skin="celadon"] {
   --bg:#f3f5f0; --bg2:#fcfcf8; --panel:#fcfcf8; --panel2:#ebf0e9; --code-bg:#eaf0eb;
   --text:#213632; --muted:#495f59; --faint:#52615d; --border:#cdd9d0; --border-strong:#98afa5;
@@ -13,8 +13,5 @@
 }
 [data-skin="celadon"] :is(.nav-brand,.library-header h2,.chat-launch h2) {
   font-family:"Songti SC","STSong","Noto Serif CJK SC",serif; letter-spacing:.04em;
-}
-[data-skin="celadon"] .tab.active::before {
-  background:#a55345; border-radius:2px; width:6px; height:6px; top:calc(50% - 3px); left:3px;
 }
 [data-skin="celadon"] .chat-message.user { border-radius:12px 4px 12px 12px; }
