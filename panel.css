@@ -1927,6 +1927,7 @@ body[data-section="sessions"] #toolbar { flex-wrap:nowrap; min-height:var(--sess
 body[data-section="sessions"] #toolbarIdentity { flex:1; min-width:0; }
 body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.chat-shell) #fpath { display:none; }
 #render .chat-compose-footer #chat-stop:not([hidden]) { display:inline-flex; align-items:center; gap:6px; margin-inline-end:4px; }
+#chat-stop.stop-icon > *, #chat-stop > svg { display:none; }
 #chat-stop.stop-icon::before {
   content:''; width:var(--action-disc); height:var(--action-disc); flex:none; border-radius:50%;
   background:color-mix(in srgb,var(--danger) 10%,transparent);
@@ -2287,7 +2288,7 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
   .composer-pickers { gap:0; }
   #render .composer-picker { min-width:36px; min-height:38px; padding-inline:5px; gap:4px; }
 }
-@container chat-dock (max-width:29rem) {
+@container chat-dock (max-width:max(29rem,464px)) {
   .composer-picker .picker-short { display:none; }
   .composer-context :is(#chat-status,#chat-observed) { flex-basis:100%; }
   .composer-line { align-items:end; }
@@ -2295,8 +2296,13 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
   #render .composer-picker { min-height:44px; width:44px; }
   #render .composer-picker > svg { width:17px; height:17px; }
   .chat-dock .chat-compose-footer { gap:0; }
-  .composer-line:has(#chat-stop:not([hidden]):not(.stop-icon)) { grid-template-columns:minmax(0,1fr); }
-  .composer-line:has(#chat-stop:not([hidden]):not(.stop-icon)) .chat-compose-footer { grid-column:1; grid-row:3; flex-wrap:wrap; }
+  /* Detaching from a terminal leaves it running. Keep a distinct action
+     in the same slot as stop, even when the translated label is long. */
+  #render .chat-compose-footer #chat-stop:not(.stop-icon):not([hidden]) {
+    width:44px; height:44px; margin:0; padding:0; justify-content:center; color:var(--muted);
+  }
+  #chat-stop:not(.stop-icon) > svg { display:block; width:18px; height:18px; }
+  #chat-stop > span { display:none; }
 }
 @container chat-dock (max-width:22rem) {
   #render .composer-picker { width:40px; }

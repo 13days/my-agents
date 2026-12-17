@@ -140,6 +140,26 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
   await page.locator('#dup-cancel').tap();
   assert.equal(sent.length,2);
   assert.equal(await prompt.inputValue(),'review this change');
+  // The native sync action must not force the footer onto a separate row.
+  for (const width of [320, 380, 430]) {
+    await page.setViewportSize({width,height:740});
+    for (const scale of [85,100,150]) {
+      const layout = await view.evaluate((line,size) => {
+        applyFontScale(size);
+        const stop = line.querySelector('#chat-stop');
+        stop.hidden = false; stop.classList.remove('stop-icon');
+        const status = line.querySelector('#chat-status');
+        status.textContent = 'Thinking · 34s'; status.dataset.activity = 'running';
+        const buttons = [...line.querySelectorAll('.composer-picker, .chat-compose-footer > button')].filter(b=>b.offsetWidth);
+        const rects = buttons.map(b=>b.getBoundingClientRect());
+        return { icon:stop.querySelector('svg').getBoundingClientRect().width,
+          aligned:rects.every(r=>Math.abs(r.top+r.height/2-rects[0].top-rects[0].height/2)<1),
+          clear:rects.every((r,i)=>!i || r.left >= rects[i-1].right-.5),
+          inside:rects.at(-1).right <= line.getBoundingClientRect().right };
+      },scale);
+      assert.deepEqual(layout,{icon:18,aligned:true,clear:true,inside:true},JSON.stringify({width,scale,layout}));
+    }
+  }
   // Check actual hit areas, including when stop and queue are visible together.
   await page.setViewportSize({width:320,height:740});
   for (const scale of [85,100,150]) {
