@@ -1,3 +1,4 @@
+const { queuedPromptText } = require('./claude-relay-message');
 const { toolModel } = require('./tool-model');
 const { deliveryMetadata } = require('../conversation-state').links;
 const fs = require('fs');
@@ -192,8 +193,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
           }
         }
       }
-      const queuedPrompt = row.type === 'attachment' && row.attachment?.type === 'queued_command' && typeof row.attachment.prompt === 'string'
-        ? row.attachment.prompt : '';
+      const queuedPrompt = queuedPromptText(row);
       if ((row.type === 'user' || queuedPrompt) && inFlight.length) {
         const content = queuedPrompt || textOf(message);
         const matched = [];

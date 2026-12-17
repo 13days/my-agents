@@ -140,3 +140,17 @@ test('changing language relabels the pending queue and keeps an open confirmatio
   }
   assert.equal(s.calls.length,0);
 });
+
+test('remote checkpoint fallback cannot roll a live transcript back, later changes still arrive', async () => {
+  const s = setup();
+  await s.next();
+  s.incoming({checkpoint:true,revision:'checkpoint:old',messages:[user('older snapshot')]});
+  await s.next();
+  assert.equal(s.view.messages.at(-1).text,'CLI reply');
+  assert.equal(s.view.followRevision,'next');
+  assert.equal(s.view.partialHistory,true);
+  s.incoming({revision:'fresh',messages:[user('first'),answer('latest reply')]});
+  await s.next();
+  assert.equal(s.view.messages.at(-1).text,'latest reply');
+  assert.equal(s.view.partialHistory,false);
+});

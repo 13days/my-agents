@@ -247,7 +247,7 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 ## 切机、历史与分叉
 
-`my-agents remote sessions messages SESSION_ID --source transcript --limit 30` 只读取一个阶段。用 `historyBefore` 作下一页 `before`；父阶段按 `sessions list` 的 `previousSessionId` 另起游标。`checkpoint: true` 是部分记录。`pending=1` 的排队输入不能当作已执行的历史。
+`my-agents remote sessions messages SESSION_ID --source transcript --limit 30` 只读取一个阶段。用 `historyBefore` 作下一页 `before`；父阶段按 `sessions list` 的 `previousSessionId` 另起游标。`checkpoint: true` 是部分记录，远程读取暂时失败时应保留已显示的完整历史并重试。Claude Code 运行中收到的插话会单独显示。`pending=1` 的排队输入不能当作已执行的历史。
 
 `sessions.fork`（`POST /api/sessions/:id/fork`）限具备原文权限的 owner，普通配对角色不可调用。请求示例：`{"forkAt":{"index":7},"title":"验证另一种方案"}`。索引从 0 开始，按该阶段全量消息计算；可加回复 `timestamp` 和正文 UTF-8 的 SHA-256 `digest`。只接受可精确定位的已完成 Claude/Codex 回复，成功返回新 `sessionId` 和 `started:false`，不发送问题。超时先检查会话列表，不自动重试。
 

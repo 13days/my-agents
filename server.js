@@ -2519,7 +2519,9 @@ async function conversationHistory(id, sourceMachine, { cachedDirectory = false,
   if (source === machineId() || source === 'local') result = await machineHistoryPage(id, page);
   else {
     const peer = clusterNetwork?.peer(source) || registry.node(source)?.peer;
-    if (peer) { try { result = await peer.call('history.messages', { id, ...page }, { timeout: 5000 }); } catch {} }
+    // Long runs can contain hundreds of tool results. Allow a full page more
+    // time than a lightweight input index before falling back to a checkpoint.
+    if (peer) { try { result = await peer.call('history.messages', { id, ...page }, { timeout: page.inputsOnly ? 5000 : 15000 }); } catch {} }
   }
   if (result?.unchanged) return result;
   // A remote CLI writes the transcript on its machine, while the sending panel owns the input journal.

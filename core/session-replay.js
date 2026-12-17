@@ -183,7 +183,7 @@ function claudeReplay(fp, store, sessionId) {
       if (Number.isFinite(durationMs)) turns.push({ role: 'meta', ts, durationMs, messageCount: row.messageCount });
       return;
     }
-    if (relay && relays.has(relay.relayMessageId)) return;
+    if (relay?.relayMessageId && relays.has(relay.relayMessageId)) return;
     if (relay) relays.add(relay.relayMessageId);
     if (!relay && (row.type === 'system' || row.type === 'attachment')) {
       const note = row.attachment;

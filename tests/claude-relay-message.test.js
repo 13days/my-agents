@@ -27,3 +27,12 @@ test('native history retains IM user boundaries and does not glue answers across
  const msg=c.sessionMessages('session').messages.at(-1);
  assert.equal(msg.handoffLength,header.length);assert.equal(msg.text.slice(msg.handoffLength+1),prompt);
 });
+
+test('mid-turn native prompts support text blocks without exposing job notifications', () => {
+  const queued = prompt => ({type:'attachment',attachment:{type:'queued_command',commandMode:'prompt',delivery_id:'abc',prompt}});
+  assert.deepEqual(claudeRelayMessage(queued([{type:'text',text:'进度如何'}])),{text:'进度如何',source:'cli',relayMessageId:'abc'});
+  assert.equal(claudeRelayMessage(queued([{type:'text',text:'[来自my-agents · my-agents-im:test]\n请继续'}])).relayMessageId,'test');
+  assert.equal(claudeRelayMessage(queued('<task-notification>internal</task-notification>')),null);
+  assert.equal(claudeRelayMessage({...queued('internal'),isMeta:true}),null);
+  assert.equal(claudeRelayMessage(queued([{type:'tool_result',content:'internal'}])),null);
+});

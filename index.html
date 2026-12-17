@@ -5367,6 +5367,7 @@ async function refreshOpenChat() {
   try {
     const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?pending=1&limit=${Math.max(30, v.messages.length)}${v.revision ? '&since=' + encodeURIComponent(v.revision) : ''}`, null, controller ? { signal: controller.signal } : undefined);
     if (chatView !== v || state.type !== 'sessions' || v.run || !$('#chat-messages')) return;
+    if (skipPartialHistory(v, d)) return;
     if (!d.unchanged && !d.liveReplay) updateChatMonitors(v, d);
     if (!d.liveReplay && d.queuedInputs) paintQueuedInputs(v, d.queuedInputs);
     if (d.transcriptModel) v.transcriptModel = d.transcriptModel;
@@ -5379,7 +5380,7 @@ async function refreshOpenChat() {
     // v.run above is the live-connection guard; lastReplayJobId is only identity.
     if (v.readingImages || v.loadingOlder || expandedWindow || document.querySelector('.panel-select-menu:popover-open')) return;
     if (!d.liveReplay && !chatHistoryCaughtUp(v, d.messages)) return;
-    v.revision = d.revision;
+    v.revision = d.revision; v.followRevision = d.liveReplay ? '' : d.revision;
     if (!v.needsReconcile && !d.liveReplay && v.lastLoginFailure?.hint === d.lastLoginFailure?.hint && JSON.stringify(v.detachedInputs || []) === JSON.stringify(d.detachedInputs || []) && JSON.stringify(v.messages) === JSON.stringify(d.messages)) return;
     const paintHistory = () => {
       v.lastLoginFailure = d.lastLoginFailure; v.detachedInputs = d.detachedInputs;
@@ -5772,7 +5773,7 @@ async function openSessionChat(id, { fresh=false } = {}) {
     const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages?limit=30&pending=1`, null, controller ? { signal: controller.signal } : undefined), initialEngineLoad]);
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
     if (!Array.isArray(d.messages)) throw new Error(rt('会话数据暂未就绪，请稍后重试', 'Session data is not ready. Please try again.', '会話データを準備中です。しばらくしてから再試行してください'));
-    chatView = { sessionId: id, effort: d.effort, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', workspaceId:d.workspaceId, worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
+    chatView = { sessionId: id, effort: d.effort, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', workspaceId:d.workspaceId, worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, followRevision: d.liveReplay ? '' : d.revision, partialHistory: !!d.checkpoint, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
     const opened = chatView;
     updateChatMonitors(opened, d);
     // An active run can return its launch-time history; read the terminal's current receipts once.
@@ -6158,7 +6159,12 @@ function renderChat(position = null) {
   box.addEventListener('toggle', updateScrollControls, true);
   box.addEventListener('load', box.syncLayout, true);
   const jump = top => box.scrollTo({ top, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-  scrollTop.onclick = () => jump(0); scrollBottom.onclick = () => jump(box.scrollHeight);
+  scrollTop.onclick = () => jump(0); scrollBottom.onclick = () => {
+    // A smooth jump targets the estimated height before virtual rows mount.
+    // Follow the actual end through subsequent layout changes.
+    globalThis.ChatWindow?.sync(box, { follow:true });
+    settleChatScroll(box, true);
+  };
   observeChatLayout(box); updateScrollControls();
   if (existing) {
     $('#chat-detail').onclick = () => { state.sessionDetail = true; openItem(v.sessionId); };
@@ -6389,6 +6395,12 @@ function chatHistoryCaughtUp(v, messages) {
   v.historyPendingTurn = null;
   return true;
 }
+function skipPartialHistory(v, page) {
+  // A peer timeout can return a compact checkpoint. Its offsets and message
+  // boundaries cannot replace a transcript already shown by either reader.
+  const revision = v.followRevision || v.revision;
+  return page.checkpoint && !page.liveReplay && revision && !revision.startsWith('checkpoint:');
+}
 function startChatHistoryFollow(v) {
   stopChatHistoryFollow();
   let stopped = false, timer;
@@ -6406,8 +6418,15 @@ function startChatHistoryFollow(v) {
       if (!v.sessionId || document.hidden || (splitFrame && !parent.splitWorkspaceView.visible()) || expandedWindow || busy() || (selection && !selection.isCollapsed)) return;
       const id = v.sessionId, run = v.run, seq = run?.lastSeq;
       const data = await api('GET', `sessions/${encodeURIComponent(id)}/messages?source=transcript&pending=1&limit=${Math.max(30, v.messages.length)}${v.followRevision ? '&since=' + encodeURIComponent(v.followRevision) : ''}`, null, { signal: controller.signal });
-      if (!stopped && visible() && v.sessionId === id && !data.unchanged) updateChatMonitors(v, data);
-      if (stopped || !visible() || v.sessionId !== id || v.run !== run || busy() || (!native() && run?.lastSeq !== seq)) return;
+      if (stopped || !visible() || v.sessionId !== id || v.run !== run) return;
+      const partial = !!data.checkpoint || !!data.revision?.startsWith('checkpoint:');
+      if (!!v.partialHistory !== partial) {
+        v.partialHistory = partial;
+        if (typeof updateChatStopControl === 'function') updateChatStopControl(v);
+      }
+      if (skipPartialHistory(v, data)) return;
+      if (!data.unchanged) updateChatMonitors(v, data);
+      if (busy() || (!native() && run?.lastSeq !== seq)) return;
       paintQueuedInputs(v, data.queuedInputs);
       if (data.unchanged || !Array.isArray(data.messages)) return;
       if (!native() && !chatHistoryCaughtUp(v, data.messages)) return;
@@ -6476,6 +6495,7 @@ async function loadOlderChat(v) {
   v.loadingOlder = true; button.disabled = true;
   try {
     const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?before=${v.historyBefore}`);
+    if (skipPartialHistory(v, d)) return;
     if (chatView !== v || !button.isConnected) return;
     updateChatMonitors(v, Array.isArray(d.monitors) ? d : { messages:[...d.messages, ...v.messages] });
     const box = $('#chat-messages'), position = captureChatPosition(box, 'prepend');
@@ -6691,7 +6711,8 @@ function updateChatStopControl(v) {
     const finishedWait = item?.upstreamWait?.messageId && item.upstreamWait.messageId === v.lastEndedMessageId;
     const show = external && !finishedWait && !(run && (run.lastStatus || run.stopped || run.ended));
     const wait = show && item?.running && item.upstreamWait;
-    const label = show ? (wait ? upstreamWaitLabel(wait) : rt('运行中', 'Running', '実行中')) : '';
+    const label = !show ? '' : v.partialHistory ? rt('运行中 · 正在同步最新消息', 'Running · Syncing latest messages', '実行中 · 最新のメッセージを同期中')
+      : wait ? upstreamWaitLabel(wait) : rt('运行中', 'Running', '実行中');
     observed.hidden = !show;
     observed.dataset.activity = wait ? 'waiting' : 'running';
     if (observed.textContent !== label) observed.textContent = label;
