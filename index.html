@@ -5209,6 +5209,10 @@ function restoreChatPage(key) {
   chatScrollObserver?.disconnect();chatView=cached.view;
   chatChrome(listedConversation(key)?.name||cached.title,cached.path);
   $('#render').replaceChildren(...cached.nodes);
+  if (chatView.attachmentsChanged) {
+    chatView.attachmentsChanged = false;
+    paintChatAttachments(chatView); updateChatSendState(chatView);
+  }
   mountChatToolbar();
   if (chatView.language && chatView.language !== lang) {
     applyPanelCopy($('#render')); applyPanelCopy($('#chat-toolbar'));
@@ -6039,7 +6043,7 @@ function renderChat(position = null) {
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"><div class="chat-transcript"></div></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" data-i18n-title="top" data-i18n-aria-label="top">↑</button><button type="button" id="chat-scroll-bottom" data-i18n-title="bottom" data-i18n-aria-label="bottom">↓</button></div></div>
     <form class="chat-compose chat-dock" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" data-i18n-aria-label="resize" aria-controls="chat-prompt" data-i18n-title="resizeHint"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending data-i18n="clearPending"></button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p data-i18n="clearExplanation"></p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel data-i18n="cancel"></button><button type="button" class="btn" data-queue-accept data-i18n="confirmClear"></button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><div class="composer-line"><textarea data-i18n-aria-label="message" data-i18n-title="keyboard" autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" data-i18n-placeholder="${existing ? 'continuePrompt' : 'newPrompt'}"></textarea>${chatStatus}
-      <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden><button type="button" class="btn" id="chat-stop" hidden></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
+      <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/*" multiple hidden><button type="button" class="btn" id="chat-stop" hidden></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
     </div></form>
   </section>`;
   applyPanelCopy($('#render'));
@@ -6164,19 +6168,39 @@ function renderChat(position = null) {
   v.autoDraft?.mount($('#chat-prompt'));
   paintChatAttachments(v);
   const addImages = async files => {
-    if (v.readingImages) return;
-    v.readingImages = true; $('#chat-send').disabled = true;
+    if (v.readingImages) return toast(rt('请稍候，正在处理图片', 'Processing images, please wait', '画像を処理中です'));
+    v.readingImages = true;
+    updateChatSendState(v);
+    const errors = new Set();
     try {
-      for (const file of files) {
-        if (v.attachments.length >= 4) throw new Error(rt('最多附带 4 张图片', 'Up to 4 images', '添付できる画像は 4 枚までです'));
-        if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) || file.size > 5 * 1024 * 1024) throw new Error(rt('请选择不超过 5 MB 的 PNG、JPEG、WebP 或 GIF 图片', 'Use PNG, JPEG, WebP or GIF images up to 5 MB', '5 MB 以下の PNG、JPEG、WebP、GIF 画像を選択してください'));
-        const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]); reader.onerror = () => reject(new Error(rt('图片读取失败', 'Unable to read image', '画像を読み込めません'))); reader.readAsDataURL(file); });
-        v.attachments.push({ mimeType: file.type, data });
+      if (files.some(f => f.size > 5242880)) toast(rt('正在本机处理大图…', 'Processing large images locally…', '端末で大きな画像を処理中…'));
+      for (const original of files) {
+        if (v.attachments.length >= 4) {
+          errors.add(rt('最多附带 4 张图片', 'Up to 4 images', '添付できる画像は 4 枚までです'));
+          break;
+        }
+        try {
+          const file = await prepareChatUpload(original);
+          const data = await new Promise((resolve,reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.onerror = reader.onabort = () => reject(new Error(rt('图片读取失败', 'Unable to read image', '画像を読み込めません')));
+            reader.readAsDataURL(file);
+          });
+          v.attachments.push({mimeType:file.type,data});
+        } catch (error) { errors.add(error.message); }
       }
-    } catch (e) { toast(e.message, false); }
-    finally { v.readingImages = false; v.autoDraft?.capture(); if (chatView === v && $('#chat-send')) { paintChatAttachments(v); updateChatSendState(v); } }
+    } finally {
+      v.readingImages = false;
+      v.autoDraft?.capture();
+      if (chatView === v && $('#chat-send')) {
+        paintChatAttachments(v);
+        updateChatSendState(v);
+        if (errors.size) toast([...errors].join(' · '),false);
+      } else v.attachmentsChanged = true;
+    }
   };
-  $('#chat-prompt').onpaste = e => { const files = Array.from(e.clipboardData?.items || []).filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter(Boolean); if (files.length) { e.preventDefault(); addImages(files); } };
+  $('#chat-prompt').onpaste = e => { const files = Array.from(e.clipboardData?.items || []).filter(item => item.kind === 'file' && (!item.type || item.type.startsWith('image/'))).map(item => item.getAsFile()).filter(Boolean); if (files.length) { e.preventDefault(); addImages(files); } };
   const form = $('#chat-form');
   form.ondragover = event => {
     if (!event.dataTransfer.types.includes('Files')) return;
@@ -6438,6 +6462,44 @@ function paintChatImages(body, images) {
     figure.append(open, caption); gallery.append(figure);
   });
   body.before(gallery);
+}
+// Normalize before encoding. Mobile pickers may omit the MIME type or report a converted photo's original type.
+async function prepareChatUpload(file) {
+  const limit = 5 * 1024 * 1024;
+  const invalid = rt('无法读取图片，请换一张图片或发截图', 'Cannot read image. Try another photo or a screenshot.', '画像を読み込めません。別の画像かスクリーンショットをお試しください');
+  if (!file.size) throw new Error(invalid);
+  if (file.size > 10 * limit) throw new Error(rt('原图超过 50 MB，请先缩小尺寸', 'Reduce the original to 50 MB or less', '元画像を 50 MB 以下に縮小してください'));
+  const format = await inspectWallpaper(file);
+  const header = !format || format.type === 'image/avif' ? new TextDecoder().decode(await file.slice(4,12).arrayBuffer()) : '';
+  const convert = ['ftypheic','ftypheix','ftypmif1','ftypavif'].includes(header);
+  if (!convert && (!format || format.type === 'image/avif')) throw new Error(rt('不支持此格式，请使用 JPEG、PNG、WebP 或 GIF', 'Use JPEG, PNG, WebP or GIF', 'JPEG、PNG、WebP、GIF を選択してください'));
+  if (!convert && file.size > limit && format.preserve) throw new Error(rt('GIF 或动图超过 5 MB，请压缩后再发', 'Reduce GIFs and animations to 5 MB or less', 'GIF・アニメ画像を 5 MB 以下にしてください'));
+  const source = file.slice(0,file.size,format?.type || 'image/heic');
+  const image = new Image(), url = URL.createObjectURL(source);
+  let canvas;
+  try {
+    image.src = url;
+    await image.decode();
+    if (!convert && source.size <= limit) return source;
+    canvas = document.createElement('canvas');
+    const {naturalWidth:w,naturalHeight:h} = image;
+    let scale = Math.min(1, 4096/Math.max(w,h), Math.sqrt(8000000/(w*h)));
+    const type = source.type === 'image/jpeg' || !format ? 'image/jpeg' : 'image/webp';
+    for (let n=0;n<5;n++,scale*=0.75) {
+      canvas.width = Math.max(1,Math.round(w*scale));
+      canvas.height = Math.max(1,Math.round(h*scale));
+      canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+      const result = await new Promise(resolve=>canvas.toBlob(resolve,type,0.85));
+      if (result?.size && result.size <= limit) return result;
+    }
+  } catch {
+    if (convert) throw new Error(rt('浏览器无法转换这张照片，请改发 JPEG 或截图', 'Cannot convert this photo. Send a JPEG or screenshot.', '写真を変換できません。JPEG またはスクリーンショットを送信してください'));
+    throw new Error(invalid);
+  } finally {
+    URL.revokeObjectURL(url);
+    if (canvas) canvas.width = canvas.height = 0;
+  }
+  throw new Error(rt('图片压缩后仍超过 5 MB，请缩小尺寸', 'Still over 5 MB after compression. Resize the image.', '圧縮後も 5 MB を超えています。縮小してください'));
 }
 function paintChatAttachments(v) {
   const gallery = $('#chat-attachments'); if (!gallery) return;
