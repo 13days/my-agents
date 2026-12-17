@@ -62,6 +62,17 @@ test('installed client pairs, submits once, resumes a journal and loses access a
   assert.ok(ready,'isolated panel started');
   const cli=async(...args)=>JSON.parse((await exec(process.execPath,[script,'remote',...args],{env,timeout:15000})).stdout);
   assert.equal((await cli('whoami')).role,'owner');
+  await t.test('proxy preferences expose effort independently of model discovery', async () => {
+    const op = await cli('describe','proxy.account-model');
+    assert.equal(op.access,'manage');
+    assert.deepEqual(op.inputSchema.properties.effort.enum, ['', 'low', 'medium', 'high', 'xhigh']);
+    const saved = await cli('proxy','default','--engine','codex','--effort','xhigh');
+    assert.equal(saved.efforts.codex,'xhigh');
+    assert.equal((await call('PUT','proxy/default-models',{engine:'codex',model:''})).status,200);
+    assert.equal((await call('PUT','proxy/default-models',{engine:'codex',effort:'bogus'})).status,400);
+    assert.equal((await cli('proxy','defaults')).efforts.codex,'xhigh');
+    assert.equal((await call('PUT','proxy/default-models',{engine:'codex',effort:''})).data.efforts.codex,'');
+  });
   const workspaces=await call('PUT','workspaces',{projects:[{id:'demo',name:'Demo',paths:{local:repo}}]});
   assert.equal(workspaces.status,200);
   const issued=await cli('access','pair','--role','project','--workspace-id','demo','--name','fixture');

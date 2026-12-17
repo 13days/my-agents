@@ -1997,6 +1997,8 @@ const accountRouter = require('./proxy-router').createRouter({
   observeRoute: rec => proxyObservation.begin(rec),
   preferredModel: account => accountPool?.accountModel('claude',account) || '',
   fallbackModel: () => accountPool?.defaultModels().claude || '',
+  preferredEffort: account => accountPool?.accountEffort('claude', account),
+  fallbackEffort: () => accountPool?.defaultEffort('claude'),
   associateBridge: (account, trace) => {
     const url = new URL(account.url);
     if (!trace.sessionId || trace.purpose !== 'model_request' || account.token !== bridgeToken || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || Number(url.port) !== Number(PORT) || url.pathname.replace(/\/$/, '') !== '/codex-subscription') return '';
@@ -2017,7 +2019,7 @@ const codexProxy = createCodexProxy({
   liveEffort,
   observation: proxyObservation,
   record: recordExchange, reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
-  relay: { token: codexRelayToken, fallbackModel: async id => accountPool?.defaultModels().codex || (id && (await codexModelCatalog.get(id).catch(() => null))?.defaultModel) || '', credentials: mode => codexCredentials(readCodexAuth(), mode), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
+  relay: { token: codexRelayToken, fallbackEffort: () => accountPool?.defaultEffort('codex'), fallbackModel: async id => accountPool?.defaultModels().codex || (id && (await codexModelCatalog.get(id).catch(() => null))?.defaultModel) || '', credentials: mode => codexCredentials(readCodexAuth(), mode), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
 });
 // A separate Claude-compatible endpoint uses only subscription entries.
 const { createCodexBridge, equal: bridgeSecretEqual } = require('./core/codex-bridge');
@@ -2030,7 +2032,7 @@ if (!HISTORY_WORKER) {
 const subscriptionProxy = createCodexProxy({
   observation: proxyObservation,
   record: recordExchange, reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
-  relay: { token: codexRelayToken, resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced, { subscriptionOnly: true }), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
+  relay: { token: codexRelayToken, fallbackEffort: () => accountPool?.defaultEffort('codex'), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced, { subscriptionOnly: true }), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
 });
 async function subscriptionModels() {
   await accountPool.refresh();
@@ -2117,7 +2119,7 @@ function codexModelAccount({accountId, sessionId} = {}) {
 async function codexPoolModels(options = {}) {
   const id = codexModelAccount(options);
   const catalog = await codexModelCatalog.get(id, options.refresh);
-  return {...catalog, accountId:id, preferredModel:id ? accountPool.accountModel('codex',{id}) : ''};
+  return {...catalog, accountId:id, ...accountPool.accountPreferences('codex',{id})};
 }
 function preferredSessionModel({engine, accountId, sessionId}) {
   if (engine === 'codex') {
@@ -2163,10 +2165,10 @@ async function deepseekRoute({ sessionId, accountId, model, executor } = {}) {
 registry.register(createCodexEngine({
   toolbox: codexResources.toolbox, sessions: codexSessions, accounts: true,
   nativeSessions: require('./engines/codex/native').createCodexNativeSessions({ home: CODEX_HOME }),
-  capture: ({ provider, accountId, defaultModel }) => {
+  capture: ({ provider, accountId, defaultModel, inheritEffort }) => {
     if (provider !== 'panel' && (!codexCaptureEnabled() || (provider && provider !== 'openai'))) return null;
     const base = 'http://127.0.0.1:' + PROXY_PORT + (codexAuthMode() === 'apikey' ? '/codex-openai/v1' : '/backend-api/codex');
-    const config = require('./engines/codex/proxy').codexRelayConfig(base, { accountId, provider: provider || 'panel', defaultModel });
+    const config = require('./engines/codex/proxy').codexRelayConfig(base, { accountId, provider: provider || 'panel', defaultModel, inheritEffort });
     return { config, env: { [RELAY_TOKEN_ENV]: codexRelayToken } };
   },
 }));
@@ -2593,7 +2595,7 @@ proxyServer.on('error', e => {
 if (!HISTORY_WORKER) proxyServer.listen(PROXY_PORT, '127.0.0.1');
 
 
-async function setValidatedDefaultModel(engine,model){
+async function setValidatedDefaultModel(engine, model, effort) {
   if (engine === 'deepseek') engine = 'claude';
   if(model){
     const catalog=engine==='codex'?await codexPoolModels({refresh:true}):await accountRouter.models({refresh:true});
@@ -2601,7 +2603,9 @@ async function setValidatedDefaultModel(engine,model){
     const effective=engine==='claude'?(accountRouter.configuredTarget('',model)?.model||model):model;
     if(!catalog.models.some(x=>x.id===effective))throw new Error('当前账号不支持模型 '+model+'，请选择可用列表中的模型');
   }
-  return accountPool.setDefaultModel(engine,model);
+  const saved = accountPool.setDefaultModel(engine, model, effort);
+  await accountPool.refresh();
+  return saved;
 }
 
 async function saveClaudeProxy({ id, input, add = false }) {
@@ -4093,8 +4097,9 @@ const server = http.createServer(async (req, res) => {
         if (!accountPool) return sendJSON(res, 503, {error:'账号池未就绪'});
         if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, {error:'需要 application/json'});
         try {
-          const {engine, accountId, model} = JSON.parse(await readBody(req, 4096) || '{}');
-          if (!['claude','codex'].includes(engine) || typeof accountId !== 'string' || !accountId || typeof model !== 'string') throw new Error('请指定引擎、账号和首选模型');
+          const {engine, accountId, model, effort} = JSON.parse(await readBody(req, 4096) || '{}');
+          if (!['claude','codex'].includes(engine) || typeof accountId !== 'string' || !accountId) throw new Error('请指定引擎和账号');
+          if (model !== undefined && typeof model !== 'string') throw new Error('模型名称无效');
           if (model) {
             if (!registry.get(engine)?.validModel(model)) throw new Error('该引擎的模型 ID 无效');
             if (engine === 'claude') await accountPool.prepareClaude();
@@ -4102,19 +4107,21 @@ const server = http.createServer(async (req, res) => {
             const catalog = engine === 'codex' ? await codexPoolModels(options) : await accountRouter.models(options);
             if (!catalog.models.some(item => item.id === model)) throw new Error('此账号未返回该模型，首选模型未保存');
           }
-          const saved = accountPool.setAccountModel(engine,accountId,model);
+          const saved = accountPool.setAccountModel(engine,accountId,model,effort);
           await accountPool.refresh();
           return sendJSON(res,200,saved);
         } catch (error) { return sendJSON(res,400,{error:error instanceof SyntaxError ? 'JSON 格式无效' : error.message}); }
       }
       if (parts[2] === 'default-models' && parts.length === 3) {
         if (!accountPool) return sendJSON(res, 503, { error: '账号池未就绪' });
-        if (req.method === 'GET') return sendJSON(res, 200, accountPool.defaultModels());
+        if (req.method === 'GET') return sendJSON(res, 200, accountPool.defaults());
         if (req.method === 'PUT') {
           try {
-            const body = JSON.parse(await readBody(req) || '{}'), model = typeof body.model === 'string' ? body.model.trim() : '';
+            const body = JSON.parse(await readBody(req, 4096) || '{}'), model = typeof body.model === 'string' ? body.model.trim() : body.model;
+            if (model !== undefined && typeof model !== 'string') throw new Error('模型名称无效');
+            if (body.effort !== undefined && !['claude','codex'].includes(body.engine)) throw new Error('引擎无效');
             if (model && !(registry.get(body.engine)?.validModel(model))) throw new Error('该引擎的模型 ID 无效');
-            return sendJSON(res, 200, await setValidatedDefaultModel(body.engine, model));
+            return sendJSON(res, 200, await setValidatedDefaultModel(body.engine, model, body.effort));
           } catch (error) { return sendJSON(res, 400, { error: error instanceof SyntaxError ? 'JSON 格式无效' : error.message }); }
         }
       }
@@ -4123,7 +4130,7 @@ const server = http.createServer(async (req, res) => {
           const engine = url.searchParams.get('engine') === 'codex' ? 'codex' : 'claude';
           const options = { accountId: url.searchParams.get('accountId') || '', sessionId: url.searchParams.get('sessionId') || '', refresh: url.searchParams.get('refresh') === '1' };
           const catalog = engine === 'codex' ? await codexPoolModels(options) : await accountRouter.models(options);
-          return sendJSON(res, 200, { ...catalog, sharedDefault: accountPool?.defaultModels()[engine] || '' });
+          return sendJSON(res, 200, { ...catalog, sharedDefault: accountPool?.defaultModels()[engine] || '', sharedEffort: accountPool?.defaultEffort(engine) || '' });
         }
         catch (error) { return sendJSON(res, 400, { error: error.message }); }
       }

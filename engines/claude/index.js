@@ -20,11 +20,11 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
   async function openActual({ host, sessionId, resume, cwd, model, effort, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
     // Enabled proxy accounts route through the panel (per-account usage); otherwise the CLI's own login is used.
     const clientEnv = routeEnv?.ANTHROPIC_BASE_URL ? { ...routeEnv } : accounts ? await accountRouteEnv(accounts, { sessionId, accountId }) : {};
-    if (clientEnv.ANTHROPIC_BASE_URL && (useAccountModel || effort)) {
+    if (clientEnv.ANTHROPIC_BASE_URL) {
       clientEnv.ANTHROPIC_CUSTOM_HEADERS = [
         clientEnv.ANTHROPIC_CUSTOM_HEADERS ?? env.ANTHROPIC_CUSTOM_HEADERS,
         useAccountModel && 'x-my-agents-default-model: ' + (model || '*'),
-        effort && 'x-my-agents-effort: ' + effort,
+        'x-my-agents-effort: ' + (effort || 'auto'),
       ].filter(Boolean).join('\n');
     }
     const info = resolveClaude({ env });

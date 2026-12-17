@@ -8,6 +8,15 @@ function sessionEffort(engine, value = '') {
   return value;
 }
 
+// Only panel launches opt into defaults. CLI payloads can contain their own
+// automatic effort, even when the user didn't make a selection in the panel.
+function resolveEffort(live, startup, preferred, fallback) {
+  const choice = live ?? startup;
+  if (isEffort(choice)) return choice;
+  if (choice !== 'auto' && choice !== '') return undefined;
+  return preferred || fallback || (live === '' && startup !== 'auto' ? '' : undefined);
+}
+
 // undefined preserves the CLI request. An explicit reset removes only the effort override.
 function applyEffort(payload, field, effort) {
   if (!isEffort(effort) && effort !== '') return false;
@@ -19,4 +28,4 @@ function applyEffort(payload, field, effort) {
   return true;
 }
 
-module.exports = { isEffort, sessionEffort, applyEffort };
+module.exports = { isEffort, sessionEffort, resolveEffort, applyEffort };

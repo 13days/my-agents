@@ -5,7 +5,14 @@ const PROTOCOL = Object.freeze({ name: 'my-agents-remote', major: 1, minor: 1 })
 const GRANT_ROLES = Object.freeze(['read', 'projects', 'project', 'manage']);
 const operations = [];
 
+const preferenceFields = {
+  engine: { type:'string', enum:['claude','codex'] },
+  model: { type:'string', description:'省略保留，空字符串清除' },
+  effort: { type:'string', enum:['','low','medium','high','xhigh'], description:'省略保留，空字符串恢复继承' },
+};
 const SCHEMAS = {
+  'proxy.account-model': { type:'object', required:['engine','accountId'], properties:{ ...preferenceFields, accountId:{type:'string'} } },
+  'proxy.default': { type:'object', required:['engine'], properties:{ ...preferenceFields, engine:{type:'string', enum:['claude','codex','deepseek'], description:'DeepSeek Harness 只支持共享 Claude 的模型设置'} } },
   'sessions.fork': {
     type:'object', required:['forkAt'], additionalProperties:false,
     properties:{ forkAt:{ type:'object', required:['index'], properties:{ index:{type:'integer',minimum:0}, timestamp:{type:'string'}, digest:{type:'string',pattern:'^[0-9a-f]{64}$'} } }, title:{type:'string'} },
@@ -200,9 +207,10 @@ group('accounts', [
 group('proxy', [
   ['status','GET','proxy','账号代理状态'], ['save','PUT','proxy','保存代理设置','mode, accounts, selected?'],
   ['sessions','GET','proxy/sessions','会话的首选账号和实际模型请求使用的账号'], ['pin','PUT','proxy/sessions/:id','设置会话首选账号，Claude 兼容代理从下一次模型请求生效','engine, accountId'],
-  ['models','GET','proxy/models','探测可用模型','?engine, accountId, sessionId, refresh'],
-  ['account-model','PUT','proxy/account-model','设置一个账号的首选模型，传空字符串清除','engine, accountId, model'],
-  ['defaults','GET','proxy/default-models','各引擎默认模型'], ['default','PUT','proxy/default-models','设置默认模型','engine, model'],
+  ['models','GET','proxy/models','读取可用模型、账号首选和引擎默认推理强度','?engine, accountId, sessionId, refresh'],
+  ['account-model','PUT','proxy/account-model','设置账号首选模型或推理强度。至少传一项，空字符串清除对应项','engine, accountId, model?, effort? (low|medium|high|xhigh)'],
+  ['defaults','GET','proxy/default-models','各引擎默认模型和推理强度'],
+  ['default','PUT','proxy/default-models','设置引擎默认模型或推理强度。至少传一项，空字符串清除对应项','engine, model?, effort? (low|medium|high|xhigh)'],
   ['statusline','GET','proxy/statusline','当前路由与模型','?sessionId, clientModel'],
   ['import','POST','proxy/import','导入已有终端代理配置'], ['setup','POST','proxy/setup','安装代理集成'], ['reset','POST','proxy/reset','复位代理配置'],
   ['codex-bridge','GET','codex-bridge','读取订阅代理接入信息','','owner'], ['deepseek','GET','deepseek-provider','读取独立 Harness 在本机使用的 Provider、模型和代理凭证','','owner'],

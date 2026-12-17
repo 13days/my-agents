@@ -435,3 +435,30 @@ test('only an authenticated panel subscription relocates and survives its origin
   assert.equal(rows.find(row => row.id === 'cluster:origin:third').enabled, false);
   assert.ok((await worker.pool.resolveCodex('chatgpt','thread')).headers);
 });
+
+test('effort and model preferences sync independently, survive restart and validate before saving', async t => {
+  const f=fixture(t), owner=f.add('owner',auth()), peer=f.add('peer');
+  owner.router.save({mode:'manual',selected:'a',accounts:[{id:'a',name:'demo',url:'https://demo.example.test',token:'demo',enabled:true,authType:'bearer',modelMap:{}}]});
+  owner.pool.setDefaultModel('claude','fallback','low');
+  await peer.pool.refresh();
+  peer.pool.setAccountModel('claude','cluster:owner:a',undefined,'high');
+  owner.pool.setAccountModel('claude','a','example');
+  const id=owner.pool.codexStatus().accounts[0].id;
+  owner.pool.setAccountModel('codex',id,'example','xhigh');
+  peer.pool.setDefaultModel('claude',undefined,'medium');
+  await peer.pool.refresh();
+  const restarted=createAccountPool(peer.options);
+  assert.equal(restarted.claudeStatus().accounts[0].preferredEffort,'high');
+  assert.equal(owner.pool.claudeStatus().accounts[0].preferredEffort,'high');
+  assert.equal(restarted.claudeStatus().accounts[0].preferredModel,'example');
+  assert.equal(restarted.codexRoute('chatgpt').preferredEffort,'xhigh');
+  assert.deepEqual(owner.pool.defaults(),{claude:'fallback',codex:'',efforts:{claude:'medium',codex:''}});
+  for(const effort of [null,'max',true,42]) assert.throws(()=>owner.pool.setAccountModel('codex',id,'oops',effort),/推理强度/);
+  assert.throws(()=>owner.pool.setDefaultModel('codex'),/模型或推理强度/);
+  owner.pool.setAccountModel('codex',id,undefined,'');
+  owner.pool.setDefaultModel('claude','');
+  await peer.pool.refresh();
+  assert.equal(peer.pool.codexRoute('chatgpt').preferredEffort,'');
+  assert.equal(peer.pool.codexRoute('chatgpt').preferredModel,'example');
+  assert.equal(peer.pool.defaultEffort('claude'),'medium');
+});

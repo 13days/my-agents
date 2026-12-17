@@ -39,7 +39,8 @@ function createCodexEngine({ toolbox = null, sessions, nativeSessions = null, ca
       const provider = sessionId ? sessions.provider(sessionId) : '';
       const relayed = routeEnv?.MY_AGENTS_CODEX_BASE && routeEnv[RELAY_TOKEN_ENV] ? routeEnv : null;
       const defaultModel = useAccountModel ? model || '*' : '';
-      const proxy = relayed ? { config: codexRelayConfig(relayed.MY_AGENTS_CODEX_BASE, { accountId: relayed.MY_AGENTS_CODEX_ACCOUNT || accountId, provider: provider || 'panel', defaultModel }) } : capture({ provider, accountId, defaultModel });
+      const routing = { accountId: relayed?.MY_AGENTS_CODEX_ACCOUNT || accountId, provider, defaultModel, inheritEffort: !effort };
+      const proxy = relayed ? { config: codexRelayConfig(relayed.MY_AGENTS_CODEX_BASE, { ...routing, provider: provider || 'panel' }) } : capture(routing);
       const relayToken = relayed?.[RELAY_TOKEN_ENV] || proxy?.env?.[RELAY_TOKEN_ENV];
       const info = resolveCodex({ env });
       let stopping = false, closed = false;

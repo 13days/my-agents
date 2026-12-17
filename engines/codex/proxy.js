@@ -1,6 +1,7 @@
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
+const { resolveEffort, applyEffort } = require('../../core/reasoning-effort');
 const { reasoningEffort, TRACE_HEADER } = require('../../core/proxy-observation');
 const { retryableStatus } = require('../../core/route-policy');
 const { upstreamNetwork } = require('../../upstream-network');
@@ -30,15 +31,17 @@ function codexProviderConfig(proxyPort, { apiKey = false } = {}) {
 // Same, for Codex on a remote node: `base` is the node's relay URL plus the route prefix,
 // the relay token comes from MY_AGENTS_CODEX_TOKEN and never Codex's own (absent) login.
 const RELAY_TOKEN_ENV = 'MY_AGENTS_CODEX_TOKEN';
-function codexRelayConfig(base, { accountId = '', provider = 'panel', defaultModel = '' } = {}) {
+function codexRelayConfig(base, { accountId = '', provider = 'panel', defaultModel = '', inheritEffort = false } = {}) {
   // Codex reserves the built-in provider name. Its supported base URL setting
   // and exec's CODEX_API_KEY keep the original thread resumable.
   if (provider === 'openai') {
+    if (inheritEffort) base += '/_effort/auto';
     const scopedBase = defaultModel ? base + '/_default/' + encodeURIComponent(defaultModel) : base;
     const endpoint = accountId ? scopedBase + '/_account/' + encodeURIComponent(accountId) : scopedBase;
     return ['openai_base_url=' + JSON.stringify(endpoint), 'model_provider="openai"'];
   }
   const headers = [];
+  if (inheritEffort) headers.push('"x-my-agents-effort"="auto"');
   if (accountId) headers.push('"x-my-agents-codex-account"=' + JSON.stringify(accountId));
   if (defaultModel) headers.push('"x-my-agents-default-model"=' + JSON.stringify(defaultModel));
   return [`model_providers.${/^[A-Za-z0-9_-]+$/.test(provider) ? provider : JSON.stringify(provider)}={name="my-agents",base_url="${base}",wire_api="responses",env_key="${RELAY_TOKEN_ENV}",requires_openai_auth=false${headers.length ? ',http_headers={' + headers.join(',') + '}' : ''}}`, `model_provider=${JSON.stringify(provider)}`];
@@ -155,15 +158,22 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
     const relayedEgress = req.headers['x-my-agents-egress-hop'] === '1';
     let forcedAccount = String(req.headers['x-my-agents-codex-account'] || '');
     let defaultModel = req.headers['x-my-agents-default-model'];
+    const authenticated = relay?.token && sameSecret(req.headers.authorization || '', 'Bearer ' + relay.token);
+    const autoPath = route.prefix + '_effort/auto/';
+    const inheritEffort = req.url.startsWith(autoPath) || req.headers['x-my-agents-effort'] === 'auto';
+    if (req.url.startsWith(autoPath)) {
+      if (!authenticated) { res.writeHead(403); return res.end(); }
+      req.url = route.prefix + req.url.slice(autoPath.length);
+    }
     const defaultPath = req.url.slice(route.prefix.length).match(/^_default\/([^/?]+)\//);
     if (defaultPath) {
-      if (!relay?.token || !sameSecret(req.headers.authorization || '', 'Bearer ' + relay.token)) { res.writeHead(403); return res.end(); }
+      if (!authenticated) { res.writeHead(403); return res.end(); }
       try { defaultModel = decodeURIComponent(defaultPath[1]); } catch { res.writeHead(400); return res.end(); }
       req.url = route.prefix + req.url.slice(route.prefix.length + defaultPath[0].length);
     }
     const accountPath = req.url.slice(route.prefix.length).match(/^_account\/([^/?]+)\//);
     if (accountPath) {
-      if (!relay?.token || !sameSecret(req.headers.authorization || '', 'Bearer ' + relay.token)) {
+      if (!authenticated) {
         res.writeHead(403); return res.end();
       }
       try { forcedAccount = decodeURIComponent(accountPath[1]); }
@@ -176,8 +186,8 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
       for (const name of error?.failedAccounts || []) failedAccounts.add(name);
       return null;
     };
-    const pooled = relay?.token && sameSecret(req.headers.authorization || '', `Bearer ${relay.token}`) && !req.headers['x-my-agents-local-account'];
-    if (relay?.token && sameSecret(req.headers.authorization || '', `Bearer ${relay.token}`)) {
+    const pooled = authenticated && !req.headers['x-my-agents-local-account'];
+    if (authenticated) {
       if (!req.headers['x-my-agents-local-account'] && relay.resolve) {
         const selected = await relay.resolve(route.mode, String(req.headers['session-id'] || req.headers['thread-id'] || ''), [], forcedAccount).catch(onResolveError);
         selectedAccount = selected;
@@ -190,7 +200,7 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
       }
     }
     const info = reserveCapture();
-    const trace = relay?.token && sameSecret(req.headers.authorization || '', `Bearer ${relay.token}`) ? observation?.resolve(req.headers[TRACE_HEADER]) : null;
+    const trace = authenticated ? observation?.resolve(req.headers[TRACE_HEADER]) : null;
     if (trace) info.observation = { ...trace, hop: 1 };
     const sessionId = String(req.headers['session-id'] || req.headers['thread-id'] || '').slice(0, 100);
     Object.assign(info, { sessionId, method: req.method, routing: { mode: 'passthrough', reason: route.mode === 'chatgpt' ? 'codex_subscription' : 'codex_api_key', attempt: 1, requestedModel: '', actualModel: '' } });
@@ -199,19 +209,21 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
     req.on('data', c => { size += c.length; if (size > 32 * 1024 * 1024) { res.writeHead(413); res.end(); req.destroy(); } else chunks.push(c); });
     req.on('end', () => {
       if (res.destroyed) return;
-      let body = Buffer.concat(chunks);
+      const body = Buffer.concat(chunks);
       const started = Date.now(), turn = req.method === 'POST' && /\/responses(\?|$)/.test(req.url);
+      const managed = turn && pooled && !relayedEgress;
+      const override = managed && sessionId ? liveEffort('codex', sessionId) : undefined;
+      const startup = managed && (inheritEffort || trace?.inheritEffort) ? 'auto' : undefined;
+      let payload;
       try {
-        const payload = JSON.parse(body.toString());
-        if (turn && sessionId && !relayedEgress && require('../../core/reasoning-effort').applyEffort(payload, 'reasoning', liveEffort('codex', sessionId))) {
-          body = Buffer.from(JSON.stringify(payload));
-        }
+        payload = JSON.parse(body.toString());
         info.routing.effort = reasoningEffort(payload);
         if (typeof payload.model === 'string') info.routing.requestedModel = info.routing.actualModel = payload.model;
       } catch {}
       if (turn && sessionId) { const e = live.get(sessionId) || { inflight: 0 }; e.inflight++; e.lastAt = Date.now(); live.set(sessionId, e); res.on('close', () => { e.inflight = Math.max(0, e.inflight - 1); e.lastAt = Date.now(); }); }
       const headers = {};
       for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k.toLowerCase()) && k.toLowerCase() !== TRACE_HEADER) headers[k] = v;
+      delete headers['x-my-agents-effort'];
       delete headers['x-my-agents-default-model'];
       delete headers['x-my-agents-local-account'];
       delete headers['x-my-agents-codex-account'];
@@ -256,11 +268,15 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
       const preference = pooled && turn && requested && (defaultModel === '*' || defaultModel === requested) && (selectedAccount?.preferredModel || await relay.fallbackModel?.(selectedAccount?.accountId));
       if (res.destroyed) return;
       attemptInfo.routing.actualModel = preference || requested;
-      if (preference && preference !== requested) {
-        const payload = JSON.parse(body.toString());
-        payload.model = preference;
-        outgoing = Buffer.from(JSON.stringify(payload));
-      }
+      // Each retry starts with the original CLI payload, never the previous account's settings.
+      const effort = managed ? resolveEffort(override, startup, selectedAccount?.preferredEffort, relay.fallbackEffort?.()) : undefined;
+      if (payload && (effort !== undefined || (preference && preference !== requested))) {
+        const attempt = { ...payload };
+        if (preference) attempt.model = preference;
+        applyEffort(attempt, 'reasoning', effort);
+        outgoing = Buffer.from(JSON.stringify(attempt));
+        attemptInfo.routing.effort = reasoningEffort(attempt);
+      } else attemptInfo.routing.effort = reasoningEffort(payload);
       if (outgoing.length) headers['content-length'] = outgoing.length;
       observation?.begin({ ...attemptInfo, purpose: trace?.purpose || (turn ? 'model_request' : 'other'), upstreamId: selectedAccount?.accountId || '', upstreamName: selectedAccount?.label || '', model: attemptInfo.routing.actualModel });
       attemptInfo.routing.egress = delegatedURL ? egressTried.at(-1) || 'remote' : 'local';

@@ -107,7 +107,7 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 新会话启动时，先用 `jobId` 跟踪任务。等引擎确认 `sessionId` 后，再用它读取或续接对话。已知 ID 时可直接用 `sessions messages SESSION_ID --source transcript` 读取执行机器的记录，无需先列出会话。网页发送首条消息后可以直接切换会话，切回时会接上进度，无需重发。
 
-用 `chat start --engine codex --effort xhigh` 可以指定本次启动的推理强度。Codex 和 Claude Code 可选 `low`、`medium`、`high`、`xhigh`，省略时沿用引擎默认配置。可用档位取决于上游模型。运行中可以用 `my-agents remote chat effort SESSION_ID --job-id JOB_ID --effort high` 调整面板代理的推理强度。用会话事件流的 `meta.jobId` 限定任务。返回 `applied:true` 后从下一次上游请求起使用该档位，已经发出的请求保持原样。传空字符串可取消覆盖。返回 `applied:false` 时当前连接不支持即时切换，空闲后用 `chat start --session-id SESSION_ID --effort high` 续聊。终端接管的会话由原终端控制。
+用 `chat start --engine codex --effort xhigh` 可以指定本次启动的推理强度。Codex 和 Claude Code 可选 `low`、`medium`、`high`、`xhigh`，省略时由面板代理按实际账号首选、引擎默认、工具自身设置依次取值。可用档位取决于上游模型。运行中可以用 `my-agents remote chat effort SESSION_ID --job-id JOB_ID --effort high` 调整面板代理的推理强度。用会话事件流的 `meta.jobId` 限定任务。返回 `applied:true` 后从下一次上游请求起使用该档位，已经发出的请求保持原样。传空字符串可取消覆盖。返回 `applied:false` 时当前连接不支持即时切换，空闲后用 `chat start --session-id SESSION_ID --effort high` 续聊。终端接管的会话由原终端控制。
 
 已有任务直接用 `chat send` 追加消息。网页事件流断开时，`chat start` 可带 `--join-running true` 和原 `--job-id` 接续仍在执行的任务。这个选项仍可在空闲时启动新一轮，投递结果不明时先核对消息记录。
 
@@ -216,11 +216,20 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 
 工作报告以对话为单位。用 `--project`、`--engine` 和 `--days`（7、30 或 0 表示全部）限定范围，`--sort` 支持 `cost`、`tokens` 和 `recent`。用 `--offset` 翻页，`totals` 始终对应全部匹配工作。时间按 UTC 日期计算。`costUsd` 为可估部分，`pricing` 区分完整估价、部分估价、无价格和无用量（`priced/partial/unpriced/unmetered`）。订阅金额按需自定参考价。管理授权可用 `my-agents remote reports rate --query machineId=ID --data '{"model":"my-model","inputUsd":1,"cachedUsd":0.1,"outputUsd":3}'` 设置每百万 Token 的估价，或提交 `{"model":"my-model","remove":true}` 恢复默认。旧的只读 `reports activity` 保留，支持 `--since`（Unix 毫秒）。`archived` 表示只剩历史索引。请求可能包含完整的输入和输出，诊断需要管理授权。按处理请求的代理所在电脑排查，同一个请求编号可能出现在不同电脑上。纯执行节点提供会话和用量，由面板代理保留诊断记录。Claude Code 每日费用提醒可通过 `reports live` 读取、用 `reports budget` 在指定面板设置。
 
-在「电脑与 AI 账号 → AI 账号」选择 Claude Code 或 Codex，打开「账号与模型」。独立终端配置在「本机终端」，本机代理请求统计在「账号用量」，对应 CLI 命令为 `remote accounts usage --engine claude` 或 `--engine codex`。共享账号列表按备用顺序排列，展开一行可检查连接、查看凭证状态或编辑账号。「调整备用顺序」中的每次移动会同步到已连接的电脑。每行的「首选模型」只保存到该账号。「新对话默认设置」中的模型供未设首选的账号使用。用 CLI 可通过 `remote accounts claude` 或 `remote accounts codex` 查看同一份列表。对应的 `claude-route` 和 `codex-route` 接受 `mode`、`selected` 和按账号 ID 排列的 `order`。只传 `order` 即可单独调整备用顺序。
+在「电脑与 AI 账号 → AI 账号」选择 Claude Code 或 Codex，打开「账号与模型」。独立终端配置在「本机终端」，本机代理请求统计在「账号用量」，对应 CLI 命令为 `remote accounts usage --engine claude` 或 `--engine codex`。共享账号列表按备用顺序排列，展开一行可检查连接、查看凭证状态或编辑账号。「调整备用顺序」中的每次移动会同步到已连接的电脑。每行的「模型与推理强度」只保存到该账号。两项独立继承「新对话默认设置」。用 CLI 可通过 `remote accounts claude` 或 `remote accounts codex` 查看同一份列表。对应的 `claude-route` 和 `codex-route` 接受 `mode`、`selected` 和按账号 ID 排列的 `order`。只传 `order` 即可单独调整备用顺序。
 
 读取会话消息时，`messages[].tools[]` 的 `model` 和 `modelSource` 对应该次调用。`response` 表示模型响应中报告的名称，`route` 表示匹配该调用 ID 的上游请求模型，`settings` 表示该轮客户端请求的模型。来源无法确定时可以没有这两个字段。
 
-用 `my-agents remote proxy models --engine claude --accountId ACCOUNT_ID` 查看这个账号的模型，再用 `my-agents remote proxy account-model --engine claude --accountId ACCOUNT_ID --model MODEL_ID` 保存首选。Codex 使用 `--engine codex`。传 `--data '{"engine":"claude","accountId":"ACCOUNT_ID","model":""}'` 可清除该账号的首选模型。使用 `remote accounts claude` 或 `remote accounts codex` 检查返回的 `preferredModel`。
+用管理凭证设置 Codex 或 Claude Code 的偏好。下面的命令分别查询模型、给一个账号设置首选、设置 Codex 默认推理强度和查询引擎默认值。
+
+```bash
+my-agents remote proxy models --engine claude --account-id ACCOUNT_ID
+my-agents remote proxy account-model --engine claude --account-id ACCOUNT_ID --model MODEL_ID --effort high
+my-agents remote proxy default --engine codex --effort xhigh
+my-agents remote proxy defaults
+```
+
+`model` 和 `effort` 至少传一项，省略的字段保持原值。传 `--data '{"engine":"claude","accountId":"ACCOUNT_ID","effort":""}'` 可单独清除该账号的推理强度。`remote accounts claude` 和 `remote accounts codex` 返回 `preferredModel` 与 `preferredEffort`，`proxy defaults` 的 `efforts` 按引擎列出默认强度。未指定会话档位时，故障切换会重新读取备用账号的偏好。
 
 Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine claude --accountId <accountId>` 设置首选代理（Harness 使用 `--engine deepseek`）。下一次模型请求优先走所选账号。Claude Code 请求在兼容代理上等待时，切换首选账号可立即改走新代理，已开始返回数据的连接会断开以便 CLI 重试。使用 `remote proxy sessions` 查看实际请求账号与备用路由。
 

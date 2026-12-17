@@ -340,3 +340,36 @@ test('account cards offer a visible model action for every Claude proxy and reus
   assert.match(html, /固定规则会覆盖客户端 \/model；只修改「\*」/);
   assert.match(html, /if \(dialog\.open\) return; accountModelPicker\.invalidate\(\)/);
 });
+
+test('account and engine effort selectors share the chat levels, including clearing a preference', async () => {
+  for (const engine of ['claude','codex']) {
+    const account = { id:'example', name:'Demo', enabled:true, preferredModel:'custom-id', preferredEffort:'xhigh' };
+    const data = {accounts:[account],mode:'manual',defaultModel:'fallback',defaultModelsReady:true,defaultEffort:'high'};
+    const writes = [];
+    const select = {value:account.preferredModel, options:[{},{}]}, effort = {value:account.preferredEffort}, submit = {};
+    const form = {querySelector: key => ({'select':select,'[name=effort]':effort,'[type=submit]':submit})[key] || {}};
+    const dialog = {setAttribute(){},showModal(){this.open=true;},close(){this.open=false;},querySelector:()=>form};
+    let finish;
+    const ctx = vm.createContext({rt:zh=>zh,esc:String,icon:()=>'',engineLabel:String,hasEngine:()=>false,
+      modelPreferencesRevision:0,renderEngineAccountPool(){}, document:{createElement:()=>dialog,body:{append(){}}},
+      api:(method,path,body)=>method==='GET' ? new Promise(resolve=>{finish=resolve;}) : writes.push([path,plain(body)])});
+    vm.runInContext(pickerSource + html.slice(html.indexOf('const effortLevels ='),html.indexOf('function effortKey('))
+      + html.slice(html.indexOf('function poolAccountName('),html.indexOf('function openPoolAddDialog(')),ctx);
+    const markup = ctx.accountPoolMarkup(engine,data,'test-');
+    assert.match(markup,/模型与推理强度/);
+    assert.match(markup,/id="test-default-effort"/);
+    assert.ok(markup.includes(ctx.effortOptions('high','跟随工具设置')));
+    ctx.openAccountPreference(engine,account,'fallback','high');
+    assert.ok(dialog.innerHTML.includes(ctx.effortOptions('xhigh','跟随默认 · high')));
+    assert.equal(select.disabled,true);
+    assert.equal(effort.disabled,false);
+    assert.equal(submit.disabled,true);
+    effort.value=''; effort.onchange();
+    assert.equal(submit.disabled,false);
+    await form.onsubmit({preventDefault(){}});
+    assert.deepEqual(writes,[['proxy/account-model',{engine,accountId:'example',effort:''}]]);
+    finish({models:[{id:'late'}]});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.doesNotMatch(select.innerHTML,/late/);
+  }
+});

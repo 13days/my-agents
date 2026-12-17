@@ -4176,11 +4176,16 @@ function chatModelChoice(v) {
   if (v.switchMachine) return v.handoffModels?.[v.engine] || '';
   return localStorage.getItem('panel-session-model:' + v.engine + ':' + v.sessionId) ?? v.modelChoice ?? '';
 }
+const effortLevels = ['low', 'medium', 'high', 'xhigh'];
+function effortOptions(current = '', label = rt('默认', 'Default', '既定')) {
+  return chatModelOptions(effortLevels.map(id => ({id})), current, label);
+}
 function effortKey(v) { return 'panel-session-effort:' + v.engine + ':' + v.sessionId; }
+function supportsChatEffort(engine) { return engine === 'claude' || engine === 'codex'; }
 function chatEffortChoice(v) {
-  if (!['claude','codex'].includes(v.engine)) return '';
+  if (!supportsChatEffort(v.engine)) return '';
   const value = !v.sessionId || v.switchMachine ? v.pendingEfforts?.[v.engine] : localStorage.getItem(effortKey(v)) ?? v.effort;
-  return ['low','medium','high','xhigh'].includes(value) ? value : '';
+  return effortLevels.includes(value) ? value : '';
 }
 function saveChatEffort(v, value) {
   if (!v.sessionId || v.switchMachine) (v.pendingEfforts ||= {})[v.engine] = value;
@@ -4249,18 +4254,20 @@ function chatModelEvidence(request, transcript, labelOf = id => id) {
   }
   return lines.join('\n');
 }
+let modelPreferencesRevision = 0;
 function chatCatalogKey(v) {
-  return JSON.stringify([v.engine, chatRouteChoice(v), routeInfo?.selected, routeInfo?.mode, v.switchMachine ? '' : v.sessionId || '', v.machineId]);
+  return JSON.stringify([modelPreferencesRevision, v.engine, chatRouteChoice(v), routeInfo?.selected, routeInfo?.mode, v.switchMachine ? '' : v.sessionId || '', v.machineId]);
 }
 function chatDockSummary(v, route) {
   const live = !v.switchMachine && route?.running;
   const mode = chatModelMode(v);
   const state = v.modelState;
   const request = state && state.sessionId === v.sessionId && state.engine === v.engine && state.request;
-  const catalog = $('#chat-model')?.modelDefault;
+  const cached = $('#chat-model')?.modelDefault;
+  const catalog = cached && cached.key === chatCatalogKey(v) ? cached : null;
   // The panel edits the next request, not the model recorded in the last transcript.
   const model = mode === 'panel'
-    ? chatModelChoice(v) || (catalog && catalog.key === chatCatalogKey(v) && catalog.id) || rt('跟随默认设置', 'Use default settings', '既定の設定に従う')
+    ? chatModelChoice(v) || catalog?.id || rt('跟随默认设置', 'Use default settings', '既定の設定に従う')
     : request?.responseModel || request?.model || request?.requestedModel || (live && route.model) ||
       (mode === 'terminal' && v.transcriptModel?.model);
   const account = live ? route.accountName : !v.switchMachine && route?.pinName;
@@ -4270,7 +4277,7 @@ function chatDockSummary(v, route) {
     : v.worktree === null && rt('原目录','Original folder','元のディレクトリ'));
   return {
     location: v.machineId || rt('电脑','Machine','マシン'),
-    model: [model || rt('模型','Model','モデル'), mode === 'panel' && chatEffortChoice(v)].filter(Boolean).join(' · '),
+    model: [model || rt('模型','Model','モデル'), mode === 'panel' && (chatEffortChoice(v) || catalog?.effort)].filter(Boolean).join(' · '),
     route: account || rt('代理','Proxy','プロキシ'),
     description: [engineLabel(v.engine), project, workspace].filter(Boolean).join(' · '),
   };
@@ -4376,9 +4383,11 @@ function paintChatModel(v) {
   const effort = $('#chat-effort');
   if (effort?.options?.length) {
     const row = $('#chat-effort-row');
-    row.hidden = effort.disabled = mode !== 'panel' || !['codex','claude'].includes(v.engine);
+    row.hidden = effort.disabled = mode !== 'panel' || !supportsChatEffort(v.engine);
     row.querySelector('label').textContent = rt('推理强度', 'Reasoning effort', '推論の強度');
-    effort.options[0].textContent = rt('默认', 'Default', '既定');
+    const defaults = select.modelDefault;
+    const inherited = defaults && defaults.key === chatCatalogKey(v) && defaults.effort;
+    effort.options[0].textContent = [rt('默认', 'Default', '既定'), inherited].filter(Boolean).join(' · ');
     effort.value = chatEffortChoice(v);
     syncChatPicker(effort);
   }
@@ -4549,8 +4558,7 @@ async function loadChatModels(force = false) {
     select.modelDefault = null;
     select.refreshModelLabels = null;
     select.innerHTML = chatModelOptions([], chatModelChoice(chatView));
-    syncChatPicker(select);
-    $('#chat-settings-toggle')?.refreshSummary?.();
+    paintChatModel(chatView);
   }
   select.dataset.modelsKey = key;
   const request = select.modelsRequest = (select.modelsRequest || 0) + 1;
@@ -4562,7 +4570,7 @@ async function loadChatModels(force = false) {
     if (!select.isConnected) { delete select.dataset.modelsKey; return; }
     if (key !== chatCatalogKey(chatView)) { delete select.dataset.modelsKey; return; }
     const id = data.preferredModel || data.sharedDefault || data.defaultModel;
-    select.modelDefault = { key, id };
+    select.modelDefault = { key, id, effort: supportsChatEffort(chatView.engine) ? data.preferredEffort || data.sharedEffort || '' : '' };
     select.refreshModelLabels = () => {
       const prefix = data.preferredModel ? rt('账号首选 · ','Account preference · ','アカウントの優先 · ')
         : data.sharedDefault ? rt('全局默认 · ', 'Global default · ', '全体の既定 · ') : rt('默认 · ', 'Default · ', '既定 · ');
@@ -5971,7 +5979,7 @@ function renderChat(position = null) {
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
       ${launch ? '' : `<div class="chat-field"><span data-i18n="engine"></span>${engine}</div>`}
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-editor"><select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select>
-        <div id="chat-effort-row" hidden><label for="chat-effort"></label><select id="chat-effort"><option value=""></option><option>low</option><option>medium</option><option>high</option><option>xhigh</option></select></div>
+        <div id="chat-effort-row" hidden><label for="chat-effort"></label><select id="chat-effort">${effortOptions()}</select></div>
         <small id="chat-model-hint" role="status"></small></div><div id="chat-model-status" role="status" hidden></div></div>
       <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span data-i18n="${routeLabel}"></span><select id="chat-route" data-i18n-aria-label="${routeLabel}" data-i18n-title="${routeHint}">${routeOptions(chatRouteChoice(v))}</select></div>
       <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
@@ -7664,6 +7672,11 @@ function poolAccountRow(account, index, data, engine) {
     usage?.workspace && data.accounts.some(other => other.id !== account.id && other.usage?.workspace === usage.workspace) && rt('与其他账号共享工作区额度。','Shares workspace credits with another account.','他のアカウントとワークスペースの利用枠を共有しています。')].filter(Boolean);
   const action = (key, label, disabled = false) => `<button type="button" class="btn" data-engine-action="${key}"${disabled ? ' disabled' : ''}>${esc(label)}</button>`;
   const move = (direction, label, disabled) => `<button type="button" class="btn account-move" data-engine-action="${direction}" aria-label="${esc(label + ' · ' + name)}" title="${esc(label)}"${disabled ? ' disabled' : ''}>${icon('chevron')}</button>`;
+  const preferenceLabel = rt('模型与推理强度', 'Model & effort', 'モデルと推論強度');
+  const model = account.preferredModel || rt('跟随默认','Use default','既定に従う');
+  const effort = account.preferredEffort || data.defaultEffort;
+  const effortLabel = effort && !account.preferredEffort ? rt('默认','Default','既定') + ' · ' + effort : effort;
+  const preference = [preferenceLabel, model, effortLabel].filter(Boolean).join(' · ');
   return `<li class="account-entry" data-engine-account="${esc(account.id)}">
     <details class="account-record"><summary>
       <span class="account-rank" aria-label="${esc(rt('备用顺序','Fallback order','予備の順序'))} ${index + 1}">${index + 1}</span>
@@ -7680,8 +7693,8 @@ function poolAccountRow(account, index, data, engine) {
         ${action('toggle', account.enabled ? rt('停用','Disable','無効化') : rt('启用','Enable','有効化'))}
         ${action('remove', rt('移除','Remove','削除'))}
       </div></div></details>
-    <button type="button" class="account-model-choice" data-account-preference aria-haspopup="dialog" aria-label="${esc(rt('设置首选模型','Set preferred model','優先モデルを設定') + ' · ' + name)}">
-      <small>${esc(rt('首选模型','Preferred model','優先モデル'))}</small><span><b>${esc(account.preferredModel || rt('跟随默认','Use default','既定に従う'))}</b>${icon('chevron')}</span></button>
+    <button type="button" class="account-model-choice" data-account-preference aria-haspopup="dialog" title="${esc(preference)}" aria-label="${esc(name + ' · ' + preference)}">
+      <small>${esc(preferenceLabel)}</small><span><b>${esc(model)}</b>${effort ? `<em${account.preferredEffort ? '' : ' class="inherited"'}>${esc(effort)}</em>` : ''}${icon('chevron')}</span></button>
     ${data.accounts.length > 1 ? `<div class="account-moves">${move('up', rt('上移','Move up','上に移動'), index === 0)}${move('down', rt('下移','Move down','下に移動'), index === data.accounts.length - 1)}</div>` : ''}
   </li>`;
 }
@@ -7701,8 +7714,8 @@ function accountPoolMarkup(engine, data, prefix) {
   if (data.mode === 'failover') preferredOptions = option('', automatic, data.selected || '');
   else if (!data.selected) preferredOptions = option('', rt('选择账号','Choose an account','アカウントを選択'), '');
   preferredOptions += preferred.map(a => option(a.id, poolAccountName(a), data.selected, !canPreferPoolAccount(a))).join('');
-  const models = [...new Set([data.defaultModel, ...data.modelOptions].filter(Boolean))];
-  const modelOptions = option('',modelDefault,data.defaultModel) + models.map(id => option(id,id,data.defaultModel)).join('');
+  const modelOptions = chatModelOptions([], data.defaultModel, modelDefault);
+  const effortDefault = rt('跟随工具设置','Use tool default','ツールの既定に従う');
   const addButton = `<button type="button" class="btn primary" id="${prefix}add" aria-haspopup="dialog">${icon('plus')}${esc(rt('添加账号','Add account','アカウントを追加'))}</button>`;
   return `<p id="${prefix}notice" class="account-notice" role="status"></p>
   <div class="account-columns"><section class="account-list-panel" aria-labelledby="${prefix}list">
@@ -7716,14 +7729,23 @@ function accountPoolMarkup(engine, data, prefix) {
     <div class="account-fields">
       ${field('mode',rt('账号选择方式','Account selection','選択方法'),Object.entries(modes).map(([id,label]) => option(id,label,data.mode,id==='manual'&&!usable.length)).join(''))}
       ${data.mode !== 'round-robin' ? field('preferred',rt('首选账号','Preferred account','優先アカウント'),preferredOptions,!usable.length) : ''}
-      ${data.defaultModelsReady ? field('default-model',rt('未设账号首选时','Fallback model','優先モデル未設定時'),modelOptions) : ''}
-    ${engine === 'codex' && hasEngine('claude') && can('claude','accounts') ? `<button type="button" class="connection-text-action" data-account-bridge>${icon('link')}${esc(rt('在 Claude Code 使用 Codex 订阅','Use a subscription in Claude Code','Claude Code でサブスクリプションを使用'))}</button>` : ''}
+      ${data.defaultModelsReady ? field('default-model',rt('默认模型','Default model','既定のモデル'),modelOptions,true) : ''}
+      ${data.defaultEffort !== undefined ? field('default-effort',rt('默认推理强度','Default reasoning effort','既定の推論強度'),effortOptions(data.defaultEffort,effortDefault)) : ''}
+      <small class="account-precedence">${esc(data.defaultEffort !== undefined
+        ? rt('会话选择优先。未指定时先用账号首选，再用这里的默认值。','Chat choices take priority, followed by account preferences and these defaults.','会話の指定、アカウントの優先設定、ここでの既定値の順に適用します。')
+        : effortUnavailable())}</small>
+    ${engine === 'codex' && hasEngine('claude') && can('claude','accounts') ? `<button type="button" class="connection-text-action" data-account-bridge>${icon('link')}${esc(rt('将 Codex 订阅用于 Claude Code','Use in Claude Code','Claude Code で使う'))}</button>` : ''}
     </div></aside></div>
     <input type="file" accept=".json,application/json" id="${prefix}file-input" hidden>`;
 }
 
-function openAccountPreference(engine, account, fallback) {
-  const label = rt('首选模型','Preferred model','優先モデル');
+function effortUnavailable() {
+  return rt('未读到推理强度设置，请确认面板已更新并重启后刷新。','Effort settings unavailable. Update and restart the panel, then refresh.','推論強度を取得できません。パネルを更新して再起動後、再読み込みしてください。');
+}
+function openAccountPreference(engine, account, fallback, defaultEffort) {
+  const label = rt('模型与推理强度','Model & reasoning effort','モデルと推論強度');
+  const supportsEffort = typeof account.preferredEffort === 'string';
+  const inheritEffort = [rt('跟随默认','Use default','既定に従う'), defaultEffort].filter(Boolean).join(' · ');
   const inherit = fallback ? rt('沿用引擎默认','Use engine default','エンジンの既定') + ' · ' + fallback : rt('跟随账号或工具推荐','Use account or tool recommendation','アカウントまたはツールの推奨設定');
   const current = account.preferredModel;
   const dialog = document.createElement('dialog');
@@ -7731,45 +7753,54 @@ function openAccountPreference(engine, account, fallback) {
   dialog.setAttribute('aria-labelledby','account-preference-title');
   dialog.innerHTML = `<form><header><h2 id="account-preference-title">${esc(label)}</h2><small>${esc(engineLabel(engine))} · ${esc(poolAccountName(account))}</small></header>
     <label class="account-field"><span>${esc(rt('这个账号可用的模型','Models available to this account','このアカウントで使えるモデル'))}</span><select disabled></select></label>
+    ${supportsEffort ? `<label class="account-field"><span>${esc(rt('首选推理强度','Preferred reasoning effort','優先する推論強度'))}</span><select name="effort">${effortOptions(account.preferredEffort,inheritEffort)}</select></label>` : `<small>${esc(effortUnavailable())}</small>`}
     <p role="status"></p><footer class="session-dialog-footer"><button type="button" class="btn" data-reload>${esc(rt('刷新列表','Refresh list','一覧を更新'))}</button>
     <button type="button" class="btn" data-close>${esc(rt('取消','Cancel','キャンセル'))}</button><button type="submit" class="btn primary" disabled>${esc(rt('保存','Save','保存'))}</button></footer></form>`;
   const form = dialog.querySelector('form'), select = form.querySelector('select'), status = form.querySelector('[role=status]');
   const submit = form.querySelector('[type=submit]'), reload = form.querySelector('[data-reload]');
   select.innerHTML = chatModelOptions([], current, inherit);
-  let available = new Set(), saving = false;
+  const effort = form.querySelector('[name=effort]');
+  let loading = false, saving = false;
+  function changes() {
+    const patch = {};
+    if (select.value !== current) patch.model = select.value;
+    if (effort && effort.value !== account.preferredEffort) patch.effort = effort.value;
+    return patch;
+  }
   function sync() {
-    submit.disabled = saving || select.disabled || select.value === current || !!select.value && !available.has(select.value);
-    syncChatPicker(select);
+    reload.disabled = loading || saving;
+    select.disabled = loading || saving || select.options.length < 2;
+    if (effort) effort.disabled = saving;
+    submit.disabled = saving || !Object.keys(changes()).length;
   }
   async function load(refresh) {
-    reload.disabled = select.disabled = true;
+    loading = true;
     sync();
     status.textContent = rt('正在读取此账号的模型…','Loading models for this account…','このアカウントのモデルを読み込み中…');
-    let models = [];
     try {
       const result = await api('GET','proxy/models?engine='+engine+'&accountId='+encodeURIComponent(account.id)+(refresh?'&refresh=1':''));
-      models = result.models || [];
-      status.textContent = models.length ? rt('对话选择「默认」时使用此设置。','Used when a conversation follows its default model.','会話のモデルが「既定」のときに使用します。') : rt('此账号未返回可用模型，可检查连接后刷新。','No models returned. Check the account connection and refresh.','利用可能なモデルがありません。接続を確認して更新してください。');
-    } catch (error) { status.textContent = error.message; }
-    if (!dialog.isConnected) return;
-    available = new Set(models.map(model => model.id));
-    select.innerHTML = chatModelOptions(models, current, inherit);
-    select.disabled = !models.length && !current;
-    reload.disabled = false;
-    sync();
+      if (!dialog.open) return;
+      const models = result.models || [];
+      select.innerHTML = chatModelOptions(models, select.value, inherit);
+      status.textContent = models.length ? rt('模型和推理强度可以分别设置。','Model and effort can be set independently.','モデルと推論強度は個別に設定できます。') : rt('未获取到模型，可检查连接后刷新。','No models returned. Check the connection and refresh.','利用可能なモデルがありません。接続を確認して更新してください。');
+    } catch (error) { if (dialog.open) status.textContent = error.message; }
+    finally { loading = false; sync(); }
   }
   form.querySelector('[data-close]').onclick = () => dialog.close();
   reload.onclick = () => load(true);
   select.onchange = sync;
+  if (effort) effort.onchange = sync;
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled || saving) return;
-    saving = true; reload.disabled = select.disabled = true; sync();
+    const patch = changes();
+    saving = true; sync();
     try {
-      await api('PUT','proxy/account-model',{engine,accountId:account.id,model:select.value});
+      await api('PUT','proxy/account-model',{engine,accountId:account.id,...patch});
+      modelPreferencesRevision++;
       dialog.close(); await renderEngineAccountPool(engine);
     } catch (error) {
-      status.textContent = error.message; saving = false; reload.disabled = select.disabled = false; sync();
+      status.textContent = error.message; saving = false; sync();
     }
   };
   dialog.onclose = () => dialog.remove();
@@ -7805,11 +7836,8 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
   let data;
   try {
     data = await api('GET','accounts/'+engine+(refresh?'?refresh=1':''));
-    const [defaults, catalog] = data.accounts.length ? await Promise.all([
-      api('GET','proxy/default-models').catch(() => null),
-      api('GET','proxy/models?engine='+engine).catch(() => null),
-    ]) : [];
-    data = {...data, defaultModel:defaults?.[engine] || '', defaultModelsReady:!!defaults, modelOptions:(catalog?.models || []).map(model => model.id).filter(id => typeof id === 'string')};
+    const defaults = data.accounts.length ? await api('GET','proxy/default-models').catch(() => null) : null;
+    data = {...data, defaultModel:defaults?.[engine] || '', defaultModelsReady:!!defaults, defaultEffort:defaults?.efforts?.[engine]};
   } catch (error) {
     if (!section.isConnected || section._poolRevision !== revision) return;
     delete section._poolSignature;
@@ -7841,7 +7869,7 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
     const account = data.accounts.find(item => item.id === row.dataset.engineAccount);
     button.onclick = () => {
       if (typeof account.preferredModel !== 'string') return toast(rt('此面板服务更新并重启后即可保存账号首选模型。','Update and restart this panel service to save account preferences.','このパネルを更新して再起動するとアカウントの優先モデルを保存できます。'), false);
-      openAccountPreference(engine, account, data.defaultModel);
+      openAccountPreference(engine, account, data.defaultModel, data.defaultEffort);
     };
   }
   const sort = section.querySelector('[data-order-toggle]');
@@ -7864,12 +7892,14 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
   const run = async fn => {
     if (section.dataset.saving === 'true') return;
     section.dataset.saving = 'true'; section.setAttribute('aria-busy','true');
+    const fields = section.querySelector('.account-fields');
+    fields.inert = true;
     let failure;
     try { await fn(); } catch (error) { failure = error; }
     try {
       await renderEngineAccountPool(engine);
       if (failure && section.isConnected) section.querySelector('.account-notice').textContent = failure.message;
-    } finally { delete section.dataset.saving; section.removeAttribute('aria-busy'); }
+    } finally { fields.inert = false; delete section.dataset.saving; section.removeAttribute('aria-busy'); }
   };
   const refreshButton = section.querySelector('.account-refresh');
   refreshButton.onclick = async () => {
@@ -7884,8 +7914,25 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
   const bridgeButton = section.querySelector('[data-account-bridge]');
   if (bridgeButton) bridgeButton.onclick = openCodexSubscriptionProxy;
   document.getElementById(prefix+'file-input').onchange=event=>run(async()=>{const file=event.target.files[0];if(!file)return;if(file.size>100000)throw Error(rt('登录文件过大','Login file is too large', 'ログインファイルが大きすぎます'));let auth;try{auth=JSON.parse(await file.text());}catch{throw Error(rt('请选择有效的登录 JSON 文件','Choose a valid login JSON file', '有効なログイン JSON ファイルを選択してください'));}await api('POST',endpoint,{auth});});
-  const defaultSelect=document.getElementById(prefix+'default-model');
-  if(defaultSelect)defaultSelect.onchange=event=>run(async()=>{await api('PUT','proxy/default-models',{engine,model:event.target.value});toast(event.target.value?rt('已设为全局默认：','Default set: ', '全体の既定に設定：')+event.target.value:rt('已清除全局默认模型','Default model cleared', '全体の既定モデルを解除しました'));});
+  const defaultSelect = document.getElementById(prefix+'default-model');
+  const defaultEffort = document.getElementById(prefix+'default-effort');
+  const saveDefault = patch => run(async () => {
+    await api('PUT','proxy/default-models',{engine,...patch});
+    modelPreferencesRevision++;
+    toast(rt('已更新默认设置','Defaults updated','既定の設定を更新しました'));
+  });
+  if (defaultEffort) defaultEffort.onchange = () => saveDefault({effort:defaultEffort.value});
+  if (defaultSelect) {
+    defaultSelect.onchange = () => saveDefault({model:defaultSelect.value});
+    // Model discovery may require a slow upstream call. Keep effort and routing usable.
+    api('GET','proxy/models?engine='+engine).then(catalog => {
+      if (!defaultSelect.isConnected) return;
+      const models = (catalog.models || []).filter(model => typeof model.id === 'string').map(({id}) => ({id}));
+      defaultSelect.innerHTML = chatModelOptions(models, data.defaultModel, defaultSelect.options[0].textContent);
+    }).catch(() => {
+      defaultSelect.title = rt('未读到模型列表，请刷新重试','Models unavailable. Refresh to retry.','モデルを取得できません。再読み込みしてください。');
+    }).finally(() => { defaultSelect.disabled = false; });
+  }
   document.getElementById(prefix+'mode').onchange = event => {
     const mode = event.target.value;
     const eligible = data.accounts.filter(canPreferPoolAccount);

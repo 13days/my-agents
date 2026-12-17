@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('node:os'), http = require('node:http');
 const { EventEmitter } = require('node:events'), { PassThrough } = require('node:stream');
-const { createCodexProxy, codexCredentials, RELAY_TOKEN_ENV } = require('../engines/codex/proxy');
+const { createCodexProxy, codexRelayConfig, codexCredentials, RELAY_TOKEN_ENV } = require('../engines/codex/proxy');
 const { createCodexEngine } = require('../engines/codex');
 const { createRegistry } = require('../core/registry');
 const { createLocalHost } = require('../hosts/local');
@@ -84,6 +84,7 @@ test('a routed Codex session on a node uses the relay provider and token, not it
   const { args, env } = spawned[0];
   const provider = args.find(arg => arg.startsWith('model_providers.panel='));
   assert.match(provider, /base_url="http:\/\/127\.0\.0\.1:\d+\/backend-api\/codex"/, 'Codex talks to the node-local relay');
+  assert.match(provider, /"x-my-agents-effort"="auto"/);
   assert.match(provider, new RegExp(`env_key="${RELAY_TOKEN_ENV}",requires_openai_auth=false`));
   assert.ok(!args.includes('model_provider="local-capture"'), 'the node\'s own capture setting does not apply');
   assert.equal(env[RELAY_TOKEN_ENV], 'relay-secret');
@@ -303,4 +304,45 @@ test('Codex changes effort on the next Responses call and preserves unrelated re
     body:JSON.stringify({model:'gpt',reasoning:{effort:'high',summary:'auto'}})})).text();
   await call('thread');await call('other');effort='';await call('thread');
   assert.deepEqual(sent,[{effort:'xhigh',summary:'auto'},{effort:'high',summary:'auto'},{summary:'auto'}]);
+});
+
+test('Codex model and effort resolve per attempt for panel, OpenAI and bridged requests', async t => {
+  const sent = [], captures = [];
+  const upstream = http.createServer(async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks));
+    assert.equal(req.headers['x-my-agents-effort'],undefined);
+    assert.equal(body.reasoning.summary,'auto');
+    sent.push([req.url, body.model, body.reasoning.effort]);
+    res.writeHead(req.url.startsWith('/a/') ? 429 : 200); res.end('{}');
+  });
+  await new Promise(resolve => upstream.listen(0,'127.0.0.1',resolve));
+  let fallback = 'low', live;
+  const observation = require('../core/proxy-observation').createProxyObservation();
+  const { TRACE_HEADER } = require('../core/proxy-observation');
+  const proxy = createCodexProxy({ observation, liveEffort: () => live, record: (...args) => captures.push(args.at(-1).routing.effort),
+    relay:{ token:'test',fallbackEffort:()=>fallback,resolve:async (_mode,_session,excluded) => {
+      const id = excluded.length ? 'b' : 'a';
+      return {id,accountId:id,upstream:'http://127.0.0.1:'+upstream.address().port+'/'+id,headers:{},preferredModel:'model-'+id,preferredEffort:id==='a'?'high':''};
+    }} });
+  const server = http.createServer(proxy.handle);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{for (const s of [server,upstream]) {s.closeAllConnections();s.close();}});
+  const base='http://127.0.0.1:'+server.address().port+'/backend-api/codex';
+  const call = async (endpoint, headers={}) => (await fetch(endpoint+'/responses',{method:'POST',headers:{authorization:'Bearer test','session-id':'thread',...headers},
+    body:JSON.stringify({model:'cli',reasoning:{effort:'medium',summary:'auto'}})})).text();
+  const [config] = codexRelayConfig(base,{provider:'openai',inheritEffort:true,defaultModel:'cli',accountId:'a'});
+  await call(JSON.parse(config.slice('openai_base_url='.length)));
+  assert.deepEqual(sent,[['/a/responses','model-a','high'],['/b/responses','model-b','low']]);
+  await call(base,{'x-my-agents-effort':'auto'});
+  await call(base);
+  live='xhigh'; await call(base,{'x-my-agents-effort':'auto'});
+  live=''; await call(base);
+  live=undefined;fallback='';
+  await call(base,{[TRACE_HEADER]:observation.associate({inheritEffort:true})});
+  await call(base,{[TRACE_HEADER]:observation.associate({inheritEffort:false})});
+  await call(base,{'x-my-agents-effort':'auto','x-my-agents-egress-hop':'1'});
+  assert.ok(sent.slice(2).every(row=>row[1]==='cli'));
+  assert.deepEqual(sent.slice(2).map(row=>row[2]),['high','low','medium','medium','xhigh','xhigh','high','low','high','medium','medium','medium','medium','medium']);
+  assert.deepEqual(captures,sent.map(row=>row[2]));
 });

@@ -64,7 +64,7 @@ test('model picker discovers the selected or pinned account and shares its cache
   f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
   const sid = '11111111-1111-4111-8111-111111111111';
   f.router.setSessionRoute(sid, 'a1');
-  assert.deepEqual(await f.router.models({ sessionId: sid }), { accountId: 'a1', preferredModel:'', accountName: 'Account 1', forcedModel: 'fixed-model', available: true, models: [{ id: 'claude-sonnet-6', name: 'Model 1' }] });
+  assert.deepEqual(await f.router.models({ sessionId: sid }), { accountId: 'a1', preferredModel:'', preferredEffort:'', accountName: 'Account 1', forcedModel: 'fixed-model', available: true, models: [{ id: 'claude-sonnet-6', name: 'Model 1' }] });
   const global = await f.router.models();
   assert.equal(global.models[0].id, 'claude-sonnet-5');
   await f.router.modelEnvForSession('');
@@ -685,4 +685,30 @@ test('Claude live effort supersedes the startup header for just this session and
   effort='';await send(sid);
   const {toResponses}=require('../core/codex-bridge');
   assert.deepEqual(sent.map(body=>toResponses(body).reasoning?.effort),['xhigh','high',undefined]);
+});
+
+test('Claude inherits effort independently of the model and re-evaluates each fallback', async t => {
+  const sent = [], traces = [];
+  let fallback = 'medium', live;
+  const f = await fixture(t, [0,1].map(i => (req,res,body) => {
+    assert.equal(req.headers['x-my-agents-effort'], undefined);
+    sent.push(JSON.parse(body).output_config);
+    res.writeHead(i ? 200 : 503); res.end('{}');
+  }), {
+    preferredEffort: a => a.id === 'a0' ? 'xhigh' : '',
+    fallbackEffort: () => fallback, liveEffort: () => live,
+    associateBridge: (_, trace) => { traces.push(trace.inheritEffort); },
+  });
+  f.router.save({mode:'failover',selected:'a0',accounts:f.accounts});
+  const headers = {authorization:'Bearer '+f.router.sharedCatalog().token,'x-my-agents-effort':'auto'};
+  const data = {model:'explicit-model',metadata:{user_id:'user_session_11111111-2222-4333-8444-555555555555'},messages:[],output_config:{effort:'low',detail:'kept'}};
+  await f.send(data,{headers});
+  assert.deepEqual(sent,[{effort:'xhigh',detail:'kept'},{effort:'medium',detail:'kept'}]);
+  await f.send(data,{headers:{...headers,'x-my-agents-effort':'high'}});
+  live = ''; await f.send(data,{headers:{...headers,'x-my-agents-effort':'high'}});
+  live = undefined; fallback = ''; await f.send(data,{headers});
+  fallback = 'high'; await f.send(data,{headers:{authorization:headers.authorization}});
+  await f.send(data,{headers:{...headers,'x-my-agents-session':'11111111-2222-4333-8444-555555555555'}});
+  assert.deepEqual(sent.slice(2).map(x=>x.effort),['high','medium','low','low','low']);
+  assert.deepEqual(traces, [false,false,false,false,true,false,false]);
 });

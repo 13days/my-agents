@@ -8,6 +8,7 @@ const { upstreamNetwork } = require('./upstream-network');
 const crypto = require('crypto');
 const { modelDefaults } = require('./model-defaults');
 const { captureMetadata } = require('./capture-store');
+const { resolveEffort, applyEffort } = require('./core/reasoning-effort');
 const { reasoningEffort, TRACE_HEADER } = require('./core/proxy-observation');
 const HOP = new Set(['host', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length']);
 const ROUTED_ENV = new Set(['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']);
@@ -50,7 +51,7 @@ function sessionIdOf(parsed) {
   return m ? m[1].toLowerCase() : '';
 }
 const SESSION_ROUTES_MAX = 500, LIVE_TTL = 30 * 60 * 1000;
-function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port, record = () => {}, reserveCapture = () => ({}), observeRoute = () => {}, associateBridge = () => '', preferredModel = () => '', fallbackModel = () => '', recoveryWaitMs = 65000 }) {
+function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port, record = () => {}, reserveCapture = () => ({}), observeRoute = () => {}, associateBridge = () => '', preferredModel = () => '', fallbackModel = () => '', preferredEffort = () => '', fallbackEffort = () => '', recoveryWaitMs = 65000 }) {
   const file = path.join(dir, 'panel-proxy.json');
   let config = { mode: 'manual', selected: '', order: [], accounts: [], localToken: crypto.randomBytes(32).toString('hex') };
   if (fs.existsSync(file)) config = { ...config, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
@@ -258,8 +259,6 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
       let sessionId = '', model = '';
       try { const parsed = JSON.parse(body.toString()); sessionId = sessionIdOf(parsed); model = typeof parsed.model === 'string' ? parsed.model : ''; } catch {}
       const trusted = req.headers.authorization === 'Bearer ' + config.localToken || req.headers['x-api-key'] === config.localToken;
-      const override = trusted && sessionId ? liveEffort('claude', sessionId) : undefined;
-      const effort = override ?? (trusted && req.headers['x-my-agents-effort'] || undefined);
       const marker = trusted && req.headers['x-my-agents-default-model'];
       const automatic = !!model && (marker === '*' || marker === model);
       const fallback = automatic && fallbackModel();
@@ -284,6 +283,11 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
       requestInfo.method = req.method;
       const delegated = req.headers['x-my-agents-account'];
       if (delegated && (!trusted || !config.accounts.some(a => a.id === delegated && a.enabled))) { res.writeHead(403); return res.end(JSON.stringify({ error: '共享账号不可用或转发凭证无效' })); }
+      // An owner relay receives the resolved payload. DeepSeek shares the
+      // endpoint but doesn't expose Claude's effort setting.
+      const managed = trusted && !delegated && !harnessSession && endpoint === '/v1/messages';
+      const override = managed && sessionId ? liveEffort('claude', sessionId) : undefined;
+      const startup = managed ? req.headers['x-my-agents-effort'] : undefined;
       const pinned = !isOAuth ? (delegated ? config.accounts.find(a => a.id === delegated) : sessionId && enabled.find(a => a.id === snapshot.sessionRoutes?.[sessionId])) : null;
       // A selected account is a preference, not a single point of failure. Owner
       // forwarding stays exact to avoid bouncing a request between pool members.
@@ -340,23 +344,20 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
         };
         cancelCapture = () => saveAttempt(499, Buffer.from('{"error":"client disconnected before response"}'), false, '', true);
         let data = body;
+        const effort = managed ? resolveEffort(override, startup, preferredEffort(account), fallbackEffort()) : undefined;
         try {
           const parsed = JSON.parse(body.toString());
-          // Claude Code can omit output_config for a custom model alias.
-          if (/^\/v1\/messages(?:\?|$)/.test(req.url) && require('./core/reasoning-effort').applyEffort(parsed, 'output_config', effort)) {
-            data = Buffer.from(JSON.stringify(parsed));
-          }
+          const changed = applyEffort(parsed, 'output_config', effort);
           attemptInfo.routing.effort = reasoningEffort(parsed);
-          if (typeof parsed.model === 'string') {
-            const mapped = actualModel(account);
-            if (mapped !== parsed.model) { parsed.model = mapped; attemptInfo.routing.actualModel = mapped; data = Buffer.from(JSON.stringify(parsed)); }
-          }
+          if (typeof parsed.model === 'string') parsed.model = attemptInfo.routing.actualModel = actualModel(account);
+          if (changed || attemptInfo.routing.actualModel !== model) data = Buffer.from(JSON.stringify(parsed));
         } catch {}
         const headers = cleanHeaders(req.headers);
         delete headers[TRACE_HEADER];
         const purpose = captureMetadata({ path: req.url, requestBody: body.toString() }).purpose;
         const trace = { sessionId, requestOrder: attemptInfo.requestOrder ?? requestInfo.id, parentAttempt: index, hop: 0, purpose,
-          proxyName: account.name, requestedModel: model };
+          proxyName: account.name, requestedModel: model,
+          inheritEffort: !effort && (startup === 'auto' || override === '') };
         attemptInfo.observation = trace;
         const association = associateBridge(account, trace);
         if (association) headers[TRACE_HEADER] = association;
@@ -601,9 +602,9 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
     const pinned = config.sessionRoutes[String(sessionId).toLowerCase()];
     const account = accountId ? accountsOf().find(a => a.enabled && a.id === accountId) : accountsOf().find(a => a.enabled && a.id === (pinned || config.selected)) || accountsOf().find(a => a.enabled);
     if (accountId && !account) throw new Error('账号不存在或已禁用');
-    if (!account || account.authType === 'passthrough') return { models: [], available: false, accountName: account?.name || '', accountId: account?.id || '', preferredModel: '', forcedModel: '' };
+    if (!account || account.authType === 'passthrough') return { models: [], available: false, accountName: account?.name || '', accountId: account?.id || '', preferredModel: '', preferredEffort: '', forcedModel: '' };
     if (refresh) modelCache.delete(account.id + account.url + account.token);
-    return { ...await discoverModels(account, sessionId, !!pinned), accountName: account.name, accountId: account.id, preferredModel: preferredModel(account), forcedModel: account.modelMap['*'] || '' };
+    return { ...await discoverModels(account, sessionId, !!pinned), accountName: account.name, accountId: account.id, preferredModel: preferredModel(account), preferredEffort: preferredEffort(account), forcedModel: account.modelMap['*'] || '' };
   }
 
   function configuredTarget(sessionId = '', clientModel = '', accountId) {
@@ -611,7 +612,7 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
     const account = accountsOf().find(a => a.enabled && a.id === (pinned || config.selected)) || (config.mode !== 'manual' ? accountsOf().find(a => a.enabled) : null);
     if (!account) return null;
     const map = account.modelMap || {}, key = clientModel && Object.keys(map).find(k => k !== '*' && clientModel.toLowerCase().includes(k.toLowerCase()));
-    return { preferredModel: preferredModel(account), accountName: account.name, model: map[clientModel] || map[key] || map['*'] || clientModel, mode: config.mode, pinned: !!pinned };
+    return { preferredModel: preferredModel(account), preferredEffort: preferredEffort(account), accountName: account.name, model: map[clientModel] || map[key] || map['*'] || clientModel, mode: config.mode, pinned: !!pinned };
   }
 
   // Live view of sessions that recently went through the proxy, plus per-session account pins.
