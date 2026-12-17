@@ -50,7 +50,7 @@ function sessionIdOf(parsed) {
   return m ? m[1].toLowerCase() : '';
 }
 const SESSION_ROUTES_MAX = 500, LIVE_TTL = 30 * 60 * 1000;
-function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCapture = () => ({}), observeRoute = () => {}, associateBridge = () => '', preferredModel = () => '', fallbackModel = () => '', recoveryWaitMs = 65000 }) {
+function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port, record = () => {}, reserveCapture = () => ({}), observeRoute = () => {}, associateBridge = () => '', preferredModel = () => '', fallbackModel = () => '', recoveryWaitMs = 65000 }) {
   const file = path.join(dir, 'panel-proxy.json');
   let config = { mode: 'manual', selected: '', order: [], accounts: [], localToken: crypto.randomBytes(32).toString('hex') };
   if (fs.existsSync(file)) config = { ...config, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
@@ -258,7 +258,8 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
       let sessionId = '', model = '';
       try { const parsed = JSON.parse(body.toString()); sessionId = sessionIdOf(parsed); model = typeof parsed.model === 'string' ? parsed.model : ''; } catch {}
       const trusted = req.headers.authorization === 'Bearer ' + config.localToken || req.headers['x-api-key'] === config.localToken;
-      const effort = trusted && req.headers['x-my-agents-effort'];
+      const override = trusted && sessionId ? liveEffort('claude', sessionId) : undefined;
+      const effort = override ?? (trusted && req.headers['x-my-agents-effort'] || undefined);
       const marker = trusted && req.headers['x-my-agents-default-model'];
       const automatic = !!model && (marker === '*' || marker === model);
       const fallback = automatic && fallbackModel();
@@ -342,8 +343,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
         try {
           const parsed = JSON.parse(body.toString());
           // Claude Code can omit output_config for a custom model alias.
-          if (require('./core/reasoning-effort').isEffort(effort) && /^\/v1\/messages(?:\?|$)/.test(req.url)) {
-            parsed.output_config = { ...parsed.output_config, effort };
+          if (/^\/v1\/messages(?:\?|$)/.test(req.url) && require('./core/reasoning-effort').applyEffort(parsed, 'output_config', effort)) {
             data = Buffer.from(JSON.stringify(parsed));
           }
           attemptInfo.routing.effort = reasoningEffort(parsed);

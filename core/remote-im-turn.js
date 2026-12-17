@@ -58,6 +58,10 @@ function createRemoteIMTurns({ peers, call, ownerOf = () => '', intervalMs = 100
       return result;
     },
     owner: sessionId => owners.get(sessionId) || null,
+    async setEffort(sessionId, { jobId, effort }) {
+      const owner = await findOwner(sessionId);
+      return owner ? call(owner, 'sessions.imEffort', { sessionId, jobId, effort }, { timeout:8000 }) : null;
+    },
     async stop(sessionId, input = {}) {
       if (!sessionId) return false;
       const owner = await findOwner(sessionId);

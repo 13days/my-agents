@@ -1983,7 +1983,15 @@ function recordExchange(reqPath, status, durationMs, reqBody, resBody, isStream,
   try { persistCapture(rec); } catch (e) { console.error('抓包保存失败：', e.message); }
 }
 
+function liveEffort(engine, id) {
+  const run = manager.current(id);
+  if (run?.id === id && run.engine === engine && !run.job.closed && !run.stopped && run.job.meta.proxyMode !== 'executor') {
+    return run.job.meta.liveEffort;
+  }
+  return executionRuntime?.liveEffort(engine, id);
+}
 const accountRouter = require('./proxy-router').createRouter({
+  liveEffort,
   dir: DATA_DIR, claudeDir: CLAUDE_DIR, port: PROXY_PORT, record: recordExchange,
   reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
   observeRoute: rec => proxyObservation.begin(rec),
@@ -2006,6 +2014,7 @@ if (!HISTORY_WORKER) {
 const readCodexAuth = () => { try { return JSON.parse(fs.readFileSync(path.join(CODEX_HOME, 'auth.json'), 'utf8')); } catch { return null; } };
 let accountPool;
 const codexProxy = createCodexProxy({
+  liveEffort,
   observation: proxyObservation,
   record: recordExchange, reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
   relay: { token: codexRelayToken, fallbackModel: async id => accountPool?.defaultModels().codex || (id && (await codexModelCatalog.get(id).catch(() => null))?.defaultModel) || '', credentials: mode => codexCredentials(readCodexAuth(), mode), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
@@ -2381,9 +2390,15 @@ async function sessionModelState(id, view) {
   const result = { sessionId:id, engine };
   if (mode) {
     result.mode = mode;
+    if (live) result.jobId = live.job.meta.jobId;
     const meta = live?.job.meta || runStore.find(id)?.jobMeta;
     result.modelChoice = previousModelChoice(id, meta);
     result.effort = previousEffort(id, meta);
+    const controller = !live && cluster?.ownerOf?.(id);
+    if (controller && controller !== clusterConfig?.nodeId && clusterNetwork?.peer(controller)) {
+      const remote = await clusterNetwork.call(controller, 'sessions.imLive', {sessionId:id}, {timeout:1200}).catch(() => null);
+      if (remote?.busy && remote.settings) Object.assign(result, remote.settings);
+    }
   }
   if (observation) {
     const { request } = observation;
@@ -3190,10 +3205,10 @@ async function executeSessionMerge({ targetId, sourceId, note = '', messageId, m
   await markDone(sessionId);
   return { ok: true, targetId: sessionId, sourceId, source: prepared.source, stats: prepared.stats, messageId: mid, jobId: run.job.meta.jobId, forwarded: false };
 }
-function subscribeChat(run, req, res, url) {
+function subscribeChat(run, req, res, url, after) {
   const meta = run.job.meta;
   const display = meta.engine === 'codex' ? { ...meta, codexLogin: codexLoginSource(run) } : meta;
-  const cursor = require('./core/chat-job').parseCursor(req.headers['last-event-id'] || url.searchParams.get('after'), meta.jobId);
+  const cursor = after ?? require('./core/chat-job').parseCursor(req.headers['last-event-id'] || url.searchParams.get('after'), meta.jobId);
   const format = url.searchParams.get('format') === 'standard' ? 'standard' : 'raw';
   return run.job.subscribe(res, cursor, display, { format });
 }
@@ -3949,6 +3964,13 @@ const server = http.createServer(async (req, res) => {
         let input;
         try { input = JSON.parse(await readBody(req, 30 * 1024 * 1024)); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效或请求过大' }); }
         if (typeof input.gatewayContext === 'string' && input.context === undefined) input.context = input.gatewayContext;
+        if (parts.length === 4 && parts[3] === 'effort') {
+          if (!input?.jobId) return sendJSON(res, 400, { error:'请指定当前任务' });
+          const run = manager.current(id);
+          const result = run && !run.job.closed ? await manager.setEffort(id, input) : await remoteIMTurns.setEffort(id, input);
+          if (!result) return sendJSON(res, 409, { error:'原执行任务已结束' });
+          return sendJSON(res, 200, result);
+        }
         if (parts.length === 4 && parts[3] === 'clear-pending') {
           return sendJSON(res, 200, { detachedInputs: manager.clearPendingInputs(id, input) });
         }
@@ -3967,6 +3989,13 @@ const server = http.createServer(async (req, res) => {
         if (parts.length !== 2) return sendJSON(res, 404, { error: '接口不存在' });
         if (input.sessionId && input.switchMachine !== true) {
           const localRun = manager.get(input.sessionId);
+          if (input.joinRunning === true && localRun && !localRun.job.closed) {
+            // This tab already rendered history. Replay from before delivery so a
+            // fast reply is never lost and previous turns aren't appended twice.
+            const after = localRun.job.events.at(-1)?.seq;
+            const active = await manager.joinRunning(input);
+            if (active) return subscribeChat(active, req, res, url, after);
+          }
           if (!localRun || localRun.stopped || localRun.job.closed) {
             const forwarded = await remoteIMTurns.submit(input).catch(error => { if (error.status === 410 || /原会话已结束/.test(error.message)) return null; throw error; });
             if (forwarded) return subscribeRemoteChat(forwarded, req, res);
@@ -4820,10 +4849,21 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     return { lanOrigin, loopback, machineId: machineId() };
   });
   clusterNetwork.handle('sessions.queuedInputs', (_, { sessionId }) => manager.current(sessionId)?.job.queuedInputs() || []);
-  clusterNetwork.handle('sessions.imLive', (_, { sessionId }) => { const run = manager.get(sessionId); return { busy: !!run && !run.stopped && !run.job.closed && manager.busy(sessionId) }; });
+  clusterNetwork.handle('sessions.imLive', (_, { sessionId }) => {
+    const run = manager.current(sessionId);
+    if (!run || run.stopped || run.job.closed || !manager.busy(sessionId)) return { busy:false };
+    const meta = run.job.meta;
+    return { busy:true, settings:{ jobId:meta.jobId, mode:meta.nativeAttached ? 'terminal' : 'panel',
+      modelChoice:previousModelChoice(sessionId, meta), effort:previousEffort(sessionId, meta) } };
+  });
+  clusterNetwork.handle('sessions.imEffort', (_, { sessionId, jobId, effort }) => manager.setEffort(sessionId, { jobId, effort }));
   clusterNetwork.handle('sessions.imSend', async (_, { input }) => {
     const run = manager.get(input?.sessionId);
     if (!run || run.stopped || run.job.closed) throw Object.assign(new Error('原会话已结束，请重新发送'), { status: 410 });
+    if (input.joinRunning === true && await manager.joinRunning(input)) {
+      const meta = run.job.meta;
+      return { sessionId:run.id, engine:meta.engine, machineId:meta.machineId, jobId:meta.jobId, meta, messageId:input.messageId };
+    }
     if (input.effort !== undefined && input.effort !== (run.job.meta.effort || '')) {
       if (manager.busy(run.id)) throw new Error('当前回复完成后才能更改推理强度');
       const { run: next } = await manager.start(input);

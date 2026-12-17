@@ -304,6 +304,54 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     return { sessionId: realId, run };
   }
 
+  // Serialize changes per job. A delayed executor acknowledgement cannot edit its successor.
+  async function setEffort(id, { jobId, effort }) {
+    const run = current(id);
+    const matches = () => live(run) && current(id) === run && run.id === id && !run.stopped && !run.closing && run.job.meta.jobId === jobId;
+    if (!matches()) throw httpError(409, '执行任务已变化，未修改推理强度');
+    const meta = run.job.meta;
+    if (typeof effort !== 'string') throw httpError(400, '请指定推理强度');
+    require('./reasoning-effort').sessionEffort(run.engine, effort);
+    if (meta.nativeAttached || !meta.routed) return { applied:false, jobId };
+    const update = async () => {
+      if (!matches()) throw httpError(409, '执行任务已变化，未修改推理强度');
+      if (meta.proxyMode === 'executor') {
+        if (!run.session.setEffort) return { applied:false, jobId };
+        await run.session.setEffort(effort);
+        if (!matches()) throw httpError(409, '原执行任务已结束');
+      }
+      meta.effort = effort;
+      meta.liveEffort = effort;
+      runStore?.update(jobId, { jobMeta:meta });
+      run.job.publish('effort', { jobId, effort });
+      return { applied:true, jobId, effort };
+    };
+    const pending = (run.effortChange || Promise.resolve()).then(update);
+    run.effortChange = pending.catch(() => {});
+    return pending;
+  }
+
+  // An open tab can lose the event stream while the underlying CLI is still busy.
+  // Only explicit web follow-ups can join it. Never restart or steer on a stale view.
+  async function joinRunning(input) {
+    const id = input.sessionId, run = current(id);
+    if (!live(run) || run.id !== id || run.stopped || run.closing || !busy(id)) return null;
+    const meta = run.job.meta;
+    if (input.switchMachine || (input.jobId && input.jobId !== meta.jobId) ||
+        (input.engine && input.engine !== run.engine) || (input.machineId && meta.machineId && input.machineId !== meta.machineId) ||
+        (input.model && input.model !== meta.requestedModel && input.model !== meta.model)) {
+      throw httpError(409, '执行设置已变化，未向运行中的任务发送消息');
+    }
+    validateInput(input);
+    if (input.messageId && run.job.events.some(row => row.event === 'input' && row.data.id === input.messageId)) return run;
+    if (input.effort !== undefined && input.effort !== meta.effort && (input.effort || input.jobId)) {
+      await setEffort(id, { jobId:meta.jobId, effort:input.effort });
+    }
+    const mode = !meta.nativeAttached && registry.get(run.engine)?.capabilities.liveInput ? 'insert' : 'queue';
+    await send(id, { ...input, mode, jobId:meta.jobId }, true);
+    return run;
+  }
+
   // Adds input to a live run; steering interrupts the active turn when supported.
   function send(id, input, waitForDelivery = false) {
     const run = get(id);
@@ -436,7 +484,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   }
 
   return {
-    start, send, continueInput, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, get, current, busy, resolveId, sweepStalled,
+    start, send, setEffort, joinRunning, continueInput, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, get, current, busy, resolveId, sweepStalled,
     tasks: () => runStore?.list() || [...preparations.values()],
     preparing: () => [...preparations.values()].map(({ controller, ...row }) => row),
     liveSessions: () => { const ids = new Set(); for (const run of runs.values()) if (live(run) && !run.stopped && run.session && (run.session.currentId || run.session.pendingCount || run.session.busy)) { ids.add(run.id); if (run.requestedId) ids.add(run.requestedId); } for (const item of preparations.values()) { if (item.requestedId) ids.add(item.requestedId); } return [...ids]; },

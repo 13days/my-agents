@@ -14,7 +14,7 @@ const { attachRemoteNode } = require('../node/remote');
 const AUTH = { tokens: { access_token: 'mac-access', account_id: 'acct-1', refresh_token: 'never-sent' }, OPENAI_API_KEY: 'sk-mac' };
 
 // A proxy whose upstream records the headers it was sent and answers 200.
-async function proxyWith(relay, status = 200) {
+async function proxyWith(relay, status = 200, liveEffort) {
   const sent = [];
   const https = { request(options, onResponse) {
     sent.push(options);
@@ -23,7 +23,7 @@ async function proxyWith(relay, status = 200) {
     req.on('finish', () => { const res = new PassThrough(); Object.assign(res, { statusCode: status, headers: { 'content-type': 'application/json' }, complete: true }); onResponse(res); res.end('{}'); });
     return req;
   } };
-  const proxy = createCodexProxy({ request: { http, https }, relay });
+  const proxy = createCodexProxy({ request: { http, https }, relay, liveEffort });
   const server = http.createServer(proxy.handle);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   return { sent, url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
@@ -285,4 +285,22 @@ test('Codex rewrites the model for each attempted pool account only on automatic
   await (await call('responses')).text();
   assert.deepEqual(sent.map(row=>row[1]),['model-a','model-b','model-a','model-b','model-a','model-a']);
   assert.ok(sent.every(([path,,marker])=>!path.includes('_default') && !marker));
+});
+
+test('Codex changes effort on the next Responses call and preserves unrelated reasoning settings', async t => {
+  const sent=[];
+  const server=http.createServer(async (req,res)=>{
+    const chunks=[]; for await (const c of req) chunks.push(c);
+    sent.push(JSON.parse(Buffer.concat(chunks)).reasoning);
+    res.end('{}');
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  let effort='xhigh';
+  const proxy=await proxyWith({token:'test',resolve:async()=>({id:'a',upstream:'http://127.0.0.1:'+server.address().port,headers:{}})},200,
+    (engine,id)=>engine==='codex'&&id==='thread'?effort:undefined);
+  t.after(()=>{proxy.close();server.closeAllConnections();server.close();});
+  const call=async id=>(await fetch(proxy.url+'/backend-api/codex/responses',{method:'POST',headers:{authorization:'Bearer test','session-id':id},
+    body:JSON.stringify({model:'gpt',reasoning:{effort:'high',summary:'auto'}})})).text();
+  await call('thread');await call('other');effort='';await call('thread');
+  assert.deepEqual(sent,[{effort:'xhigh',summary:'auto'},{effort:'high',summary:'auto'},{summary:'auto'}]);
 });

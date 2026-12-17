@@ -142,7 +142,7 @@ function extractResponses(reqText, resText, isStream) {
 }
 
 // `relay`: { token, credentials(mode) → headers | null } for remote-node Codex (see above).
-function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), request = { http, https }, relay = null, observation = null } = {}) {
+function createCodexProxy({ liveEffort = () => undefined, record = () => {}, reserveCapture = () => ({}), request = { http, https }, relay = null, observation = null } = {}) {
   const { createBoundedMap } = require('../../core/bounded-map');
   const live = createBoundedMap({ maxEntries: 500, ttlMs: 60 * 60 * 1000 });
   let directUnavailableUntil = 0;
@@ -199,9 +199,16 @@ function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), requ
     req.on('data', c => { size += c.length; if (size > 32 * 1024 * 1024) { res.writeHead(413); res.end(); req.destroy(); } else chunks.push(c); });
     req.on('end', () => {
       if (res.destroyed) return;
-      const body = Buffer.concat(chunks), started = Date.now();
-      try { const payload = JSON.parse(body.toString()); info.routing.effort = reasoningEffort(payload); const model = payload.model; if (typeof model === 'string') info.routing.requestedModel = info.routing.actualModel = model; } catch {}
-      const turn = req.method === 'POST' && /\/responses(\?|$)/.test(req.url);
+      let body = Buffer.concat(chunks);
+      const started = Date.now(), turn = req.method === 'POST' && /\/responses(\?|$)/.test(req.url);
+      try {
+        const payload = JSON.parse(body.toString());
+        if (turn && sessionId && !relayedEgress && require('../../core/reasoning-effort').applyEffort(payload, 'reasoning', liveEffort('codex', sessionId))) {
+          body = Buffer.from(JSON.stringify(payload));
+        }
+        info.routing.effort = reasoningEffort(payload);
+        if (typeof payload.model === 'string') info.routing.requestedModel = info.routing.actualModel = payload.model;
+      } catch {}
       if (turn && sessionId) { const e = live.get(sessionId) || { inflight: 0 }; e.inflight++; e.lastAt = Date.now(); live.set(sessionId, e); res.on('close', () => { e.inflight = Math.max(0, e.inflight - 1); e.lastAt = Date.now(); }); }
       const headers = {};
       for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k.toLowerCase()) && k.toLowerCase() !== TRACE_HEADER) headers[k] = v;

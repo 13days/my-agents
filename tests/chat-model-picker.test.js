@@ -260,3 +260,22 @@ test('changing only effort is session scoped and relaunches an idle engine', asy
   ctx.saveChatEffort(v, '');
   assert.equal(ctx.chatEffortChoice(v), '');
 });
+
+test('live effort is acknowledged before inserting the next message, with no detach', async () => {
+  const {ctx,calls} = fixture(true);
+  const v = ctx.chatView, run = v.run;
+  Object.assign(run,{model:v.modelChoice,metaSeen:true,jobId:'job',effort:'high',inputChain:Promise.resolve()});
+  ctx.paintChatModel = ctx.updateChatSendState = ()=>{};
+  ctx.createChatTurn = ()=>({id:'message-id',label:{}});
+  ctx.localStorage.removeItem = key => ctx.localStorage.setItem(key,null);
+  ctx.api = async (method,url,input)=>{
+    calls.push([url,input.jobId,input.effort || input.mode]);
+    return {applied:true,jobId:input.jobId,effort:input.effort};
+  };
+  ctx.applyLiveEffort(v,'xhigh');
+  await ctx.sendChat();
+  await run.inputChain;
+  assert.equal(v.run,run);
+  assert.equal(run.effort,'xhigh');
+  assert.deepEqual(calls,[['chat/existing-session/effort','job','xhigh'],['chat/existing-session/input','job','insert']]);
+});

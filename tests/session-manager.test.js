@@ -459,3 +459,37 @@ test('a session held by another panel is refused before any engine is opened, na
   await new Promise(r => setTimeout(r, 20));
   assert.equal(manager.liveSessions().includes(run.id), false);
 });
+
+test('a live effort change and a detached web follow-up keep the same job, CLI and accepted input', async t => {
+  const {manager,registry,opened} = setup();
+  const engine = fakeEngine('claude','assigned',opened), inputs = [];
+  engine.capabilities.liveInput = true;
+  engine.open = async options => {
+    opened.push(options);
+    return {ready:Promise.resolve(options.sessionId),routed:true,busy:true,
+      submit(id, input, steer, accept) { inputs.push([input.prompt,input.mode,steer]); accept?.(); },
+      stop(){ options.onClosed(); }};
+  };
+  registry.register(engine);
+  t.after(()=>manager.shutdown());
+  const {run,sessionId} = await manager.start({engine:'claude',prompt:'first',effort:'high'});
+  const jobId = run.job.meta.jobId;
+  await assert.rejects(manager.setEffort(sessionId,{jobId:'stale',effort:'low'}), {status:409});
+  await assert.rejects(manager.setEffort(sessionId,{jobId,effort:'ultra'}), {status:400});
+  assert.equal(run.job.meta.effort,'high');
+  await Promise.all(['medium','xhigh'].map(effort=>manager.setEffort(sessionId,{jobId,effort})));
+  assert.equal(run.job.meta.effort,'xhigh');
+  assert.equal(run.job.events.filter(e=>e.event==='effort').at(-1).data.effort,'xhigh');
+  const message = {sessionId,jobId,prompt:'second',messageId:'new-message',effort:'xhigh'};
+  assert.equal(await manager.joinRunning(message),run);
+  assert.equal(await manager.joinRunning(message),run);
+  assert.deepEqual(inputs,[['first',undefined,false],['second','insert',false]]);
+  assert.equal(opened.length,1);
+  await assert.rejects(manager.joinRunning({...message,jobId:'other'}), {status:409});
+  assert.equal(inputs.length,2);
+  await manager.setEffort(sessionId,{jobId,effort:''});
+  assert.equal(run.job.meta.liveEffort,'');
+  run.job.meta.routed = false;
+  assert.equal((await manager.setEffort(sessionId,{jobId,effort:'low'})).applied,false);
+  assert.equal(run.job.meta.effort,'');
+});

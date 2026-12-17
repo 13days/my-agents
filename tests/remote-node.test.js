@@ -556,6 +556,10 @@ test('cluster execution keeps its own proxy after losing the controller and fenc
   const session = await registry.adapter('claude','worker').open({sessionId:'native', accountId:'cluster:worker:one', cwd:os.tmpdir(), emit(){}, onClosed(){}, onIdle(){}});
   assert.equal(session.proxyMode,'executor');
   session.submit('turn',{prompt:'once'}); await until(()=>active === 'turn');
+  await session.setEffort('xhigh');
+  assert.equal(runtime.liveEffort('claude','native'),'xhigh');
+  assert.equal(runtime.liveEffort('codex','native'),undefined);
+  await assert.rejects(session.setEffort('bad'), {status:400});
   assert.equal(runtime.detachedTarget('native'),undefined);
   peer.close(); await until(()=>!!runtime.detachedTarget('native'));
   assert.equal(await (await fetch(env.ANTHROPIC_BASE_URL,{method:'POST'})).text(),'local');
@@ -564,6 +568,7 @@ test('cluster execution keeps its own proxy after losing the controller and fenc
   assert.equal(runtime.stopDetached('native',{...stop,messageId:'old'}),false);
   assert.equal(runtime.stopDetached('native',{...stop,nativeAttached:true}),false);
   assert.equal(runtime.stopDetached('native',stop),true);
+  assert.equal(runtime.liveEffort('claude','native'),undefined);
 });
 
 test('lost relay acknowledgement aborts once per POST, then opens a circuit', async t => {

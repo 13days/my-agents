@@ -671,3 +671,18 @@ test('only authenticated effort overrides survive model mapping and the Codex br
   assert.equal(toResponses(sent[1][1]).model, 'gpt-test');
   assert.throws(()=>require('../core/reasoning-effort').sessionEffort('claude','high\nInjected: header'), {status:400});
 });
+
+test('Claude live effort supersedes the startup header for just this session and survives the GPT bridge',async t=>{
+  const sid='3308cd7d-62d1-47b4-befd-1faea7b61ae7', sent=[];
+  let effort='xhigh';
+  const f=await fixture(t,[(req,res,body)=>{sent.push(JSON.parse(body));res.end('{}');}],{
+    liveEffort:(engine,id)=>engine==='claude'&&id===sid?effort:undefined});
+  f.router.save({mode:'manual',selected:'a0',accounts:f.accounts});
+  const headers={authorization:'Bearer '+f.router.sharedCatalog().token,'x-my-agents-effort':'high'};
+  const send=id=>f.send({model:'gpt-test',messages:[],metadata:{user_id:'user_session_'+id},output_config:{effort:'high'}},{headers});
+  await send(sid);
+  await send(sid.replace('33','44'));
+  effort='';await send(sid);
+  const {toResponses}=require('../core/codex-bridge');
+  assert.deepEqual(sent.map(body=>toResponses(body).reasoning?.effort),['xhigh','high',undefined]);
+});

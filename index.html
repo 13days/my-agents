@@ -4186,6 +4186,34 @@ function saveChatEffort(v, value) {
   if (!v.sessionId || v.switchMachine) (v.pendingEfforts ||= {})[v.engine] = value;
   else localStorage.setItem(effortKey(v), value);
 }
+function applyLiveEffort(v, effort) {
+  saveChatEffort(v, effort);
+  const run = v.run, id = v.sessionId;
+  const knownJob = run?.jobId || v.modelState?.jobId;
+  if (v.switchMachine || !id || (!run && !knownJob)) return;
+  const update = async () => {
+    if (run && !run.metaSeen) await run.ready;
+    const jobId = run?.jobId || knownJob;
+    if (!jobId || v.switchMachine || (run ? v.run !== run : v.sessionId !== id)) return;
+    const result = await api('POST', 'chat/' + encodeURIComponent(v.sessionId) + '/effort', {jobId, effort});
+    if (v.switchMachine || (run ? v.run !== run : v.sessionId !== id || (v.run && v.run.jobId !== jobId))) return;
+    if (result?.applied && result.jobId === jobId) {
+      v.effort = result.effort;
+      if (v.run) v.run.effort = result.effort;
+      if (localStorage.getItem(effortKey(v)) === result.effort) localStorage.removeItem(effortKey(v));
+      v.effortStatus = 'applied';
+    } else v.effortStatus = 'deferred';
+  };
+  v.effortStatus = '';
+  const pending = (v.effortChange || Promise.resolve()).then(update).catch(() => {
+    v.effortStatus = 'unconfirmed';
+  }).finally(() => {
+    if (v.effortChange !== pending) return;
+    v.effortChange = null;
+    if (v === chatView) paintChatModel(v);
+  });
+  v.effortChange = pending;
+}
 function saveChatModel(v, model) {
   if (!v.sessionId) localStorage.setItem('panel-chat-model-' + v.engine, model);
   else if (v.switchMachine) (v.handoffModels ||= {})[v.engine] = model;
@@ -4369,9 +4397,14 @@ function paintChatModel(v) {
   const hint = mode === 'terminal' ? rt('在原终端用 /model 切换。', 'Use /model in the original terminal to switch.', '元の端末で /model を使って変更してください。') : '';
   const busyRun = v.run && !v.run.nativeAttached && Array.from(v.run.turns?.values?.() || []).some(item => !item.finished);
   const nextModel = chatModelChoice(v);
-  const deferredNotice = mode === 'panel' && busyRun && (nextModel !== (v.run.model || '') || chatEffortChoice(v) !== (v.run.effort || ''))
+  const effortNotice = v.effortChange ? rt('正在更新推理强度…','Updating reasoning effort…','推論の強度を更新中…')
+    : v.effortStatus === 'applied' ? rt('已更新，将用于下一次模型请求。','Updated for the next model request.','次のモデルリクエストから適用します。')
+    : v.effortStatus === 'unconfirmed' ? rt('尚未确认换档，已保留下次启动的选择。','Change unconfirmed. Saved for the next launch.','変更未確認。次の起動用に保存しました。')
+    : v.effortStatus === 'deferred' || (busyRun && chatEffortChoice(v) !== (v.run.effort || ''))
+      ? rt('当前连接不支持即时切换。补充消息沿用原强度，空闲后再发送时切换。','Live changes are unavailable. Follow-ups keep the current effort until the run is idle.','実行中の追加入力は現在の強度を維持し、待機後の送信で切り替えます。') : '';
+  const deferredNotice = mode === 'panel' && busyRun && nextModel !== (v.run.model || '')
     ? rt(`当前回复仍使用 ${labelOf(v.run.model || request?.model || '当前模型')}，本轮结束后发下一条消息生效`, `Current reply still uses ${labelOf(v.run.model || request?.model || 'current model')}; the new setting applies on your next message after this turn finishes`, `現在の応答は ${labelOf(v.run.model || request?.model || '現在のモデル')} を使用中です。変更はこのターン後の次のメッセージから適用されます`)
-    : '';
+    : mode === 'panel' ? effortNotice : '';
   const hintEl = $('#chat-model-hint');
   if (hintEl && (deferredNotice || hintEl.dataset.deferred === '1')) {
     hintEl.textContent = deferredNotice;
@@ -4408,6 +4441,7 @@ async function refreshChatModelState(v, { fresh = false, refreshCatalog = false 
         if (view === 'request') state.request = data.request;
         else {
           state.mode = data.mode;
+          state.jobId = data.jobId;
           if (typeof data.effort === 'string' && !v.run?.metaSeen) v.effort = data.effort;
           if (typeof data.modelChoice === 'string' && !v.run?.metaSeen) {
             const previous = chatModelChoice(v);
@@ -6061,7 +6095,7 @@ function renderChat(position = null) {
   paintRoutes();
   $('#chat-effort').onchange = e => {
     if (chatModelMode(v) !== 'panel') return;
-    saveChatEffort(v, e.target.value);
+    applyLiveEffort(v, e.target.value);
     paintChatModel(v);
   };
   $('#chat-model').onchange = e => {
@@ -6586,6 +6620,7 @@ async function sendChat(mode = 'auto') {
   const original = $('#chat-prompt')?.value, attached = (v.attachments || []).slice();
   const unchanged = () => chatView === v && $('#chat-prompt')?.value === original &&
     attached.length === (v.attachments?.length || 0) && attached.every((image, i) => image === v.attachments[i]);
+  while (v.effortChange) await v.effortChange;
   if (v.run?.restoring) { try { await v.run.ready; } catch { return; } }
   if (v.stopRequest && !await v.stopRequest) return;
   if (v.run?.stopped || v.run?.ended) await v.run.finished;
@@ -6595,8 +6630,10 @@ async function sendChat(mode = 'auto') {
   const images = (v.attachments || []).slice();
   const model = chatModelMode(v) === 'terminal' ? '' : chatModelChoice(v);
   const effort = chatModelMode(v) === 'terminal' ? '' : chatEffortChoice(v);
-  if (v.run && (v.switchMachine || (!v.run.nativeAttached && (v.run.model !== model || (v.run.effort || '') !== effort)))) {
-    if (Array.from(v.run.turns.values()).some(item => !item.finished)) { toast(rt('当前回复完成后，再发送消息使用新模型设置', 'Wait for the current reply before sending with the new model', 'この応答の終了後、次のメッセージから新しいモデルが適用されます'), false); return; }
+  const executing = v.run && (v.run.activeId || Array.from(v.run.turns.values()).some(item => !item.finished));
+  const relaunchForEffort = v.run && !executing && (v.run.effort || '') !== effort;
+  if (v.run && (v.switchMachine || (!v.run.nativeAttached && (v.run.model !== model || relaunchForEffort)))) {
+    if (executing) { toast(rt('当前回复完成后，再发送消息使用新模型设置', 'Wait for the current reply before sending with the new model', 'この応答の終了後、次のメッセージから新しいモデルが適用されます'), false); return; }
     const previous = v.run;
     v.changingModel = true;
     try { previous.abort.abort(); await previous.finished; }
@@ -6740,6 +6777,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       run.jobId = payload.jobId; run.engine = payload.engine; run.metaSeen = true;
       run.codexLogin = payload.codexLogin || { machineLabel: payload.machineId || payload.node, routed: !!payload.routed };
       run.nativeAttached = !!payload.nativeAttached;
+      if (run.jobId !== v.lastReplayJobId) v.effortStatus = '';
       run.effort = payload.effort || '';
       run.model = payload.requestedModel ?? run.model;
       // Engines may mint the thread id on the CLI side: replace the id the browser pre-allocated for a new chat.
@@ -6794,6 +6832,11 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         replay.textContent = replayLabel(); replay.onclick = () => loadReplay(v.sessionId);
         $('.chat-settings-extra').append(replay);
       }
+      return;
+    }
+    if (kind === 'effort' && payload.jobId === run.jobId) {
+      run.effort = v.effort = payload.effort;
+      if (shown) paintChatModel(v);
       return;
     }
     if (kind === 'replay_end') { if (shown) $('#chat-messages')?.refreshLinks?.(); run.replayed = true; if (run.nativeAttached) v.followRevision = ''; return; }
@@ -6927,7 +6970,9 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (resume && attempt && !run.lastSeq) resetRun();
         const response = await fetch(resume ? `/api/chat/${encodeURIComponent(v.sessionId)}/events` : '/api/chat', {
           method: resume ? 'GET' : 'POST', headers: resume ? (run.lastSeq ? { 'Last-Event-ID': `${v.lastReplayJobId}:${run.lastSeq}` } : undefined) : { 'Content-Type': 'application/json' },
-          body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, effort: run.effort, machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, ...(v.draftId ? { draftId: v.draftId } : { sessionId: v.sessionId }), messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
+          body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, effort: run.effort,
+            ...(v.sessionId && !v.draftId && !v.switchMachine ? { joinRunning:true, jobId:v.modelState?.jobId } : {}),
+            machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, ...(v.draftId ? { draftId: v.draftId } : { sessionId: v.sessionId }), messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
         });
         if (!response.ok) throw await responseError(response);
         run.reconnecting = false;

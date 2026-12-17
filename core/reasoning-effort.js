@@ -8,4 +8,15 @@ function sessionEffort(engine, value = '') {
   return value;
 }
 
-module.exports = { isEffort, sessionEffort };
+// undefined preserves the CLI request. An explicit reset removes only the effort override.
+function applyEffort(payload, field, effort) {
+  if (!isEffort(effort) && effort !== '') return false;
+  const config = { ...payload[field] };
+  if (effort) config.effort = effort;
+  else delete config.effort;
+  if (Object.keys(config).length) payload[field] = config;
+  else delete payload[field];
+  return true;
+}
+
+module.exports = { isEffort, sessionEffort, applyEffort };

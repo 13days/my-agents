@@ -36,7 +36,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     machineRestart: false,
   };
   peer.handle('hello', () => ({
-    runtimeCapabilities: { validatesResumeDir: !!runtime, reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
+    runtimeCapabilities: { validatesResumeDir: !!runtime, liveEffort: !!runtime, reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
     ...(typeof host.lanOrigin === 'function' ? { lanOrigin: host.lanOrigin() || '' } : {}),
     engines: engines.map(engine => {
       let cli = null;
@@ -125,6 +125,15 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
       else peer.notify('session.accepted', { sid, turnId, state: state(session) });
     } : undefined);
     return state(session);
+  });
+  if (runtime) peer.handle('session.effort', ({ sid, effort }) => {
+    const record = runtime.record(ownerId, sid), session = sessions.get(sid);
+    if (!record || record.closed || !session?.routed || session.nativeAttached || session.proxyMode !== 'executor') {
+      throw Object.assign(new Error('原代理会话已结束或不支持切换推理强度'), { status:409 });
+    }
+    if (typeof effort !== 'string') throw new Error('请指定推理强度');
+    record.liveEffort = record.effort = require('../core/reasoning-effort').sessionEffort(record.engine, effort);
+    return true;
   });
   if (runtime) peer.handle('session.find', ({ engine, sessionId }) => {
     const record = [...retained.records.values()].find(row => row.engine === engine && row.sessionId === sessionId && !row.closed && sessions.has(row.sid));

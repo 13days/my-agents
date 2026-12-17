@@ -46,6 +46,12 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
       if (!found || input?.nativeAttached !== false || input.jobId !== found.jobId || input.messageId !== found.messageId) return false;
       found.session.stop(); return true;
     },
+    liveEffort(engine, id) {
+      if (!id) return;
+      for (const entry of owners.values()) for (const record of entry.records.values()) {
+        if (record.sessionId === id && record.engine === engine && !record.closed && entry.sessions.has(record.sid)) return record.liveEffort;
+      }
+    },
     activity() {
       const rows = [];
       for (const [controller, entry] of owners) for (const [sid, session] of entry.sessions) {
