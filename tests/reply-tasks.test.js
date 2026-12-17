@@ -121,6 +121,9 @@ test('mobile, split and desktop: inspect only this reply and preserve disclosure
   await group.locator(':scope > summary').tap();
   await group.locator('details summary').first().tap();
   await page.waitForFunction(()=>document.querySelector('.reply-tasks details[open]'));
+  await group.evaluate(g=>{g.style.width='224px';document.documentElement.style.fontSize='24px';});
+  assert.ok(await group.evaluate(g=>g.scrollWidth<=g.clientWidth+1));
+  await group.evaluate(g=>{g.style.width='';document.documentElement.style.fontSize='';});
   await page.evaluate(()=>drawTasks('failed'));
   assert.equal(await group.locator('details[open]').count(),1);
   assert.match(await group.innerText(),/网络错误/);
@@ -128,7 +131,10 @@ test('mobile, split and desktop: inspect only this reply and preserve disclosure
   for(const [width,theme] of [[320,'paper'],[380,'obsidian'],[900,'light']]) {
     await page.evaluate(theme=>document.documentElement.dataset.skin=theme,theme);
     await page.setViewportSize({width,height:720});
-    assert.ok(await group.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+    for (const fontSize of ['100%','150%']) {
+      await page.evaluate(size=>document.documentElement.style.fontSize=size,fontSize);
+      assert.ok(await group.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+    }
   }
   await group.locator(':scope > summary').press('Enter');
   assert.equal(await group.locator('details:visible').count(),0);

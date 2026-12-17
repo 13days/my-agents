@@ -155,7 +155,8 @@
     const summary = group.firstElementChild;
     summary.firstElementChild.textContent = title + ' ' + rows.length;
     const label = state => tr(...(Object.hasOwn(labels,state) ? labels[state] : labels.unknown));
-    summary.lastElementChild.textContent = [...counts].map(([state,n]) => (counts.size > 1 ? n + ' ' : '') + label(state)).join(' · ');
+    summary.lastElementChild.replaceChildren(...[...counts].map(([state,n]) =>
+      el('span', (counts.size > 1 ? n + ' ' : '') + label(state))));
     group.dataset.state = counts.has('running') ? 'running' : counts.has('failed') ? 'failed' : states[0];
     const list = summary.nextElementSibling;
     const draw = () => {

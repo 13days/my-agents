@@ -67,7 +67,7 @@
   min-width:0; font-size:.78rem; line-height:1.5; color:var(--muted);
 }
 .reply-tasks summary {
-  display:flex; align-items:center; gap:.5rem; cursor:pointer; list-style:none; min-height:2rem;
+  display:flex; align-items:center; gap:min(.5rem, 3%); cursor:pointer; list-style:none; min-height:2rem;
 }
 .reply-tasks summary::-webkit-details-marker { display:none; }
 .reply-tasks summary::after {
@@ -77,7 +77,10 @@
 .reply-tasks[open] > summary::after, .reply-tasks details[open] > summary::after { transform:rotate(45deg); }
 .reply-tasks summary > span { min-width:0; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .reply-tasks > summary > span { flex:none; font-weight:550; }
-.reply-tasks small { flex-shrink:0; max-width:58%; margin-inline-start:auto; text-align:end; font:inherit; font-size:.72rem; overflow-wrap:anywhere; }
+.reply-tasks small { min-width:0; max-width:58%; margin-inline-start:auto; text-align:end; font:inherit; font-size:.72rem; overflow-wrap:anywhere; }
+.reply-tasks > summary > small { display:flex; flex-wrap:wrap; justify-content:flex-end; column-gap:.65rem; }
+.reply-tasks > summary > small > span { max-width:100%; word-break:keep-all; }
+.reply-tasks details small { flex:none; }
 .reply-tasks summary::before { content:''; flex:none; width:6px; height:6px; border-radius:50%; background:var(--muted); }
 .reply-tasks:is([data-state=running],[data-state=started]) > summary::before,
 .reply-tasks details:is([data-state=running],[data-state=started]) > summary::before { background:var(--green); }
