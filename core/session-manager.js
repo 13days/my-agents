@@ -318,7 +318,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
         throw httpError(409, '目标会话标识不符，投递结果未知，请核对后再继续，未自动重发');
       }
       if (requested && realId !== requested) { aliases.set(requested, realId); if (location?.handoff) handoffAliases.add(requested); }
-      history.touch(realId, { engine: engineId, node: host.id, ...(location?.machineId ? { machineId: location.machineId } : {}), cwd, worktree, workspaceId: location?.workspaceId, handoff: location?.handoff, prompt: turn.prompt, created: !known });
+      history.touch(realId, { engine: engineId, node: host.id, ...(location?.machineId ? { machineId: location.machineId } : {}), cwd, worktree, workspaceId: location?.workspaceId, handoff: location?.handoff, prompt: turn.prompt, priorMessages: baseHistory?.messages, created: !known });
 
       const jobMeta = { ...(resumeFrom && { resumedFrom: resumeFrom }), conversationId: record?.conversationId || realId, ...(session.proxyMode && {proxyMode:session.proxyMode}), routed: !!session.routed, nativeAttached: !!session.nativeAttached, engine: engineId, node: host.id, machineId: location?.machineId, workspaceId: location?.workspaceId, handoff: location?.handoff, cwd, worktree, effort: session.nativeAttached ? '' : effort, model: session.nativeAttached ? '' : model, requestedModel: session.retainedModel !== undefined && requestedModel ? model : requestedModel, sessionId: realId, jobId: record?.id || crypto.randomUUID() };
       rememberDirectory(jobMeta);

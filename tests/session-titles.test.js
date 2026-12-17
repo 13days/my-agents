@@ -31,14 +31,26 @@ test('generated task titles distinguish incidents and keep the work in a dispatc
   assert.equal(normalizeTitle('在电脑上打开浏览器时为什么会闪退？'), '在电脑上打开浏览器时为什么会闪退？');
 });
 
-test('automatic names follow new prompts while explicit and legacy manual names remain fixed', () => {
+test('automatic names keep the first task while explicit and legacy manual names remain fixed', () => {
   const automatic = { title: 'First question', initialPrompt: 'First question', createdAt: 1 };
   assert.equal(isManualTitle(automatic, 'First question'), false);
-  assert.equal({ ...automatic, ...autoTitlePatch(automatic, 'Latest\nquestion') }.title, 'Latest question');
+  assert.equal({ ...automatic, ...autoTitlePatch(automatic, 'Latest\nquestion') }.title, 'First question');
   const manual = { ...automatic, title: 'My project', titleSource: 'manual' };
   assert.equal({ ...manual, ...autoTitlePatch(manual, 'Latest question') }.title, 'My project');
   assert.equal(isManualTitle({ title: 'Old manual name' }), true);
   assert.equal(isManualTitle({ ...automatic, title: 'Old manual name' }, 'First question'), true);
+});
+
+test('greetings and attachments wait for a task, then only the searchable preview changes', () => {
+  let meta = { initialPrompt:'hi', ...autoTitlePatch({}, 'hi') };
+  for (const prompt of ['[Image #1]', '继续', '修复手机发送失败', '补充测试']) {
+    meta = { ...meta, ...autoTitlePatch(meta, prompt) };
+  }
+  assert.equal(meta.title, '修复手机发送失败');
+  assert.equal(meta.latestPrompt, '补充测试');
+  assert.equal(autoTitlePatch(meta, '再检查一下').autoTitleAt, undefined);
+  const history = [{role:'user',text:'你好'}, {role:'assistant',text:'hello'}, {role:'user',text:'原任务'}];
+  assert.equal(autoTitlePatch({}, '换机器', '', history).title, '原任务');
 });
 
 test('latest transcript prompt scans backwards past large replies, tools and interrupt notices', () => {
@@ -77,4 +89,19 @@ test('attachment descriptors do not hide the caption or expose local paths in co
   assert.equal(autoTitlePatch({}, marker).title, '图片对话');
   assert.equal(normalizeTitle(marker.slice(0, 80)), '');
   assert.equal(normalizeTitle('检查 /tmp/photo.png'), '检查 /tmp/photo.png');
+});
+
+test('sending again moves the sidebar row without renaming it', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const state = { items: [] }, heading = { firstChild: {} };
+  const context = vm.createContext({ state, ConversationState:require('../conversation-state'), sessionListRevision:0,
+    listedConversation:id => state.items.find(item => item.key === id), $:() => heading, document:{querySelector:() => ({})},
+    sessionVisitHistory:{record() {}}, writeRoute() {}, renderList() {} });
+  vm.runInContext(source.slice(source.indexOf('function registerChatInSidebar('), source.indexOf('function createChatTurn(')), context);
+  const view = {sessionId:'chat'};
+  context.registerChatInSidebar(view, '排查手机发送失败');
+  state.items.unshift({key:'other', name:'另一个会话'});
+  context.registerChatInSidebar(view, '补充测试');
+  assert.equal(state.items[0].name, '排查手机发送失败');
+  assert.equal(heading.firstChild.textContent, '排查手机发送失败');
 });

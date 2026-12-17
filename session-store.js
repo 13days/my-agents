@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { preferredTitle, visiblePromptText } = require('./conversation-state');
+const { taskTitle, firstTask, preferredTitle, visiblePromptText } = require('./conversation-state');
 const normalizeTitle = (...candidates) => preferredTitle(...candidates).slice(0, 80);
 function isManualTitle(meta = {}, firstTitle = '') {
   if (meta.titleSource) return meta.titleSource === 'manual';
@@ -12,10 +12,17 @@ function isManualTitle(meta = {}, firstTitle = '') {
   const original = firstTitle || meta.initialPrompt;
   return !!original && normalizeTitle(meta.title) !== normalizeTitle(original) && normalizeTitle(meta.title) !== normalizeTitle(meta.initialPrompt);
 }
-function autoTitlePatch(meta, prompt, firstTitle = '') {
+function originalTask(meta, firstTitle, messages) {
+  return meta.taskTitle || taskTitle(meta.initialPrompt, firstTitle) || firstTask(messages);
+}
+function autoTitlePatch(meta, prompt, firstTitle = '', messages) {
+  const latest = { latestPrompt: normalizeTitle(prompt), latestPromptAt: Date.now() };
+  if (isManualTitle(meta, firstTitle)) return { ...latest, titleSource: 'manual' };
+  if (meta.taskTitle) return latest;
   const fallback = !prompt || /^(?:<image\b|\[Image #)/i.test(visiblePromptText(prompt)) ? '图片对话' : '未命名对话';
-  const title = normalizeTitle(prompt, meta.autoTitle, firstTitle, meta.initialPrompt) || fallback;
-  return { autoTitle: title, autoTitleAt: Date.now(), ...(isManualTitle(meta, firstTitle) ? { titleSource: 'manual' } : { title, titleSource: 'auto' }) };
+  const task = originalTask(meta, firstTitle, messages) || taskTitle(meta.autoTitle, prompt);
+  const title = task || normalizeTitle(meta.title, prompt) || fallback;
+  return { ...latest, ...(task && { taskTitle: task }), autoTitle: title, autoTitleAt: latest.latestPromptAt, title, titleSource: 'auto' };
 }
 
 const { atomicWriteJson } = require('./core/safe-fs');
@@ -40,4 +47,4 @@ function createSessionStore(dir) {
   }
   return { read, update };
 }
-module.exports = { createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch };
+module.exports = { originalTask, taskTitle, createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch };

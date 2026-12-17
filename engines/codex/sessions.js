@@ -8,7 +8,7 @@ const { messageTimestamp, annotateMessageTimings } = require('../../message-timi
 // Reads Codex CLI rollout files (~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl).
 // Newer files wrap records as {timestamp, type, payload}; older ones store the
 // response items at top level. Both are normalized to the panel's message shape.
-const { preferredTitle, visiblePromptText: stripGatewayContext } = require('../../conversation-state');
+const { taskTitle, preferredTitle, visiblePromptText: stripGatewayContext } = require('../../conversation-state');
 const ID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 
 // Codex injects AGENTS.md, environment and skill context as user messages.
@@ -133,14 +133,15 @@ function createCodexSessions({ home } = {}) {
         if (!title && !p.content?.some?.(b => b?.type === 'input_image')) return;
         state.count++;
         const line = title.slice(0, 200) || '图片对话';
-        if (!state.firstTitle) state.firstTitle = line;
+        state.firstTitle ||= line;
+        state.firstTask ||= taskTitle(line);
         state.title = line; state.promptAt = at || state.promptAt;
       }
     }, { skip: SKIP_SUMMARY });
     if (!state) return null;
     summaryCache.set(fp, state);
     const { title, firstTitle, cwd, count, first, promptAt, model, mtime } = state;
-    const value = { id, engine: 'codex', title: title || firstTitle || id.slice(0, 8), firstTitle, project: cwd, count, first: first || mtime, last: mtime, promptAt, model, path: fp };
+    const value = { id, engine: 'codex', title: title || firstTitle || id.slice(0, 8), firstTitle: state.firstTask || firstTitle, project: cwd, count, first: first || mtime, last: mtime, promptAt, model, path: fp };
     return value;
   }
   function list() {

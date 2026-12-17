@@ -1,4 +1,4 @@
-const { preferredTitle, manualTitleOf } = require('../conversation-state');
+const { taskTitle, preferredTitle, manualTitleOf } = require('../conversation-state');
 const { createHash } = require('node:crypto');
 const visibleFrom = (row, id) => row.running || row.native === true || !row.machineId || row.machineId === id;
 // Older controllers expect a bare array. New ones keep the last complete
@@ -22,7 +22,7 @@ function normalize(row, source, native = false) {
   const prompt = preferredTitle(row.latestPrompt), firstTitle = preferredTitle(row.firstTitle);
   const fallback = /^(?:<image\b|\[Image #)/i.test(row.title || '') ? '图片对话' : '未命名对话';
   const chosen = row.titleSource === 'manual' || row.sessionName && row.title === row.sessionName ? row.title
-    : preferredTitle(row.title, prompt, firstTitle);
+    : taskTitle(firstTitle) || preferredTitle(row.title, prompt, firstTitle);
   const title = chosen || (row.title ? fallback : row.title);
   const titleNeedsHistory = !chosen && title === '未命名对话';
   return { ...row, title, firstTitle, latestPrompt: prompt, ...(titleNeedsHistory && { titleNeedsHistory }), machineId: native ? source : row.machineId || (row.node && row.node !== 'local' ? row.node : source), project,

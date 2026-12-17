@@ -117,6 +117,7 @@ test('only explicit handoffs collapse into a conversation, keeping every stage a
   assert.equal(grouped.length, 2);
   assert.equal(grouped[0].key, 'three');
   assert.equal(grouped[0].name, '原始问题');
+  assert.equal(sessionGroups([{...head, name:'另一个问题'}, middle, old])[0].name, '原始问题');
   assert.equal(grouped[0].pinKey, 'one');
   assert.equal(grouped[0].pinnedAt, 12);
   assert.equal(grouped[0].stages.length, 3);

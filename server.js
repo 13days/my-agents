@@ -54,7 +54,7 @@ const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
 const { chooseFolder } = require('./folder-picker');
 const { manualTitleOf, visiblePromptText } = require('./conversation-state');
-const { createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch } = require('./session-store');
+const { createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch, originalTask, taskTitle } = require('./session-store');
 const { createCaptureStore } = require('./capture-store');
 const { TRACE_HEADER, createProxyObservation, findTurnObservation, streamOutcome } = require('./core/proxy-observation');
 const { resolveCodex, codexEnvironment } = require('./engines/codex/cli');
@@ -697,7 +697,7 @@ function voyageData() {
 const transcriptHeadCache = new Map();
 function transcriptHead(fp) {
   const head = { cwd: '', title: '' };
-  let text = '', revision;
+  let text = '', revision, fallback = '';
   try {
     const stat = fs.statSync(fp); revision = stat.mtimeMs + ':' + stat.size;
     const hit = transcriptHeadCache.get(fp);
@@ -714,11 +714,12 @@ function transcriptHead(fp) {
     if (!head.title && !d.isSidechain && !d.isCompactSummary) {
       const relay = claudeRelayMessage(d);
       const t = relay?.text || (d.type === 'user' && !d.isMeta && transcriptUserText(d.message?.content));
-      if (t) head.title = normalizeTitle(t);
-      if (!head.title && d.type === 'user' && !d.isMeta && Array.isArray(d.message?.content) && d.message.content.some(b => b?.type === 'image')) head.title = '图片对话';
+      if (t) { head.title = taskTitle(t); fallback ||= normalizeTitle(t); }
+      if (!head.title && d.type === 'user' && !d.isMeta && Array.isArray(d.message?.content) && d.message.content.some(b => b?.type === 'image')) fallback ||= '图片对话';
     }
     if (head.cwd && head.title) break;
   }
+  head.title ||= fallback;
   transcriptHeadCache.set(fp, { head, revision });
   if (transcriptHeadCache.size > 1000) transcriptHeadCache.delete(transcriptHeadCache.keys().next().value);
   return head;
@@ -993,7 +994,11 @@ function collectSessionRows(isBusy, proxyRuns) {
     s.count++;
     const ts = e.timestamp || 0;
     if (ts >= s.last) { s.last = ts; s.title = e.display || s.title; s.promptAt = ts; }
-    if (ts < s.first) { s.first = ts; s.firstTitle = e.display || s.firstTitle; }
+    if (ts < s.first) s.first = ts;
+    if (s.taskAt == null || ts < s.taskAt) {
+      const title = taskTitle(e.display);
+      if (title) { s.firstTitle = title; s.taskAt = ts; }
+    }
   }
   // transcript 存在但 history 没记标题的，用文件时间兜底
   for (const [id, fp] of idToFile) {
@@ -1004,6 +1009,8 @@ function collectSessionRows(isBusy, proxyRuns) {
     const latest = latestTranscriptPrompt(fp);
     if (map.has(id)) {
       const session = map.get(id); session.last = Math.max(session.last, mt);
+      if (session.taskAt == null) session.firstTitle = transcriptHead(fp).title || session.firstTitle;
+      delete session.taskAt;
       if (latest.title && (latest.at >= (session.promptAt || 0) || !normalizeTitle(session.title))) { session.title = latest.title; session.promptAt = latest.at; }
       continue;
     }
@@ -1026,11 +1033,10 @@ function collectSessionRows(isBusy, proxyRuns) {
     const labels = idToFile.has(s.id) ? require('./core/transcript-labels').transcriptLabels(idToFile.get(s.id)) : {};
     const native = idToFile.has(s.id) || s.native === true;
     const pendingInput = isBusy(s.id);
-    const latestPrompt = normalizeTitle(s.title);
-    const savedFirst = pendingInput || meta.autoTitleAt >= (s.promptAt || 0);
-    const automatic = normalizeTitle(savedFirst && meta.autoTitle, latestPrompt, meta.initialPrompt, s.firstTitle,
-      checkpoints[s.id]?.messages?.findLast(m => m.role === 'user')?.text, meta.autoTitle, meta.title);
-    return { ...s, ...labels, native, ...(previousSessionId ? { previousSessionId } : {}), firstTitle:normalizeTitle(s.firstTitle), latestPrompt, project: labels.cwd || s.project, running: pendingInput || proxyRuns.has(s.id), ...(meta.worktree ? { worktree: meta.worktree } : {}), ...(meta.node ? { node: meta.node } : {}), machineId: meta.machineId || (meta.node && meta.node !== 'local' ? meta.node : machineId()), engine: s.engine || 'claude', title: manual ? named?.title || meta.title : labels.sessionName || automatic || '未命名对话', titleSource: manual ? 'manual' : 'auto', titleUpdatedAt:named?.titleUpdatedAt, last: Math.max(s.last, meta.lastAt || 0) };
+    const latestPrompt = normalizeTitle(meta.latestPromptAt >= (s.promptAt || 0) && meta.latestPrompt || s.title);
+    const firstTitle = originalTask(meta, s.firstTitle, checkpoints[s.id]?.messages);
+    const automatic = firstTitle || normalizeTitle(meta.autoTitle, s.firstTitle, meta.title, latestPrompt);
+    return { ...s, ...labels, native, ...(previousSessionId ? { previousSessionId } : {}), firstTitle, latestPrompt, project: labels.cwd || s.project, running: pendingInput || proxyRuns.has(s.id), ...(meta.worktree ? { worktree: meta.worktree } : {}), ...(meta.node ? { node: meta.node } : {}), machineId: meta.machineId || (meta.node && meta.node !== 'local' ? meta.node : machineId()), engine: s.engine || 'claude', title: manual ? named?.title || meta.title : labels.sessionName || automatic || '未命名对话', titleSource: manual ? 'manual' : 'auto', titleUpdatedAt:named?.titleUpdatedAt, last: Math.max(s.last, meta.lastAt || 0) };
   }).sort((a, b) => b.last - a.last);
 }
 
@@ -1138,7 +1144,8 @@ function codexSessionDetail(id, lang) {
   const s = codexSessions.list().find(item => item.id === id);
   if (!s) return null;
   const fmtTime = ts => ts ? new Date(ts).toISOString().replace('T', ' ').slice(0, 16) : '?';
-  const title = sessionStore.read()[id]?.title || s.title || id;
+  const meta = sessionStore.read()[id] || {};
+  const title = (isManualTitle(meta, s.firstTitle) ? meta.title : originalTask(meta, s.firstTitle)) || s.title || id;
   const prompts = (codexSessions.messages(id)?.messages || []).filter(m => m.role === 'user');
   let md = `# ${title}\n\n| ${T(lang, 'tblField')} | ${T(lang, 'tblValue')} |\n|---|---|\n`;
   md += `| Engine | Codex${s.model ? ' · `' + s.model + '`' : ''} |\n| Session ID | \`${id}\` |\n| ${T(lang, 'sesProject')} | \`${s.project || '?'}\` |\n`;
@@ -1159,7 +1166,8 @@ function sessionDetail(id, lang) {
   const head = hasTranscript && (!project || !prompts.length) ? transcriptHead(transcript) : {};
   if (!project) project = head.cwd || '';
   const fmtTime = ts => ts ? new Date(ts).toISOString().replace('T', ' ').slice(0, 16) : '?';
-  const title = sessionStore.read()[id]?.title || (prompts[0] && prompts[0].display) || head.title || id;
+  const meta = sessionStore.read()[id] || {};
+  const title = (isManualTitle(meta, prompts[0]?.display) ? meta.title : originalTask(meta, head.title)) || prompts.map(p => taskTitle(p.display)).find(Boolean) || prompts[0]?.display || id;
   const first = prompts[0], last = prompts[prompts.length - 1];
   let md = `# ${title}\n\n`;
   md += `| ${T(lang, 'tblField')} | ${T(lang, 'tblValue')} |\n|---|---|\n`;
@@ -2580,14 +2588,15 @@ const manager = createSessionManager({
         localSessionLinks(id).catch(error => console.warn('会话链接归档：' + error.message));
       }
     },
-    touch(id, { engine, node, machineId: executionMachine, cwd, worktree, workspaceId, handoff, prompt }) {
+    touch(id, { engine, node, machineId: executionMachine, cwd, worktree, workspaceId, handoff, prompt, priorMessages }) {
       const meta = sessionStore.read()[id] || {};
       const fp = transcriptPathFor(id);
       const created = engine ? { engine, machineId: executionMachine || machineId(), ...(node && node !== 'local' ? { node } : {}), project: cwd, ...(worktree ? { worktree } : {}), workspaceId, ...(handoff ? { handoff } : {}), initialPrompt: meta.initialPrompt || prompt, createdAt: meta.createdAt || Date.now() } : {};
       const previous = handoff && conversations.get(handoff.previousSessionId);
       const inherited = handoff && manualTitleOf(sessionDirectory.findCached(handoff.previousSessionId), sessionStore.read()[handoff.previousSessionId], previous);
       const named = manualTitleOf(meta, conversations.get(id), inherited);
-      const saved = sessionStore.update(id, { ...autoTitlePatch(meta, prompt, fp ? transcriptHead(fp).title : ''), ...named, ...created, lastAt: Date.now() });
+      const firstTitle = meta.taskTitle || sessionDirectory.findCached(handoff?.previousSessionId || id)?.firstTitle || (fp ? transcriptHead(fp).title : '');
+      const saved = sessionStore.update(id, { ...autoTitlePatch(meta, prompt, firstTitle, priorMessages), ...named, ...created, lastAt: Date.now() });
       // A short turn can return to the same set of running IDs as before it started.
       // Retire that older directory snapshot as soon as the input is recorded.
       sessionTitleRevision++;

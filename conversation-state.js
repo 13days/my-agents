@@ -75,6 +75,26 @@
     }
     return fallback;
   }
+  function taskTitle(...candidates) {
+    for (const candidate of candidates) {
+      const title = preferredTitle(candidate);
+      if (!title || followUpTitle.test(title) || /^(?:hi|hello|hey|你好|您好|在吗|ok|好的?|图片对话|未命名对话|新对话)[。.!！?？]*$/i.test(title)) continue;
+      const chars = Array.from(title.slice(0, 100));
+      if (chars.length <= 48) return title;
+      const prefix = chars.slice(0, 47).join('');
+      const sentence = prefix.match(/^(.{8,}?)[。！？；]/u);
+      return sentence ? sentence[1] : prefix.trimEnd() + '…';
+    }
+    return '';
+  }
+  function firstTask(messages) {
+    for (const message of messages || []) {
+      if (message.role !== 'user') continue;
+      const title = taskTitle(message.text);
+      if (title) return title;
+    }
+    return '';
+  }
   // On older panels renames had no timestamp. Prefer the current stage on a tie.
   function manualTitleOf(...records) {
     let chosen;
@@ -108,8 +128,8 @@
       const leaves = stages.filter(row => !parents.has(row.key));
       const head = leaves.find(row => row.running) || leaves[0] || stages[0];
       const named = manualTitleOf(head, ...stages);
-      const title = followUpTitle.test(head.name.trim())
-        ? stages.find(row => row.name && !followUpTitle.test(row.name.trim()))?.name || head.name : head.name;
+      const origin = stages.find(row => row.key === root);
+      const title = taskTitle(origin?.name) || taskTitle(...stages.map(row => row.name).reverse()) || head.name;
       return { ...head, name: named?.title || title, ...(named && { titleSource:named.titleSource, titleUpdatedAt:named.titleUpdatedAt }), running: stages.some(row => row.running), stages, pinKey: root, pinnedAt: Math.max(...stages.map(row => row.pinnedAt || 0)), favoriteAt: Math.max(...stages.map(row => row.favoriteAt || 0)) };
     });
   }
@@ -554,5 +574,5 @@
     return [...rows.values()].sort((a,b) => (b.createdAt || b.observedAt || 0) - (a.createdAt || a.observedAt || 0) || (b.order || 0) - (a.order || 0));
   }
 
-  return { inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

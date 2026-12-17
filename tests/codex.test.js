@@ -52,6 +52,10 @@ test('rollout files become session summaries, readable history and token/quota s
   assert.equal(sessions.messages('00000000-0000-0000-0000-000000000000'), null);
   assert.equal(sessions.provider(id), 'openai'); assert.equal(sessions.provider('00000000-0000-0000-0000-000000000000'), '');
   assert.equal(codexUserText([{ type: 'input_text', text: '<turn_aborted>' }]), '');
+  fs.appendFileSync(item.path, user('再试一次') + '\n');
+  const [updated] = sessions.list();
+  assert.equal(updated.firstTitle, '运行 echo hi');
+  assert.equal(updated.title, '再试一次');
 });
 
 function fakeSpawn(script) {

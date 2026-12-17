@@ -42,6 +42,11 @@ test('external transcript updates move existing sessions ahead of stale CLI hist
   const restored = context.listSessions().find(item => item.id === 'older');
   assert.equal(restored.title, '查一下目录权限');
   assert.equal(restored.latestPrompt, '继续');
+  context.sessionStore.read = () => ({});
+  context.latestTranscriptPrompt = () => ({ title:'A totally different request', at:700 });
+  const continued = context.listSessions().find(item => item.id === 'older');
+  assert.equal(continued.title, 'Old title');
+  assert.equal(continued.latestPrompt, 'A totally different request');
 });
 
 test('only upstream inference failures reach the active turn, model discovery stays in diagnostics', () => {
