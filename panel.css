@@ -1724,23 +1724,27 @@ body[data-sidebar-collapsed="true"] #emptyBrowse { display: inline-flex; }
 .launch-model > input { width:100%; min-width:0; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:6px; }
 .chat-launch #chat-attach { display:grid; place-items:center; flex:none; width:33px; height:33px; min-height:33px; padding:0; border-radius:50%; }
 .chat-launch #chat-attach { background:var(--bg); border:0; font-size:1.125rem; }
-/* Keep the visible disc smaller than the touch target. */
+/* Match the visible discs while keeping the whole button clickable. */
+.chat-compose-footer { --action-disc:26px; --action-target:32px; }
+@media (pointer:coarse) {
+  .chat-compose-footer { --action-target:44px; }
+}
+#render .chat-compose-footer :is(#chat-send.send-icon,#chat-stop.stop-icon) {
+  width:var(--action-target); height:var(--action-target); min-height:var(--action-target);
+}
 #render #chat-send.send-icon {
-  display:grid; place-items:center; flex:none; width:34px; height:34px; min-height:34px;
+  display:grid; place-items:center; flex:none;
   padding:0; border:0; border-radius:50%; background:transparent; box-shadow:none; opacity:1;
 }
 #chat-send.send-icon :is(span,.send-queue),
 #chat-send:not(.send-icon) .send-arrow { display:none; }
 #chat-send.send-icon svg {
-  width:34px; height:34px; padding:7px; border-radius:50%;
+  width:var(--action-disc); height:var(--action-disc); padding:5px; border-radius:50%;
   background:var(--accent); color:var(--accent-ink); stroke-width:2.3;
 }
 #chat-send.send-icon:disabled svg { background:color-mix(in srgb,var(--text) 9%,transparent); color:var(--muted); }
 #chat-send.send-icon:enabled:hover svg { background:color-mix(in srgb,var(--accent) 85%,var(--accent2)); }
 #chat-send.send-icon:enabled:active svg { transform:scale(.94); }
-@media (pointer:coarse) {
-  #render #chat-send.send-icon { width:44px; height:44px; }
-}
 @media(max-width:600px) {
   .chat-launch-heading { gap:8px; }
   .chat-launch-heading img { width:32px; height:32px; }
@@ -1950,19 +1954,16 @@ body[data-section="sessions"] #toolbarIdentity { flex:1; min-width:0; }
 body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.chat-shell) #fpath { display:none; }
 #render .chat-compose-footer #chat-stop:not([hidden]) { display:inline-flex; align-items:center; gap:6px; margin-inline-end:4px; }
 #chat-stop.stop-icon::before {
-  content:''; width:32px; height:32px; flex:none; border-radius:50%;
+  content:''; width:var(--action-disc); height:var(--action-disc); flex:none; border-radius:50%;
   background:color-mix(in srgb,var(--danger) 10%,transparent);
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--danger) 40%,transparent);
 }
 #chat-stop.stop-icon::after {
-  content:''; position:absolute; inset:0; margin:auto; width:11px; height:11px;
+  content:''; position:absolute; inset:0; margin:auto; width:9px; height:9px;
   border-radius:2px; background:var(--danger);
 }
 #render .composer-line .chat-compose-footer #chat-stop.stop-icon:not([hidden]) {
-  position:relative; flex:none; justify-content:center; width:36px; height:36px; padding:0; margin:0; border-radius:50%;
-}
-@media (pointer:coarse) {
-  #render .composer-line .chat-compose-footer #chat-stop.stop-icon:not([hidden]) { width:44px; height:44px; }
+  position:relative; flex:none; justify-content:center; padding:0; margin:0; border-radius:50%;
 }
 .chat-settings-extra { grid-column:1 / -1; }
 .chat-settings-extra:empty { display:none; }
@@ -2247,7 +2248,8 @@ html[data-split-pane] #split-close { justify-content:center; font-size:1rem; wid
   gap:5px; border:0; border-radius:18px; box-shadow:none; background:transparent;
   color:var(--text); font-weight:500; text-shadow:none;
 }
-#render .chat-dock .chat-compose-footer #chat-stop:enabled:hover { background:var(--hover); }
+#render .chat-dock .chat-compose-footer #chat-stop:not(.stop-icon):enabled:hover { background:var(--hover); }
+#chat-stop.stop-icon:enabled:hover::before { background:color-mix(in srgb,var(--danger) 20%,transparent); }
 #render .chat-dock .chat-compose-footer #chat-send:not(.send-icon) {
   background:var(--accent); color:var(--accent-ink); padding-inline:12px;
 }
