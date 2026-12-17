@@ -489,10 +489,20 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
           armSseIdle();
           response.pipe(res);
         });
+        let connected = false;
+        upstream.on('socket', socket => {
+          if (!socket.connecting && (target.protocol !== 'https:' || socket.encrypted && !socket.secureConnecting)) connected = true;
+          else socket.once(target.protocol === 'https:' ? 'secureConnect' : 'connect', () => { connected = true; });
+        });
         activeRequest = upstream;
         upstream.setTimeout(120000, () => upstream.destroy(new Error('upstream timeout')));
         upstream.on('error', () => {
           if (moved || res.destroyed) return;
+          if (connected && req.method === 'POST' && !countTokens) {
+            const message = '模型连接中断，投递结果未知，未自动重发';
+            saveAttempt(422, Buffer.from(JSON.stringify({ error: message })));
+            return fail(422, message);
+          }
           saveAttempt(502, Buffer.from(JSON.stringify({ error: '上游连接失败或超时' })));
           cool(502);
           if (!res.headersSent && index < candidates.length && !isOAuth && !delegated) { moved = true; attempt(); }

@@ -5,14 +5,23 @@ const claudeCredentials = require('./claude-credentials');
 const { accountEmail, fingerprint, accountId, issued, expiresSoon, renewCodex, codexCredentials } = require('./codex-credentials');
 const codexUsage = require('./codex-usage');
 
-function createAccountPool({ accounts, codex, claude = { read: () => null }, renewClaude = claudeCredentials.renewClaude, identity, peers, dir, secret, fallbackSecret, coordination = null, relayClient = createRelayClient, renew = renewCodex, usage = codexUsage.fetchUsage, now = Date.now }) {
+function createAccountPool({ accounts, codex, claude = { read: () => null }, renewClaude = claudeCredentials.renewClaude, identity, peers, dir, secret, fallbackSecret, coordination = null, subscriptionBridge = null, relayClient = createRelayClient, renew = renewCodex, usage = codexUsage.fetchUsage, now = Date.now }) {
   const vault = createAccountVault({ dir, secret, fallbackSecret, nodeId: identity().id, now });
   const transport = require('./account-transport').createAccountTransport(secret);
   const sources = new Map(), refreshing = new Map();
   let updating = null;
   const catalog = () => ({ claude: accounts.sharedCatalog(), codex: codex.catalog() });
   function observe() {
-    vault.observe({ label: identity().label, claude: accounts.exportAccounts(), codex: codex.read() });
+    // Only the origin can attest that a loopback account is its built-in bridge.
+    // Never infer this from a display name, port or URL alone.
+    const local = accounts.exportAccounts().map(account => {
+      if (!subscriptionBridge?.token || account.token !== subscriptionBridge.token || account.authType !== 'bearer') return account;
+      const url = new URL(account.url);
+      if (url.protocol !== 'http:' || !['127.0.0.1','localhost','[::1]'].includes(url.hostname) ||
+          url.port !== String(subscriptionBridge.port) || url.pathname.replace(/\/$/, '') !== '/codex-subscription' || url.search || url.hash) return account;
+      return { ...account, panelSubscription: true };
+    });
+    vault.observe({ label: identity().label, claude: local, codex: codex.read() });
     for(const auth of claude.readAll?.() || [claude.read()])if(auth)vault.importClaude(auth);
     for(const auth of codex.readAll?.() || [])if(auth)vault.importCodex(auth);
   }
@@ -23,14 +32,18 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     for (const source of origins()) vault.importCodex(source.codex, { origin: source.id });
     const seen = new Set(accounts.exportAccounts().filter(a => a.enabled).map(a => fingerprint(JSON.stringify([a.url, a.authType, a.token, a.delegateAccount || '']))));
     const shared = origins().sort((a, b) => a.id.localeCompare(b.id)).filter(source => source.id !== identity().id).flatMap(source => (source.claude || []).map(account => {
-      const bridge = loopback(account.url), live = sources.get(source.id);
+      const localBridge = account.panelSubscription === true && subscriptionBridge?.token && account.authType === 'bearer'
+        && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+\/codex-subscription\/?$/i.test(account.url);
+      const bridge = !localBridge && loopback(account.url), live = sources.get(source.id);
       return {
         ...account, id: `cluster:${source.id}:${account.id}`, name: `${account.name} · ${source.label || source.id}`,
         sourceNode: source.id, shared: true, replicated: !bridge, requiresBridge: bridge,
+        ...(localBridge ? { url: `http://127.0.0.1:${subscriptionBridge.port}/codex-subscription`,
+          token: subscriptionBridge.token, authType: 'bearer', env: {}, delegateAccount: undefined } : {}),
         ...(bridge ? { enabled: account.enabled && !!live, url: live?.url || account.url, authType: 'bearer', token: live?.catalog?.claude?.token || '', delegateAccount: account.id, env: {}, unavailableReason: live ? '' : '账号依赖来源机器上的本地桥接服务；请连接该服务或在目标机器部署桥接' } : {}),
       };
     }));
-    accounts.setShared([...claudeEntries().map(entry => ({ id:entry.key, name:entry.label, url:'https://api.anthropic.com', token:entry.auth.claudeAiOauth.accessToken, authType:'oauth', modelMap:{}, env:{}, enabled:claudeCredentials.available(entry.auth,now()), managed:true, shared:true, mode:'subscription', sourceNode:entry.source, replicated:true })), ...shared.filter(account => { const key = fingerprint(JSON.stringify([account.url, account.authType, account.token, account.delegateAccount || ''])); if (seen.has(key)) return false; if (account.enabled) seen.add(key); return true; })]);
+    accounts.setShared([...claudeEntries().map(entry => ({ id:entry.key, name:entry.label, url:'https://api.anthropic.com', token:entry.auth.claudeAiOauth.accessToken, authType:'oauth', modelMap:{}, env:{}, enabled:claudeCredentials.available(entry.auth,now()), managed:true, shared:true, mode:'subscription', sourceNode:entry.source, replicated:true })), ...shared.filter(account => { if (account.panelSubscription) return true; const key = fingerprint(JSON.stringify([account.url, account.authType, account.token, account.delegateAccount || ''])); if (seen.has(key)) return false; if (account.enabled) seen.add(key); return true; })]);
     const claudeRouting = vault.preference('claude-routing');
     const localPrefix = 'cluster:' + identity().id + ':';
     const localClaudeId = id => typeof id === 'string' && id.startsWith(localPrefix) ? id.slice(localPrefix.length) : id;
@@ -80,7 +93,7 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
       const relay = previous?.peer === peer ? previous.relay : relayClient(peer);
       sources.set(id, { local, remote: result.generation, catalog: result.capability, label: label || id, peer, relay, url: await relay.url() });
       return true;
-    } catch { sources.delete(id); return false; }
+    } catch { if (sources.get(id)?.peer === peer) sources.delete(id); return false; }
   }
   async function refresh() {
     if (updating) return updating;
@@ -343,7 +356,10 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     vault.merge(response.snapshot); vault.preference('codex-health:' + entry.key, { cooldownUntil: 0, lastStatus: 200 }); install();
   }
   async function resolveCodex(mode, sessionId = '', excluded = [], forced = '', options = {}) {
-    await refresh();
+    // Background sync owns peer I/O. A healthy local credential must not wait
+    // for every peer to acknowledge a snapshot on each model request.
+    if (coordination && codexRoute(mode, sessionId, excluded, forced, options)) { observe(); install(); }
+    else await refresh();
     // An auth rejection may mean revocation before JWT expiry. Refresh once
     // for that token generation; retries never loop indefinitely.
     if (mode === 'chatgpt' && excluded.length) {
@@ -384,6 +400,7 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
   function status() {
     const online = new Set([identity().id, ...peers().map(peer => peer.id)]);
     return origins().map(source => ({ id: source.id, label: source.label || source.id, local: source.id === identity().id, online: online.has(source.id), replicated: true,
+      relay: sources.get(source.id)?.relay.health?.(),
       claudeAccounts: (source.claude || []).filter(a => a.enabled).length + Object.values(vault.claudeAccounts()).filter(a=>!a.deleted&&a.enabled&&a.origin===source.id).length,
       bridgeAccounts: (source.claude || []).filter(a => a.enabled && loopback(a.url)).length,
       codexModes: ['chatgpt', 'api-key'].filter(mode => codexEntries(mode).some(entry => entry.source === source.id && codexCredentials(entry.auth, mode))),
@@ -393,6 +410,6 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
   observe(); install();
   accounts.setPreparation?.(prepareClaude);
   accounts.setRoutingObserver?.(input => { if (input.selected || input.mode!=='manual') setClaudeRouting(input); });
-  return { setClaudeRouting, observeNative: (source, input) => { for(const auth of (Array.isArray(input.claude)?input.claude:[input.claude]))if(auth)vault.importClaude(auth,{origin:source}); for(const auth of (Array.isArray(input.codex)?input.codex:[input.codex]))if(auth)vault.importCodex(auth,{origin:source}); install(); }, claudeStatus, importClaude, configureClaude, prepareClaude, catalog, egress: excluded => { const candidate = [...sources].filter(([id, source]) => !excluded.includes(id) && source.catalog?.codex?.token).sort(([a], [b]) => a.localeCompare(b))[0]; return candidate ? { id: candidate[0], url: candidate[1].url, token: candidate[1].catalog.codex.token } : null; }, codexStatus, resetCodex: () => { for (const entry of Object.values(vault.codexAccounts())) vault.preference('codex-health:' + entry.id, { cooldownUntil: 0, lastStatus: 0 }); return codexStatus(); }, setRouting, pinCodex, defaultModels, setDefaultModel, accountModel, setAccountModel, checkCodexUsage, refreshCodexUsage, importCodex, configureCodex, accepted, rejected, exchange, exchangeWire, refreshWire, renewWire, exchangeKey: () => ({ publicKey: transport.publicKey }), refresh, refreshAtLeader, resolveCodex, codexRoute, status, vault };
+  return { setClaudeRouting, observeNative: (source, input) => { for(const auth of (Array.isArray(input.claude)?input.claude:[input.claude]))if(auth)vault.importClaude(auth,{origin:source}); for(const auth of (Array.isArray(input.codex)?input.codex:[input.codex]))if(auth)vault.importCodex(auth,{origin:source}); install(); }, claudeStatus, importClaude, configureClaude, prepareClaude, catalog, egress: excluded => { const candidate = [...sources].filter(([id, source]) => !excluded.includes(id) && !source.peer.closed && !source.relay.health?.().cooling && source.catalog?.codex?.token).sort(([a], [b]) => a.localeCompare(b))[0]; return candidate ? { id: candidate[0], url: candidate[1].url, token: candidate[1].catalog.codex.token } : null; }, codexStatus, resetCodex: () => { for (const entry of Object.values(vault.codexAccounts())) vault.preference('codex-health:' + entry.id, { cooldownUntil: 0, lastStatus: 0 }); return codexStatus(); }, setRouting, pinCodex, defaultModels, setDefaultModel, accountModel, setAccountModel, checkCodexUsage, refreshCodexUsage, importCodex, configureCodex, accepted, rejected, exchange, exchangeWire, refreshWire, renewWire, exchangeKey: () => ({ publicKey: transport.publicKey }), refresh, refreshAtLeader, resolveCodex, codexRoute, status, vault };
 }
 module.exports = { createAccountPool };

@@ -233,3 +233,11 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 完整面板 `chat.start` 用 `switchMachine:true` 和 `machineId` 显式换机。受限远程任务与 IM 不获得原生记录迁移能力。网页对话直接提交消息，未发送的文字和图片仅在当前浏览器标签页按会话自动保存，CLI 不读取或发送草稿。路径建议、图片标注和引用不会通过 CLI 自动同步。
 
 网页「会话动态」分为规划、子任务、监控和上下文。规划按当前已加载的 Claude 任务工具或 Codex `update_plan` 记录显示已完成数 / 总数；不从 `jobs list` 推测计划，缺少早期步骤时先加载更早的消息。子任务只展示关联的子执行及工具回执，完整执行记录仍使用 `jobs list`。
+
+## 跨机执行与失联处理
+
+面板主人通过 `GET /api/chat/status?cluster=1` 查看 `sources[].executors[]`。来源 `id` 是执行机，`controller` 是发起面板，`connected` 表示控制连接，不代表模型服务可用。`proxyMode` 为 `executor`（执行机代理）、`relay`（发起面板转发）或 `native`（未注入面板代理）。旧节点可能不返回执行器列表。
+
+控制连接断开后，先查看执行机的会话历史和运行状态，不要重发原输入。仅当执行器返回 `stopTarget` 时，面板主人可以用 `chat stop`（`POST /api/chat/:id/stop`）提交原样的 `jobId`、`messageId` 和 `nativeAttached:false`。轮次变化、原面板重连或外部终端会话均拒绝此操作。`stopped:false` 时先刷新状态。其他面板不会接管输入和审批，原控制面板重连后恢复事件。
+
+新集群节点从本机已授权账号池生成代理环境。内置 Codex 订阅桥需来源面板升级并完成一次同步；第三方回环服务仍依赖来源机器。旧进程、普通 SSH/WS 节点可能继续使用转发。凭证续期仍受集群多数派约束。转发连续两次未确认时冷却 60 秒。HTTP 422 提示“投递结果未知”时，应先核对会话记录，不要自动重试；这不是额度耗尽的证据。

@@ -23,14 +23,14 @@ function serveRelay({ peer, target }) {
   peer.handle('relay.request', ({ rid, method, path, headers, body }) => {
     if (typeof rid !== 'string' || !/^\/(?!\/)/.test(String(path || ''))) throw Object.assign(new Error('无效的转发请求'), { status: 400 });
     const data = Buffer.from(String(body || ''), 'base64');
-    const end = error => { if (active.delete(rid)) peer.notify('relay.end', { rid, ...(error ? { error } : {}) }); };
+    const end = (error, notSent = false) => { if (active.delete(rid)) peer.notify('relay.end', { rid, notSent, ...(error ? { error } : {}) }); };
     const req = http.request({ hostname: base.hostname, port: base.port, method: String(method || 'GET'), path, headers: { ...clean(headers), 'content-length': data.length } }, res => {
       peer.notify('relay.head', { rid, status: res.statusCode, headers: clean(res.headers) });
       res.on('data', chunk => peer.notify('relay.data', { rid, chunk: chunk.toString('base64') }));
       res.on('end', () => end());
       res.on('error', e => end(e.message));
     });
-    req.on('error', e => end(`面板代理不可用：${e.message}`));
+    req.on('error', e => end(`面板代理不可用：${e.message}`, e.code === 'ECONNREFUSED'));
     active.set(rid, req);
     req.end(data);
     return true;
@@ -42,26 +42,36 @@ function serveRelay({ peer, target }) {
 function createRelayClient(initialPeer, { reconnectable = false } = {}) {
   let peer = initialPeer;
   const pending = new Map(); // rid → response
+  let failures = 0, cooldownUntil = 0, lastAckAt = 0;
+  const health = () => ({ connected: !!peer && !peer.closed, failures, cooldownUntil, lastAckAt, cooling: cooldownUntil > Date.now() });
   let listening = null, server = null;
-  const finish = (rid, error) => {
+  const finish = (rid, error, notSent = false) => {
     const res = pending.get(rid);
     if (!res) return;
     pending.delete(rid);
     if (!error) return res.end();
     if (res.headersSent) return res.destroy();
-    res.writeHead(502, { 'content-type': 'application/json' });
+    // The other end may already have submitted a POST. Neither proxy may
+    // interpret a lost acknowledgement as permission to try a second route.
+    const uncertain = !notSent && !['GET', 'HEAD'].includes(res.req.method);
+    if (uncertain) error += '；投递结果未知，未自动重发，请核对会话记录';
+    res.writeHead(uncertain ? 422 : 502, { 'content-type': 'application/json' });
     res.end(errorBody(error));
   };
   const attach = next => {
+    if (peer !== next) {
+      for (const rid of [...pending.keys()]) finish(rid, '代理连接已替换');
+      failures = cooldownUntil = lastAckAt = 0;
+    }
     peer = next;
     next.on('relay.head', ({ rid, status, headers }) => { if (peer !== next) return; const res = pending.get(rid); if (res && !res.headersSent) res.writeHead(status, headers); });
     next.on('relay.data', ({ rid, chunk }) => { if (peer === next) pending.get(rid)?.write(Buffer.from(chunk, 'base64')); });
-    next.on('relay.end', ({ rid, error }) => { if (peer === next) finish(rid, error); });
+    next.on('relay.end', ({ rid, error, notSent }) => { if (peer === next) finish(rid, error, notSent); });
     next.onClose(() => {
       if (peer !== next) return;
       for (const rid of [...pending.keys()]) finish(rid, 'Hub 连接暂时断开，请稍后重试');
       if (reconnectable) peer = null;
-      else { server?.closeAllConnections?.(); server?.close(); }
+      else { server?.close(); server?.closeIdleConnections?.(); }
     });
   };
   attach(initialPeer);
@@ -72,15 +82,27 @@ function createRelayClient(initialPeer, { reconnectable = false } = {}) {
     req.on('end', () => {
       if (res.destroyed || res.writableEnded) return;
       if (!peer || peer.closed) { res.writeHead(503, { 'content-type': 'application/json' }); return res.end(errorBody('控制通道正在重连，请稍后重试')); }
+      if (health().cooling) {
+        res.writeHead(503, { 'content-type': 'application/json', 'retry-after': String(Math.ceil((cooldownUntil - Date.now()) / 1000)) });
+        return res.end(errorBody('转发通道连续超时，暂时停止转发'));
+      }
+      const link = peer;
       const rid = crypto.randomUUID();
       pending.set(rid, res);
-      res.on('close', () => { if (pending.delete(rid)) peer?.notify('relay.abort', { rid }); });
-      peer.call('relay.request', { rid, method: req.method, path: req.url, headers: req.headers, body: Buffer.concat(chunks).toString('base64') }, { timeout: 30000 })
-        .catch(e => finish(rid, `Hub 未接受转发：${e.message}`));
+      res.on('close', () => { if (pending.delete(rid)) link.notify('relay.abort', { rid }); });
+      link.call('relay.request', { rid, method: req.method, path: req.url, headers: req.headers, body: Buffer.concat(chunks).toString('base64') }, { timeout: 30000 })
+        .then(() => {
+          if (link === peer) { lastAckAt = Date.now(); failures = cooldownUntil = 0; }
+        }, e => {
+          if (link !== peer || !pending.has(rid)) return;
+          if (++failures >= 2) cooldownUntil = Date.now() + 60000;
+          link.notify('relay.abort', { rid });
+          finish(rid, `代理转发未收到确认：${e.message}`);
+        });
     });
   };
   return {
-    attach,
+    attach, health,
     url() {
       listening ||= new Promise((resolve, reject) => {
         server = http.createServer(handle);

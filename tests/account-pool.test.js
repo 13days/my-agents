@@ -419,3 +419,19 @@ test('account model preferences merge by stable account identity and clear indep
   assert.equal(peer.pool.codexStatus().accounts[0].preferredModel,'codex-only');
   assert.throws(()=>owner.pool.setAccountModel('claude','missing','abc'),/账号不存在/);
 });
+
+test('only an authenticated panel subscription relocates and survives its origin disconnect', async t => {
+  const f = fixture(t);
+  const owner = f.add('origin', auth(), { subscriptionBridge: { port: 4321, token: 'origin-key' } });
+  const worker = f.add('worker', null, { subscriptionBridge: { port: 5432, token: 'local-key' } });
+  const bridge = { id:'bridge', name:'subscription', url:'http://localhost:4321/codex-subscription', token:'origin-key', authType:'bearer', enabled:true, modelMap:{'*':'chosen'} };
+  owner.router.save({ mode:'manual', selected:'bridge', accounts:[bridge, { ...bridge, id:'third', token:'unrelated' }] });
+  await worker.pool.refresh();
+  f.disconnect(); await worker.pool.refresh();
+  const rows = worker.router.status().accounts;
+  const local = rows.find(row => row.id === 'cluster:origin:bridge');
+  assert.equal(local.url, 'http://127.0.0.1:5432/codex-subscription');
+  assert.equal(local.enabled, true); assert.equal(local.modelMap['*'], 'chosen');
+  assert.equal(rows.find(row => row.id === 'cluster:origin:third').enabled, false);
+  assert.ok((await worker.pool.resolveCodex('chatgpt','thread')).headers);
+});

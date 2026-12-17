@@ -136,7 +136,7 @@ test('an aborted page cache cannot keep a pinned merged conversation green', () 
 test('cluster activity deduplicates controller and executor, with separate proxy signals and offline nodes', async () => {
   const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const ctx = vm.createContext({
-    machineId: () => 'hub', runningSessionIds: () => ['a'],
+    machineId: () => 'hub', runningSessionIds: () => ['a'], executionRuntime:{activity:()=>[]},
     accountRouter:{sessions:()=>({items:[{id:'c',running:true}]})},
     codexProxy:{sessions:()=>[{id:'d',running:true}]},
     subscriptionProxy:{sessions:()=>[{id:'e',running:false}]},
@@ -150,7 +150,7 @@ test('cluster activity deduplicates controller and executor, with separate proxy
   vm.runInContext(server.slice(server.indexOf('function localActivity()'), server.indexOf('let sessionTitleRevision')), ctx);
   const result = await ctx.clusterActivity();
   assert.deepEqual(JSON.parse(JSON.stringify(result)), {running:['a','b'],sources:[
-    {id:'hub',running:['a'],requests:['c','d']},
+    {id:'hub',running:['a'],requests:['c','d'],executors:[]},
     {id:'remote',running:['a','b'],requests:[]},
     {id:'down',unavailable:true},
   ]});

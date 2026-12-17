@@ -639,3 +639,13 @@ test('setSessionRoute aborts an already-streaming queued response so the client 
   assert.equal(retryRes.status, 200);
   assert.deepEqual(await retryRes.json(), { from: 'a1' });
 });
+
+test('a POST consumed before socket reset is not replayed to a backup', async t => {
+  const calls = [0, 0];
+  const f = await fixture(t, [0, 1].map(i => (req, res) => { calls[i]++; res.destroy(); }));
+  f.router.save({ mode:'failover', accounts:f.accounts });
+  const response = await f.send();
+  assert.equal(response.status, 422);
+  assert.match(await response.text(), /投递结果未知/);
+  assert.deepEqual(calls, [1, 0]);
+});

@@ -256,7 +256,8 @@ function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), requ
       }
       if (outgoing.length) headers['content-length'] = outgoing.length;
       observation?.begin({ ...attemptInfo, purpose: trace?.purpose || (turn ? 'model_request' : 'other'), upstreamId: selectedAccount?.accountId || '', upstreamName: selectedAccount?.label || '', model: attemptInfo.routing.actualModel });
-      let saved = false, connectTimer;
+      attemptInfo.routing.egress = delegatedURL ? egressTried.at(-1) || 'remote' : 'local';
+      let saved = false, connectTimer, connected = false;
       const save = (code, responseBody, stream, encoding, incomplete) => {
         if (saved) return; saved = true;
         try { record(req.url, code, Date.now() - started, outgoing, responseBody, stream, req.headers, encoding || '', selectedAccount?.accountId || (route.mode === 'chatgpt' ? 'codex-chatgpt' : 'codex-api'), selectedAccount?.label || (route.mode === 'chatgpt' ? 'Codex 订阅' : 'Codex API Key'), { ...attemptInfo, incomplete: !!incomplete }); } catch {}
@@ -302,10 +303,18 @@ function createCodexProxy({ record = () => {}, reserveCapture = () => ({}), requ
       });
       upstream.setTimeout(10 * 60 * 1000, () => upstream.destroy(new Error('upstream timeout')));
       connectTimer = setTimeout(() => upstream.destroy(new Error('upstream connect timeout')), 12000); connectTimer.unref?.();
-      upstream.on('socket', socket => { const event = target.protocol === 'https:' ? 'secureConnect' : 'connect'; if (!socket.connecting && (target.protocol !== 'https:' || socket.encrypted && !socket.secureConnecting)) clearTimeout(connectTimer); else socket.once(event, () => clearTimeout(connectTimer)); });
+      upstream.on('socket', socket => {
+        const ready = () => { connected = true; clearTimeout(connectTimer); };
+        if (!socket.connecting && (target.protocol !== 'https:' || socket.encrypted && !socket.secureConnecting)) ready();
+        else socket.once(target.protocol === 'https:' ? 'secureConnect' : 'connect', ready);
+      });
       upstream.on('error', async e => {
         clearTimeout(connectTimer);
-        save(502, Buffer.from(JSON.stringify({ error: e.message })), false, '', true);
+        save(connected && turn && !res.headersSent ? 422 : 502, Buffer.from(JSON.stringify({ error: e.message })), false, '', true);
+        if (connected && turn && !res.headersSent) {
+          res.writeHead(422, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: { message: '模型连接中断，投递结果未知，未自动重发' } }));
+        }
         if (!res.headersSent && !delegatedURL) directUnavailableUntil = Date.now() + 5 * 60 * 1000;
         // Exhaust egress for this account, then follow the pool's routing policy.
         // No retries once response bytes have reached the caller.

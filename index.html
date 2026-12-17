@@ -5114,7 +5114,7 @@ function applyActivity(sources, now = Date.now()) {
   for (const id of activitySources.keys()) if (!members.has(id)) activitySources.delete(id);
   for (const source of sources) {
     if (source.unavailable) continue;
-    activitySources.set(source.id, { at:now, ids:new Set([...source.running, ...source.requests]) });
+    activitySources.set(source.id, { at:now, executors:source.executors || [], ids:new Set([...source.running, ...source.requests]) });
   }
 }
 function sessionActive(ids, machine, fallback, now = Date.now()) {
@@ -5275,7 +5275,12 @@ function paintSessionActivity(el) {
     return !!pendingChatTurn(view?.run);
   }) || sessionActive(stages, el.dataset.machine, el.dataset.running === 'true' || stages.some(key => routeOf(key)?.running));
   el.classList.toggle('session-running', running);
-  el.title = [el.dataset.description, info?.pinName || info?.accountName, running && rt('运行中', 'Running', '実行中')].filter(Boolean).join(' · ');
+  const source = activitySources.get(el.dataset.machine);
+  const executor = source && Date.now() - source.at < 12000 && source.executors.find(row => stages.includes(row.sessionId));
+  const proxy = executor?.proxyMode === 'executor' ? rt('执行机代理', 'Executor proxy', '実行側プロキシ')
+    : executor?.proxyMode === 'relay' ? rt('面板转发', 'Panel relay', 'パネル経由') : '';
+  el.title = [el.dataset.description, info?.pinName || info?.accountName, running && rt('运行中', 'Running', '実行中'), proxy,
+    executor && !executor.connected && rt('控制面板已断开', 'Controller disconnected', '制御パネル切断中')].filter(Boolean).join(' · ');
 }
 function paintRoutes() {
   document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity);
@@ -6465,7 +6470,9 @@ function updateChatStopControl(v) {
   button.setAttribute('aria-label', button.title);
 }
 function observedStopTarget(v, item) {
-  const target = item?.running && item.stopTarget;
+  const source = activitySources.get(item?.machineId);
+  const executor = source && Date.now() - source.at < 12000 && source.executors.find(row => row.sessionId === v.sessionId);
+  const target = executor?.stopTarget || (item?.running && item.stopTarget);
   if (!target?.jobId || !target.messageId || target.jobId === v.stoppedJobId || target.messageId === v.lastEndedMessageId) return null;
   return target;
 }

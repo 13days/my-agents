@@ -13,7 +13,7 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
     for (const entry of owners.values()) {
       for (const [key, record] of entry.records) {
         const session = entry.sessions.get(key);
-        if (!record.closed && session && !session.busy && now - record.updatedAt > 300000) {
+        if (!record.closed && session && !session.busy && !session.currentId && !session.pendingCount && now - record.updatedAt > 300000) {
           try { session.close(); } catch {}
           entry.records.delete(key); entry.sessions.delete(key);
         } else if (record.closed && now - record.updatedAt > 300000) {
@@ -22,9 +22,41 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
       }
     }
   }
+  // A disconnected controller can reconnect at any time. Never transfer its
+  // session or replay input. Offer a fenced stop for the exact orphan turn.
+  function detached(sessionId) {
+    for (const [controller, entry] of owners) {
+      if (entry.peer && !entry.peer.closed) continue;
+      for (const [sid, session] of entry.sessions) {
+        const record = entry.records.get(sid);
+        if (!record || record.closed || record.sessionId !== sessionId || session.nativeAttached || !session.currentId) continue;
+        return { session, controller, jobId: 'executor-' + sid, messageId: session.currentId };
+      }
+    }
+  }
   const sweepTimer = setInterval(sweepIdle, 60000);
   sweepTimer.unref?.();
   return {
+    detachedTarget(sessionId) {
+      const found = detached(sessionId);
+      if (found) return { jobId: found.jobId, messageId: found.messageId };
+    },
+    stopDetached(sessionId, input) {
+      const found = detached(sessionId);
+      if (!found || input?.nativeAttached !== false || input.jobId !== found.jobId || input.messageId !== found.messageId) return false;
+      found.session.stop(); return true;
+    },
+    activity() {
+      const rows = [];
+      for (const [controller, entry] of owners) for (const [sid, session] of entry.sessions) {
+        const record = entry.records.get(sid);
+        if (!record || record.closed || !session.busy) continue;
+        rows.push({ controller, connected: !!entry.peer && !entry.peer.closed, sessionId: record.sessionId,
+          ...(!entry.peer || entry.peer.closed ? { stopTarget: this.detachedTarget(record.sessionId) } : {}),
+          engine: record.engine, model: record.model, proxyMode: session.proxyMode || 'native' });
+      }
+      return rows;
+    },
     bind(id, peer) {
       const entry = owner(id); entry.peer = peer;
       for (const record of entry.records.values()) record.attached = false;
@@ -41,7 +73,7 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
         if (!session || session.busy || session.currentId || session.pendingCount) throw Object.assign(new Error(`原会话正在「${otherId}」面板发起的任务中执行或启动，请在该面板继续，或等本轮结束`), { status: 409, code: 'OWNED_ELSEWHERE', ownerPanel: otherId });
         session.close();
       }
-      for (const [key, record] of entry.records) { const session = entry.sessions.get(key); if (!record.closed && session && !session.busy && Date.now() - record.updatedAt > 300000) { session.close(); entry.records.delete(key); entry.sessions.delete(key); } }
+      for (const [key, record] of entry.records) { const session = entry.sessions.get(key); if (!record.closed && session && !session.busy && !session.currentId && !session.pendingCount && Date.now() - record.updatedAt > 300000) { session.close(); entry.records.delete(key); entry.sessions.delete(key); } }
       for (const [key, record] of entry.records) if (record.closed && Date.now() - record.updatedAt > 300000) { entry.records.delete(key); entry.sessions.delete(key); }
       if (entry.records.size >= maxSessions) throw new Error('执行器任务数量已达上限，请先结束空闲任务');
       const saved = store?.begin({ ...meta, sid, owner: id }, { messageId: id + ':' + sid });
@@ -80,7 +112,7 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
       } while (cursor < record.seq);
       record.attached = true;
       const session = entry.sessions.get(sid);
-      return { sid, sessionId: record.sessionId, closed: record.closed, routed: !!session?.routed, nativeAttached: !!session?.nativeAttached, state: { currentId: session?.currentId || '', pendingCount: session?.pendingCount || 0, busy: !!session?.busy } };
+      return { sid, sessionId: record.sessionId, closed: record.closed, proxyMode: session?.proxyMode, routed: !!session?.routed, nativeAttached: !!session?.nativeAttached, state: { currentId: session?.currentId || '', pendingCount: session?.pendingCount || 0, busy: !!session?.busy } };
     },
     record: (id, sid) => owner(id).records.get(sid),
     prune: options => store?.prune?.(options) || { removed: 0, reclaimedBytes: 0, remaining: 0 },

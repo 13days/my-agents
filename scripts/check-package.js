@@ -39,6 +39,8 @@ async function freePort() {
       const ready = await fetch(base + '/api/health', { signal: AbortSignal.timeout(1000) })
         .then(r => r.ok ? r.json() : null).catch(() => null);
       if (ready?.ready) {
+        const activity = await (await fetch(base + '/api/chat/status?cluster=1')).json();
+        assert.deepEqual(activity.sources[0].executors, []);
         const read = async pathname => {
           const response = await fetch(base + pathname);
           if (!response.ok) throw Error(`Packaged panel returned ${response.status} for ${pathname}`);

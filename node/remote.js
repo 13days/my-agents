@@ -102,7 +102,11 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
         const existing = changed && retained.busy === false ? null : retained;
         // Do not register a not-yet-opened sid for recovery during these async checks.
         const nativeOnly = !existing && (options.nativeOnly || (!!options.resume && !!options.sessionId && await probeNative(engine.id, options.sessionId)));
-        const env = !existing && routeEnv && !nativeOnly ? await routeEnv(options) : null;
+        const routed = !existing && routeEnv && !nativeOnly;
+        // Capability negotiation keeps SSH, standalone and older cluster nodes compatible.
+        const plan = routed && transport === 'cluster' && info.runtimeCapabilities?.executorProxy === 1
+          ? await routing.plan?.(engine.id, options) : null;
+        const env = routed && !plan ? await routeEnv(options) : null;
         const sid = existing?.sid || crypto.randomUUID();
         let resolveReady, rejectReady, done = false;
         const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
@@ -115,13 +119,13 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
         let opened;
         try {
           if (existing) { opened = await connection.peer.call('session.attach', { sid, after: 0 }); if (opened.sessionId) proxy.resolveReady(opened.sessionId); if (opened.state) Object.assign(proxy.state, opened.state); } else {
-          opened = await connection.peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, useAccountModel: options.useAccountModel, nativeOnly, ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
+          opened = await connection.peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, useAccountModel: options.useAccountModel, nativeOnly, ...(plan ? { proxyPlan: plan } : {}), ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
           }
         }
         catch (e) { sessions.delete(sid); throw e; }
         const send = (method, params = {}) => connection.peer.call(method, { sid, ...params }).catch(e => { if (!done) options.emit('warning', { warning: `${host.label}：${e.message}` }); });
         return {
-          ready, routed: !!opened?.routed, nativeAttached: !!opened?.nativeAttached,
+          ready, proxyMode: opened?.proxyMode, routed: !!opened?.routed, nativeAttached: !!opened?.nativeAttached,
           ...(existing && changed ? { retainedModel: existing.model || '' } : {}),
           submit(turnId, input, steer, onAccept, waitForDelivery = false) {
             if (done) throw inputClosed();

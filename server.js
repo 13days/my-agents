@@ -2139,8 +2139,8 @@ registry.register(createClaudeEngine({
   transcripts: { path: transcriptPathFor, messages: id => sessionMessages(id, { limit: 0 })?.messages || [] },
   nativeBusy: id => accountRouter.sessions().items.some(item => item.id === id && item.running) || require('./core/native-turn-state').nativeTurnLive(transcriptPathFor(id)),
 }));
-async function deepseekRoute({ sessionId, accountId, model } = {}) {
-  await accountPool?.refresh();
+async function deepseekRoute({ sessionId, accountId, model, executor } = {}) {
+  if (!executor) await accountPool?.refresh();
   const env = await accountRouteEnv(accountRouter, { sessionId, accountId: accountId || undefined });
   if (!env.ANTHROPIC_BASE_URL) return null;
   const target = accountRouter.configuredTarget(sessionId);
@@ -2215,7 +2215,15 @@ function runningSessionIds() {
 function localActivity() {
   const rows = [...accountRouter.sessions().items, ...codexProxy.sessions(), ...subscriptionProxy.sessions(), ...codexBridge.sessions()];
   const requests = [...new Set(rows.filter(row => row.running).map(row => row.id || row.sessionId).filter(Boolean))];
-  return { running: runningSessionIds(), requests };
+  return { running: runningSessionIds(), requests, executors: executionRuntime.activity() };
+}
+async function stopDetachedTurn(sessionId, input) {
+  if (executionRuntime.stopDetached(sessionId, input)) return true;
+  const targets = (clusterConfig?.members || []).filter(m => !m.witness && m.id !== machineId() && clusterNetwork?.peer(m.id));
+  const results = await Promise.all(targets.map(m => clusterNetwork.call(m.id, 'executor.stopDetached', {
+    sessionId, input: { jobId: input.jobId, messageId: input.messageId, nativeAttached: input.nativeAttached },
+  }, { timeout: 5000 }).catch(() => false)));
+  return results.some(result => result === true);
 }
 let activityRead;
 async function clusterActivity() {
@@ -2225,7 +2233,7 @@ async function clusterActivity() {
     try {
       if (clusterNetwork?.peer(id)) {
         const data = await clusterNetwork.call(id, 'panel.activity', {}, { timeout: 1500 });
-        if (Array.isArray(data?.running) && Array.isArray(data.requests)) return { id, running:data.running, requests:data.requests };
+        if (Array.isArray(data?.running) && Array.isArray(data.requests)) return { id, running:data.running, requests:data.requests, ...(Array.isArray(data.executors) && { executors:data.executors }) };
       }
     } catch { /* A missed sample is distinct from an idle executor. */ }
     return { id, unavailable:true };
@@ -2246,7 +2254,7 @@ async function listPanelSessions() {
     const messageId = run && !run.stopped && run.session?.currentId;
     const wait = messageId && run.job.upstreamWait(messageId);
     const stopTarget = messageId && !run.session.nativeAttached && run.job.openTurns().includes(messageId)
-      ? { jobId:run.job.meta.jobId, messageId } : undefined;
+      ? { jobId:run.job.meta.jobId, messageId } : row.running ? executionRuntime.detachedTarget(row.id) : undefined;
     return { ...row, stopTarget, upstreamWait:wait ? { messageId, ...wait } : undefined };
   });
 }
@@ -3904,6 +3912,11 @@ const server = http.createServer(async (req, res) => {
       if (parts.length === 4 && parts[3] === 'stop') {
         try {
           const input = JSON.parse(await readBody(req, 4096) || '{}');
+          if (typeof input.jobId === 'string' && input.jobId.startsWith('executor-')) {
+            if (grant && grant.role !== 'owner') return sendJSON(res, 403, { error: '仅限面板主人停止失联轮次' });
+            const stopped = await stopDetachedTurn(id, input);
+            return sendJSON(res, 200, { ok: true, stopped });
+          }
           let stopped = manager.stop(id, input);
           if (!stopped) stopped = await remoteIMTurns.stop(id, input).catch(() => false);
           return sendJSON(res, 200, { ok: true, stopped });
@@ -4609,13 +4622,14 @@ server.on('error', e => {
   process.exit(1); // 干净退出，不抛未捕获堆栈
 });
 // Remote nodes dial in over WebSocket on the panel port, or are launched over SSH.
-// Claude and Codex on remote nodes go through this panel's proxy, relayed over the node link.
+// Legacy nodes use the controller relay. Cluster executors negotiate a credential-free plan.
 const runtimeRouting = {
   target: `http://127.0.0.1:${PROXY_PORT}`,
+  plan: (engine, options) => require('./core/executor-proxy').plan(engine, options, accountRouter, machineId()),
   engines: {
     deepseek: deepseekRoute,
     async claude(options) {
-      await accountPool?.refresh();
+      if (!options.executor) await accountPool?.refresh();
       const env = await accountRouteEnv(accountRouter, options);
       if (!env.ANTHROPIC_BASE_URL) return null;
       // Unless the run picks a model, use this panel's default rather than one pinned in the node's settings.
@@ -4626,7 +4640,7 @@ const runtimeRouting = {
     },
     // Codex uses this machine's Codex login, which never leaves it (see engines/codex/proxy.js).
     codex: Object.assign(async options => {
-      await accountPool?.refresh();
+      if (!options.executor) await accountPool?.refresh();
       const mode = codexAuthMode() === 'apikey' ? 'api-key' : 'chatgpt';
       if (!accountPool) return null;
       return { MY_AGENTS_CODEX_BASE: mode === 'api-key' ? '/codex-openai/v1' : '/backend-api/codex', [RELAY_TOKEN_ENV]: codexRelayToken, ...(options.accountId ? { MY_AGENTS_CODEX_ACCOUNT: options.accountId } : {}) };
@@ -4639,6 +4653,9 @@ const addMachine = require('./node/provision').createMachineProvisioner({
 });
 
 
+const executorProxy = require('./core/executor-proxy').createExecutorProxy({
+  routing: runtimeRouting, self: machineId, router: accountRouter, pool: () => accountPool,
+});
 const clusterRuntimePending = new Map();
 async function attachClusterRuntime(id, peer) {
   const member = clusterConfig?.members.find(item => item.id === id);
@@ -4666,7 +4683,7 @@ let clusterNetwork = null;
 const {createClaudeLogins,createCodexLogins}=require('./core/login-profiles');
 const claudeLogin = createClaudeLogins({dir:process.env.CLAUDE_CONFIG_DIR || CLAUDE_DIR});
 const codexLogins = createCodexLogins({home:CODEX_HOME,readDefault:readCodexAuth});
-if (!HISTORY_WORKER) accountPool = require('./core/account-pool').createAccountPool({ claude: claudeLogin, accounts: accountRouter, dir: DATA_DIR, secret: clusterConfig?.token || auth.token, fallbackSecret: auth.token,
+if (!HISTORY_WORKER) accountPool = require('./core/account-pool').createAccountPool({ subscriptionBridge: { port: PORT, token: bridgeToken }, claude: claudeLogin, accounts: accountRouter, dir: DATA_DIR, secret: clusterConfig?.token || auth.token, fallbackSecret: auth.token,
   identity: () => ({ id: machineId(), label: clusterConfig?.members?.find(item => item.id === machineId())?.label || '本机' }),
   codex: { read: readCodexAuth, readAll:codexLogins.readAll, updated:codexLogins.updated, catalog: () => ({ token: codexRelayToken, modes: ['chatgpt', 'api-key'].filter(mode => codexCredentials(readCodexAuth(), mode)) }) },
   peers: () => (clusterNetwork?.connected() || []).filter(id => !clusterConfig.members.find(item => item.id === id)?.witness).map(id => ({ id, label: clusterConfig.members.find(item => item.id === id)?.label || id, peer: clusterNetwork.peer(id) })),
@@ -4715,9 +4732,9 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   };
   clusterNetwork = require('./node/cluster-peer').createClusterNetwork({ token: clusterConfig.token, selfId: clusterConfig.nodeId, members: clusterConfig.members, advertise: advertiseOrigins, onAddress: saveMemberAddress, onPeer: async (id, peer) => {
     const self = clusterConfig.members.find(item => item.id === clusterConfig.nodeId);
-    if (self?.witness) return;
+    if (!self || self.witness || !clusterConfig.members.some(m => m.id === id && !m.witness)) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
-    require('./node/agent').serveNode({ peer, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, media:localMedia, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
+    require('./node/agent').serveNode({ peer, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, executorProxy, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, media:localMedia, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, ownedSessions: () => manager.liveSessions(), canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
@@ -4792,6 +4809,10 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
   clusterNetwork.handle('sessions.watchClose', (_, { id }) => imWatchHost.close(id));
   clusterNetwork.handle('sessions.imStop', (_, { sessionId, input }) => ({ stopped: manager.stop(sessionId, input || {}) }));
   clusterNetwork.handle('panel.activity', localActivity);
+  clusterNetwork.handle('executor.stopDetached', (source, { sessionId, input }) => {
+    if (!clusterConfig.members.some(m => m.id === source && !m.witness)) return false;
+    return executionRuntime.stopDetached(sessionId, input);
+  });
   clusterNetwork.handle('panel.monitors', () => historyWorker.read('monitors'));
   clusterNetwork.handle('panel.tasks', () => ({ items: manager.tasks(), preparing: manager.preparing(), machineId: machineId() }));
   clusterNetwork.handle('agentAccess.pair', (_, input) => {

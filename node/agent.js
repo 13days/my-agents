@@ -13,7 +13,7 @@ const VERSION = require('../package.json').version;
 // Notifications (node → hub): session.event, session.idle, session.ready,
 // session.failed, session.accepted, session.closed. Each carries the session
 // state so the hub can answer currentId / busy synchronously.
-function serveNode({ peer, host, engines, id = os.hostname(), label = id, beforeOpen = () => {}, history = null, toolbox = null, reports = null, nativeLogins = null, runtime = null, ownerId = 'hub' }) {
+function serveNode({ peer, host, engines, id = os.hostname(), label = id, beforeOpen = () => {}, history = null, toolbox = null, reports = null, nativeLogins = null, runtime = null, executorProxy = null, ownerId = 'hub' }) {
   const byId = new Map(engines.map(engine => [engine.id, engine]));
   const retained = runtime?.bind(ownerId, peer);
   const worktrees = retained ? (retained.worktrees ||= new Map()) : new Map();
@@ -36,7 +36,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     machineRestart: false,
   };
   peer.handle('hello', () => ({
-    runtimeCapabilities: { sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
+    runtimeCapabilities: { executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
     ...(typeof host.lanOrigin === 'function' ? { lanOrigin: host.lanOrigin() || '' } : {}),
     engines: engines.map(engine => {
       let cli = null;
@@ -78,32 +78,39 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   });
   peer.handle('host.cancelWorktree', ({ operationId }) => { worktrees.get(operationId)?.abort(); return true; });
 
-  handlePreparation('session.open', async ({ sid, engine: name, sessionId, resume, cwd, model, useAccountModel, routeEnv, nativeOnly = false }) => {
+  handlePreparation('session.open', async ({ sid, engine: name, sessionId, resume, cwd, model, useAccountModel, routeEnv, proxyPlan, nativeOnly = false }) => {
     if (nativeOnly && !await engineOf(name).nativeSessionAvailable?.(sessionId)) throw new Error('原终端会话已退出或切换，未另起执行进程');
-    if (sessions.has(sid) && !runtime?.record(ownerId, sid)?.closed) return { routed: !!sessions.get(sid).routed, nativeAttached: !!sessions.get(sid).nativeAttached };
+    if (sessions.has(sid) && !runtime?.record(ownerId, sid)?.closed) return { proxyMode: sessions.get(sid).proxyMode, routed: !!sessions.get(sid).routed, nativeAttached: !!sessions.get(sid).nativeAttached };
     await beforeOpen(sessionId, { engine: name });
     runtime?.claim(ownerId, sid, { engine: name, sessionId, cwd, model });
     const engine = engineOf(name);
-    const codexPath = String(routeEnv?.MY_AGENTS_CODEX_BASE || '');
-    if (routeEnv?.ANTHROPIC_BASE_URL || /^\/(?!\/)/.test(codexPath)) {
-      // The relay is on loopback; a corporate HTTP(S)_PROXY in the shell must not swallow it.
-      const noProxy = [...new Set([...String(process.env.NO_PROXY || process.env.no_proxy || '').split(','), '127.0.0.1', 'localhost'].map(s => s.trim()).filter(Boolean))].join(',');
-      const url = await relay.url();
-      routeEnv = { ...routeEnv, NO_PROXY: noProxy, no_proxy: noProxy };
-      if (routeEnv.ANTHROPIC_BASE_URL) routeEnv.ANTHROPIC_BASE_URL = url;
-      if (codexPath) routeEnv.MY_AGENTS_CODEX_BASE = url + codexPath;
-    } else routeEnv = null;
     let session = null;
     const notify = (method, extra = {}) => { const data = { sid, ...extra, state: state(session) }; if (runtime) runtime.emit(ownerId, sid, method, data); else peer.notify(method, data); };
-    try { session = await engine.open({
-      host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: host.resolveDir(cwd), model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
-      emit: (event, data) => notify('session.event', { event, data }),
-      onIdle: () => notify('session.idle'),
-      onClosed: () => { if (!runtime) sessions.delete(sid); notify('session.closed'); },
-    }); } catch (error) { notify('session.failed', { error: error.message }); notify('session.closed'); throw error; }
+    try {
+      if (proxyPlan) {
+        if (!runtime || !executorProxy || nativeOnly || routeEnv) throw new Error('执行机不支持此代理方案');
+        routeEnv = await executorProxy(name, { sessionId, model }, proxyPlan);
+      }
+      const codexPath = String(routeEnv?.MY_AGENTS_CODEX_BASE || '');
+      if (routeEnv?.ANTHROPIC_BASE_URL || /^\/(?!\/)/.test(codexPath)) {
+        // The relay is on loopback; a corporate HTTP(S)_PROXY in the shell must not swallow it.
+        const noProxy = [...new Set([...String(process.env.NO_PROXY || process.env.no_proxy || '').split(','), '127.0.0.1', 'localhost'].map(s => s.trim()).filter(Boolean))].join(',');
+        const url = proxyPlan ? executorProxy.target : await relay.url();
+        routeEnv = { ...routeEnv, NO_PROXY: noProxy, no_proxy: noProxy };
+        if (routeEnv.ANTHROPIC_BASE_URL) routeEnv.ANTHROPIC_BASE_URL = url;
+        if (codexPath) routeEnv.MY_AGENTS_CODEX_BASE = url + codexPath;
+      } else routeEnv = null;
+      session = await engine.open({
+        host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: host.resolveDir(cwd), model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
+        emit: (event, data) => notify('session.event', { event, data }),
+        onIdle: () => notify('session.idle'),
+        onClosed: () => { if (!runtime) sessions.delete(sid); notify('session.closed'); },
+      });
+    } catch (error) { notify('session.failed', { error: error.message }); notify('session.closed'); throw error; }
+    if (routeEnv && !session.nativeAttached) session.proxyMode = proxyPlan ? 'executor' : 'relay';
     sessions.set(sid, session);
     Promise.resolve(session.ready).then(realId => notify('session.ready', { id: realId }), e => notify('session.failed', { error: e?.message || String(e) }));
-    return { routed: !!session.routed, nativeAttached: !!session.nativeAttached };
+    return { proxyMode: session.proxyMode, routed: !!session.routed, nativeAttached: !!session.nativeAttached };
   });
   peer.handle('session.submit', ({ sid, turnId, input, steer, accept }) => {
     const session = sessions.get(sid);

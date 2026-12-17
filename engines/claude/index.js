@@ -40,7 +40,7 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
   return {
     toolbox,
     id: 'claude',
-    meta: { label: 'Claude Code', short: 'Claude', emblem: '✳', color: '#d97757', aliases: ['cc', 'claude-code'], cliEnv: 'CLAUDE_CLI', upstreamHint: '可停止任务后用 /route 切换账号' },
+    meta: { label: 'Claude Code', short: 'Claude', emblem: '✳', color: '#d97757', aliases: ['cc', 'claude-code'], cliEnv: 'CLAUDE_CLI', upstreamHint: '请检查代理连接、上游服务或账号状态' },
     capabilities: {
       sessionId: 'assigned', steer: 'inject', liveInput: true, streamingText: true, reasoning: true, permissions: 'auto',
       accounts: !!accounts, images: true, ...toolboxCapabilities({ project: require('./resources').projectKinds, global: ['plugins'], otherResources: ['config'] }),

@@ -522,3 +522,54 @@ for (const [busy, explicit] of [[true, true], [true, false], [false, true]]) tes
   assert.equal(run.job.meta.model, busy ? '' : 'ok-model');
   assert.equal(run.job.meta.requestedModel, busy ? '' : 'ok-model');
 });
+
+test('cluster execution keeps its own proxy after losing the controller and fences detached stop', async t => {
+  const runtime = require('../node/execution-runtime').createExecutionRuntime();
+  const { plan, createExecutorProxy } = require('../core/executor-proxy');
+  const registry = createRegistry(); registry.addNode({id:'local',host:createLocalHost()});
+  let calls = 0, opens = 0, submits = 0, active = '', env;
+  const server = http.createServer((req,res) => { calls++; res.end('local'); });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  const target = `http://127.0.0.1:${server.address().port}`;
+  const engine = { id:'claude', meta:{label:'test'}, capabilities:{sessionId:'assigned'}, validModel:()=>true, owns:()=>false,
+    async open(input) {
+      opens++; env = input.routeEnv;
+      return { ready:Promise.resolve(input.sessionId), routed:true, submit(id){ submits++; active=id; },
+        stop(){ active=''; input.onClosed(); }, get currentId(){return active;}, get busy(){return !!active;} };
+    } };
+  const router = { clientEnv:()=>({ANTHROPIC_BASE_URL:target}), status:()=>({accounts:[{id:'one',enabled:true}]}), sessions:()=>({routes:{}}) };
+  const executorProxy = createExecutorProxy({self:()=> 'worker', router, pool:()=>({refresh:async()=>{}}),
+    routing:{target, engines:{claude:opts=>{ assert.equal(opts.accountId,'one'); return router.clientEnv(); }}} });
+  await assert.rejects(executorProxy('claude', {}, {accountId:'',selected:'missing'}), /尚未同步/);
+  const [a,b] = pairTransports(), peer = createPeer(a);
+  t.after(()=>{ peer.close(); runtime.shutdown(); server.close(); });
+  serveNode({peer:createPeer(b), host:createLocalHost(), engines:[engine], id:'worker', runtime, executorProxy, ownerId:'controller'});
+  const routing = {target:'http://127.0.0.1:1', engines:{claude:()=>assert.fail('unexpected controller credentials')},
+    plan:(id,opts)=>plan(id,opts,router,'controller')};
+  await attachRemoteNode({peer, registry, transport:'cluster', routing, log:{warn(){}}});
+  const session = await registry.adapter('claude','worker').open({sessionId:'native', accountId:'cluster:worker:one', cwd:os.tmpdir(), emit(){}, onClosed(){}, onIdle(){}});
+  assert.equal(session.proxyMode,'executor');
+  session.submit('turn',{prompt:'once'}); await until(()=>active === 'turn');
+  assert.equal(runtime.detachedTarget('native'),undefined);
+  peer.close(); await until(()=>!!runtime.detachedTarget('native'));
+  assert.equal(await (await fetch(env.ANTHROPIC_BASE_URL,{method:'POST'})).text(),'local');
+  assert.deepEqual([calls,opens,submits],[1,1,1]);
+  const stop = {...runtime.activity()[0].stopTarget,nativeAttached:false};
+  assert.equal(runtime.stopDetached('native',{...stop,messageId:'old'}),false);
+  assert.equal(runtime.stopDetached('native',{...stop,nativeAttached:true}),false);
+  assert.equal(runtime.stopDetached('native',stop),true);
+});
+
+test('lost relay acknowledgement aborts once per POST, then opens a circuit', async t => {
+  let calls=0, aborts=0, close;
+  const peer = {on(){},onClose(fn){close=fn;}, async call(){calls++; throw Error('timeout');}, notify(method){if(method==='relay.abort') aborts++;}};
+  const relay = require('../node/relay').createRelayClient(peer);
+  t.after(()=>close());
+  const url = await relay.url();
+  for (const status of [422,422,503]) {
+    const response = await fetch(url,{method:'POST',body:'turn'});
+    assert.equal(response.status,status);
+    if (status===422) assert.match(await response.text(),/投递结果未知/);
+  }
+  assert.deepEqual([calls,aborts,relay.health().cooling],[2,2,true]);
+});

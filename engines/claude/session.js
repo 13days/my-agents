@@ -193,7 +193,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, sett
     if (msg.type === 'system' && msg.subtype === 'init' && msg.session_id) send('status', {kind:'model_session',routeSessionId:msg.session_id});
     if (msg.type === 'system' && msg.subtype === 'api_retry') {
       const status = msg.error?.status || msg.status_code || msg.error_status;
-      send('warning', { kind: 'upstream_retry', httpStatus: status, warning: `上游请求失败${status ? `（${status}）` : ''}，Claude 正在重试${msg.attempt ? `（第 ${msg.attempt} 次）` : ''}。可停止任务后用 /route 切换账号。` });
+      send('warning', { kind: 'upstream_retry', httpStatus: status, warning: `上游请求失败${status ? `（${status}）` : ''}，Claude 正在重试${msg.attempt ? `（第 ${msg.attempt} 次）` : ''}。${Number(status) >= 500 ? '请检查模型服务、网络出口或跨机代理连接。' : '请核对账号状态或请求限制。'}` });
     }
     if (msg.type === 'system' && msg.subtype === 'task_started' && msg.task_id) {
       backgroundTasks.add(msg.task_id);
