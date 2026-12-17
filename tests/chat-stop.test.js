@@ -8,7 +8,7 @@ const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
 const source = html.slice(html.indexOf('function pendingChatTurn('), html.indexOf('async function sendChat('));
 
 function fixture(accepted = true) {
-  const button = { classList:{ toggle(_,on){ button.icon = on; } }, setAttribute(key,value){ this[key]=value; } }, observed = { dataset: {} }, turn = { id: 'message-two' }, calls = [], notices = [];
+  const button = { setAttribute(key,value){ this[key]=value; } }, observed = { dataset: {} }, turn = { id: 'message-two' }, calls = [], notices = [];
   const run = { metaSeen: true, jobId: 'job-web', abort: new AbortController(), finished: Promise.resolve(),
     turns: new Map([['message-one', { id: 'message-one', finished: true }], [turn.id, turn]]),
     markStopped() { this.stopped = true; } };
@@ -48,9 +48,7 @@ test('the composer shows the appropriate action for a managed turn, a terminal a
   assert.match(html, /class="chat-compose-footer">[^\n]*id="chat-stop"[^\n]*id="chat-send"/);
   const label = () => { ctx.updateChatStopControl(chatView); return button.hidden ? null : button['aria-label']; };
   assert.match(label(), /停止本次任务/);
-  assert.equal(button.icon,true);
-  run.nativeAttached = true; assert.match(label(), /断开同步/);
-  assert.equal(button.icon,false);
+  run.nativeAttached = true; assert.equal(label(), null);
   chatView.run = null; assert.equal(label(), null);
   ctx.routeOf = () => ({ running:true }); assert.equal(label(), null);
   ctx.routeOf = () => null;
@@ -60,6 +58,24 @@ test('the composer shows the appropriate action for a managed turn, a terminal a
   assert.match(label(), /停止本次任务/);
   chatView.lastEndedMessageId = 'm';
   assert.equal(label(), null);
+});
+
+test('startup and native terminal turns cannot be stopped even via a stale button or directory entry', async () => {
+  for (const flags of [{metaSeen:false},{jobId:''},{nativeAttached:true},{taskState:{nativeAttached:true}}]) {
+    const {ctx, chatView, button, run, calls} = fixture();
+    Object.assign(run,flags);
+    ctx.updateChatStopControl(chatView);
+    assert.equal(button.hidden,true);
+    await ctx.openChatStop(chatView);
+    if (flags.nativeAttached || flags.taskState) {
+      run.turns.clear();
+      ctx.state.items = [{key:chatView.sessionId,running:true,stopTarget:{jobId:'stale',messageId:'old'}}];
+      ctx.updateChatStopControl(chatView);
+      assert.equal(button.hidden,true);
+      await ctx.openChatStop(chatView);
+    }
+    assert.equal(calls.length,0);
+  }
 });
 
 test('remote stop pins both ids, coalesces taps and never retries against a newer turn', async () => {

@@ -173,7 +173,7 @@ group('chat', [
   ['active','GET','chat/status','列出运行中会话 ID，面板主人可查询集群执行器、代理模式、控制连接和失联轮次 stopTarget','?cluster=1','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
   ['effort','POST','chat/:id/effort','变更当前代理任务后续模型请求的推理强度，applied=false 时保留原设置','jobId, effort (low|medium|high|xhigh，空字符串恢复默认)'],
   ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息，投递未知时先核对记录','prompt, messageId, mode?, jobId?, resumeIfClosed?'],
-  ['stop','POST','chat/:id/stop','停止会话任务，远程运行中的会话需等待关闭回执；可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次；失联执行器仅限面板主人且必须传三项','jobId?, messageId?, nativeAttached?'],
+  ['stop','POST','chat/:id/stop','停止会话任务。网页仅为可停止的托管任务显示停止按钮，接入原终端时自动同步。远程运行中的会话需等待关闭回执；可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次；失联执行器仅限面板主人且必须传三项','jobId?, messageId?, nativeAttached?'],
   ['permission','POST','chat/:id/permission','回答引擎的审批请求','id, behavior'],
   ['clear-pending','POST','chat/:id/clear-pending','清理待接收输入；需断开远端会话时等待关闭回执','ids[]'],
 ]);

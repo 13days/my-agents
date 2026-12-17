@@ -172,7 +172,7 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 `panel clean` 只报告待人工检查的旧工作区，即使磁盘紧急清理也不自动删除工作区。`selfheal status` 的 `node.runningCommit` 是进程加载的提交，`node.diskCommit` 是磁盘提交。两者不一致时不能视为更新完成。面板空闲更新在安装和重启前暂停接收新任务；遇到 503 时先区分未发送与投递未知。控制连接可以重连到存活的执行器，但重启执行机面板进程不能保证原执行继续。
 
-网页输入区的圆形方块按钮直接停止当前托管任务及其排队消息。跨机器操作时，读取会话列表中 `stopTarget` 的 `jobId` 和 `messageId`，连同 `nativeAttached: false` 提交给 `POST /api/chat/:id/stop`。仅在返回 `stopped: true` 后确认已停止。若任务已切换，请刷新列表，避免误停下一轮。独立终端的「断开同步」只取消面板中等待投递的消息，终端继续运行。
+网页输入区的圆形方块按钮直接停止当前托管任务及其排队消息。跨机器操作时，读取会话列表中 `stopTarget` 的 `jobId` 和 `messageId`，连同 `nativeAttached: false` 提交给 `POST /api/chat/:id/stop`。仅在返回 `stopped: true` 后确认已停止。若任务已切换，请刷新列表，避免误停下一轮。网页接入独立终端时隐藏停止按钮，切换页面后自动恢复同步。原终端继续运行。
 
 手机竖屏和窄分屏优先显示会话标题与搜索入口。点击右上角「…」可以查看详情、打开已有产物、分屏或调整显示设置。子分屏共用主窗口的搜索与显示设置。
 
