@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const { updateJsonLines, detachString } = require('./incremental-jsonl');
 const { codexRecord, codexSkipFor, codexAssistantText } = require('../engines/codex/sessions');
-const { scanReply, mergeLink, markdownLinks, replyFilePath, absoluteMedia } = require('../conversation-state').links;
+const { scanReply, mergeLink, markdownLinks, replyFilePath, absoluteMedia, mediaType } = require('../conversation-state').links;
 
 const skipCodex = codexSkipFor(new Set(['session_meta', 'turn_context', 'response_item', 'event_msg']), {
   response_item: new Set(['message']), event_msg: new Set(['task_complete']),
@@ -11,6 +11,11 @@ const skipCodex = codexSkipFor(new Set(['session_meta', 'turn_context', 'respons
 
 function collect(state, text, timestamp) {
   scanReply(text, timestamp, state.items);
+  collectMedia(state, text);
+}
+
+// Progress clips are playable without promoting commentary links to final artifacts.
+function collectMedia(state, text, videoOnly = false) {
   if (typeof text !== 'string' || !text.includes('](')) return;
   let fence = false;
   for (const line of text.split(/\r?\n/)) {
@@ -19,7 +24,7 @@ function collect(state, text, timestamp) {
     for (const match of line.matchAll(markdownLinks)) {
       if (!match[4]) continue;
       const file = replyFilePath(match[4].replace(/^<|>$/g, ''));
-      if (!file) continue;
+      if (!file || (videoOnly && !mediaType(file).startsWith('video/'))) continue;
       const path = detachString(file);
       if (absoluteMedia(path)) state.media.set(path, path);
       else if (state.cwd) state.media.set(path, { path, cwd:state.cwd });
@@ -42,6 +47,7 @@ function codexReply(state, row, id) {
     state.phase = p.phase || p.channel || '';
     if (p.recipient && p.recipient !== 'all') { state.phase = 'tool'; return; }
     if (['final_answer', 'final'].includes(state.phase)) collect(state, codexAssistantText(p.content), ts);
+    else if (state.phase === 'commentary') collectMedia(state, codexAssistantText(p.content), true);
   }
   // Some older Codex versions only identify the final text on task_complete.
   if (kind === 'event_msg' && p.type === 'task_complete') {

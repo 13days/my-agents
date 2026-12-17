@@ -3455,7 +3455,7 @@ function previewUrl(value) {
     return url.username || url.password ? null : url;
   } catch { return null; }
 }
-function messageLinks(source, markdown = false, verification = '', sessionId = '') {
+function messageLinks(source, markdown = false, verification = '', sessionId = '', liveVideoId = '') {
   const tokens = [];
   const pattern = markdown ? markdownLinks : /(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
   const text = String(source ?? '').replace(/\u0000/g, '\uFFFD').replace(pattern, (...match) => {
@@ -3464,7 +3464,8 @@ function messageLinks(source, markdown = false, verification = '', sessionId = '
     else if (markdown && match[2] !== undefined) {
       const label = match[3], href = match[4].replace(/^<|>$/g,'');
       const media = ConversationState.links.replyFilePath(href);
-      if (match[2] === '!') html = markdownImage(label, href, verification, sessionId, media);
+      if (media && ConversationState.links.mediaType(media).startsWith('video/')) html = mediaLink(label, media, sessionId || liveVideoId);
+      else if (match[2] === '!') html = markdownImage(label, href, verification, sessionId, media);
       else if (media) html = mediaLink(label, media, sessionId);
       else {
         let allowed = false;
@@ -3517,9 +3518,10 @@ function mediaLink(label, file, sessionId, image = false) {
   if (!sessionId) return esc(label);
   const download = /\.zip$/i.test(file) || !image && /下载|下載|\bdownload\b|ダウンロード/i.test(label);
   const url = '/api/sessions/' + encodeURIComponent(sessionId) + '/media?path=' + encodeURIComponent(file) + (download ? '&download=1' : '') + '&lang=' + encodeURIComponent(lang);
+  const video = !download && ConversationState.links.mediaType(file).startsWith('video/');
   const content = image ? `<img class="message-image" loading="lazy" src="${esc(url)}" alt="${esc(label)}">` : esc(label);
   const action = download ? 'download' : 'target="_blank" rel="noopener noreferrer"';
-  return `<a href="${esc(url)}" title="${esc(file)}" ${action}>${content}</a>`;
+  return `<a href="${esc(url)}" title="${esc(file)}" ${action}${video ? ' class="message-video-link"' : ''}>${content || esc(file.split('/').pop())}</a>`;
 }
 function markdownImage(label, href, verification, sessionId, media) {
   if (/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z\d+/=]+$/i.test(href)) {
@@ -3543,8 +3545,8 @@ function markdownImage(label, href, verification, sessionId, media) {
   }
   return media ? mediaLink(label, media, sessionId, true) : esc(label);
 }
-function md(src, sessionId = '', verification = messageVerificationUrl(src)) {
-  const inline = value => messageLinks(value, true, verification, sessionId);
+function md(src, sessionId = '', verification = messageVerificationUrl(src), liveVideoId = '') {
+  const inline = value => messageLinks(value, true, verification, sessionId, liveVideoId);
   const lines = src.split(/\r?\n/);
   let html = '', i = 0;
   while (i < lines.length) {
@@ -3583,7 +3585,7 @@ function md(src, sessionId = '', verification = messageVerificationUrl(src)) {
     if (/^\s*>/.test(l)) {
       let buf = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      html += `<blockquote>${md(buf.join('\n'), sessionId, verification)}</blockquote>`;
+      html += `<blockquote>${md(buf.join('\n'), sessionId, verification, liveVideoId)}</blockquote>`;
       continue;
     }
     // 列表
@@ -5419,6 +5421,39 @@ document.addEventListener('keydown', event => {
   if (menu && event.key === 'Escape') { menu.open = false; (sessionMore.offsetWidth ? sessionMore : menu.querySelector('summary')).focus({ preventScroll: true }); }
 });
 document.addEventListener('pointerdown', e => { document.querySelectorAll('.session-menu[open], #chat-links[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; }); });
+function playChatVideo(link) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'chat-video-dialog';
+  const header = document.createElement('header'), title = document.createElement('strong');
+  title.textContent = link.textContent;
+  dialog.setAttribute('aria-label', title.textContent);
+  const download = document.createElement('a'), url = new URL(link.href);
+  url.searchParams.set('download', '1');
+  download.href = url.href; download.download = '';
+  download.textContent = rt('下载原片','Download','ダウンロード');
+  const close = document.createElement('button');
+  close.type = 'button'; close.textContent = '×';
+  close.setAttribute('aria-label',rt('关闭','Close','閉じる'));
+  close.onclick = () => dialog.close();
+  const video = document.createElement('video'), status = document.createElement('p');
+  status.setAttribute('role','status');
+  status.textContent = rt('加载视频中…','Loading video…','動画を読み込み中…');
+  video.controls = true; video.playsInline = true;
+  video.onloadeddata = () => { status.hidden = true; };
+  video.onerror = () => {
+    status.hidden = false;
+    status.textContent = rt('无法播放，请确认执行机器在线、文件仍在原位置，或下载原片查看。','Cannot play. Check the machine and file, or download the original.','再生できません。マシンとファイルを確認するか、ダウンロードしてください。');
+  };
+  header.append(title, download, close);
+  dialog.append(header, video, status);
+  dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+  dialog.onclose = () => {
+    video.onerror = null; video.pause(); video.removeAttribute('src'); video.load(); dialog.remove();
+  };
+  document.body.append(dialog); dialog.showModal();
+  video.src = link.href;
+  video.play().catch(() => {}); // Native controls remain available when autoplay is blocked.
+}
 function openWebWindow(url) {
   const pane = $('#main').getBoundingClientRect();
   // Layout coordinates follow page zoom. Native window bounds use desktop coordinates.
@@ -5454,6 +5489,11 @@ document.addEventListener('click', event => {
   if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   const link = event.target.closest('.chat-message-body a[href], .chat-links-list a[href]');
   if (!link) return;
+  if (link.classList.contains('message-video-link')) {
+    event.preventDefault();
+    playChatVideo(link);
+    return;
+  }
   const url = previewUrl(link.getAttribute('href'));
   if (url && openWebWindow(url)) event.preventDefault();
 });
@@ -6310,7 +6350,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   const turn = { id, user, userNode: userBody, answer, node, article, activity, label, box, finished: false, phaseCopy: ['等待处理', 'Waiting', '処理待ち'], get phase() { return rt(...this.phaseCopy); }, startedAt: Date.now() };
   v.historyPendingTurn = turn;
   let paintFrame = 0;
-  const paintNow = () => { paintFrame = 0; if (node.isConnected) updateChatContent(box, () => { node.innerHTML = md(answer.text, turn.finished ? v.sessionId : ''); article.classList.toggle('is-waiting', !answer.text && !turn.finished); }); };
+  const paintNow = () => { paintFrame = 0; if (node.isConnected) updateChatContent(box, () => { node.innerHTML = md(answer.text, turn.finished ? v.sessionId : '', undefined, v.sessionId); article.classList.toggle('is-waiting', !answer.text && !turn.finished); }); };
   turn.paint = () => { if (!paintFrame) paintFrame = requestAnimationFrame(paintNow); };
   turn.finish = (reason = '', timing = {}) => {
     answer.timestamp = timing.timestamp || answer.timestamp || new Date().toISOString();

@@ -5,7 +5,7 @@ const { validId } = require('./session-links');
 const { mediaType, absoluteMedia } = require('../conversation-state').links;
 
 const CHUNK = 1024 * 1024;
-const missing = () => Object.assign(Error('文件不存在，或未在本会话的最终回复中提供'), { status:404 });
+const missing = () => Object.assign(Error('文件不存在，或未在本会话的助手消息中提供'), { status:404 });
 
 function matchesHeader(type, bytes) {
   const tag = bytes.toString('latin1');

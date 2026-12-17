@@ -65,3 +65,11 @@ test('relative deliverables in Markdown tables open on the execution machine', (
   assert.equal((result.match(/download=1/g)||[]).length,1);
   assert.doesNotMatch(result, /href="\.\//);
 });
+
+test('video links play during streaming without requesting unfinished images or intercepting downloads', () => {
+  const out = ctx.md('![片段](/tmp/视频.mp4) [下载](/tmp/a.mov) ![图](/tmp/img.png)', '', '', 'live');
+  assert.ok(out.includes('/api/sessions/live/media?path='+encodeURIComponent('/tmp/视频.mp4')));
+  assert.equal(out.match(/class="message-video-link"/g).length,1);
+  assert.match(out,/download=1/);
+  assert.doesNotMatch(out, /<img|img\.png/);
+});

@@ -135,7 +135,7 @@ group('sessions', [
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗支持调用记录和筛选。网页支持跨页查找、引用、@ 最近路径、图片标注、任务与上下文诊断；网页直接提交消息，未发送的文字和图片仅在当前浏览器标签页按会话自动保存，CLI 不读取或发送草稿','','read'],
   ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。跨机器历史按 previousSessionId 逐段独立分页。Claude 原生历史附本会话的 monitors。view=inputs 只返回用户输入、时间和原消息位置。pending=1 同时读取已排队但未执行的托管输入。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs, pending=1','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
-  ['media','GET','sessions/:id/media','从执行机器读取最终回复链接的媒体、文档或 ZIP，支持相对路径和 Range','?path, download=1','owner'],
+  ['media','GET','sessions/:id/media','从执行机器读取最终回复链接的媒体、文档或 ZIP，以及 Codex 主对话进度消息中链接的视频，支持相对路径和 Range','?path, download=1','owner'],
   ['merge-preview','GET','sessions/:id/merge-preview','预览将源会话合入目标会话的轮数、字数和窗口压缩方式（支持增量去重）','?source, maxChars?, full?','read'],
   ['merge','POST','sessions/:id/merge','将源会话的新增上下文增量合入目标会话（不重复）','sourceId, note?, messageId?, maxChars?, full?'],
   ['fork','POST','sessions/:id/fork','在源机器从已完成回复创建原生分支（零基消息索引，不自动发送，无法精确定位时拒绝）','forkAt:{index,timestamp?,digest?}, title?','owner'],

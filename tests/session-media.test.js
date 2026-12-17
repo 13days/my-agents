@@ -40,7 +40,7 @@ test('local media uses owner credentials and only handles supported absolute pat
   assert.equal(new URL(route,'https://example.org').searchParams.get('path'),file);
 });
 
-test('only final reply Markdown targets are eligible, with no leakage into saved web links', async t => {
+test('final reply Markdown targets are eligible, with no leakage into saved web links', async t => {
   const { file, dir } = fixture(t);
   const log = path.join(dir,'transcript');
   const read = createReplyReader(() => '', () => log);
@@ -157,4 +157,29 @@ test('relative reply files use the recorded turn directory, including remote rea
     await assert.rejects(open({id,path:target}),{status:404});
   for (const target of ['../outside.md','./%2e%2e/secret.json','./.credentials/private.json','//host/file.zip','https://site/report.html'])
     assert.equal(links.replyFilePath(target),'');
+});
+
+test('Codex progress authorizes only the main assistant’s linked videos without archiving commentary', async t => {
+  const {dir, file, input, bytes} = fixture(t);
+  const log = path.join(dir,'transcript');
+  const read = createReplyReader(() => '', () => log);
+  const message = (text, extra = {}) => ({type:'response_item', payload:{type:'message', role:'assistant', phase:'commentary', content:[{type:'output_text', text}], ...extra}});
+  const rows = [
+    {type:'session_meta',payload:{id,cwd:dir}},
+    message('[clip]('+file+') ![clip](./sample.webm) [web](https://example.org) [doc](./private.txt)'),
+    message('[tool](/tool.mp4)', {recipient:'functions.exec'}),
+    message('[user](/user.mp4)', {role:'user'}),
+    message('[analysis](/analysis.mp4)', {phase:'analysis'}),
+    message('`[sample](/code.mp4)`\n```\n[code](/example.mp4)\n```'),
+    {type:'session_meta',payload:{id,source:{subagent:{}}}},
+    message('[nested](/nested.mp4)'),
+  ];
+  fs.writeFileSync(log,rows.map(r=>JSON.stringify(r)).join('\n')+'\n');
+  const result = await read(id);
+  assert.deepEqual(result.media,[file,{path:'./sample.webm',cwd:dir}]);
+  assert.deepEqual(result.items,[]);
+  const open = createMediaReader(async id=>(await read(id)).media);
+  const source = await open(input);
+  await source.file.close();
+  assert.equal(source.size,bytes.length);
 });

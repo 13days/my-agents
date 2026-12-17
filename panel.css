@@ -2931,6 +2931,19 @@ html[data-split-pane] :is(#workspace-search,#mobile-nav-open) { display:none !im
 .work-rate-form [role=status]:empty { display:none; }
 .message-qr,.message-image { display:inline-block; vertical-align:middle; max-width:100%; height:auto; }
 .message-qr { width:min(240px,100%); background:#fff; border-radius:4px; }
+.message-video-link::before { content:"▶"; font-size:.75em; margin-inline-end:.4em; }
+.chat-video-dialog {
+  margin:auto; padding:0; width:min(960px,96vw); max-width:96vw; max-height:94dvh;
+  background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:14px;
+}
+.chat-video-dialog::backdrop { background:#080b10b8; }
+.chat-video-dialog header { display:flex; align-items:center; gap:12px; padding:4px 6px 4px 16px; font-size:.875rem; }
+.chat-video-dialog strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chat-video-dialog a { color:var(--accent2); text-decoration:none; }
+.chat-video-dialog button { width:40px; height:40px; border:0; border-radius:50%; background:none; color:inherit; font-size:1.35rem; }
+.chat-video-dialog button:hover { background:var(--hover); }
+.chat-video-dialog video { display:block; width:100%; max-height:calc(94dvh - 52px); background:#111; }
+.chat-video-dialog p { padding:10px 16px; margin:0; font-size:.82rem; color:var(--muted); }
 .message-image { max-height:28rem; object-fit:contain; }
 
 .session-detail-actions { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 16px; }
