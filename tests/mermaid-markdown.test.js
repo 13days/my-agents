@@ -81,3 +81,14 @@ test('code fences keep language, text and completion distinct from Markdown and 
   assert.doesNotMatch(md('```x" onmouseover="run()\n<img>\n```'), /onmouseover|<img>/);
   assert.doesNotMatch(md('```mermaid\nflowchart TD\n```'), /data-language/);
 });
+
+test('padded Markdown file destinations use the authenticated session URL, including live video', () => {
+  const file = '/tmp/定位 视频/成片 (1).mp4';
+  for (const target of ['< '+file+' >','  < '+file+' >  ','  '+file+'  ','< file://'+encodeURI(file)+' >']) {
+    const text = '**[点击观看完整视频（1 分 36 秒）]('+target+')**';
+    for (const out of [ctx.md(text,'example'), ctx.md(text,'','','example')]) {
+      assert.ok(out.includes('href="/api/sessions/example/media?path='+encodeURIComponent(file)+'&amp;'),out);
+      assert.doesNotMatch(out,/href="\s*\/tmp/);
+    }
+  }
+});

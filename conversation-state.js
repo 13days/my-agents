@@ -259,7 +259,7 @@
     for (const source of entry.sources) if (!old.sources.includes(source)) old.sources.push(source);
   }
   // Use the same Markdown targets for rendering and authorizing media on the executor.
-  const markdownLinks = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\((<[^>\n]+>|(?:(?:file:\/\/|sandbox:)?\/|\.\/)(?!\/)(?:[^()\n"]|\([^()\n]*\))*[^()\s"]|[^)\s]+)(?:[ \t]+"[^"\n]*")?\)|(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
+  const markdownLinks = /`([^`\n]+)`|(!?)\[([^\]\n]*)\]\([ \t]*(<[^>\n]+>|(?:(?:file:\/\/|sandbox:)?\/|\.\/)(?!\/)(?:[^()\n"]|\([^()\n]*\))*[^()\s"]|[^)\s]+)(?:[ \t]+"[^"\n]*")?[ \t]*\)|(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
   const mediaTypes = {
     zip:'application/zip', html:'text/html; charset=utf-8', htm:'text/html; charset=utf-8',
     md:'text/plain; charset=utf-8', txt:'text/plain; charset=utf-8',
@@ -282,7 +282,8 @@
   // The executor resolves documents and relative paths against the original turn's directory.
   function replyFilePath(target) {
     if (typeof target !== 'string') return '';
-    target = target.replace(/^(?:file:\/\/|sandbox:)(?=\/)/i, '');
+    // Strip Markdown padding before decoding so encoded filename whitespace is preserved.
+    target = target.trim().replace(/^(?:file:\/\/|sandbox:)(?=\/)/i, '');
     let file;
     try { file = decodeURIComponent(target); } catch { return ''; }
     if (!mediaType(file) || file.length > 4096 || /[\x00-\x1f\x7f\\]|\/\//.test(file)) return '';

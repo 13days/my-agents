@@ -183,3 +183,14 @@ test('Codex progress authorizes only the main assistant’s linked videos withou
   await source.file.close();
   assert.equal(source.size,bytes.length);
 });
+
+test('padded file links authorize the exact original video without allowing traversal', async t => {
+  const { file, dir } = fixture(t);
+  const log = path.join(dir,'transcript');
+  const text = '**[观看](< '+file+' >)** [bad](< /tmp/../secret.mp4 >)';
+  const rows = [{type:'session_meta',payload:{id}},
+    {type:'response_item',payload:{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text}]}}];
+  fs.writeFileSync(log,rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+  const read = createReplyReader(()=>'',()=>log);
+  assert.deepEqual((await read(id)).media,[file]);
+});
