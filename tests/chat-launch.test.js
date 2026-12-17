@@ -29,6 +29,7 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
       await workspaces;
       return route.fulfill({json:{selfId:'local',config:{projects:[]},machines:[{id:'local',online:true}]}});
     }
+    if (url.endsWith('/model-state')) return route.fulfill({json:{sessionId:'saved',engine:'codex',mode:'panel',effort:'medium'}});
     if (url === '/api/chat' && req.method()==='POST') {
       sent.push(req.postDataJSON());
       return route.fulfill({status:400,json:{error:'fixture'}});
@@ -39,44 +40,64 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
   });
   await page.goto('http://panel.test/sessions',{waitUntil:'domcontentloaded'});
   await page.evaluate(async()=>{await initialEngineLoad; applyTheme('paper'); startChatDraft();});
-  const row = page.locator('.chat-compose-footer #chat-effort-row');
-  const button = row.locator('.panel-select-trigger');
+  const view = page.locator('.chat-dock .composer-line');
+  const button = view.locator('#chat-quick-effort + button');
   const settings = page.locator('#chat-settings-panel');
+  const controls = () => view.locator('.composer-picker, .chat-compose-footer > button').evaluateAll(nodes =>
+    nodes.map(node => node.dataset.picker || node.id || node.previousElementSibling?.id));
+  const initial = await controls();
+  assert.deepEqual(initial.slice(0,4),['location','model','chat-quick-effort','route']);
+  assert.equal(await page.locator('#chat-settings-toggle').count(),0);
+  assert.ok(await page.locator('#chat-trail').isVisible());
   assert.equal(await settings.isHidden(),true);
   await button.focus();
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
-  assert.equal(await row.locator('select').inputValue(),'xhigh');
+  assert.equal(await page.locator('#chat-effort').inputValue(),'xhigh');
   release();
   await page.waitForFunction(()=>document.querySelector('#chat-model').modelDefault?.id==='demo-model');
-  assert.equal(await row.locator('select').inputValue(),'xhigh');
+  assert.equal(await page.locator('#chat-effort').inputValue(),'xhigh');
   const lookups = await page.locator('#chat-model').evaluate(select=>select.modelsRequest);
   resolveMachine();
   await page.waitForFunction(()=>document.querySelector('#chat-machine').value==='local');
   assert.ok(await page.evaluate(()=>document.querySelector('#chat-model').modelDefault.key===chatCatalogKey(chatView)));
   assert.equal(await page.locator('#chat-model').evaluate(select=>select.modelsRequest),lookups);
   const change = async engine => {
+    await page.locator('#chat-trail [data-field="chat-engine-picker"]').tap();
     await page.locator('#chat-engine-picker + button').tap();
     await page.getByRole('option',{name:engine,exact:true}).tap();
   };
   await page.setViewportSize({width:375,height:740});
   await change('deepseek');
-  assert.ok(await row.isHidden());
+  assert.ok(await button.isHidden());
   await change('claude');
-  assert.equal(await row.locator('select').inputValue(),'');
-  await page.waitForFunction(()=>document.querySelector('#chat-effort-row .panel-select-value').textContent==='medium');
-  assert.equal(await row.locator('select').inputValue(),'', 'a displayed default must remain inherited');
+  assert.equal(await page.locator('#chat-effort').inputValue(),'');
+  await page.waitForFunction(()=>document.querySelector('#chat-quick-effort + button').textContent.includes('medium'));
+  assert.equal(await page.locator('#chat-effort').inputValue(),'', 'a displayed default must remain inherited');
   await button.tap();
   await page.getByRole('option',{name:'high',exact:true}).tap();
   await change('codex');
-  assert.equal(await row.locator('select').inputValue(),'xhigh');
+  assert.equal(await page.locator('#chat-effort').inputValue(),'xhigh');
   const before = await page.locator('#chat-form').boundingBox();
-  await page.locator('#chat-settings-toggle').tap();
+  await page.locator('#chat-location').tap();
+  assert.ok(await page.locator('#chat-launch-folder').isVisible());
+  assert.ok(await page.locator('#chat-workspace').isVisible());
   assert.ok(await settings.isVisible());
   assert.deepEqual(await page.locator('#chat-form').boundingBox(),before);
   await page.keyboard.press('Escape');
-  assert.ok(await settings.isHidden());
+  await settings.waitFor({state:'hidden'});
+  await view.locator('[data-picker="model"]').tap();
+  assert.ok(await page.locator('#chat-effort-row').isVisible());
+  await page.locator('#chat-effort + button').tap();
+  await page.getByRole('option',{name:'low',exact:true}).tap();
+  assert.equal(await page.locator('#chat-quick-effort').inputValue(),'low');
+  await button.tap();
+  await settings.waitFor({state:'hidden'});
+  await page.getByRole('option',{name:'xhigh',exact:true}).tap();
+  await view.locator('[data-picker="route"]').tap();
+  assert.ok(await page.locator('#chat-route + button').isVisible());
   await page.locator('#chat-prompt').fill('test');
+  await settings.waitFor({state:'hidden'});
   await page.evaluate(async () => { applyFontScale(150); await setLang('en',false); });
   assert.match(await button.getAttribute('aria-label'),/Reasoning effort.*xhigh/);
   assert.equal(await page.locator('#chat-prompt').inputValue(),'test');
@@ -84,4 +105,27 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
   assert.ok(rect.x >= 0 && rect.x+rect.width <= 375);
   await Promise.all([page.waitForResponse('**/api/chat'),page.locator('#chat-send').tap()]);
   assert.deepEqual(sent.map(({engine,effort})=>[engine,effort]),[['codex','xhigh']]);
+  await page.evaluate(()=>{
+    chatView = {sessionId:'saved',engine:'codex',machineId:'local',messages:[]};
+    renderChat();
+  });
+  await page.waitForFunction(()=>document.querySelector('#chat-quick-effort').value==='medium');
+  assert.deepEqual(await controls(),initial);
+  assert.ok(await button.isVisible());
+  // Check actual hit areas, including when stop and queue are visible together.
+  await page.setViewportSize({width:320,height:740});
+  for (const scale of [85,100,150]) {
+    const overlaps = await view.evaluate((line, size) => {
+      applyFontScale(size);
+      const stop = line.querySelector('#chat-stop'), send = line.querySelector('#chat-send');
+      stop.hidden = false; stop.className = 'btn stop-icon';
+      send.classList.remove('send-icon'); send.querySelector('span').textContent = 'Queue';
+      const rects = Array.from(line.querySelectorAll('.composer-picker, .chat-compose-footer > button'))
+        .filter(btn => btn.offsetWidth).map(btn => btn.getBoundingClientRect());
+      return rects.some((rect,i)=>i && rect.left < rects[i-1].right - .5 && rect.top < rects[i-1].bottom - .5);
+    },scale);
+    assert.equal(overlaps,false);
+  }
+  await page.evaluate(()=>{chatView.modelState.mode='terminal';paintChatModel(chatView);});
+  assert.ok(await button.isHidden());
 });

@@ -75,10 +75,10 @@
 [data-skin="glass"] :is(.chat-message, .bubble).assistant { border-end-start-radius:7px; }
 [data-skin="glass"] :is(.chat-message, .bubble).user { border-end-end-radius:7px; }
 [data-skin="glass"] .chat-compose.chat-dock { background:transparent; border-top-color:transparent; }
-[data-skin="glass"] :is(.chat-launch > .chat-compose, .composer-line) {
+[data-skin="glass"] .composer-line {
   border:1px solid var(--glass-rim); border-radius:20px; box-shadow:var(--glass-float);
 }
-[data-skin="glass"] :is(.chat-launch > .chat-compose, .composer-line):focus-within {
+[data-skin="glass"] .composer-line:focus-within {
   border-color:var(--accent); box-shadow:var(--glass-float), 0 0 0 2px var(--accent-glow);
 }
 [data-skin="glass"] .btn.primary, [data-skin="glass"] #chat-send, [data-skin="glass"] .library-header #newbtn {
@@ -110,7 +110,7 @@
       -webkit-backdrop-filter:blur(5px) saturate(1.18); backdrop-filter:blur(5px) saturate(1.18);
     }
   }
-  [data-skin="glass"] :is(.composer-line, .chat-launch > .chat-compose, #displayPanel, #session-actions, .panel-select-menu, .chat-links > section,
+  [data-skin="glass"] :is(.composer-line, #displayPanel, #session-actions, .panel-select-menu, .chat-links > section,
     .session-menu-actions, .conversation-finder[open]) {
     -webkit-backdrop-filter:blur(12px) saturate(1.18); backdrop-filter:blur(12px) saturate(1.18);
   }
@@ -142,7 +142,7 @@
     --glass-edge:none; --glass-lift:none; --glass-float:0 0 0 transparent;
   }
   [data-skin="glass"] body > #navrail, [data-skin="glass"] body:not([data-sidebar-preview="true"]) > #sidebar,
-  [data-skin="glass"] :is(.composer-line, .chat-launch > .chat-compose, #displayPanel, #session-actions, .panel-select-menu,
+  [data-skin="glass"] :is(.composer-line, #displayPanel, #session-actions, .panel-select-menu,
     .chat-links > section, .session-menu-actions, .conversation-finder[open], #modal, #wmodal),
   [data-skin="glass"] dialog::backdrop, [data-skin="glass"] #route-dialog::backdrop {
     -webkit-backdrop-filter:none; backdrop-filter:none;

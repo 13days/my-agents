@@ -1363,7 +1363,7 @@ ICONS.chevron = '<path d="m6 9 6 6 6-6"/>';
 ICONS.refresh = '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 8A7 7 0 0 1 18 7l2 3M4 14l2 3a7 7 0 0 0 11.9-1"/>';
 ICONS.sort = '<path d="M5 5h14M5 11h9M5 17h5m7-4v7m-3-3 3 3 3-3"/>';
 ICONS.plus = '<path d="M12 5v14M5 12h14"/>';
-ICONS.tune = '<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/>';
+ICONS.effort = '<path d="M3.4 18a10 10 0 1 1 17.2 0M12 14l5-6M5 18h14"/><circle cx="12" cy="14" r="1.4"/>';
 ICONS.machine = '<rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3m-5 0h10"/>';
 ICONS.model = '<path d="m12 2 9 5v10l-9 5-9-5V7Zm0 10 9-5m-9 5L3 7m9 5v10"/>';
 ICONS.account = '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="9" r="3"/><path d="M5.5 19a7 7 0 0 1 13 0"/>';
@@ -4261,26 +4261,31 @@ function chatCatalogKey(v) {
   // must not invalidate its defaults or issue a second identical lookup.
   return JSON.stringify([modelPreferencesRevision, v.engine, chatRouteChoice(v), routeInfo?.selected, routeInfo?.mode, v.switchMachine ? '' : v.sessionId || '', v.sessionId && v.machineId]);
 }
+function chatCatalogDefaults(v) {
+  const cached = $('#chat-model')?.modelDefault;
+  return cached && cached.key === chatCatalogKey(v) ? cached : null;
+}
 function chatDockSummary(v, route) {
   const live = !v.switchMachine && route?.running;
   const mode = chatModelMode(v);
   const state = v.modelState;
   const request = state && state.sessionId === v.sessionId && state.engine === v.engine && state.request;
-  const cached = $('#chat-model')?.modelDefault;
-  const catalog = cached && cached.key === chatCatalogKey(v) ? cached : null;
+  const catalog = chatCatalogDefaults(v);
   // The panel edits the next request, not the model recorded in the last transcript.
   const model = mode === 'panel'
     ? chatModelChoice(v) || catalog?.id || rt('跟随默认设置', 'Use default settings', '既定の設定に従う')
     : request?.responseModel || request?.model || request?.requestedModel || (live && route.model) ||
       (mode === 'terminal' && v.transcriptModel?.model);
-  const account = live ? route.accountName : !v.switchMachine && route?.pinName;
+  const chosen = v.switchMachine ? v.handoffAccount : !v.sessionId && v.accountId;
+  const selected = chosen && routeInfo?.accounts?.find(item => item.id === chosen);
+  const account = selected?.email || selected?.name || (live ? route.accountName : !v.switchMachine && route?.pinName);
   const folder = (!v.switchMachine && v.worktree?.repository) || v.cwd || '';
   const project = folder.split(/[\\/]/).filter(Boolean).pop();
   const workspace = !v.switchMachine && (v.worktree ? rt('独立工作区','Isolated workspace','独立した作業ツリー')
     : v.worktree === null && rt('原目录','Original folder','元のディレクトリ'));
   return {
     location: v.machineId || rt('电脑','Machine','マシン'),
-    model: [model || rt('模型','Model','モデル'), mode === 'panel' && (chatEffortChoice(v) || catalog?.effort)].filter(Boolean).join(' · '),
+    model: model || rt('模型','Model','モデル'),
     route: account || rt('代理','Proxy','プロキシ'),
     description: [engineLabel(v.engine), project, workspace].filter(Boolean).join(' · '),
   };
@@ -4294,7 +4299,7 @@ function compactPickerLabel(key, value) {
   return value;
 }
 
-function bindChatDock(v, panel, locationButton) {
+function bindChatDock(v, panel) {
   const context = document.createElement('div');
   context.className = 'composer-context';
   $('.composer-line').insertBefore(context, $('#chat-observed'));
@@ -4303,17 +4308,22 @@ function bindChatDock(v, panel, locationButton) {
   const controls = document.createElement('div');
   controls.className = 'composer-pickers';
   context.append(controls);
-  const buttons = { location:locationButton };
-  for (const key of ['model', 'route']) {
+  const buttons = {};
+  for (const key of ['location', 'model', 'route']) {
     if (key === 'route' && panel.querySelector('.chat-route').hidden) continue;
-    const button = locationButton.cloneNode(true);
-    button.removeAttribute('id');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('aria-controls', panel.id);
     buttons[key] = button;
   }
+  const locationButton = buttons.location;
+  locationButton.id = 'chat-location';
   panel.querySelector('.chat-route').append($('#chat-live'));
 
   locationButton.refreshSummary = () => {
     const values = chatDockSummary(v, routeOf(v.sessionId));
+    const machine = $('#chat-machine');
+    if (machine?.value && machine.value === v.machineId) values.location = machine.selectedOptions[0].dataset.name || machine.value;
     const titles = { location:values.description, model:ui(...panelCopy.model), route:ui(...panelCopy.preferredProxy) };
     for (const [key, button] of Object.entries(buttons)) {
       const label = button.querySelector('.picker-full'), compact = button.querySelector('.picker-short');
@@ -4331,8 +4341,12 @@ function bindChatDock(v, panel, locationButton) {
     if (!button || !button.isConnected || panel.hidden) return;
     const anchor = button.getBoundingClientRect(), origin = header.getBoundingClientRect();
     panel.style.setProperty('--anchor-x', (anchor.left + anchor.width / 2 - origin.left) + 'px');
-    panel.style.bottom = (origin.top - anchor.top + 8) + 'px';
-    panel.style.maxHeight = Math.max(0, anchor.top - shell.getBoundingClientRect().top - 18) + 'px';
+    const bounds = shell.getBoundingClientRect();
+    const above = anchor.top - bounds.top - 18, below = bounds.bottom - anchor.bottom - 18;
+    const down = above < 260 && below > above;
+    panel.style.bottom = down ? 'auto' : (origin.top - anchor.top + 8) + 'px';
+    panel.style.top = down ? (anchor.bottom - origin.top + 8) + 'px' : 'auto';
+    panel.style.maxHeight = Math.max(0, down ? below : above) + 'px';
   }
   const resize = new ResizeObserver(position);
   panel.closeDock = () => { if (!panel.hidden) show(''); };
@@ -4365,6 +4379,24 @@ function bindChatDock(v, panel, locationButton) {
     };
     controls.append(button);
   }
+  // The shortcut and the model popover share one preference and change handler.
+  const quick = document.createElement('select');
+  quick.id = 'chat-quick-effort';
+  quick.hidden = true;
+  quick.innerHTML = effortOptions();
+  quick.compactValue = option => {
+    const value = option?.value || option?.dataset.inherited;
+    return value ? rt('推理', 'Effort', '推論') + ' ' + value : rt('推理强度', 'Effort', '推論の強度');
+  };
+  buttons.model.after(quick);
+  enhanceChatPicker(quick);
+  const shortcut = quick.nextElementSibling;
+  shortcut.classList.add('composer-picker');
+  shortcut.insertAdjacentHTML('afterbegin', icon('effort'));
+  shortcut.addEventListener('click', panel.closeDock);
+  shortcut.addEventListener('keydown', e => {
+    if (['ArrowDown','ArrowUp','Home','End'].includes(e.key)) panel.closeDock();
+  });
   const escape = event => {
     if (event.key !== 'Escape' || event.defaultPrevented || !v.dockSection) return;
     const trigger = buttons[v.dockSection];
@@ -4379,28 +4411,28 @@ function bindChatDock(v, panel, locationButton) {
 function paintChatModel(v) {
   const editor = $('#chat-model-editor'), select = $('#chat-model'), status = $('#chat-model-status');
   if (!editor || !select || !status) return;
-  $('#chat-settings-toggle')?.refreshSummary?.();
+  $('#chat-location')?.refreshSummary?.();
   const mode = chatModelMode(v);
   editor.hidden = select.disabled = mode !== 'panel';
   syncChatPicker(select);
   const effort = $('#chat-effort');
   if (effort?.options?.length) {
     const row = $('#chat-effort-row');
-    row.hidden = effort.disabled = mode !== 'panel' || !supportsChatEffort(v.engine);
     const name = rt('推理强度', 'Reasoning effort', '推論の強度');
-    const label = row.querySelector('.effort-label');
-    label.textContent = name;
-    label.dataset.short = rt('推理', 'Effort', '推論');
-    effort.setAttribute('aria-label', name);
-    const defaults = select.modelDefault;
-    const inherited = defaults && defaults.key === chatCatalogKey(v) && defaults.effort;
-    effort.options[0].textContent = [rt('默认', 'Default', '既定'), inherited].filter(Boolean).join(' · ');
-    effort.options[0].dataset.short = inherited || rt('默认', 'Default', '既定');
-    effort.value = chatEffortChoice(v);
-    syncChatPicker(effort);
+    row.querySelector('label').textContent = name;
+    row.hidden = mode !== 'panel' || !supportsChatEffort(v.engine);
+    const inherited = chatCatalogDefaults(v)?.effort || '';
+    const choice = chatEffortChoice(v);
+    for (const control of [effort, $('#chat-quick-effort')]) {
+      control.hidden = control.disabled = row.hidden;
+      control.setAttribute('aria-label', name);
+      control.options[0].textContent = [rt('默认', 'Default', '既定'), inherited].filter(Boolean).join(' · ');
+      control.options[0].dataset.inherited = inherited;
+      control.value = choice;
+    }
   }
   const label = $('.chat-model-heading label');
-  label.textContent = select.compactValue ? rt('模型列表', 'Model list', 'モデル一覧') : mode === 'panel' ? rt('下一轮请求模型', 'Next request model', '次のリクエストのモデル') : rt('会话模型', 'Session model', '会話のモデル');
+  label.textContent = mode === 'panel' ? rt('下一轮请求模型', 'Next request model', '次のリクエストのモデル') : rt('会话模型', 'Session model', '会話のモデル');
   const heading = mode === 'terminal' ? rt('跟随终端', 'Follows terminal', '端末に従う') : mode === 'unknown' ? rt('暂时无法确认执行方式', 'Execution mode unavailable', '実行方法を確認できません')
     : mode === 'loading' ? rt('正在确认会话…', 'Checking session…', '会話を確認中…') : '';
   const state = v.modelState;
@@ -5127,9 +5159,9 @@ function paintChatTrail(v) {
   trail.onclick = event => {
     const field = event.target.closest('button')?.dataset.field;
     if (!field) return;
-    if ($('#chat-settings-panel')?.hidden || $('#chat-settings-panel')?.dataset.picker !== 'location') $('#chat-settings-toggle').click();
+    if ($('#chat-settings-panel')?.hidden || $('#chat-settings-panel')?.dataset.picker !== 'location') $('#chat-location').click();
     const select = document.getElementById(field);
-    (select?.closest('.panel-select')?.querySelector('.panel-select-trigger') || select || $('#chat-settings-toggle')).focus();
+    (select?.closest('.panel-select')?.querySelector('.panel-select-trigger') || select || $('#chat-location')).focus();
   };
 }
 function chatDetailButton() {
@@ -5137,7 +5169,7 @@ function chatDetailButton() {
 }
 function mountChatToolbar() {
   if (sessionActions.matches(':popover-open')) sessionActions.hidePopover();
-  const actions = $('#render .chat-shell:not(.chat-launch) .chat-settings > .chat-top-actions');
+  const actions = $('#render .chat-settings > .chat-top-actions');
   $('#chat-toolbar').replaceChildren(...(actions ? [actions] : []));
   if (actions) paintChatTrail(chatView);
 }
@@ -5391,7 +5423,7 @@ function paintRoutes() {
     chip.hidden = !name;
     chip.textContent = name ? [running ? rt('本次请求', 'Current request', '今回のリクエスト') : rt('最近使用', 'Last used', '最近使用'), info.fallback && rt('备用', 'Fallback', '予備'), name].filter(Boolean).join(' · ') : '';
     chip.title = info ? [info.model, info.lastStatus && 'HTTP ' + info.lastStatus].filter(Boolean).join(' · ') : '';
-    $('#chat-settings-toggle')?.refreshSummary?.();
+    $('#chat-location')?.refreshSummary?.();
     updateChatStopControl(chatView);
     if (chatView.settingsOpen) refreshChatModelState(chatView);
     const sel = $('#chat-route');
@@ -5556,7 +5588,7 @@ window.addEventListener('resize', closePanelSelects);
 document.addEventListener('scroll', closePanelSelects, true);
 
 document.addEventListener('pointerdown', event => {
-  if (!event.target.closest('#chat-settings-panel,#chat-settings-toggle,.composer-pickers,#chat-trail,.panel-select-menu')) {
+  if (!event.target.closest('#chat-settings-panel,.composer-pickers,#chat-trail,.panel-select-menu')) {
     $('#chat-settings-panel')?.closeDock?.();
   }
 });
@@ -5742,17 +5774,16 @@ async function loadChatExecution(v) {
     const folder = $('#chat-launch-folder');
     const syncProjects = () => {
       if (folder) {
-        const mapped = data.config.projects.find(item => item.id === v.workspaceId);
-        folder.querySelector('span').textContent = mapped?.name || v.cwd.split(/[\\/]/).filter(Boolean).pop() || rt('默认文件夹', 'Default folder', '既定のフォルダー');
+        paintChatTrail(v);
         folder.title = v.cwd; folder.disabled = !data.machines.find(item => item.id === machine.value)?.online;
       }
       project.innerHTML = `<option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option>` + data.config.projects.map(item => `<option value="${esc(item.id)}"${item.id === v.workspaceId ? ' selected' : ''}${item.paths[machine.value] ? '' : ' disabled'}>${esc(item.name)}${item.paths[machine.value] ? '' : ' · ' + esc(rt('此机器未配置目录', 'No path on this machine', 'このマシンにディレクトリが未設定'))}</option>`).join('');
-      $('#chat-settings-toggle')?.refreshSummary?.();
+      $('#chat-location')?.refreshSummary?.();
       project.disabled = !!v.busy; syncChatPicker(machine); syncChatPicker(project);
     };
     const renderExecutionLabels = () => {
       const id = v.machineId;
-      machine.innerHTML = data.machines.map(item => `<option value="${esc(item.id)}"${item.id === id ? ' selected' : ''}${!item.online && item.id !== id ? ' disabled' : ''}>${esc(item.label || item.id)}${v.sessionId && item.label && item.label.toLowerCase() !== item.id.toLowerCase() ? ' (' + esc(item.id) + ')' : ''}${item.online ? '' : ' · ' + esc(rt('未连接', 'Disconnected', '未接続'))}</option>`).join('');
+      machine.innerHTML = data.machines.map(item => `<option data-name="${esc(item.label || item.id)}" value="${esc(item.id)}"${item.id === id ? ' selected' : ''}${!item.online && item.id !== id ? ' disabled' : ''}>${esc(item.label || item.id)}${v.sessionId && item.label && item.label.toLowerCase() !== item.id.toLowerCase() ? ' (' + esc(item.id) + ')' : ''}${item.online ? '' : ' · ' + esc(rt('未连接', 'Disconnected', '未接続'))}</option>`).join('');
       if (!Array.from(machine.options).some(option => option.value === id)) machine.add(new Option(id, id));
       machine.value = id; machine.disabled = !!v.busy;
       $('#chat-execution-hint').textContent = v.sessionId ? rt('切换机器、项目或引擎后，下次发送会接续到新会话。', 'Changing the machine, project or engine continues in a new session on your next send.', 'マシン、プロジェクト、エンジンの変更は次の送信時に新しい会話で引き継がれます。') : '';
@@ -5929,8 +5960,6 @@ function refreshChatLanguage(v, position = null) {
   position ||= captureChatPosition(box);
   v.language = lang;
   if (!v.sessionId) $('#title').firstChild.textContent = newBtnLabel('sessions');
-  const panel = $('#chat-settings-panel');
-  if (!panel.hasAttribute('data-picker')) $('#chat-settings-toggle span').textContent = rt('设置', 'Settings', '設定');
   if ($('#chat-replay')) $('#chat-replay').textContent = replayLabel();
   if ($('#chat-older')) $('#chat-older').textContent = rt('加载更早的消息', 'Load earlier messages', '以前のメッセージを読み込む');
   box.inputNavigator?.refresh();
@@ -5983,55 +6012,6 @@ function launchHeading() {
     <h2 data-i18n="launch"></h2></div>`;
 }
 
-function launchContext() {
-  return `<div class="chat-launch-context">
-    <div class="launch-machine"></div><i aria-hidden="true">/</i>
-    <button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">
-      ${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}
-    </button>
-  </div>`;
-}
-
-function bindChatLaunch(v, panel, toggle) {
-  const form = $('#chat-form'), context = $('.chat-launch-context');
-  const machine = $('#chat-machine'), engine = $('#chat-engine-picker'), model = $('#chat-model'), effort = $('#chat-effort');
-  form.prepend(panel.parentElement);
-  $('.launch-machine').append(machine);
-  context.append(toggle);
-  toggle.innerHTML = icon('tune') + '<span></span>';
-  toggle.querySelector('span').textContent = rt('设置', 'Settings', '設定');
-  panel.prepend($('#chat-workspace'));
-  // Keep one set of controls and event handlers for launch and subsequent turns.
-  $('.launch-model').append(model, $('#chat-effort-row'));
-  model.compactValue = option => option?.value || model.modelDefault?.id || rt('默认模型', 'Default model', '既定のモデル');
-  effort.compactValue = option => option?.value || option?.dataset.short;
-  for (const select of [machine, engine, model, effort]) enhanceChatPicker(select);
-  const trigger = select => select.parentElement.querySelector('.panel-select-trigger');
-  trigger(machine).insertAdjacentHTML('afterbegin', icon('machine'));
-  trigger(engine).dataset.short = engineLabel(v.engine, true);
-  trigger(effort).insertAdjacentHTML('afterbegin', '<span class="effort-label"></span>');
-  const show = open => {
-    panel.hidden = !open;
-    toggle.setAttribute('aria-expanded', String(open));
-    if (open) {
-      paintChatModel(v);
-      loadChatModels();
-      panel.scrollTop = 0;
-      panel.scrollIntoView({block:'nearest'});
-    }
-  };
-  panel.closeDock = () => show(false);
-  toggle.onclick = () => show(panel.hidden);
-  panel.onkeydown = toggle.onkeydown = event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || panel.hidden) return;
-    event.preventDefault();
-    show(false);
-    toggle.focus({preventScroll:true});
-  };
-  $('#chat-prompt').addEventListener('focus', panel.closeDock);
-  show(false);
-}
-
 function renderChat(position = null) {
   chatScrollObserver?.disconnect();
   $('#chat-settings-panel')?.closeDock?.();
@@ -6043,31 +6023,30 @@ function renderChat(position = null) {
   const routeHint = v.engine === 'codex' ? 'sessionProxy' : 'preferredProxyHint';
   const detail = existing ? chatDetailButton() : '';
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel())}</button>` : '';
-  const chatStatus = `${launch ? '' : '<span id="chat-observed" role="status" hidden></span>'}<span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
+  const chatStatus = `<span id="chat-observed" role="status" hidden></span><span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? launchHeading() : ''}
-    <header class="chat-settings">${launch ? launchContext() : ''}<div class="chat-top-actions">${existing ? `<button type="button" class="session-tool" id="chat-activity-toggle" hidden>${icon('inspector')}<span></span></button>` : ''}${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section tabindex="-1"><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
+    <header class="chat-settings"><div class="chat-top-actions">${existing ? `<button type="button" class="session-tool" id="chat-activity-toggle" hidden>${icon('inspector')}<span></span></button>` : ''}${detail}<details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section tabindex="-1"><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
-      ${launch ? '' : `<div class="chat-field"><span data-i18n="engine"></span>${engine}</div>`}
+      ${launch ? `<button class="chat-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span data-i18n="chooseFolder"></span></button>` : ''}
+      <div class="chat-field"><span data-i18n="engine"></span>${engine}</div>
       <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-editor"><select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select>
-        <div id="chat-effort-row" hidden>${launch ? '' : '<label class="effort-label" for="chat-effort"></label>'}<select id="chat-effort">${effortOptions()}</select></div>
+        <div id="chat-effort-row" hidden><label for="chat-effort"></label><select id="chat-effort">${effortOptions()}</select></div>
         <small id="chat-model-hint" role="status"></small></div><div id="chat-model-status" role="status" hidden></div></div>
       <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span data-i18n="${routeLabel}"></span><select id="chat-route" data-i18n-aria-label="${routeLabel}" data-i18n-title="${routeHint}">${routeOptions(chatRouteChoice(v))}</select></div>
       <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
       <small id="chat-execution-hint"></small>
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"><div class="chat-transcript"></div></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" data-i18n-title="top" data-i18n-aria-label="top">↑</button><button type="button" id="chat-scroll-bottom" data-i18n-title="bottom" data-i18n-aria-label="bottom">↓</button></div></div>
-    <form class="chat-compose${launch ? '' : ' chat-dock'}" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" data-i18n-aria-label="resize" aria-controls="chat-prompt" data-i18n-title="resizeHint"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending data-i18n="clearPending"></button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p data-i18n="clearExplanation"></p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel data-i18n="cancel"></button><button type="button" class="btn" data-queue-accept data-i18n="confirmClear"></button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div>${launch ? '' : '<div class="composer-line">'}<textarea data-i18n-aria-label="message" data-i18n-title="keyboard" autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" data-i18n-placeholder="${existing ? 'continuePrompt' : 'newPrompt'}"></textarea>${launch ? '' : chatStatus}
-      <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${icon(launch ? 'plus' : 'attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>${launch ? enginePicker : ''}${launch ? chatStatus : ''}${launch ? '<div class="launch-model"></div>' : ''}<button type="button" class="btn" id="chat-stop" hidden></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
-    ${launch ? '' : '</div>'}</form>
+    <form class="chat-compose chat-dock" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" data-i18n-aria-label="resize" aria-controls="chat-prompt" data-i18n-title="resizeHint"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending data-i18n="clearPending"></button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p data-i18n="clearExplanation"></p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel data-i18n="cancel"></button><button type="button" class="btn" data-queue-accept data-i18n="confirmClear"></button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><div class="composer-line"><textarea data-i18n-aria-label="message" data-i18n-title="keyboard" autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" data-i18n-placeholder="${existing ? 'continuePrompt' : 'newPrompt'}"></textarea>${chatStatus}
+      <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden><button type="button" class="btn" id="chat-stop" hidden></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
+    </div></form>
   </section>`;
   applyPanelCopy($('#render'));
   v.language = lang;
   if (!launch) bindChatComposerSize(v,$('#chat-prompt'),$('#chat-resize'));
   mountChatToolbar();
-  const settingsPanel = $('#chat-settings-panel'), settingsToggle = $('#chat-settings-toggle');
-  if (launch) bindChatLaunch(v, settingsPanel, settingsToggle);
-  else bindChatDock(v, settingsPanel, settingsToggle);
+  bindChatDock(v, $('#chat-settings-panel'));
   loadChatExecution(v);
   enhanceChatPicker($('#chat-route'));
   enhanceChatPicker($('#chat-model'));
@@ -6157,7 +6136,7 @@ function renderChat(position = null) {
     }
   };
   paintRoutes();
-  $('#chat-effort').onchange = e => {
+  $('#chat-effort').onchange = $('#chat-quick-effort').onchange = e => {
     if (chatModelMode(v) !== 'panel') return;
     applyLiveEffort(v, e.target.value);
     paintChatModel(v);
@@ -6383,7 +6362,7 @@ function startChatHistoryFollow(v) {
       } else {
         messages = mergeFollowedMessages(v.messages, data.messages);
       }
-      if (data.transcriptModel) { v.transcriptModel = data.transcriptModel; if (v.settingsOpen) paintChatModel(v); else $('#chat-settings-toggle')?.refreshSummary?.(); }
+      if (data.transcriptModel) { v.transcriptModel = data.transcriptModel; if (v.settingsOpen) paintChatModel(v); else $('#chat-location')?.refreshSummary?.(); }
       const box = $('#chat-messages'), transcript = box.firstElementChild;
       const prefix = globalThis.ChatTimeline?.prefix(transcript, v.messages, messages) || 0;
       if ((prefix === messages.length && prefix === v.messages.length && (v.historyBefore || 0) === (data.historyBefore || 0)) ||
@@ -6879,7 +6858,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (workspace) {
           workspace.innerHTML = chatWorkspaceControl(v, true);
           applyPanelCopy(workspace);
-          $('#chat-settings-toggle')?.refreshSummary?.();
+          $('#chat-location')?.refreshSummary?.();
         }
       }
       v.liveId = payload.sessionId; v.lastReplayJobId = payload.jobId; resolveReady(); updateChatSendState(v); refreshRoutes();

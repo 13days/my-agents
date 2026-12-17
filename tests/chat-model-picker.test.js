@@ -177,11 +177,13 @@ test('composer and picker share the next model, not a transcript alias or forced
   delete data.sharedDefault; await ctx.loadChatModels(true); assert.equal(model(),'fallback');
   data.preferredEffort = 'high'; data.sharedEffort = 'medium';
   await ctx.loadChatModels(true);
-  assert.equal(model(),'fallback · high');
+  assert.equal(model(),'fallback');
+  const effort = () => ctx.chatEffortChoice(v) || ctx.chatCatalogDefaults(v)?.effort;
+  assert.equal(effort(),'high');
   assert.equal(ctx.chatEffortChoice(v),'', 'showing the default must not pin it to this session');
-  ctx.saveChatEffort(v,'xhigh'); assert.equal(model(),'fallback · xhigh');
+  ctx.saveChatEffort(v,'xhigh'); assert.equal(effort(),'xhigh');
   ctx.saveChatEffort(v,''); delete data.preferredEffort;
-  await ctx.loadChatModels(true); assert.equal(model(),'fallback · medium');
+  await ctx.loadChatModels(true); assert.equal(effort(),'medium');
   vm.runInContext('modelPreferencesRevision++',ctx);
   assert.equal(model(),'跟随默认设置');
   v.modelState.mode = 'terminal'; assert.equal(model(),'previous');
