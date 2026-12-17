@@ -2,12 +2,13 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const { createReceivers, channelOf, defaults } = require('./im-receivers');
 const { performance } = require('perf_hooks');
 const { atomicWriteFile, atomicWriteJson } = require('./safe-fs');
 
 const load = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 function atomic(file, value) { atomicWriteJson(file, value, { spaces: 2, trailingNewline: true, mode: 0o600, dirMode: 0o700 }); }
-function createCluster({ dir, config, network, gateway = { start: async () => {}, stop: async () => {} }, canTransfer = () => true, ownedSessions = () => [], now = Date.now, monotonicNow = () => performance.now(), random = Math.random, heartbeatMs = 1000, electionMinMs = 6000, leaseMs = 12000, log = console }) {
+function createCluster({ dir, config, network, gateway = { start: async () => {}, stop: async () => {} }, canTransfer = () => true, ownedSessions = () => [], now = Date.now, monotonicNow = () => performance.now(), random = Math.random, heartbeatMs = 1000, electionMinMs = 6000, leaseMs = 12000, receiverStableMs = leaseMs, log = console }) {
   const stateFile = path.join(dir, 'panel-cluster-state.json');
   const members = config.members || [], self = members.find(item => item.id === config.nodeId);
   if (!self) throw new Error('本机不在集群成员列表中');
@@ -43,7 +44,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   // Additional Feishu bots replicate with the primary one so a new leader brings all of them up.
   const botName = /^panel-feishu-bot-cli_[\w-]{4,100}(-state)?\.json$/;
   const syncable = name => baseNames.includes(name) || botName.test(name);
-  const syncNames = () => { let names = []; try { names = fs.readdirSync(dir).filter(name => botName.test(name)); } catch {} return [...baseNames, ...names]; };
+  const syncNames = () => [...baseNames, ...fs.readdirSync(dir).filter(name => botName.test(name))];
   let snapshotCache = null;
   const localSnapshot = () => {
     const names = syncNames();
@@ -53,11 +54,14 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
       if (st) sigParts.push(`${name}:${st.ino}:${st.size}:${st.mtimeMs}`);
     }
     const sig = sigParts.join('|');
-    if (snapshotCache && snapshotCache.sig === sig && snapshotCache.term === saved.term) return snapshotCache.snapshot;
-    const files = Object.fromEntries(names.flatMap(name => { try { return [[name, fs.readFileSync(path.join(dir, name), 'utf8')]]; } catch { return []; } }));
+    if (snapshotCache && snapshotCache.snapshot.imVersions === saved.imVersions && snapshotCache.sig === sig && snapshotCache.term === saved.term) return snapshotCache.snapshot;
+    const files = Object.fromEntries(names.flatMap(name => {
+      try { return [[name, fs.readFileSync(path.join(dir, name), 'utf8')]]; }
+      catch (error) { if (error.code !== 'ENOENT') throw error; return []; }
+    }));
     const checksum = crypto.createHash('sha256').update(JSON.stringify(files)).digest('hex');
-    if (checksum !== snapshotChecksum) { persist({ snapshotIndex: saved.snapshotIndex + 1 }); snapshotChecksum = checksum; }
-    const snapshot = { term: saved.term, index: saved.snapshotIndex, checksum, files };
+    if (checksum !== snapshotChecksum || snapshotCache?.snapshot.imVersions !== saved.imVersions) { persist({ snapshotIndex: saved.snapshotIndex + 1 }); snapshotChecksum = checksum; }
+    const snapshot = { term: saved.term, index: saved.snapshotIndex, checksum, files, imVersions: saved.imVersions };
     snapshotCache = { sig, term: saved.term, snapshot };
     return snapshot;
   };
@@ -65,10 +69,10 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     if (!snapshot || snapshot.term < saved.term || snapshot.index <= saved.snapshotIndex) return false;
     if (crypto.createHash('sha256').update(JSON.stringify(snapshot.files || {})).digest('hex') !== snapshot.checksum) throw new Error('集群快照校验失败');
     for (const [name, content] of Object.entries(snapshot.files || {})) { if (!syncable(name) || typeof content !== 'string') throw new Error('集群快照文件无效'); JSON.parse(content); }
-    for (const name of syncNames()) if (botName.test(name) && !(name in (snapshot.files || {}))) fs.rmSync(path.join(dir, name), { force: true });
-    for (const [name, content] of Object.entries(snapshot.files || {})) atomicWriteFile(path.join(dir, name), content, { mode: 0o600, dirMode: 0o700 });
+    receivers.applySnapshot(snapshot.files || {}, snapshot.imVersions);
+    for (const [name, content] of Object.entries(snapshot.files || {})) if (!channelOf(name)) atomicWriteFile(path.join(dir, name), content, { mode: 0o600, dirMode: 0o700 });
     snapshotCache = null;
-    persist({ snapshotIndex: snapshot.index }); snapshotChecksum = snapshot.checksum; await gateway.reload?.(); return true;
+    persist({ snapshotIndex: snapshot.index }); snapshotChecksum = snapshot.checksum; if (!gateway.channels) await gateway.reload?.(); return true;
   };
   // One snapshot transfer per follower at a time, with a timeout sized to the payload. On a slow link
   // (e.g. a laptop on VPN) a fixed 3s timeout re-sent the full snapshot every heartbeat, stacking
@@ -82,7 +86,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     const known = followerManifests.get(id) || {};
     const changed = Object.fromEntries(Object.entries(snapshot.files || {}).filter(([name]) => known[name] !== manifest[name]));
     const data = zlib.gzipSync(Buffer.from(JSON.stringify(changed))).toString('base64');
-    return { payload: { term: snapshot.term, index: snapshot.index, checksum: snapshot.checksum, codec: 'gzip-delta', manifest, data }, manifest };
+    return { payload: { term: snapshot.term, index: snapshot.index, checksum: snapshot.checksum, codec: 'gzip-delta', manifest, data, imVersions: snapshot.imVersions }, manifest };
   };
   const pushSnapshot = (id, snapshot, delta = false) => {
     if (snapshotPushes.has(id)) return;
@@ -109,7 +113,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
       if (typeof text !== 'string' || hashOf(text) !== hash) throw Object.assign(new Error('本地快照文件与主节点不一致'), { needFull: true });
       files[name] = text;
     }
-    return { term: snapshot.term, index: snapshot.index, checksum: snapshot.checksum, files };
+    return { term: snapshot.term, index: snapshot.index, checksum: snapshot.checksum, files, imVersions: snapshot.imVersions };
   };
   // Do not expose an unpersisted vote/ACK if a write fails.
   function persist(patch) {
@@ -123,7 +127,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     if (saved.promisedLeader !== id || saved.promisedMs !== ms) persist({ promisedLeader: id, promisedMs: ms });
     promisedUntil = monotonicNow() + ms;
   }
-  const gatewayStop = async () => { if (role === 'leader') role = 'fenced'; leaseUntil = 0; clearTimeout(leaseTimer); await gateway.stop(); };
+  const gatewayStop = async () => { if (role === 'leader') role = 'fenced'; leaseUntil = 0; clearTimeout(leaseTimer); await receivers.stop(); if (!gateway.channels) await gateway.stop(); };
   const runCampaign = opts => { campaign(opts).catch(error => { campaigning = false; resetElection(); log.warn?.('集群选主异常：' + error.message); }); };
   const resetElection = () => {
     clearTimeout(timer);
@@ -132,6 +136,10 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     timer = setTimeout(() => runCampaign(), delay); timer.unref?.();
   };
   const validLeader = () => !stopped && role === 'leader' && monotonicNow() < leaseUntil;
+  const receivers = createReceivers({ dir, config, network, gateway, leaseMs, stableMs: receiverStableMs, clock: monotonicNow,
+    state: () => saved, persist, isLeader: validLeader, leader: () => leaderId, promised, eligible, quorum, log,
+    // Our implicit vote must survive restart while a delegated grant could still be live.
+    promiseSelf: () => acknowledge(config.nodeId, leaseMs) });
   const watchLease = () => {
     clearTimeout(leaseTimer);
     const term = saved.term;
@@ -158,18 +166,28 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     try {
     const snapshot = localSnapshot();
     owners = mergeOwners();
-    const message = { term: saved.term, leaderId: config.nodeId, leaseMs, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase(), owners };
+    const message = { term: saved.term, leaderId: config.nodeId, leaseMs, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase(), owners, im: receivers.message() };
     const results = await network.broadcast('cluster.heartbeat', message, { timeout: Math.min(Math.floor(leaseMs / 3), 2000) });
     const higher = Math.max(saved.term, ...results.filter(r => r.status === 'fulfilled').map(r => Number(r.value.value?.term) || 0));
     if (await observeTerm(higher) || stopped || role !== 'leader' || saved.term !== roundTerm) return;
+    const imAcks = new Map();
     let acks = 1;
     rounds.push({ at: now(), ms: Math.round(monotonicNow() - startedAt), results: results.map(r => r.status === 'fulfilled' ? `${r.value.id}:${r.value.value?.accepted === false ? 'rejected@' + r.value.value?.term : 'ok'}` : 'error:' + String(r.reason?.message || r.reason).slice(0, 60)) }); if (rounds.length > 12) rounds.shift();
-    for (const result of results) if (result.status === 'fulfilled' && result.value.value?.term === saved.term && result.value.value.accepted !== false && voters.some(v => v.id === result.value.id)) { acks++; peerReports.set(result.value.id, { gateway: result.value.value.gateway, at: now() }); if (Array.isArray(result.value.value.owned)) ownedReports.set(result.value.id, { sessions: result.value.value.owned, at: now() }); if ((result.value.value.snapshotIndex || 0) < snapshot.index) pushSnapshot(result.value.id, snapshot, result.value.value.snapshotCodec === 2); }
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue;
+      const { id, value } = result.value;
+      if (value?.term !== saved.term || value.accepted === false || !voters.some(v => v.id === id)) continue;
+      acks++; imAcks.set(id, value.im);
+      peerReports.set(id, { gateway: value.gateway, at: now() });
+      if (Array.isArray(value.owned)) ownedReports.set(id, { sessions: value.owned, at: now() });
+      if ((value.snapshotIndex || 0) < snapshot.index) pushSnapshot(id, snapshot, value.snapshotCodec === 2);
+    }
     if (acks >= quorum) {
       leaseUntil = startedAt + leaseMs;
       if (monotonicNow() >= leaseUntil) { stepDown('heartbeat_slower_than_lease'); await gatewayStop(); role = 'follower'; resetElection(); return; }
       role = 'leader'; watchLease();
-      Promise.resolve().then(() => { if (validLeader()) return gateway.start(); }).catch(e => log.warn?.('飞书 Leader 启动失败：' + e.message));
+      if (gateway.channels) receivers.renew(imAcks, leaseUntil);
+      else Promise.resolve().then(() => { if (validLeader()) return gateway.start(); }).catch(e => log.warn?.('飞书 Leader 启动失败：' + e.message));
     } else if (monotonicNow() >= leaseUntil) { stepDown(`acks ${acks}/${quorum}: ` + JSON.stringify(outcome(results.map(r => r.status === 'fulfilled' ? { ...r, value: { id: r.value.id, value: { ...r.value.value, granted: r.value.value?.accepted !== false } } } : r)))); await gatewayStop(); role = 'follower'; leaderId = ''; resetElection(); }
     } finally { heartbeatBusy = false; }
   }
@@ -223,7 +241,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     peerReports.set(request.leaderId, { gateway: request.gateway, at: now() });
     leaderId = request.leaderId; role = self.witness ? 'witness' : 'follower'; lastLeaderAt = monotonicNow(); resetElection();
     if (request.owners && typeof request.owners === 'object') owners = request.owners;
-    return { term: saved.term, accepted: true, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase(), snapshotCodec: 2, owned: ownedNow() };
+    return { term: saved.term, accepted: true, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase(), snapshotCodec: 2, owned: ownedNow(), im: receivers.ack(request.im) };
   });
   network.handle('cluster.snapshot', async (from, snapshot) => {
     if (!(from === leaderId && role !== 'leader' && snapshot.term === saved.term)) return { term: saved.term, applied: false, snapshotIndex: saved.snapshotIndex };
@@ -259,7 +277,10 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     // heard from us would refuse a pre-vote, and a target one snapshot behind would lose every
     // vote, so without this the next leader was whoever won a later election, often us again.
     const term = saved.term;
+    if (gateway.channels) await receivers.drain();
+    if (!validLeader() || term !== saved.term) throw new Error('主节点已切换，请重试');
     preferred = target; await gatewayStop();
+    if (saved.promisedLeader === config.nodeId) { persist({ promisedLeader: '', promisedMs: 0 }); promisedUntil = 0; }
     if (stopped || saved.term !== term || role !== 'fenced') throw new Error('主节点已切换，请重试');
     role = 'follower'; leaderId = ''; clearTimeout(timer);
     try {
@@ -282,7 +303,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   }
   function status() {
     const online = new Set([config.nodeId, ...network.connected()]);
-    const hasQuorum = validLeader() || !!leaderId && monotonicNow() - lastLeaderAt < leaseMs;
+    const hasQuorum = validLeader() || !!leaderId && leaderId !== config.nodeId && monotonicNow() - lastLeaderAt < leaseMs;
     const leader = validLeader() ? config.nodeId : hasQuorum ? leaderId : '';
     const onlineVoters = voters.filter(item => online.has(item.id)).length;
     return { enabled: true, clusterId: config.clusterId, nodeId: config.nodeId, role, leader, term: saved.term,
@@ -310,7 +331,13 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     const owner = owners[sessionId] || '';
     return owner && members.some(item => item.id === owner) ? owner : '';
   }
-  return { start, stop, status, transfer, campaign, canStart: validLeader, ownerOf, owners: () => ({ ...owners }) };
+  return { start, stop, status, transfer, campaign, canStart: validLeader, canReceive: receivers.owner,
+    imReceivers: receivers.settings, receiver: receivers.active, imChanged: receivers.changed, flushIM: receivers.flush, ownerOf, owners: () => ({ ...owners }) };
 }
-function createStandalone(gateway) { return { ownerOf: () => '', owners: () => ({}), start: () => gateway.start(), stop: () => gateway.stop(), status: () => ({ enabled: false, role: 'leader', leader: 'local', automaticFailover: false, members: [] }), transfer: async () => { throw new Error('未配置集群'); }, canStart: () => true }; }
+function createStandalone(gateway) { return {
+  canReceive: () => true, receiver: () => 'local', imChanged() {}, async flushIM() {},
+  async imReceivers(patch) {
+    if (patch !== undefined) throw Object.assign(new Error('未配置集群'), { status: 409 });
+    return { ...defaults, active: { feishu: 'local', wecom: 'local' }, enabled: false, machines: [{ id: 'local', label: '本机', online: true }] };
+  }, ownerOf: () => '', owners: () => ({}), start: () => gateway.start(), stop: () => gateway.stop(), status: () => ({ enabled: false, role: 'leader', leader: 'local', automaticFailover: false, members: [] }), transfer: async () => { throw new Error('未配置集群'); }, canStart: () => true }; }
 module.exports = { createCluster, createStandalone };

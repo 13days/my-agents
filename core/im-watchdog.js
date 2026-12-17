@@ -1,4 +1,4 @@
-// Keeps Feishu answering. On the IM leader, every interval it checks that every bot is connected
+// Keeps Feishu answering. On the current Feishu receiver, every interval it checks that every bot is connected
 // (reconnecting the ones that are not) and that machines bound to conversations can execute.
 // Problems that persist across two checks are reported to the owner from any bot that is still
 // connected; recovery is reported once. Feishu does not deliver bot-sent messages to other bots,
@@ -10,6 +10,7 @@ function createImWatchdog({ bots, leadership = () => true, machines = () => [], 
     const problems = [];
     for (const bot of bots.bots()) {
       if (!bot.enabled || bot.phase === 'connected') continue;
+      if (!leadership()) return last = { at: now(), problems: [], skipped: true };
       try { await bots.bot(bot.appId)?.start(); } catch {}
       const after = bots.bots().find(item => item.appId === bot.appId);
       if (after?.phase !== 'connected') problems.push({ key: 'bot:' + bot.appId, text: `机器人 ${bot.appId} 未连接（${after?.lastError || after?.phase || '未知'}），已尝试重连` });
@@ -33,6 +34,7 @@ function createImWatchdog({ bots, leadership = () => true, machines = () => [], 
   async function notify(text) {
     const to = owner(); if (!to) return false;
     for (const bot of bots.bots().filter(item => item.phase === 'connected').sort((a, b) => Number(b.primary) - Number(a.primary))) {
+      if (!leadership()) return false;
       try { await bots.bot(bot.appId).notify(to, text); return true; } catch (error) { log.warn?.('健康提醒发送失败：' + error.message); }
     }
     return false;

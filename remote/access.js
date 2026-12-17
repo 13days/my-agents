@@ -65,8 +65,14 @@ function createAgentAccess(dir, now = Date.now) {
     save(rows.map(item => item.id === row.id ? next : item));
     return publicGrant(next);
   }
+  function requirePaired(row) {
+    if (!row?.pairedAt || !row.tokenHash) throw fail(401,'Agent 凭证无效或已撤销');
+    if (row.tokenExpiresAt && row.tokenExpiresAt <= now()) throw fail(401,'Agent 凭证已过期，请重新配对');
+    return row;
+  }
   return {
     list: () => valid().map(publicGrant),
+    pairedGrant: id => publicGrant(requirePaired(load().find(item => item.id === id))),
     issue({
       name, role, workspaceId = '', tokenTtlSeconds, operationGroups, allowedMachines, allowedEngines,
       maxConcurrentJobs, canReadTranscript, canReadToolOutput, canSendIM, rules,
@@ -128,9 +134,7 @@ function createAgentAccess(dir, now = Date.now) {
     authenticate(token) {
       const hash = digest(token);
       const rows = load();
-      const row = rows.find(item => item.tokenHash === hash);
-      if (!row) throw fail(401,'Agent 凭证无效或已撤销');
-      if (row.tokenExpiresAt && row.tokenExpiresAt <= now()) throw fail(401,'Agent 凭证已过期，请重新配对');
+      const row = requirePaired(rows.find(item => item.tokenHash === hash));
       const ts = now();
       if (!row.lastUsedAt || ts - row.lastUsedAt >= 60000) {
         try { save(rows.map(item => item.id === row.id ? { ...item, lastUsedAt: ts } : item)); } catch {}

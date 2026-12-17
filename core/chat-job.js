@@ -2,6 +2,16 @@
 const { projectStandardEvent, makeInitEvent, createSubtaskTracker } = require('./standard-events');
 const { upstreamWait } = require('../conversation-state');
 
+function eventFrame(meta, format, event, data, seq) {
+  if (format === 'standard') {
+    const projected = projectStandardEvent({ event, data, seq }, meta);
+    if (!projected) return '';
+    event = projected.event; data = projected;
+  }
+  const id = seq ? `id: ${meta.jobId ? meta.jobId + ':' : ''}${seq}\n` : '';
+  return `${id}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
 function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5000, maxEventBytes = 4 * 1024 * 1024 } = {}) {
   const events = [], subscribers = new Map(), listeners = new Set(), started = new Map();
   let closed = recovered, eventBytes = 0, truncated = false;
@@ -39,14 +49,43 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
       open.delete(finished); waits.delete(finished); started.delete(finished);
     }
   };
-  function frame(format, event, data, seq) {
-    if (format === 'standard') {
-      const projected = projectStandardEvent({ event, data, seq }, meta);
-      if (!projected) return '';
-      event = projected.event; data = projected;
+  const frame = (format, event, data, seq) => eventFrame(meta, format, event, data, seq);
+  const readers = new Set();
+  // Pull subscriptions have no output queue. Every reader owns only a cursor;
+  // wake it on the next publish or heartbeat and re-read a bounded page.
+  async function page(after, wait = false) {
+    if (!Number.isSafeInteger(after) || after < 0 || after > sequence) throw Object.assign(Error('事件游标无效'), {status:409});
+    if (wait && after === sequence && !closed) {
+      if (readers.size >= 128) throw Object.assign(Error('此任务订阅过多'), {status:503});
+      await new Promise(resolve => {
+        const wake = () => { clearTimeout(timer); readers.delete(wake); resolve(); };
+        const timer = setTimeout(wake, 10000); timer.unref?.(); readers.add(wake);
+      });
     }
-    const id = seq ? `id: ${meta.jobId ? meta.jobId + ':' : ''}${seq}\n` : '';
-    return `${id}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    const rows = after === sequence ? [] : journalHealthy ? journal.read(after, 128) : memoryPage(after);
+    if (after < sequence && (!rows.length || after + 1 !== rows[0].seq)) {
+      throw Object.assign(Error('执行日志缺失，请重新核对会话'), {status:409});
+    }
+    return { rows, sequence, closed };
+  }
+  // Keep compact text for the UI, but retain chunk boundaries for exact
+  // cursor replay if the journal fails. Never expose a mutable tail to RPC.
+  const textEnds = new WeakMap();
+  function memoryPage(after) {
+    const rows = [];
+    for (const row of events) {
+      if (row.seq <= after) continue;
+      const ends = textEnds.get(row);
+      if (!ends) rows.push({event:row.event, data:{...row.data}, seq:row.seq});
+      else {
+        const first = row.seq - ends.length + 1;
+        for (let i = Math.max(0, after + 1 - first); i < ends.length && rows.length < 128; i++) {
+          rows.push({event:row.event, seq:first+i, data:{...row.data, text:row.data.text.slice(ends[i-1] || 0, ends[i])}});
+        }
+      }
+      if (rows.length === 128) break;
+    }
+    return rows;
   }
   // Read one page at a time; never hold the whole journal for each tab.
   function* replayFrames(after, displayMeta, format) {
@@ -136,9 +175,13 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
   const remember = (event, data, seq) => {
     sequence = Math.max(sequence, seq);
     const last = events[events.length - 1];
-    if (event === 'text' && last?.event === 'text' && last.data.messageId === data.messageId) {
-      const added = Buffer.byteLength(String(data.text || ''));
-      last.data.text += data.text || '';
+    if (event === 'text' && last?.event === 'text' && last.data.messageId === data.messageId &&
+        last.seq + 1 === seq && (textEnds.get(last)?.length || 1) < 128) {
+      const added = Buffer.byteLength(String(data.text || '')) + 8;
+      const ends = textEnds.get(last) || [(last.data.text || '').length];
+      last.data.text = (last.data.text || '') + (data.text || '');
+      ends.push(last.data.text.length);
+      textEnds.set(last, ends);
       last.seq = seq;
       last._bytes = (last._bytes || 0) + added;
       eventBytes += added;
@@ -167,6 +210,8 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
   return {
     meta,
     events,
+    page, hasPermission: id => pendingPermissions.has(id),
+    get sequence() { return sequence; },
     get closed() { return closed; },
     get persistenceError() { return persistenceError; },
     get lastEventAt() { return lastEventAt; },
@@ -196,7 +241,9 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
         for (const listener of listeners) { try { listener('warning', warning); } catch {} }
         seq = ++sequence;
       }
-      remember(event, data, seq); track(event, data); lastEventAt = Date.now();
+      remember(event, data, seq); track(event, data);
+      for (const wake of readers) wake();
+      lastEventAt = Date.now();
       for (const sub of subscribers.values()) sub.push(event, data, seq);
       for (const listener of listeners) { try { listener(event, data); } catch {} }
     },
@@ -220,4 +267,4 @@ function parseCursor(value, jobId) {
   const raw = String(value || ''); if (/^\d+$/.test(raw)) return Number(raw);
   const colon = raw.lastIndexOf(':'); return colon > 0 && raw.slice(0, colon) === jobId && /^\d+$/.test(raw.slice(colon + 1)) ? Number(raw.slice(colon + 1)) : null;
 }
-module.exports = { createChatJob, parseCursor };
+module.exports = { createChatJob, parseCursor, eventFrame };

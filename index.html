@@ -199,11 +199,11 @@ function userGuideSections() {
       copy('运行 my-agents skill install both 安装到 Codex 和 Claude Code。其他 Agent 用 my-agents skill install --dir <技能目录>，然后重新加载技能。', 'Run my-agents skill install both for Codex and Claude Code. For other agents use my-agents skill install --dir <skills-directory>, then reload skills.', 'Codex と Claude Code には my-agents skill install both、他の Agent には my-agents skill install --dir <スキルディレクトリ> を実行し、スキルを再読み込みしてください。'),
       copy('打开「远程接入 → 外部 Agent」，点「新增连接」。默认可在所有已配置项目中派发任务和续聊，也可在「授权项目」中选择一个项目。将生成的配对命令复制到调用方终端执行。', 'Choose Remote access → External agents → New connection. New connections can work in all configured projects. To limit access, select one authorized project. Run the generated pairing command in the caller’s terminal.', '「リモートアクセス → 外部 Agent」で接続を追加します。既定では設定済みの全プロジェクトでタスクを実行し、会話を継続できます。対象を限定するにはプロジェクトを一つ選びます。生成されたコマンドを呼び出し側の端末で実行してください。'),
     ], target: 'im', channel: 'agents', action: copy('连接外部 Agent', 'Connect an agent', '外部 Agent を接続') },
-    { id: 'roles', title: copy('面板、主节点、执行机器分别是什么', 'Panels, IM leaders and execution machines', 'パネル、IM リーダー、実行マシンについて'), lead: copy('看页面的机器、接收机器人消息的机器、实际运行代码的机器，可以各不相同。', 'The machine serving the page, the one receiving bot messages, and the one running your code can be different.', '画面を提供するマシン、ボットのメッセージを受信するマシン、コードを実行するマシンはそれぞれ異なる場合があります。'), rows: [
+    { id: 'roles', title: copy('面板、接收节点、执行机器分别是什么', 'Panels, receivers and execution machines', 'パネル、受信ノード、実行マシンについて'), lead: copy('看页面的机器、接收机器人消息的机器、实际运行代码的机器，可以各不相同。', 'The machine serving the page, the one receiving bot messages, and the one running your code can be different.', '画面を提供するマシン、ボットのメッセージを受信するマシン、コードを実行するマシンはそれぞれ異なる場合があります。'), rows: [
       [copy('当前面板', 'This panel', '現在のパネル'), copy('浏览器正在访问的 my-agents 服务。打开另一台面板，不等于把任务搬到另一台机器。', 'The my-agents service open in your browser. Opening another panel does not move tasks to it.', 'ブラウザーで開いている my-agents サービスです。別のパネルを開いてもタスクの実行先は変わりません。')],
-      [copy('IM 主节点', 'IM leader', 'IM リーダー'), copy('集群中取得多数派租约、负责机器人连接与共享配置的面板。只有有效主节点接收机器人消息。', 'The panel holding a majority lease for the bot connection and shared configuration. Only a valid leader receives bot messages.', 'クラスターの過半数からリースを取得し、ボット接続と共有設定を担当するパネルです。有効なリーダーのみがボットのメッセージを受信します。')],
+      [copy('接收节点', 'Receiver', '受信ノード'), copy('在「远程接入」分别为飞书和企业微信指定首选接收节点，也可跟随公共默认。集群协调者不一定是接收节点。', 'Choose a preferred receiver for Feishu and WeCom in Remote access, or follow the shared default. The cluster coordinator need not be the receiver.', '「リモートアクセス」で Feishu と WeCom の優先受信ノードを個別に選ぶか、共通の既定値に従います。クラスターの調整役が受信ノードとは限りません。')],
       [copy('执行机器', 'Execution machine', '実行マシン'), copy('保存项目、worktree 和原生 CLI 历史，实际运行任务的机器。已有会话记录自己的机器归属。', 'The machine storing the project, worktree and native CLI history and running the task. Existing sessions retain their machine ownership.', 'プロジェクト、作業ツリー、CLI の履歴を保存し、タスクを実行するマシンです。既存の会話には実行マシンが記録されます。')],
-    ], note: copy('主节点切换不会复制项目或迁移正在运行的 CLI 进程。执行机器离线后，下一轮会尝试转到有效 IM 主节点，并按项目映射接续；未同步的 worktree 需手动选择目标项目，不能重放未知结果的命令。', 'A leader change does not copy projects or migrate running CLI processes. If the original execution machine is offline, wait for it or explicitly start a new task elsewhere.', 'リーダーが切り替わってもファイルや実行中の CLI は移動しません。実行マシンがオフラインの場合、次のターンは有効な IM リーダーでプロジェクトの割り当てに従って再開を試みます。未同期の作業ツリーではプロジェクトを手動選択してください。結果不明のコマンドは再実行できません。'), target: 'proxy', infra: 'machines', action: copy('查看机器状态', 'View machine status', 'マシンの状態を見る') },
+    ], note: copy('首选或默认节点离线时，其他可用节点临时接管，恢复稳定后自动回切。切换接收节点不会复制项目或迁移运行中的任务。', 'If a preferred or default node goes offline, another available node takes over until it is stable again. Switching receivers does not copy projects or move running tasks.', '優先または既定のノードがオフラインになると別のノードが一時的に受信し、復旧後、安定すると自動で元に戻ります。プロジェクトや実行中のタスクは移動しません。'), target: 'im', channel: 'feishu', action: copy('查看接收节点', 'View receivers', '受信ノードを見る') },
     { id: 'machines', title: copy('连接远程电脑与 Linux 服务器', 'Connect remote computers and Linux servers', 'リモートマシンと Linux サーバーを接続'), lead: copy('两种接入解决的问题不同，请先确定你要增加执行能力，还是让另一台机器接管机器人。', 'Choose whether you need more execution capacity or another panel capable of taking over the bot.', 'タスクの実行先を増やすのか、ボットの受信を引き継げるパネルを増やすのかを選んでください。'), rows: [
       [copy('添加执行节点', 'Add an execution node', '実行ノードを追加'), copy('在「连接电脑 → 添加电脑」选免密 SSH，或自行用密码 / MFA 登录远端，在终端运行页面给出的命令。两种方式都可接入尚未安装 my-agents 的电脑。看到「已连接」即可新建对话。', 'Choose passwordless SSH in Add computer, or sign in with a password / MFA and run the displayed command in the remote terminal. Neither method requires my-agents to be preinstalled. Select the connected machine in a new chat.', '「マシンを接続 → マシンを追加」で SSH 鍵を選ぶか、パスワードまたは MFA でリモートにログインし、表示されたコマンドを実行してください。my-agents の事前インストールは不要です。接続後、新しい会話で選べます。')],
       [copy('添加集群面板', 'Add a cluster panel', 'クラスターパネルを追加'), copy('需要在另一台机器部署常驻面板服务，配置相同集群身份、成员和认证，并保证成员互通。普通 node 命令只连接执行通道，不参加主节点选举。', 'Deploy a persistent panel with matching cluster identity, membership and authentication and reachable peers. The normal node command only connects execution; it does not join leader elections.', '別のマシンに常時稼働するパネルを配置し、同じクラスター識別情報、メンバー、認証を設定して相互接続してください。通常の node コマンドは実行用で、リーダー選挙には参加しません。')],
@@ -213,7 +213,7 @@ function userGuideSections() {
       copy('安装 Git、Node.js ≥ 18，克隆 13days/my-agents，执行 npm install 和 npm start。也可以使用首页的安装命令自动准备环境。', 'Install Git and Node.js ≥ 18, clone 13days/my-agents, run npm install and npm start. The README also includes an installer that prepares the runtime.', 'Git と Node.js 18 以降を用意し、13days/my-agents をクローンして npm install、npm start を実行します。README のインストールコマンドも使用できます。'),
       copy('先确认每台机器的源码和数据目录，备份已有历史与配置。集群 CLI 和服务使用同一个明确的 MY_AGENTS_HOME；不要误用空目录替换旧数据。', 'Identify source and data paths and back up existing data. Cluster commands and services must use the same explicit MY_AGENTS_HOME.', '各マシンのソースとデータの場所を確認し、履歴と設定をバックアップしてください。CLI とサービスは同じ MY_AGENTS_HOME を使います。空のディレクトリで既存データを置き換えないでください。'),
       copy('在首台生成集群身份并添加所有成员，再将最终成员表安全分发给全部机器。成员的 clusterId、token、members 一致，仅 nodeId 不同。加入命令包含秘密，不公开粘贴。', 'Initialize once, add all members, then securely distribute the final membership. clusterId, token and members match; nodeId differs. Join payloads contain secrets.', '最初のマシンでクラスターを初期化して全メンバーを追加し、最終メンバー表を安全に配布します。clusterId、token、members は共通で、nodeId は個別です。参加コマンドは公開しないでください。'),
-      copy('每台完整面板使用相同 Git 提交并配置常驻服务，检查成员互通、多数派和有效 IM 主节点。普通 node 接入只增加执行能力，不参加选举。', 'Use one Git revision and persistent services. Verify connectivity, quorum and a valid IM leader. Runtime nodes provide execution without voting.', '完全なパネルは同じ Git コミットを使用し、常駐サービス、相互接続、過半数、有効な IM リーダーを確認してください。通常の node 接続は実行専用です。'),
+      copy('每台完整面板使用相同 Git 提交并配置常驻服务，检查成员互通、多数派和集群协调者。普通 node 接入只增加执行能力，不参加选举。', 'Use one Git revision and persistent services. Verify connectivity, quorum and the cluster coordinator. Runtime nodes provide execution without voting.', '完全なパネルは同じ Git コミットを使用し、常駐サービス、相互接続、過半数、クラスターの調整役を確認してください。通常の node 接続は実行専用です。'),
       copy('配置共享账号池与逐机项目映射；验证旧会话绑定。更新时同时检查任务和代理请求空闲，再逐台重载。', 'Configure shared accounts and per-machine project paths. Verify old session bindings. Reload members one by one when tasks and proxy requests are idle.', '共有アカウントプールとマシン別のプロジェクト割り当てを設定し、既存の会話を確認します。更新はタスクとプロキシリクエストが空いてから 1 台ずつ行います。'),
     ], manuals: true, note: copy('Agent 可以准备环境和集群，但首次浏览器登录、机器人授权和缺失的 SSH 访问仍需本人提供。执行中的进程及未同步文件不会自动迁移。', 'An Agent can prepare deployment; browser sign-in, bot authorization and missing SSH access may require your input. Running processes and unsynchronized files do not migrate automatically.', 'Agent は環境とクラスターを準備できます。最初のブラウザーログイン、ボットの認可、SSH 接続情報はユーザーが用意します。実行中のプロセスや未同期ファイルは自動移行されません。') },
     { id: 'directories', title: copy('项目目录和独立工作区', 'Project directories and isolated workspaces', 'プロジェクトのディレクトリと作業ツリー'), lead: copy('一个项目在 Mac 和 Linux 上可以有完全不同的路径。请为每台机器分别设置。', 'The same project may live at completely different paths on Mac and Linux. Configure each machine separately.', '同じプロジェクトでも Mac と Linux のパスは異なります。マシンごとに設定してください。'), steps: [
@@ -241,9 +241,9 @@ function userGuideSections() {
     ], target: 'im', channel: 'wecom', action: copy('打开企业微信', 'Open WeCom', 'WeCom を開く') },
     { id: 'diagnostics', title: copy('没有回应、目录报错和节点离线', 'Troubleshoot missing replies, paths and offline nodes', '応答がない場合、ディレクトリエラー、オフラインの診断'), lead: copy('先分清失败发生在哪一层，再决定是否需要切换。', 'Identify the failing layer before deciding what to switch.', '切り替える前に、どこで問題が発生したかを確認してください。'), rows: [
       [copy('页面打不开', 'The page will not open', 'ページが開かない'), copy('检查当前访问的那台面板服务和端口。localhost 只表示你当前这台电脑；它关闭后，需要访问另一台在线面板的地址。', 'Check the service and port of the panel you are visiting. localhost refers to your current computer; use another online panel’s address if it is off.', 'アクセス先のパネルのサービスとポートを確認してください。localhost は今使っているマシンを指します。停止中は別のオンラインパネルのアドレスを使ってください。')],
-      [copy('机器人没回', 'The bot does not reply', 'ボットが応答しない'), copy('在「连接电脑」查看是否有有效 IM 主节点，再检查「远程接入」实际连接状态、权限和消息记录。成员可达不代表已经取得主节点租约。', 'Check for a valid IM leader under Computers, then inspect the actual IM connection, access rules and message records. Reachable peers do not by themselves imply a valid leader lease.', 'マシン接続画面で有効な IM リーダーを確認し、チャットアプリの接続状態、権限、メッセージ履歴を確認してください。マシン間で疎通できてもリースを取得済みとは限りません。')],
+      [copy('机器人没回', 'The bot does not reply', 'ボットが応答しない'), copy('在「远程接入」查看对应渠道的当前接收节点、连接状态、权限和消息记录。集群模式下还需检查多数派是否可用。', 'In Remote access, check the channel’s current receiver, connection, permissions and messages. In a cluster, also check for a quorum.', '「リモートアクセス」で対象チャネルの現在の受信ノード、接続状態、権限、履歴を確認してください。クラスターでは過半数が確保されているかも確認してください。')],
       [copy('工作目录不存在', 'Working directory does not exist', '作業ディレクトリが存在しない'), copy('核对卡片上的执行机器，以及「项目文件夹」中这台机器的真实路径。不要在 Linux 上创建一个同名 Mac 路径来绕过检查。', 'Check the execution machine and its real path under Project folders. Do not create a Mac-shaped path on Linux just to bypass validation.', '実行マシンと、そのマシンのプロジェクトフォルダーの実際のパスを確認してください。Linux で同名の Mac 用パスを作る必要はありません。')],
-      [copy('执行机器离线', 'Execution machine offline', '実行マシンがオフライン'), copy('下一轮会尝试转到有效 IM 主节点。检查目标机器的项目映射和 CLI；对话检查点可接续，但文件、未提交改动和原生会话不会自动复制。', 'Restore the machine’s node or panel service, network and CLI. Other machines can run new tasks but do not automatically acquire its files or native sessions.', '次のターンは有効な IM リーダーで再開を試みます。対象マシンのプロジェクト割り当てと CLI を確認してください。チェックポイントは引き継げますが、ファイルや未コミットの変更、CLI の会話は自動コピーされません。')],
+      [copy('执行机器离线', 'Execution machine offline', '実行マシンがオフライン'), copy('检查目标机器的项目映射和 CLI；对话检查点可接续，但文件、未提交改动和原生会话不会自动复制。', 'Restore the machine’s node or panel service, network and CLI. Other machines can run new tasks but do not automatically acquire its files or native sessions.', '対象マシンのプロジェクト割り当てと CLI を確認してください。チェックポイントは引き継げますが、ファイルや未コミットの変更、CLI の会話は自動コピーされません。')],
       [copy('502 / 上游超时', '502 / upstream timeout', '502 / 上流のタイムアウト'), copy('检查代理账号、网络和上游服务，再到「请求诊断」查看请求状态与耗时。记录请求需要经过代理；未接入的历史调用无法补抓。', 'Check the provider account, network and upstream service, then inspect request status and timing in Inspector. Only requests routed through the proxy can be captured; past uncaptured calls cannot be recovered.', 'プロキシアカウント、ネットワーク、上流サービスを調べ、リクエスト診断で状態と所要時間を確認してください。プロキシを経由したリクエストのみ記録されます。')],
     ], target: 'proxy', infra: 'machines', action: copy('查看电脑连接', 'Check connected computers', 'マシンの接続を見る') },
     { id: 'data', title: copy('数据保存、更新和能力边界', 'Data, updates and boundaries', 'データの保存、更新、機能の範囲'), lead: copy('项目源码和用户数据分开保存。改仓库目录或更新代码，不需要清空用户数据。', 'Source code and user data are stored separately. Renaming a checkout or updating code does not require clearing user data.', 'ソースとユーザーデータは別々に保存します。リポジトリの移動やコードの更新でデータを消去する必要はありません。'), steps: [
@@ -1294,6 +1294,88 @@ function bindIMChannelControls() {
     writeRoute(); renderIMAccess();
   });
 }
+// Keep receiver preferences outside both bot forms: changing one must never submit credentials or execution settings.
+function bindIMReceiver(channel, status, activeView) {
+  const box = document.createElement('section');
+  box.className = 'chart channel-form im-receiver';
+  const preferred = channel === 'feishu' ? rt('飞书首选接收节点', 'Preferred Feishu receiver', 'Feishu の優先受信ノード') : rt('企业微信首选接收节点', 'Preferred WeCom receiver', 'WeCom の優先受信ノード');
+  box.innerHTML = `<strong role="status" data-receiver-active>${esc(rt('正在读取接收节点…', 'Loading receiver…', '受信ノードを読み込み中…'))}</strong>
+    <div class="channel-fields" hidden>
+      <label>${esc(preferred)}<select id="im-receiver-${channel}"></select></label>
+      <label>${esc(rt('公共默认接收节点', 'Shared default receiver', '共通の既定受信ノード'))}<select id="im-receiver-default"></select></label>
+    </div>
+    <p hidden>${esc(rt('选择后自动保存。公共默认仅用于选择「跟随默认」的渠道。指定节点离线时，其他可用节点临时接管；恢复稳定后自动回切。', 'Changes save automatically. The shared default applies only to channels set to Follow default. If the chosen node goes offline, another available node takes over until it is stable again.', '選択は自動保存されます。共通の既定値は「既定に従う」チャネルにのみ適用されます。指定ノードがオフラインになると別のノードが一時的に受信し、復旧後、安定すると自動で元に戻ります。'))}</p>
+    <small role="status" data-receiver-result></small>`;
+  status.after(box);
+  const current = box.querySelector('strong'), result = box.querySelector('small');
+  const fields = box.querySelector('.channel-fields'), hint = box.querySelector('p');
+  const [specific, shared] = box.querySelectorAll('select');
+  const valid = () => activeView() && box.isConnected;
+  let saved, saving = false, reading = false, readOnly = false, unavailable = false;
+  const ownerOnly = rt('仅面板主人可修改接收节点。', 'Only the panel owner can change receivers.', '受信ノードを変更できるのはパネル所有者のみです。');
+  function paint(data) {
+    const id = data.active[channel], target = data[channel] || data.defaultMachine;
+    const name = id => !data.enabled && id === 'local' ? rt('本机', 'This computer', 'このマシン') : data.machines.find(m => m.id === id)?.label || id;
+    const text = rt('当前接收节点：', 'Current receiver: ', '現在の受信ノード：') + (id ? name(id) : rt('待确认', 'Pending', '確認中'))
+      + (id && target && target !== id ? rt(' · 临时接管', ' · Temporary takeover', ' · 一時引き継ぎ中') : '');
+    if (current.textContent !== text) current.textContent = text;
+    fields.hidden = hint.hidden = !data.enabled;
+    const offline = rt(' · 离线', ' · Offline', ' · オフライン');
+    function fill(select, value, fallback) {
+      const options = data.machines.map(m => new Option((m.label || m.id) + (m.online ? '' : offline), m.id));
+      if (value && !data.machines.some(m => m.id === value)) options.push(new Option(value + offline, value));
+      select.replaceChildren(new Option(fallback, ''), ...options);
+      select.value = value;
+    }
+    if (!saved || data[channel] !== saved[channel] || data.defaultMachine !== saved.defaultMachine || JSON.stringify(data.machines) !== JSON.stringify(saved.machines)) {
+      fill(specific, data[channel], rt('跟随默认', 'Follow default', '既定に従う'));
+      fill(shared, data.defaultMachine, rt('自动', 'Automatic', '自動'));
+    }
+    saved = data;
+  }
+  async function refresh() {
+    if (!valid() || unavailable || saving || reading || box.querySelector('.panel-select-menu:popover-open')) return;
+    reading = true;
+    const before = saved;
+    try {
+      const data = await api('GET', 'im-receivers');
+      if (!valid() || saving || before !== saved || box.querySelector('.panel-select-menu:popover-open')) return;
+      paint(data);
+    } catch (error) {
+      if (!valid() || saving || before !== saved) return;
+      unavailable = [403,404,405].includes(error.status);
+      current.textContent = rt('暂时无法读取接收节点。', 'Receiver unavailable.', '受信ノードを取得できません。');
+      if (unavailable) box.hidden = true;
+    } finally { reading = false; }
+  }
+  async function save(select, key) {
+    if (!valid() || !saved || saving || readOnly) return;
+    saving = specific.disabled = shared.disabled = true;
+    result.textContent = rt('正在保存…', 'Saving…', '保存中…');
+    try {
+      const data = await api('POST', 'im-receivers', { [key]: select.value });
+      if (!valid()) return;
+      paint(data);
+      result.textContent = rt('已保存', 'Saved', '保存しました');
+    } catch (error) {
+      if (!valid()) return;
+      select.value = saved[key];
+      readOnly = error.status === 403;
+      result.textContent = readOnly ? ownerOnly : rt('接收节点未保存：', 'Receiver not saved: ', '受信ノードを保存できませんでした：') + error.message;
+    } finally {
+      saving = false;
+      specific.disabled = shared.disabled = readOnly;
+      // The shared picker loses focus when disabled during a save. Respect navigation elsewhere.
+      if (valid() && !readOnly && document.activeElement === document.body) {
+        queueMicrotask(() => select.closest('.panel-select')?.querySelector('button')?.focus({preventScroll:true}));
+      }
+    }
+  }
+  specific.onchange = () => save(specific, channel);
+  shared.onchange = () => save(shared, 'defaultMachine');
+  refresh();
+  return refresh;
+}
 function prepareIMPage() {
   $('#empty').style.display = 'none'; $('#metabar').style.display = 'none';
   $('#render').classList.add('wide'); $('#render').style.display = 'block';
@@ -1304,6 +1386,9 @@ function imChannelError(message) {
   $('#render').innerHTML = imHeader() + `<section class="chart im-channel-placeholder" role="alert"><p>${esc(message)}</p><button type="button" class="btn" data-im-retry>${esc(rt('重试', 'Retry', '再試行'))}</button></section>`;
   bindIMChannelControls();
   $('[data-im-retry]').onclick = renderIMAccess;
+  // A failed bot connection must not block correcting its receiver.
+  const revision = imRenderRevision;
+  bindIMReceiver(imSelectedChannel, $('.im-channel-placeholder'), () => state.type === 'im' && revision === imRenderRevision);
 }
 let heartflowLoadPromise;
 async function openHeartflow() {
@@ -7031,7 +7116,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (ConversationState.codexNotice(payload.warning)) return;
       const active = run.turns.get(payload.messageId || run.activeId);
       if (active && !active.finished) {
-        if (['native_delivery_pending', 'native_approval'].includes(payload.kind)) { active.nativeWarning = payload.warning; v.followRevision = ''; }
+        const terminalNote = payload.kind === 'native_delivery_pending'
+          ? rt('原终端尚未确认接收，请核对原窗口，不要重复发送。','Delivery is unconfirmed. Check the original terminal before resending.','元の端末で受信を確認できません。再送せず、元の画面をご確認ください。')
+          : payload.kind === 'native_approval' ? rt('消息已到达原终端，等待在原窗口确认。','The message reached the terminal and is awaiting approval there.','メッセージは元の端末に届き、承認を待っています。') : '';
+        if (terminalNote) { active.nativeWarning = terminalNote; v.followRevision = ''; }
         const phase = active.upstreamWait ? '等待模型响应' : run.taskState.phase;
         active.phaseCopy = [phase, ...ConversationState.labels(phase)];
         active.label.textContent = active.phase;
@@ -7041,7 +7129,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         const retry = payload.kind === 'upstream_retry' || /^(上游返回 \d{3}|上游请求失败|Codex 账号「.*」返回 HTTP \d{3})/.test(payload.warning || '');
         let detail = active.article.querySelector(retry ? '.chat-upstream-retry' : '.chat-warning:not(.chat-upstream-retry)');
         if (!detail) { detail = document.createElement('small'); detail.className = retry ? 'chat-warning chat-upstream-retry' : 'chat-warning'; active.article.append(detail); }
-        detail.textContent = payload.warning;
+        detail.textContent = terminalNote || payload.warning;
       }
       updateChatSendState(v); updateStatus(); return;
     }
@@ -7058,7 +7146,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         const button = document.createElement('button'); button.type = 'button'; button.className = 'btn' + (behavior === 'allow' ? ' primary' : ''); button.dataset.i18n = key; button.textContent = ui(...panelCopy[key]);
         button.onclick = async () => {
           actions.querySelectorAll('button').forEach(item => item.disabled = true);
-          try { await api('POST', `chat/${encodeURIComponent(v.sessionId)}/permission`, { id: payload.id, behavior }); }
+          try { await api('POST', `chat/${encodeURIComponent(v.sessionId)}/permission`, { id: payload.id, behavior, jobId: run.jobId }); }
           catch (e) { toast(e.message, false); actions.querySelectorAll('button').forEach(item => item.disabled = false); }
         };
         actions.append(button);
@@ -7499,12 +7587,9 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
       for (const machine of spaces.machines) machine.defaultDirectory = savedConfig.defaults[machine.id] || machine.home;
     }
     const members = data.members || [], selfId = spaces?.selfId || data.nodeId || 'local';
-    const leaderId = data.enabled === false ? selfId : typeof data.leader === 'object' ? data.leader?.id : data.leader;
+    const leaderId = data.enabled === false ? null : typeof data.leader === 'object' ? data.leader?.id : data.leader;
     const machines = spaces?.machines || [], preferred = spaces?.config.defaultMachine || '';
     const label = id => machines.find(item => item.id === id)?.label || members.find(item => item.id === id)?.label || id;
-    const healthy = data.enabled === false || !!leaderId && data.hasQuorum;
-    const heading = leaderId ? label(leaderId) : rt('正在选择接收电脑…', 'Choosing a receiver…', '受信マシンを選択中…');
-    const reason = data.health?.reason || rt('等待集群确认接收电脑，聊天消息暂时无法接入。', 'Chat connections are waiting for the cluster to confirm a receiver.', 'クラスターが受信マシンを確認中です。チャットメッセージは一時的に受信できません。');
     const rows = members.length ? [...members] : [{ id: selfId, label: label(selfId), online: true, runtimeConnected: true }];
     for (const node of nodeList.nodes || []) {
       if (node.remote && !rows.some(member => member.id === node.id)) rows.push({ ...node, onlyRuns: true, online: node.connected, runtimeConnected: node.connected });
@@ -7513,7 +7598,7 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
     const diagnostics = data.enabled ? `<details class="cluster-diagnostics"${diagnosticsOpen ? ' open' : ''}>
       <summary>${esc(rt('集群连接诊断', 'Cluster diagnostics', 'クラスター接続の診断'))}</summary>
       <p>${esc(rt(`可达成员 ${data.quorum?.online ?? members.length}/${data.quorum?.total ?? members.length} · 多数派需要 ${data.quorum?.required ?? 1} 个成员`, `Reachable ${data.quorum?.online ?? members.length}/${data.quorum?.total ?? members.length} · majority ${data.quorum?.required ?? 1}`, `到達可能なメンバー ${data.quorum?.online ?? members.length}/${data.quorum?.total ?? members.length} · 過半数には ${data.quorum?.required ?? 1} 台必要`))}</p>
-      <p>${esc(data.hasQuorum ? rt('主节点已确认','Leader confirmed','リーダー確認済み') : rt('主节点待确认','Leader confirmation pending','リーダー確認待ち'))} · ${esc(rt('任期', 'Term', '任期'))} ${esc(data.term ?? '—')} · ${esc(rt('同步版本', 'Snapshot', '同期バージョン'))} ${esc(data.snapshotIndex ?? '—')}</p>
+      <p>${esc(data.hasQuorum ? rt('已达到多数派','Quorum reached','過半数を確保') : rt('多数派待确认','Quorum pending','過半数を確認中'))} · ${esc(rt('任期', 'Term', '任期'))} ${esc(data.term ?? '—')} · ${esc(rt('同步版本', 'Snapshot', '同期バージョン'))} ${esc(data.snapshotIndex ?? '—')}</p>
       <p>${esc(rt('本机监听', 'Local listener', 'ローカル待受'))} <code>${esc([data.panel?.bind, data.panel?.port].filter(Boolean).join(':') || '—')}</code></p>
     </details>` : '';
     const healthById = new Map((data.nodeHealth || []).map(node => [node.id, node]));
@@ -7532,7 +7617,7 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
       const local = member.id === selfId, primary = member.id === leaderId;
       const diagnostic = (data.diagnostics || []).find(item => item.id === member.id);
       const runs = member.runtimeConnected || local, up = member.online || local;
-      const role = primary ? rt('接收聊天消息', 'Receives chat messages', 'チャットメッセージを受信') : member.witness ? rt('见证节点', 'Witness', '監視ノード') : member.onlyRuns ? rt('只运行任务', 'Runs tasks only', 'タスク実行のみ') : local ? rt('本机', 'This computer', 'このマシン') : rt('接收待命', 'On standby', '受信待機');
+      const role = primary ? rt('集群协调者', 'Cluster coordinator', 'クラスターの調整役') : member.witness ? rt('见证节点', 'Witness', '監視ノード') : member.onlyRuns ? rt('只运行任务', 'Runs tasks only', 'タスク実行のみ') : local ? rt('本机', 'This computer', 'このマシン') : rt('集群成员', 'Cluster member', 'クラスターメンバー');
       const status = !up ? rt('离线', 'Offline', 'オフライン') : member.witness ? rt('在线', 'Online', 'オンライン') : runs ? rt('在线，可运行任务', 'Online, ready for tasks', 'オンライン・タスク実行可能') : rt('正在恢复执行连接', 'Reconnecting to run tasks', '実行接続を復旧中');
       const address = member.liveUrl || (local && data.panel?.lanOrigin);
       const build = [member.platform, member.version && 'v' + String(member.version).replace(/^v/, ''), member.build?.gitCommit?.slice(0, 8), member.onlyRuns && (member.ssh ? 'SSH' : 'WebSocket')].filter(Boolean).join(' · ');
@@ -7550,7 +7635,7 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
         ${diagnostic?.error ? `<p class="machine-error">${esc(diagnostic.error)}</p>` : ''}
         ${machine ? `<div class="machine-folder"><div><strong>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</strong><span class="machine-directory-actions">${directory ? `<button type="button" data-copy-directory="${esc(directory)}">${esc(rt('复制', 'Copy', 'コピー'))}</button>` : ''}<button type="button" data-machine-directory="${esc(member.id)}" ${machine.online ? '' : 'disabled'}>${esc(rt('选择目录', 'Choose folder', 'ディレクトリを選択'))}</button></span></div><code title="${esc(directory || '')}">${esc(directory || rt('尚未获取', 'Not available', '未取得'))}</code></div>${machineProjects(machine, spaces.config.projects)}` : ''}
         ${agentSection}
-        <footer><span>${esc(build)}</span>${data.leader && !primary && member.online && !member.witness && !member.onlyRuns ? `<button class="btn" data-cluster-transfer="${esc(member.id)}">${esc(rt('改由此机接收消息', 'Receive chat messages here', 'このマシンでメッセージを受信'))}</button>` : ''}</footer>
+        <footer><span>${esc(build)}</span></footer>
       </article>`;
     }).join('');
     const automatic = rt('自动 · 接到任务的面板', 'Automatic · receiving panel', '自動 · 受け付けたパネルで実行');
@@ -7558,11 +7643,10 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
       <select id="execution-default" aria-describedby="execution-default-hint"><option value="">${esc(automatic)}</option>${preferred && !machines.some(m => m.id === preferred) ? `<option selected disabled value="${esc(preferred)}">${esc(preferred)} · ${esc(rt('未连接','Disconnected', '未接続'))}</option>` : ''}${machines.map(m => `<option value="${esc(m.id)}"${m.id === preferred ? ' selected' : ''}${m.online ? '' : ' disabled'}>${esc(m.label || m.id)}${m.online ? '' : ' · ' + esc(rt('离线','Offline', 'オフライン'))}</option>`).join('')}</select>
       <small id="execution-default-hint">${esc(rt('自动模式下，网页任务在当前面板执行，聊天任务在接收电脑执行。会话和机器人可单独指定。', 'Automatic runs web tasks here and chat tasks on the receiver. A conversation or bot can override this.', '自動の場合、Web タスクは現在のパネル、チャットタスクは受信マシンで実行します。会話やボットごとにも指定できます。'))}</small></div>` : '';
     const connectedCount = rows.filter(member => member.online || member.id === selfId).length;
-    const availability = !data.enabled ? rt('在「远程接入」中管理飞书、企业微信等连接。', 'Manage Feishu and WeCom connections in Remote access.', 'Feishu や WeCom の接続は「リモートアクセス」で管理できます。')
-      : healthy ? rt(`${connectedCount} 台电脑在线。接收电脑离线时，集群会尝试由其他成员接管。`, `${connectedCount} machines online. If the receiver goes offline, the cluster attempts to hand over to another member.`, `${connectedCount} 台がオンラインです。受信マシンがオフラインになると、クラスターの別のメンバーが引き継ぎを試みます。`) : reason;
+    const availability = rt(`${connectedCount} 台电脑在线`, `${connectedCount} machines online`, `${connectedCount} 台がオンライン`);
     section.hidden = false;
     section.innerHTML = `<div class="machine-routing">${selector}
-      <div class="machine-routing-item"><strong>${esc(rt('接收聊天消息的电脑', 'Chat message receiver', 'チャットを受信するマシン'))}</strong><div class="machine-receiver">${clusterStatusBadge(heading, healthy ? 'good' : 'warning')}</div><small>${esc(availability)}</small>${diagnostics}</div>
+      <div class="machine-routing-item"><strong>${esc(availability)}</strong>${data.enabled && data.health?.reason && !data.hasQuorum ? `<small>${esc(data.health.reason)}</small>` : ''}${diagnostics}</div>
     </div>
     <div class="machine-section-heading"><h2 id="computers-title">${esc(rt('运行任务的电脑', 'Computers that run tasks', 'タスクを実行するコンピューター'))}</h2>
       <div class="machine-section-actions"><button type="button" class="btn" id="cluster-refresh">${esc(rt('刷新', 'Refresh', '更新'))}</button><button type="button" class="btn primary" id="machine-add-node">＋ ${esc(rt('添加电脑', 'Add computer', 'コンピューターを追加'))}</button></div></div>
@@ -7595,7 +7679,6 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
       const button = event.target.closest('[data-add-project],[data-edit-project]'); if (!button) return;
       openMachineProject(machines.find(m => m.id === card.dataset.projectMachine), spaces.config.projects, button.dataset.editProject, input => saveSetting(input, true));
     });
-    section.querySelectorAll('[data-cluster-transfer]').forEach(button => button.onclick = async () => { button.disabled = true; try { await api('POST', 'cluster/transfer', { target: button.dataset.clusterTransfer }); toast(rt('已请求移交聊天软件连接', 'Chat connection transfer requested', 'チャット接続の引き継ぎを要求しました')); await renderClusterPanel(); } catch (error) { toast(error.message, false); } finally { if (button.isConnected) button.disabled = false; } });
   } catch (error) { if (section.isConnected) { section.hidden = false; section.innerHTML = `<p class="cluster-warning" role="alert">${esc(error.message)}</p>`; } }
 }
 async function renderDeviceAccess(container, signal) {
@@ -7646,7 +7729,7 @@ async function renderDeviceAccess(container, signal) {
     if (signal.aborted) return;
     const targets = (cluster.members || []).filter(m => !m.witness);
     const leader = targets.find(m => m.id === cluster.leader);
-    const auto = rt('跟随接收电脑','Follow receiver','受信マシンに従う');
+    const auto = rt('跟随集群协调者','Follow cluster coordinator','クラスターの調整役に従う');
     select.add(new Option(leader ? auto + ' · ' + (leader.label || leader.id) : auto, 'auto'));
     for (const member of targets) {
       const offline = !member.online && member.id !== cluster.nodeId;

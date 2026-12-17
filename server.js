@@ -2393,6 +2393,13 @@ async function sessionModelState(id, view) {
   const live = run?.id === id && !run.stopped && !run.job.closed ? run : null;
   const metadata = sessionStore.read()[id], saved = conversations.get(id);
   if (metadata?.deleted) return null;
+  if (!live && view !== 'request') {
+    const target = await execution.control(id);
+    if (target) {
+      const state = await execution.call(target,'modelState',{sessionId:id,view});
+      if (state) return state;
+    }
+  }
   let directory = sessionDirectory.findCached(id);
   if (!live && !metadata?.engine && !saved?.engine && !directory) {
     directory = (await sessionDirectory.list()).sessions.find(item => item.id === id);
@@ -2570,24 +2577,33 @@ const resolveSessionReference = require('./core/session-reference').createSessio
 
 const executionRuntime = HISTORY_WORKER ? null : require('./node/execution-runtime').createExecutionRuntime({ dir: path.join(DATA_DIR, 'executor') });
 runStore = HISTORY_WORKER ? null : require('./core/run-store').createRunStore({ dir: DATA_DIR });
+async function resolveExecutionLocation(input, owner, route) {
+  const target = input.switchMachine === true ? input.machineId || input.node : owner ? owner.machineId || owner.node : input.machineId || input.node || workspaceStore.read().defaultMachine;
+  if (!route && target && target !== 'local' && target !== machineId() && executionMachines().find(item => item.id === target)?.panelOnline) await waitForMachine(target, 60000).catch(() => {});
+  // Re-resolve project mappings at the destination. Never fail over a write
+  // because a peer disappeared between selection and submission.
+  const location = workspaceStore.resolve({ ...input, allowFailover:false }, owner);
+  if (location.node === 'local' && executionRuntime?.holder(input.sessionId)) throw Object.assign(Error('旧版执行器仍持有此会话，请等它退出后再续接'), {status:409,delivery:'not_sent'});
+  return location;
+}
 const manager = createSessionManager({
   admitWork,
   runStore,
   registry,
   remoteOwner: id => { const owner = cluster?.ownerOf?.(id); if (!owner || owner === clusterConfig?.nodeId) return null; const member = clusterConfig.members.find(m => m.id === owner); return member ? { id: member.id, label: member.label || member.id } : null; },
   ensureNode: id => waitForMachine(id, 90 * 1000),
-  // A machine whose panel is reachable but whose execution link is still reconnecting (e.g. right
-  // after a restart) is waited for instead of failed over or reported unavailable.
-  resolveLocation: async (input, owner) => {
-    const target = input.switchMachine === true ? input.machineId || input.node : owner ? owner.machineId || owner.node : input.machineId || input.node || workspaceStore.read().defaultMachine;
-    if (target && target !== 'local' && target !== machineId() && executionMachines().find(item => item.id === target)?.panelOnline) await waitForMachine(target, 60 * 1000).catch(() => {});
-    return workspaceStore.resolve(input, owner);
+  resolveLocation: resolveExecutionLocation,
+  confirmLocalStop: true,
+  async executionEnv(engine, options, plan) {
+    const env = await executorProxy(engine, options, plan);
+    if (engine === 'codex') return { ...env, MY_AGENTS_CODEX_BASE: new URL(env.MY_AGENTS_CODEX_BASE, executorProxy.target).href };
+    return env;
   },
   resolveModel: launchModel,
   resolveToolModel: (session, call) => captureStore.toolModel(session, call),
   history: {
     isOriginal: id => !!codexSessions.pathFor(id) || sessionDirectory.hasCachedNative(id),
-    ownerOf: id => resolveSessionReference(id),
+    ownerOf: resolveSessionReference,
     messages: id => conversationHistory(id),
     record(id, event, data) {
       conversations.record(id, event, data);
@@ -2667,6 +2683,127 @@ function editSessionTags(input) {
 // follow cluster leader changes: approval/outbox ownership must not duplicate.
 const heartflowStore = HISTORY_WORKER ? null : require('./core/heartflow-store').createHeartflowStore({ dir: DATA_DIR });
 const heartflowSource = require('./core/heartflow-feishu').createPersonalFeishu();
+const { createDirectExecution, subscribeExecution, watchExecution } = require('./core/direct-execution');
+const execution = createDirectExecution({
+  self:machineId, members:() => clusterConfig?.members || [], node:id => registry.node(id), peer:id => clusterNetwork?.peer(id),
+  manager, store:runStore, defaultEngine:() => registry.defaultId(), plan:(...args) => runtimeRouting.plan(...args),
+  resolve:resolveExecutionLocation, ownerOf:resolveSessionReference,
+  locate:id => sessionStore.read()[id]?.machineId || sessionDirectory.findCached(id)?.machineId || conversations.get(id)?.machineId || cluster?.ownerOf(id),
+});
+function nativeTransfer() {
+  return require('./core/session-handoff').createNativeHandoff({
+    selfId: machineId,
+    trusted: id => !!clusterConfig?.members?.some(m => m.id === id && !m.witness) && !!clusterNetwork?.peer(id),
+    call: (...args) => clusterNetwork.call(...args),
+    exportLocal: exportLocalClaudeRaw, importLocal: importLocalClaudeClone,
+  });
+}
+function liveHistory(id, running, reqLimit, pending) {
+  if (!running || running.stopped || running.job.closed || !Array.isArray(running.baseMessages)) return null;
+  const baseTotal = running.baseHistory?.messageCount ?? running.baseMessages.length;
+  const baseStart = running.baseHistory?.historyBefore ?? Math.max(0, baseTotal - running.baseMessages.length);
+  const sliceOffset = Math.max(0, running.baseMessages.length - reqLimit);
+  const pagedMessages = sliceOffset > 0 ? running.baseMessages.slice(sliceOffset) : running.baseMessages;
+  const historyBefore = baseStart + sliceOffset;
+  return { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, workspaceId: running.job.meta.workspaceId, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), queuedInputs: pending ? running.job.queuedInputs() : undefined, liveReplay: true, machineId: running.job.meta.machineId || running.node, effort: previousEffort(id, running.job.meta), modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId };
+}
+const observeDelivery = require('./core/heartflow').createDeliveryObserver(runStore);
+function executionHandlers() {
+  const reject = (status, message) => { throw Object.assign(Error(message), {status, delivery:'not_sent'}); };
+  function local(id, historical = false) {
+    const run = historical ? manager.get(id) : manager.current(id);
+    if (run && (run.node !== 'local' || run.job.meta.machineId !== machineId())) reject(409,'非本机任务，禁止中转');
+    return run;
+  }
+  function authorize({grantId}, opName, engine) {
+    if (!grantId) return;
+    const {allowed,operations} = require('./remote/catalog');
+    const grant = agentPanel.access.pairedGrant(grantId);
+    const operation = operations.find(op => op.name === opName);
+    if (!operation || !allowed(operation,grant.role,grant) ||
+        (grant.allowedMachines?.length && !grant.allowedMachines.includes(machineId())) ||
+        (grant.allowedEngines?.length && !grant.allowedEngines.includes(engine))) reject(403,'超出执行授权');
+    return grant;
+  }
+  function control(opName, action) {
+    return request => {
+      const {sessionId:id,input} = request;
+      const run = local(id, opName === 'chat.send' && input.resumeIfClosed === true);
+      authorize(request,opName,run?.engine);
+      if (input.taskMessageId && input.taskMessageId !== run?.session?.currentId) reject(409,'这轮任务已经结束');
+      return action(id,input,run,request);
+    };
+  }
+  return {
+    locate:({sessionId}) => {
+      const run = manager.current(sessionId);
+      return !!run && run.node === 'local' && !run.job.closed && !run.stopped;
+    },
+    modelState:({sessionId,view}) => {
+      const run = local(sessionId);
+      return run && !run.job.closed && !run.stopped ? sessionModelState(sessionId,view) : null;
+    },
+    lookupJob:({jobId}) => !!runStore.byId(jobId),
+    jobs:request => agentPanel.executeJob(request),
+    observe:({messageId}) => observeDelivery({messageId}),
+    history:request => {
+      const run = local(request.sessionId);
+      if (!run) return null;
+      const grant = authorize(request,'sessions.messages',run.engine);
+      if (grant) agentPanel.checkSessionScope(grant,run.job.meta);
+      return liveHistory(request.sessionId,run,request.limit,request.pending);
+    },
+    describe:request => {
+      const run = local(request.sessionId,true);
+      if (!run) return null;
+      authorize(request,'chat.watch',run.engine);
+      const meta = run.job.meta;
+      return {meta:meta.engine === 'codex' ? {...meta,codexLogin:codexLoginSource(run)} : meta,
+        active:!run.job.closed && !run.stopped, busy:manager.busy(run.id), currentId:run.session?.currentId || '', permissions:manager.pendingPermissions(run.id)};
+    },
+    page:request => {
+      const {sessionId,jobId,after,wait} = request;
+      const run = local(sessionId,true);
+      if (!run || run.job.meta.jobId !== jobId) reject(409,'原执行任务已被替换');
+      if (request.op !== undefined && !['chat.start','chat.watch'].includes(request.op)) reject(403,'无效的订阅操作');
+      authorize(request,request.op || 'chat.watch',run.engine);
+      return run.job.page(after,wait);
+    },
+    stop:control('chat.stop',(id,input) => manager.stop(id,input)),
+    effort:control('chat.effort',(id,input) => manager.setEffort(id,input)),
+    clear:control('chat.clear-pending',(id,input) => manager.clearPendingInputs(id,input)),
+    permission:control('chat.permission',(id,input) => { manager.respondPermission(id,input.id,input.behavior,input.jobId); return true; }),
+    input:control('chat.send',(id,input,run,request) => manager.continueInput(id,input,(location,owner,requested,engine) => {
+      if (!run || location?.node !== 'local' || location.machineId !== machineId() || location.handoff || engine !== run.engine) {
+        reject(409,'原执行位置已变更，禁止转发续接请求');
+      }
+      authorize(request,'chat.send',engine);
+    })),
+    async start(request) {
+      const {execution:route,channel,grantId} = request;
+      if (route?.target !== machineId() || route.location?.machineId !== machineId()) reject(403,'执行目标无效');
+      const input = {...request.input, machineId:machineId(), engine:route.engineId, allowFailover:false};
+      if (!input.sessionId && !input.workspaceId) input.cwd = route.location.cwd;
+      const current = input.sessionId && local(input.sessionId);
+      authorize(request,'chat.start',current?.engine || route.engineId);
+      if (current && !current.job.closed && !current.stopped && !input.switchMachine) {
+        const after = current.job.sequence;
+        if (input.joinRunning === true && await manager.joinRunning(input)) return {meta:current.job.meta,after};
+        if (channel !== 'web' && (manager.busy(current.id) || !input.model || current.job.meta.requestedModel === input.model)) {
+          await manager.send(current.id,input,true);
+          return {meta:current.job.meta,after};
+        }
+      }
+      const options = {execution:route, nativeHandoff:channel === 'web' && !grantId ? nativeTransfer() : null};
+      if (channel === 'scheduler') return new Promise((resolve,reject) => {
+        manager.start(input,{...options,prepared:row => resolve({jobId:row.id,status:row.state})}).catch(reject);
+      });
+      const {run} = await manager.start(input,options);
+      const meta = run.job.meta;
+      return {meta:meta.engine === 'codex' ? {...meta,codexLogin:codexLoginSource(run)} : meta};
+    },
+  };
+}
 const heartflow = HISTORY_WORKER ? null : require('./core/heartflow').createHeartflow({
   store: heartflowStore, source: heartflowSource,
   history: conversationHistory,
@@ -2683,14 +2820,20 @@ const heartflow = HISTORY_WORKER ? null : require('./core/heartflow').createHear
     if (existing && !existing.stopped && !existing.job.closed && existing.session) {
       await manager.send(a.sessionId,input,true); return {sessionId:existing.id,runId:existing.job.meta.jobId};
     }
-    const {run,sessionId} = await manager.start(input);
-    return {sessionId,runId:run.job.meta.jobId};
+    const meta = await startManaged(input);
+    return {sessionId:meta.sessionId,runId:meta.jobId,machineId:meta.machineId};
   },
-  observe: require('./core/heartflow').createDeliveryObserver(runStore),
+  async observe(delivery) {
+    const state = observeDelivery(delivery);
+    if (state) return state;
+    const target = delivery.executionMachine || delivery.action.machineId;
+    if (!execution.capable(target)) return null;
+    return execution.call(target,'observe',{messageId:delivery.messageId}).catch(() => null);
+  },
 });
 heartflow?.start();
 
-const clusterLeadership = { canStart: () => !cluster || cluster.canStart() };
+const clusterLeadership = { canStart: () => !!cluster?.canReceive('feishu'), changed: () => cluster?.imChanged('feishu') };
 const macRuntime = require('./mac-runtime').createMacRuntime({ dir: DATA_DIR, claudeDir: CLAUDE_DIR, serverPath: path.join(__dirname, 'server.js'), port: PORT, proxyPort: PROXY_PORT, claudeInfo: HISTORY_WORKER ? undefined : resolveClaude() });
 const remoteIMTurns = require('./core/remote-im-turn').createRemoteIMTurns({
   peers: () => !clusterNetwork || !clusterConfig?.members?.length ? [] : clusterConfig.members.filter(m => m.id !== clusterConfig.nodeId && !m.witness && clusterNetwork.peer(m.id)).map(m => m.id),
@@ -2701,7 +2844,37 @@ const imWatchHost = require('./core/remote-im-turn').createWatchHost({
   watch: (id, listener) => manager.watch(id, listener),
   isClosed: id => { const run = manager.get(id); return !run || !!run.job.closed; },
 });
-const imWatch = (id, listener) => !manager.get(id) && remoteIMTurns.owner(id) ? remoteIMTurns.watch(id, listener) : manager.watch(id, listener);
+async function startManaged(input) {
+  const remote = await execution.start(input,'internal');
+  return remote ? remote.meta : (await manager.start(input)).run.job.meta;
+}
+function imWatch(id, listener) {
+  if (!manager.current(id) || manager.current(id).job.closed) {
+    const target = execution.cached(id);
+    if (target) return watchExecution(execution.call,target,id,listener,execution.generation(id));
+    if (remoteIMTurns.owner(id)) return remoteIMTurns.watch(id,listener);
+  }
+  return manager.watch(id,listener);
+}
+async function imState(id) {
+  const target = await execution.control(id);
+  if (target) return {...await execution.call(target,'describe',{sessionId:id}),target};
+  const run = manager.current(id);
+  return {meta:run?.job.meta, currentId:run?.session.currentId || '', permissions:manager.pendingPermissions(id)};
+}
+async function imAction(id, method, input) {
+  const {meta,target,currentId} = await imState(id);
+  if (!meta || (input.taskMessageId && input.taskMessageId !== currentId)) throw Error('这轮任务已经结束');
+  input.jobId = meta.jobId;
+  if (method === 'permission') {
+    if (target) return execution.call(target,method,{sessionId:id,input});
+    return manager.respondPermission(id,input.id,input.behavior,meta.jobId);
+  }
+  if (input.taskMessageId) Object.assign(input,{nativeAttached:!!meta.nativeAttached,messageId:input.taskMessageId});
+  const stopped = target ? await execution.call(target,method,{sessionId:id,input}) : await manager.stop(id,input);
+  if (!stopped) throw Error('当前没有可停止的 Panel 任务；外部 CLI 进程请在其原入口停止');
+  return {detached:!!meta.nativeAttached};
+}
 async function sendLocalIMTurn(input, context) {
   const run = manager.get(input.sessionId);
   const receipt = await manager.send(input.sessionId, { ...input, context }, true);
@@ -2731,7 +2904,9 @@ async function submitIMTurn({ gatewayContext, ...input }) {
   const existingSession = !!input.sessionId;
   input.sessionId ||= crypto.randomUUID();
   const run = manager.get(input.sessionId), live = run && !run.stopped && !run.job.closed;
-  // Another panel may be running this session; the executor refuses a second claim.
+  const direct = await execution.start({...input,context:gatewayContext},'im');
+  if (direct) return {...direct.meta,meta:direct.meta,messageId:input.messageId};
+  // Legacy managers only: never retry an ambiguous execution.start.
   if (!live && existingSession && !input.switchMachine) {
     const forwarded = await remoteIMTurns.submit({ ...input, context: gatewayContext }).catch(error => { if (error.status === 410 || /原会话已结束/.test(error.message)) return null; throw error; });
     if (forwarded) return forwarded;
@@ -2788,7 +2963,7 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     projects: knownProjects,
     nodeProjects: id => registry.node(id)?.info.projects || [],
     cluster: { status: () => cluster?.status() || { enabled: false, nodeId: 'local', role: 'leader', leader: 'local' }, transfer: target => cluster?.transfer(target) || Promise.reject(new Error('未配置集群')) },
-    running: id => manager.busy(id) || !!accountRouter.sessions().items.find(item => item.id === id)?.running,
+    running: id => manager.busy(id) || !!cluster?.ownerOf(id) || !!accountRouter.sessions().items.find(item => item.id === id)?.running,
     submit: submitIMTurn,
     async tagFeishuSession(input) {
       if (cluster.canStart()) return sessionTags.attachFeishu(input);
@@ -2814,9 +2989,9 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     codex: () => { const { version, authMode, capture } = codexStatus(); return { version, authMode, capture }; },
     setCodexCapture: capture => writePanelConfig({ ...readPanelConfig(), codexCapture: capture }),
     watch: imWatch,
-    permission: async (id, requestId, behavior) => manager.respondPermission(id, requestId, behavior),
-    activeMessageId: id => manager.get(id)?.session?.currentId || '',
-    pendingPermissions: id => manager.pendingPermissions(id),
+    permission:(id,requestId,behavior,taskMessageId) => imAction(id,'permission',{id:requestId,behavior,taskMessageId}),
+    activeMessageId:async id => (await imState(id)).currentId,
+    pendingPermissions:async id => (await imState(id)).permissions || [],
     history: async (id, machine) => (await conversationHistory(id, machine))?.messages || [],
     health: () => clusterAlert ? clusterAlert.clusterSnapshot() : Promise.resolve({ overall: 'green', nodes: [] }),
     healthClean: async () => {
@@ -2833,12 +3008,12 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     sessionPreviews: items => sessionInspection.previews(items),
     sessionUserPage: (item, page) => sessionInspection.userPage(item, page),
     rename: renameSession,
-    stop: async id => { const detached = !!manager.get(id)?.session?.nativeAttached; if (!await manager.stop(id)) throw new Error('当前没有可停止的 Panel 任务；外部 CLI 进程请在其原入口停止'); return { detached }; },
+    stop:(id,taskMessageId) => imAction(id,'stop',{taskMessageId}),
   },
 });
 
 const wecom = require('./channels/wecom').createWecom({
-  dir: DATA_DIR, canStart: clusterLeadership.canStart,
+  dir: DATA_DIR, canStart: () => !!cluster?.canReceive('wecom'), changed: () => cluster?.imChanged('wecom'),
   panel: {
     engines: () => registry.list().map(engine => ({ id: engine.id, label: engine.meta.label })),
     submit(input) {
@@ -2849,7 +3024,9 @@ const wecom = require('./channels/wecom').createWecom({
     watch: imWatch,
     sessionCatalog: options => sessionDirectory.list(options),
     resolveSession: resolveSessionReference,
-    sessionStatus(id) {
+    async sessionStatus(id) {
+      const state = await imState(id);
+      if (state.busy) return state.permissions?.length ? '等待工具授权，请在网页「对话」处理。' : '正在执行';
       if (manager.busy(id)) return manager.pendingPermissions(id).length ? '等待工具授权，请在网页「对话」处理。' : '正在执行';
       const task = runStore.find(id);
       return ({ preparing: '正在准备', preparing_workspace: '正在准备项目目录', running: '正在执行', completed: '已完成', cancelled: '已停止', failed: '执行失败', unknown: '结果待核对' })[task?.state] || '暂无面板任务记录';
@@ -2873,31 +3050,53 @@ const wecom = require('./channels/wecom').createWecom({
     },
   },
 });
+const imOperations = { feishu: 0, wecom: 0 };
 const imGateways = {
+  channels: {
+    feishu: { ...feishuGateway, busy: () => !!imOperations.feishu || feishuGateway.busy() || ['starting', 'waiting', 'completing'].includes(larkSetup.status().phase) },
+    wecom: { ...wecom, busy: () => !!imOperations.wecom || wecom.busy() },
+  },
   status: () => feishuGateway.status(),
   start() { wecom.start(); return feishuGateway.start(); },
   stop() { wecom.stop(); return feishuGateway.stop(); },
   reload() { wecom.reload(); return feishuGateway.reload(); },
 };
 // Scanning a new bot adds it next to the existing ones; it never replaces the primary bot.
-const larkSetup = require('./lark-setup').createLarkSetup({ dir: DATA_DIR, configure: input => feishuGateway.addOrConfigure(input),
+const larkSetup = require('./lark-setup').createLarkSetup({ dir: DATA_DIR, configure: input => invokeGateway('feishu', 'addOrConfigure', input),
   welcome: (openId, options) => feishuGateway.welcome(openId, options),
   currentApp: () => { const { config } = feishuGateway.status(); const appSecret = feishuGateway.revealSecret(); return config.appId && appSecret ? { appId: config.appId, appSecret, domain: config.domain } : null; } });
+async function invokeGateway(channel, method, input) {
+  if (!cluster.canReceive(channel)) throw Object.assign(new Error('当前节点没有该渠道接收租约，请刷新后重试'), { status: 409 });
+  imOperations[channel]++;
+  try {
+    const target = imGateways.channels[channel];
+    if (method === 'status' && channel === 'feishu') return { ...target.status(), health: imWatchdog?.status() || null };
+    if (method === 'notifyOwner' && channel === 'feishu') {
+      for (const bot of target.bots()) {
+        if (bot.phase !== 'connected') continue;
+        const gateway = target.bot(bot.appId), config = gateway.status().config;
+        const owner = config.allowedUserIds?.[0];
+        if (owner && !config.disabledUserIds?.includes(owner)) return await gateway.notify(owner, input);
+      }
+      throw new Error('没有已连接且已配对的飞书机器人');
+    }
+    const result = await target[method](input);
+    if (['configure', 'addOrConfigure', 'removeBot'].includes(method)) await cluster.flushIM(channel);
+    return result;
+  } finally { imOperations[channel]--; }
+}
 async function sharedGateway(method, input, channel = 'feishu') {
-  const info = cluster?.status();
-  if (info?.enabled && !cluster.canStart()) {
-    if (!info.leader) throw Object.assign(new Error('当前没有有效 IM 主节点，请先恢复集群连接'), { status: 409 });
-    return clusterNetwork.call(info.leader, channel === 'wecom' ? 'wecom.invoke' : 'gateway.invoke', { method, input }, { timeout: 20000 });
-  }
-  return channel === 'wecom' ? wecom[method](input) : feishuGateway[method](input);
+  if (cluster.canReceive(channel)) return invokeGateway(channel, method, input);
+  const receiver = (await cluster.imReceivers()).active[channel];
+  if (!receiver || receiver === machineId()) throw Object.assign(new Error('当前没有已确认的 IM 接收节点，请稍后重试'), { status: 409 });
+  return clusterNetwork.call(receiver, channel === 'wecom' ? 'wecom.invoke' : 'gateway.invoke', { method, input }, { timeout: 20000 });
 }
 async function gatewayView() {
   const local = feishuGateway.status(), info = cluster.status();
-  let effective = local;
-  if (info.enabled && info.leader && !cluster.canStart()) {
-    try { effective = await sharedGateway('status'); } catch (error) { effective = { ...local, lastError: error.message }; }
-  }
-  return { ...effective, execution: effective.execution, runtime: local.runtime, cluster: { nodeId: info.nodeId, leader: info.leader, label: info.members?.find(item => item.id === info.leader)?.label }, cliSetup: larkSetup.status(), health: imWatchdog?.status() || null };
+  let effective;
+  try { effective = await sharedGateway('status'); } catch (error) { effective = { ...local, execution: { ...local.execution, selfId: '' }, phase: 'disabled', lastError: error.message }; }
+  const receiver = effective.execution?.selfId;
+  return { ...effective, runtime: local.runtime, cluster: { nodeId: info.nodeId, leader: info.leader, receiver, label: info.members?.find(item => item.id === receiver)?.label }, cliSetup: larkSetup.status() };
 }
 
 // Usage annotations must never delay the resource list itself.
@@ -3148,7 +3347,7 @@ async function executeSessionDuplicate({ sourceId, title = '', note = '', engine
       let started = false;
       let jobId = '';
       if (firstPrompt) {
-        const { run } = await manager.start({
+        const meta = await startManaged({
           sessionId: cloned.sessionId,
           engine: cloned.engine,
           machineId: cloned.machineId,
@@ -3158,7 +3357,7 @@ async function executeSessionDuplicate({ sourceId, title = '', note = '', engine
           messageId: mid,
         });
         started = true;
-        jobId = run.job.meta.jobId;
+        jobId = meta.jobId;
       }
       return {
         ok: true,
@@ -3188,7 +3387,7 @@ async function executeSessionDuplicate({ sourceId, title = '', note = '', engine
     context: prepared.context,
     messageId: mid,
   };
-  const { run, sessionId } = await manager.start(startInput);
+  const meta = await startManaged(startInput), {sessionId} = meta;
   try { await renameSession(sessionId, copyTitle); } catch { try { saveSessionName(sessionId, copyTitle); } catch {} }
   await recordSessionMergeCluster({ targetId: sessionId, sourceId, mergedCount: prepared.stats.totalMessages, sourceTitle: prepared.source.title }).catch(() => {});
   return {
@@ -3196,15 +3395,15 @@ async function executeSessionDuplicate({ sourceId, title = '', note = '', engine
     sessionId,
     sourceId,
     title: copyTitle,
-    engine: run.job.meta.engine || startInput.engine,
-    machineId: run.job.meta.machineId || startInput.machineId || machineId(),
+    engine: meta.engine || startInput.engine,
+    machineId: meta.machineId || startInput.machineId || machineId(),
     method: 'summary',
     native: false,
     started: true,
     source: prepared.source,
     stats: prepared.stats,
     messageId: mid,
-    jobId: run.job.meta.jobId,
+    jobId: meta.jobId,
   };
 }
 async function executeSessionMerge({ targetId, sourceId, note = '', messageId, maxChars, full = false } = {}) {
@@ -3218,7 +3417,8 @@ async function executeSessionMerge({ targetId, sourceId, note = '', messageId, m
     await markDone(targetId);
     return { ok: true, targetId, sourceId, source: prepared.source, stats: prepared.stats, messageId: mid, jobId: localRun.job.meta.jobId, forwarded: false };
   }
-  const forwarded = await remoteIMTurns.submit({ sessionId: targetId, prompt: prepared.prompt, context: prepared.context, messageId: mid, mode: 'queue' }).catch(error => { if (error.status === 410 || /原会话已结束/.test(error.message)) return null; throw error; });
+  const direct = await execution.start({sessionId:targetId,prompt:prepared.prompt,context:prepared.context,messageId:mid,mode:'queue'},'internal');
+  const forwarded = direct?.meta || await remoteIMTurns.submit({ sessionId: targetId, prompt: prepared.prompt, context: prepared.context, messageId: mid, mode: 'queue' }).catch(error => { if (error.status === 410 || /原会话已结束/.test(error.message)) return null; throw error; });
   if (forwarded) {
     await markDone(targetId);
     return { ok: true, targetId, sourceId, source: prepared.source, stats: prepared.stats, messageId: mid, jobId: forwarded.jobId || '', forwarded: true };
@@ -3243,16 +3443,11 @@ const scheduler = HISTORY_WORKER ? null : require('./core/scheduler').createSche
   canRun: () => !draining && !stoppingPanel && (!cluster || cluster.canStart()),
   async dispatch(item, { messageId }) {
     const grants = item.accessGrants || {};
-    const record = await new Promise((resolve, reject) => {
-      manager.start({
-        prompt: item.prompt,
-        messageId,
-        workspaceId: grants.workspaceId || undefined,
-        engine: grants.engine || undefined,
-        machineId: grants.machineId || undefined,
-        kind: 'background',
-      }, { prepared: resolve }).catch(reject);
-    });
+    const input = { prompt:item.prompt, messageId, workspaceId:grants.workspaceId || undefined,
+      engine:grants.engine || undefined, machineId:grants.machineId || undefined, kind:'background' };
+    const remote = await execution.start(input,'scheduler');
+    if (remote) return {jobId:remote.jobId,status:remote.status};
+    const record = await new Promise((resolve,reject) => manager.start(input,{prepared:resolve}).catch(reject));
     return { jobId: record?.id || null, status: record?.state || 'dispatched' };
   },
   async onNotify(item, outcome) {
@@ -3346,7 +3541,7 @@ async function handleLocalPairAuth(action, payload = {}) {
   throw Object.assign(new Error('未知配对操作'), { status: 400 });
 }
 const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgentPanel({
-  dir: DATA_DIR, workspaces: workspaceStore, directory: sessionDirectory, tags: sessionTags,
+  execution, dir: DATA_DIR, workspaces: workspaceStore, directory: sessionDirectory, tags: sessionTags,
   ownerOf: resolveSessionReference, manager, runs: runStore, machineId, readBody, sendJSON,
   routes: () => require('./remote/routes').panelRoutes(clusterConfig, id => id === machineId()
     ? require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin
@@ -3737,6 +3932,16 @@ const server = http.createServer(async (req, res) => {
       try { return sendJSON(res, 200, await sharedGateway('models', { engine: url.searchParams.get('engine'), machineId: url.searchParams.get('machineId') || '' }, 'wecom')); }
       catch (error) { return sendJSON(res, 400, {error: error.message}); }
     }
+    if (type === 'im-receivers' && parts.length === 2) {
+      res.setHeader('Cache-Control', 'no-store');
+      if (grant && grant.role !== 'owner') return sendJSON(res, 403, { error: '仅限面板主人管理接收节点' });
+      if (!['GET', 'POST'].includes(req.method)) return sendJSON(res, 405, { error: '接收节点仅支持 GET / POST' });
+      try {
+        if (req.method === 'GET') return sendJSON(res, 200, await cluster.imReceivers());
+        if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
+        return sendJSON(res, 200, await cluster.imReceivers(JSON.parse(await readBody(req, 4096))));
+      } catch (error) { return sendJSON(res, error.status || 400, { error: error.message }); }
+    }
     if (type === 'im-runtime' && parts.length === 2) {
       res.setHeader('Cache-Control', 'no-store');
       try {
@@ -3757,7 +3962,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (type === 'wecom' && parts.length === 2) {
       res.setHeader('Cache-Control', 'no-store');
-      if (req.method === 'GET') return sendJSON(res, 200, await sharedGateway('status', undefined, 'wecom'));
+      if (req.method === 'GET') {
+        try { return sendJSON(res, 200, await sharedGateway('status', undefined, 'wecom')); }
+        catch (error) { return sendJSON(res, 200, { ...wecom.status(), receiver: '', phase: 'disabled', lastError: error.message }); }
+      }
       if (req.method !== 'PUT') return sendJSON(res, 405, { error: '企业微信配置仅支持 GET / PUT' });
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error: '需要 application/json' });
       try {
@@ -3788,7 +3996,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'DELETE' && parts.length === 4 && parts[2] === 'bots') { try { return sendJSON(res, 200, await sharedGateway('removeBot', decodeURIComponent(parts[3]))); } catch (error) { return sendJSON(res, 400, { error: error.message }); } }
       if (req.method === 'POST' && parts.length === 3 && parts[2] === 'secret') return sendJSON(res, 200, { appSecret: await sharedGateway('revealSecret') });
       if (req.method === 'POST' && parts[2] === 'setup') {
-        if (cluster.status().enabled && !cluster.canStart()) return sendJSON(res, 409, { error: '扫码创建机器人请打开 IM 主节点的面板；现有连接和共享设置可在当前页面管理' });
+        if (!cluster.canReceive('feishu')) return sendJSON(res, 409, { error: '扫码创建机器人请打开飞书接收节点的面板；现有连接和共享设置可在当前页面管理' });
         const input = JSON.parse(await readBody(req) || '{}');
         if (input.cancel) { larkSetup.cancel(); return sendJSON(res, 200, larkSetup.status()); }
         if (input.repairCallbacks) return sendJSON(res, 202, await larkSetup.repairCallbacks({ appId: typeof input.appId === 'string' ? input.appId : '' }));
@@ -3852,7 +4060,7 @@ const server = http.createServer(async (req, res) => {
             if (!leader) return sendJSON(res, 409, { error: '当前没有有效主节点，共享目录尚不能保存；请先恢复集群连接' });
             try { config = await clusterNetwork.call(leader, 'workspaces.save', input, { timeout: 15000 }); }
             catch (error) {
-              if (error.message === '请提供机器默认目录和项目映射') return sendJSON(res, 409, { error: `接收聊天消息的电脑「${leader}」仍在运行旧版。请更新该电脑后再保存项目或默认目录。` });
+              if (error.message === '请提供机器默认目录和项目映射') return sendJSON(res, 409, { error: `集群协调节点「${leader}」仍在运行旧版。请更新该电脑后再保存项目或默认目录。` });
               throw error;
             }
           }
@@ -3971,6 +4179,11 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(res, 200, await activityRead);
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'events') {
+        const target = await execution.control(id);
+        if (target) {
+          const reply = await execution.call(target,'describe',{sessionId:id,grantId:grant?.id});
+          if (reply) return subscribeExecution(execution.call,target,{...reply,grantId:grant?.id},req,res,url);
+        }
         const run = manager.get(id);
         if (!run) return sendJSON(res, 404, { error: '此任务已结束，请重新打开会话查看结果' });
         return subscribeChat(run, req, res, url);
@@ -3984,6 +4197,8 @@ const server = http.createServer(async (req, res) => {
             const stopped = await stopDetachedTurn(id, input);
             return sendJSON(res, 200, { ok: true, stopped });
           }
+          const target = await execution.control(id,input.jobId);
+          if (target) return sendJSON(res,200,{ok:true,stopped:await execution.call(target,'stop',{sessionId:id,input,grantId:grant?.id})});
           let stopped = await manager.stop(id, input);
           if (!stopped) stopped = await remoteIMTurns.stop(id, input);
           return sendJSON(res, 200, { ok: true, stopped });
@@ -3995,6 +4210,16 @@ const server = http.createServer(async (req, res) => {
         let input;
         try { input = JSON.parse(await readBody(req, 30 * 1024 * 1024)); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效或请求过大' }); }
         if (typeof input.gatewayContext === 'string' && input.context === undefined) input.context = input.gatewayContext;
+        const method = new Map([['input','input'],['effort','effort'],['clear-pending','clear'],['permission','permission']]).get(parts[3]);
+        if (parts.length === 4 && method) {
+          const target = await execution.control(id,input.jobId);
+          if (target) {
+            const result = await execution.call(target,method,{sessionId:id,input,grantId:grant?.id});
+            if (method === 'input') return sendJSON(res,202,{ok:true,...result});
+            if (method === 'clear') return sendJSON(res,200,{detachedInputs:result});
+            return sendJSON(res,200,method === 'effort' ? result : {ok:true});
+          }
+        }
         if (parts.length === 4 && parts[3] === 'effort') {
           if (!input?.jobId) return sendJSON(res, 400, { error:'请指定当前任务' });
           const run = manager.current(id);
@@ -4006,7 +4231,7 @@ const server = http.createServer(async (req, res) => {
           return sendJSON(res, 200, { detachedInputs: await manager.clearPendingInputs(id, input) });
         }
         if (parts.length === 4 && parts[3] === 'permission') {
-          manager.respondPermission(id, input.id, input.behavior);
+          manager.respondPermission(id, input.id, input.behavior, input.jobId);
           return sendJSON(res, 200, { ok: true });
         }
         if (parts.length === 4 && parts[3] === 'input') {
@@ -4018,6 +4243,8 @@ const server = http.createServer(async (req, res) => {
           return sendJSON(res, 202, { ok: true, ...await manager.continueInput(id, input) });
         }
         if (parts.length !== 2) return sendJSON(res, 404, { error: '接口不存在' });
+        const launched = await execution.start(input,'web',grant?.id);
+        if (launched) return subscribeExecution(execution.call,launched.target,{...launched,grantId:grant?.id,op:'chat.start'},req,res,url);
         if (input.sessionId && input.switchMachine !== true) {
           const localRun = manager.get(input.sessionId);
           if (input.joinRunning === true && localRun && !localRun.job.closed) {
@@ -4032,14 +4259,7 @@ const server = http.createServer(async (req, res) => {
             if (forwarded) return subscribeRemoteChat(forwarded, req, res);
           }
         }
-        const { run } = await manager.start(input, grant ? {} : {
-          nativeHandoff: require('./core/session-handoff').createNativeHandoff({
-            selfId: machineId,
-            trusted: id => !!clusterConfig?.members?.some(m => m.id === id && !m.witness) && !!clusterNetwork?.peer(id),
-            call: (...args) => clusterNetwork.call(...args),
-            exportLocal: exportLocalClaudeRaw, importLocal: importLocalClaudeClone,
-          }),
-        });
+        const { run } = await manager.start(input, grant ? {} : {nativeHandoff:nativeTransfer()});
         return subscribeChat(run, req, res, url);
       } catch (e) {
         if (!e.status) console.warn('会话启动失败：', e.message);
@@ -4517,14 +4737,14 @@ const server = http.createServer(async (req, res) => {
         const id = decodeURIComponent(parts[2]), inputsOnly = url.searchParams.get('view') === 'inputs', following = inputsOnly || url.searchParams.get('source') === 'transcript', running = following ? null : manager.current(id);
         // Passive CLI followers read the current transcript, even while an idle
         // panel connection retains its launch-time baseHistory for SSE replay.
-        if (running && !running.stopped && !running.job.closed && Array.isArray(running.baseMessages) && !url.searchParams.has('before')) {
-          const reqLimit = Math.max(1, Number(url.searchParams.get('limit')) || 80);
-          const baseTotal = running.baseHistory?.messageCount ?? running.baseMessages.length;
-          const baseStart = running.baseHistory?.historyBefore ?? Math.max(0, baseTotal - running.baseMessages.length);
-          const sliceOffset = Math.max(0, running.baseMessages.length - reqLimit);
-          const pagedMessages = sliceOffset > 0 ? running.baseMessages.slice(sliceOffset) : running.baseMessages;
-          const historyBefore = baseStart + sliceOffset;
-          return sendJSON(res, 200, { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, workspaceId: running.job.meta.workspaceId, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), queuedInputs: url.searchParams.get('pending') === '1' ? running.job.queuedInputs() : undefined, liveReplay: true, machineId: running.job.meta.machineId || running.node, effort: previousEffort(id, running.job.meta), modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId });
+        if (!following && !url.searchParams.has('before')) {
+          const limit = Math.max(1, Number(url.searchParams.get('limit')) || 80), pending = url.searchParams.get('pending') === '1';
+          let base = liveHistory(id, running, limit, pending);
+          if (!base) {
+            const target = await execution.control(id).catch(error => { if (error.status !== 503) throw error; });
+            if (target) base = await execution.call(target,'history',{sessionId:id,limit,pending,grantId:grant?.id});
+          }
+          if (base) return sendJSON(res, 200, base);
         }
         const { directoryItem, metadata, saved, owner } = await sessionHistoryLocation(id);
         const page = { ...(inputsOnly && { inputsOnly:true }), since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
@@ -4819,7 +5039,10 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const self = clusterConfig.members.find(item => item.id === clusterConfig.nodeId);
     if (!self || self.witness || !clusterConfig.members.some(m => m.id === id && !m.witness)) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
-    require('./node/agent').serveNode({ peer, admitWork, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, executorProxy, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, media:localMedia, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async (id, options) => { const native = id && await registry.adapter(options.engine, 'local')?.nativeSessionAvailable?.(id); if (id && manager.busy(id) && !native) throw new Error('这条会话仍在执行，请等待当前任务结束'); const previous = id && manager.get(id); if (previous && !previous.job.closed && !manager.busy(id)) previous.session.close(); } });
+    execution.bind(id,peer,executionHandlers());
+    require('./node/agent').serveNode({ peer, directExecution:true, admitWork, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, executorProxy, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, media:localMedia, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async id => {
+      if (id && (manager.current(id)?.job.closed === false || manager.preparing().some(item => item.requestedId === id))) throw Error('此会话已经由本机托管，请等待原连接结束');
+    } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
   cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, ownedSessions: () => manager.liveSessions(), canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
@@ -4867,14 +5090,12 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     return heartflow.review(value.id,{version:value.version,decision:value.decision,reason:'飞书卡片 check'});
   });
   clusterNetwork.handle('wecom.invoke', async (_, { method, input }) => {
-    if (!cluster.canStart()) throw new Error('当前节点没有 IM 主节点租约');
-    if (!['status', 'configure', 'models'].includes(method)) throw new Error('未知企业微信操作');
-    return wecom[method](input);
+    if (!['status', 'configure', 'models', 'notifyOwner'].includes(method)) throw new Error('未知企业微信操作');
+    return invokeGateway('wecom', method, input);
   });
   clusterNetwork.handle('gateway.invoke', async (_, { method, input }) => {
-    if (!cluster.canStart()) throw new Error('当前节点没有 IM 主节点租约');
-    if (!['status', 'configure', 'messages', 'refreshContacts', 'labelContact', 'newPairing', 'start', 'revealSecret', 'repairCard', 'removeBot', 'heartflowNotice', 'sendReply'].includes(method)) throw new Error('未知网关操作');
-    return feishuGateway[method](input);
+    if (!['status', 'configure', 'messages', 'refreshContacts', 'labelContact', 'newPairing', 'start', 'revealSecret', 'repairCard', 'removeBot', 'heartflowNotice', 'sendReply', 'notifyOwner'].includes(method)) throw new Error('未知网关操作');
+    return invokeGateway('feishu', method, input);
   });
   clusterNetwork.handle('health.snapshot', () => healthMonitor?.snapshot() || null);
   clusterNetwork.handle('health.clean', () => diskJanitor ? diskJanitor.runOnce({ emergency: false }) : { reclaimedBytes: 0 });
@@ -5001,14 +5222,15 @@ const panelUpdates = HISTORY_WORKER ? null : require('./core/panel-updates').cre
   setDraining, busy: () => restartBlockers().length > 0,
   restart: backgroundPanel || typeof process.execve === 'function' && process.platform !== 'win32' ? () => stopPanel(0, !backgroundPanel) : null,
   notify: require('./core/update-notices').createUpdateNotices({ dir: DATA_DIR, cluster, network: clusterNetwork, recipient() {
+    // Reservation remains coordinator-only, but delivery belongs to the channel receiver.
+    const usable = (channel, phase) => cluster.receiver(channel) && (!cluster.canReceive(channel) || phase === 'connected');
     for (const bot of feishuGateway.bots()) {
-      if (bot.phase !== 'connected') continue;
-      const gateway = feishuGateway.bot(bot.appId), config = gateway.status().config;
-      const owner = config.allowedUserIds?.[0];
-      if (owner && !config.disabledUserIds?.includes(owner)) return text => gateway.notify(owner, text);
+      if (!bot.enabled || !usable('feishu', bot.phase)) continue;
+      const config = feishuGateway.bot(bot.appId).status().config, owner = config.allowedUserIds?.[0];
+      if (owner && !config.disabledUserIds?.includes(owner)) return text => sharedGateway('notifyOwner', text);
     }
     const wx = wecom.status();
-    if (wx.phase === 'connected' && wx.ownerUserId) return text => wecom.notifyOwner(text);
+    if (wx.config.enabled && wx.ownerUserId && usable('wecom', wx.phase)) return text => sharedGateway('notifyOwner', text, 'wecom');
     return null;
   } }),
 });
@@ -5048,7 +5270,7 @@ const clusterAlert = require('./core/cluster-alert').createClusterAlert({
     const owner = feishuGateway.status().config.allowedUserIds?.[0];
     if (!owner) return;
     const { buildAlertCard } = require('./core/health-card');
-    await feishuGateway.heartflowNotice({ owner, card: buildAlertCard(payload) });
+    await sharedGateway('heartflowNotice', { owner, card: buildAlertCard(payload) });
   },
 });
 diskJanitor.start();
@@ -5057,7 +5279,7 @@ clusterAlert.start();
 scheduler?.start();
 // Watches every bot and the machines conversations are bound to; reports lasting problems to the owner.
 const imWatchdog = HISTORY_WORKER ? null : require('./core/im-watchdog').createImWatchdog({
-  bots: feishuGateway, leadership: () => cluster.canStart(), machines: executionMachines,
+  bots: feishuGateway, leadership: clusterLeadership.canStart, machines: executionMachines,
   boundMachines: () => { try { const state = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'panel-feishu-state.json'), 'utf8')); return Object.values(state.bindings || {}).map(item => item.machineId).filter(Boolean); } catch { return []; } },
   owner: () => feishuGateway.status().config.allowedUserIds?.[0] || '',
 });

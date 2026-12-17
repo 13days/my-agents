@@ -12,7 +12,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 //
 // Every run publishes the same event vocabulary (see core/events.js) into a
 // replayable job so a reconnecting client resumes where it left off.
-function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, resolveToolModel = null, runStore = null, remoteOwner = null, admitWork = () => {}, log = console }) {
+function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, resolveToolModel = null, runStore = null, remoteOwner = null, executionEnv = null, confirmLocalStop = false, admitWork = () => {}, log = console }) {
   const runs = new Map(), resumingInputs = new Map();
   const aliases = new Map(), handoffAliases = new Set(), preparations = new Map();
   // Only successful opens establish canonical directories. Never reuse a hint
@@ -103,7 +103,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   // Starts (or resumes) a session and its first turn. Resolves once the engine
   // knows the real session id, which may differ from the requested one.
-  async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation, nativeHandoff } = {}) {
+  async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation, nativeHandoff, execution } = {}) {
     admitWork();
     // A draft identifies only this pending web request. Never treat its UI key
     // as an engine ID, a historical owner or a persistent conversation alias.
@@ -127,7 +127,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       conversationId, requestedId: input.sessionId || '', engine: input.engine || registry.defaultId(), node: input.node || 'local',
     }, turn);
     const preparingId = record?.id || crypto.randomUUID();
-    const preparation = { id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, draftId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
+    const preparation = { execution, id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, draftId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
     preparations.set(preparingId, preparation);
     try {
       prepared?.(record);
@@ -142,10 +142,18 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   async function startActual(input, turn, record, preparation, resumeFrom, authorizeLocation, nativeHandoff) {
     const requested = typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? resolveId(input.sessionId) : '';
     // Keep ownership unless an explicit switch or an offline handoff selects a new execution.
-    const owner = requested ? await history.ownerOf(requested) : null;
+    const { execution } = preparation;
+    // This internal option is supplied only by the authenticated direct peer,
+    // never copied from the public input. Re-resolve on the destination.
+    const owner = requested ? await history.ownerOf(requested, execution?.owner) : null;
     const engineId = input.switchMachine === true ? input.engine || owner?.engine || registry.defaultId() : owner?.engine || input.engine || registry.defaultId();
     let effort = require('./reasoning-effort').sessionEffort(engineId, input.effort);
-    const location = resolveLocation ? await resolveLocation(input, owner) : null;
+    const location = resolveLocation ? await resolveLocation(input, owner, execution) : null;
+    if (execution && (location?.node !== 'local' || location.machineId !== execution.target || engineId !== execution.engineId ||
+        location.cwd !== execution.location.cwd || location.workspaceId !== execution.location.workspaceId ||
+        location.handoff?.from !== execution.location.handoff?.from)) {
+      throw Object.assign(httpError(409, '执行机、引擎或项目映射已变化，未投递'), { delivery:'not_sent' });
+    }
     if (authorizeLocation) await authorizeLocation(location, owner, requested, engineId);
     const nodeId = location?.node || owner?.node || input.node || 'local';
     if (record) runStore.update(record.id, { node:nodeId, machineId:location?.machineId || (nodeId === 'local' ? undefined : nodeId), engine:engineId });
@@ -171,6 +179,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
     preparation.cwd = cwd;
     let previous = requested && runs.get(requested);
+    if (previous && input.jobId && !location?.handoff && previous.job.meta.jobId !== input.jobId) throw httpError(409, '原执行任务已被替换');
     if (previous?.stopping) throw httpError(409, '上一轮仍在停止，请稍后继续');
     if ((previous?.stopped || previous?.closing) && !previous.job.closed) {
       // SIGTERM and remote stop acknowledgements can precede the actual CLI exit.
@@ -187,7 +196,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     if (location?.handoff && requested && (busy(requested) || await remoteOwner?.(requested))) throw httpError(409, '原会话仍在运行，请确认原任务结束后再切机，未重发消息');
     if (live(previous) && !location?.handoff) {
       if (previous.session.currentId || previous.session.pendingCount || previous.session.busy) throw httpError(409, '此会话正在运行，请重新打开会话接续');
-      previous.session.close(); // idle connection: replace it with a fresh one
+      previous.closing = true;
+      previous.session.close(); // Do not rediscover our own closing CLI as a native terminal.
+      if (confirmLocalStop && previous.node === 'local') await waitClosed(previous);
+      cancelled();
     }
     // Engines that discover their own ids treat unknown ids as new sessions.
     let known = !location?.handoff && !!requested && await engine.owns(requested);
@@ -282,7 +294,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
         sessionEnded = true; resolveClosed();
         clearTimeout(idleTimer);
         if (!run || run.job.closed) return;
-        if (receipt?.stopped) markStopped(run);
+        if (receipt?.stopped || run.localStop) markStopped(run);
         history.record?.(run.id, 'end', {}); run.job.close();
         const current = run;
         const retention = setTimeout(() => { if (current && runs.get(current.id) === current) runs.delete(current.id); }, retentionMs);
@@ -290,7 +302,9 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       };
       let session;
       cancelled();
-      session = await engine.open({ host, sessionId, resume: known, nativeOnly, recoveringWriter, cwd, model, effort, useAccountModel: !requestedModel && !nativeOnly, accountId: input.accountId, emit, onIdle: armIdle, onClosed });
+      const routeEnv = !nativeOnly && execution?.plan ? await executionEnv(engineId, { sessionId, model }, execution.plan) : undefined;
+      cancelled();
+      session = await engine.open({ host, sessionId, routeEnv, resume: known, nativeOnly, recoveringWriter, cwd, model, effort, useAccountModel: !requestedModel && !nativeOnly, accountId: execution ? undefined : input.accountId, emit, onIdle: armIdle, onClosed });
       if (preparation.controller.signal.aborted) { session.close(); cancelled(); }
       const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });
       let realId, readyTimer;
@@ -384,7 +398,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   function send(id, input, waitForDelivery = false) {
     admitWork();
     const run = get(id);
-    if (!live(run) || run.stopped || run.stopping || (input.jobId && run.job.meta.jobId !== input.jobId)) throw httpError(409, '这轮连接已结束，请在当前会话继续发送');
+    if (!live(run) || run.stopped || run.stopping || run.closing || (input.jobId && run.job.meta.jobId !== input.jobId)) throw httpError(409, '这轮连接已结束，请在当前会话继续发送');
     const turn = validateInput(input);
     if (runStore?.hasMessage(turn.messageId)) {
       if (waitForDelivery && !runStore.acceptedByJob?.(run.job.meta.jobId, turn.messageId)) throw httpError(409, '此消息已有投递记录，请核对原任务');
@@ -403,7 +417,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   // A web follow-up carries the job the tab was following. Only a refusal before
   // acceptance may open a replacement. Simultaneous follow-ups share that opening.
-  async function continueInput(id, input) {
+  async function continueInput(id, input, authorizeLocation) {
     if (input.resumeIfClosed !== true || !input.jobId || typeof input.messageId !== 'string' || !MESSAGE_ID.test(input.messageId)) return send(id, input, true);
     const previous = get(id);
     const receipt = run => ({ messageId: input.messageId, jobId: run.job.meta.jobId, reconnected: true });
@@ -444,7 +458,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     if (previous.stopped) throw httpError(409, '这轮任务已停止，请在当前会话继续发送');
     const meta = previous.job.meta;
     const open = start({ sessionId: id, engine: meta.engine, node: meta.node, machineId: meta.machineId, cwd: meta.cwd, effort: meta.effort, model: meta.requestedModel ?? meta.model,
-      prompt: input.prompt, images: input.images, messageId: input.messageId }, { resumeFrom: input.jobId });
+      prompt: input.prompt, images: input.images, messageId: input.messageId }, { resumeFrom: input.jobId, authorizeLocation });
     resumingInputs.set(id, { jobId: input.jobId, messageId: input.messageId, open });
     try {
       const { run } = await open;
@@ -457,6 +471,17 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     run.stopped = true;
     run.job.publish('stopped', {});
     history.record?.(run.id, 'stopped', {});
+  }
+
+  async function waitClosed(run) {
+    let timer;
+    try {
+      await Promise.race([run.closed, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(httpError(503, '未确认执行器退出，请核对原任务')), 7000);
+        timer.unref?.();
+      })]);
+      return true;
+    } finally { clearTimeout(timer); }
   }
 
   function stop(id, { jobId, messageId, nativeAttached } = {}) {
@@ -484,14 +509,22 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       }).finally(() => { run.stopping = null; });
       return run.stopping;
     }
+    if (confirmLocalStop && run.node === 'local') {
+      if (!run.localStop) {
+        run.localStop = true;
+        try { run.session.stop(); } catch (error) { run.localStop = false; throw error; }
+      }
+      return run.stopping ||= waitClosed(run).finally(() => { run.stopping = null; run.closing = true; });
+    }
     markStopped(run);
     run.session.stop();
     return true;
   }
 
-  function respondPermission(id, requestId, behavior) {
-    const run = get(id);
-    if (!live(run)) throw httpError(409, '会话连接已结束');
+  function respondPermission(id, requestId, behavior, jobId) {
+    if (!['allow','deny'].includes(behavior)) throw httpError(400, '无效的审批选项');
+    const run = current(id);
+    if (!live(run) || run.stopping || run.stopped || run.closing || (jobId && jobId !== run.job.meta.jobId) || !run.job.hasPermission(requestId)) throw httpError(409, '会话连接已结束');
     run.session.respondPermission(requestId, behavior);
   }
 
@@ -539,7 +572,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     activeWorktreePaths: () => [...preparations.values()].map(p => p.cwd)
       .concat([...runs.values()].filter(live).map(run => run.job.meta.cwd)).filter(Boolean),
     tasks: () => runStore?.list() || [...preparations.values()],
-    preparing: () => [...preparations.values()].map(({ controller, ...row }) => row),
+    preparing: () => [...preparations.values()].map(({ controller, execution, ...row }) => row),
     liveSessions: () => { const ids = new Set(); for (const run of runs.values()) if (live(run) && !run.stopped && run.session && (run.session.currentId || run.session.pendingCount || run.session.busy)) { ids.add(run.id); if (run.requestedId) ids.add(run.requestedId); } for (const item of preparations.values()) { if (item.requestedId) ids.add(item.requestedId); } return [...ids]; },
     running: () => [...preparations.values()].map(item => item.conversationId).concat([...runs.values()].filter(run => live(run) && (run.stopping || run.session.currentId || run.session.pendingCount || run.session.busy)).map(run => run.id)),
     shutdown() { clearInterval(stallTimer); for (const item of preparations.values()) item.controller.abort(); for (const run of runs.values()) if (live(run)) { try { run.session.stop(); } catch (e) { log.warn?.(e.message); } } },

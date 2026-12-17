@@ -16,14 +16,12 @@ test('the connections page loads cluster state as an optional capability', () =>
   assert.ok(html.indexOf('id="cluster-panel"') < html.indexOf('class="connection-workspace"'));
 });
 
-test('cluster controls transfer leadership and expose the join command', () => {
-  assert.match(clusterSource, /api\('POST', 'cluster\/transfer'/);
-  assert.match(clusterSource, /data-cluster-transfer/);
-  assert.match(clusterSource, /data-cluster-transfer/);
+test('machine controls never use a leadership transfer to configure message delivery', () => {
+  assert.doesNotMatch(clusterSource, /cluster\/transfer|data-cluster-transfer|改由此机接收消息|接收聊天消息|接收待命|Receives chat messages|Chat message receiver|チャットメッセージを受信/);
 });
 
 test('cluster and runtime-node copy stays explicit in Chinese and English', () => {
-  for (const text of ['电脑与 AI 账号', 'Computers & AI accounts', '连接电脑', '项目文件夹', 'Project folders', 'AI 账号', 'AI accounts', '接收聊天消息', 'Receives chat messages', '新任务默认执行机器', 'Default machine for new tasks', '只运行任务', 'Runs tasks only', '添加电脑', 'Add computer', 'SSH 地址', 'SSH address']) assert.ok(html.includes(text), `missing UI copy: ${text}`);
+  for (const text of ['电脑与 AI 账号', 'Computers & AI accounts', '连接电脑', '项目文件夹', 'Project folders', 'AI 账号', 'AI accounts', '集群协调者', 'Cluster coordinator', 'クラスターの調整役', '新任务默认执行机器', 'Default machine for new tasks', '只运行任务', 'Runs tasks only', '添加电脑', 'Add computer', 'SSH 地址', 'SSH address']) assert.ok(html.includes(text), `missing UI copy: ${text}`);
   assert.match(css, /\.machine-grid/);
   assert.match(css, /\.panel-layers/);
   assert.doesNotMatch(html, /data-node-kind/, 'one add-machine flow, no runtime/cluster choice');
@@ -45,7 +43,7 @@ test('cluster member helpers normalize voting roles and engine CLI state', () =>
   assert.equal(vm.runInContext('clusterEngineSummary(member)', context), 'Claude Code 1.2.3 · codex not installed');
 });
 
-test('cluster response renders health, membership, gateways, and transfer candidates', async () => {
+test('cluster response renders health, membership and a read-only coordinator', async () => {
   const section = { hidden: true, isConnected: true, innerHTML: '', querySelectorAll: () => [], remove() { this.removed = true; } };
   const controls = { '#cluster-panel': section, '#cluster-refresh': {}, '#cluster-copy-join': {} };
   const context = vm.createContext({
@@ -81,7 +79,7 @@ test('cluster response renders health, membership, gateways, and transfer candid
   assert.equal(section.hidden, false);
   const routing = section.innerHTML.split('class="machine-grid"')[0];
   assert.match(routing, /execution-default/);
-  assert.match(routing, /Chat message receiver.*?Mac/s);
+  assert.doesNotMatch(routing, /machine-receiver|Chat message receiver|cluster-transfer/i);
   const [, mac, linux] = section.innerHTML.split(/<article class="machine-card[^"]*"/);
   assert.match(mac, /mac\.example:4321/);
   assert.match(mac, /45 MB/);
@@ -101,9 +99,9 @@ test('cluster response renders health, membership, gateways, and transfer candid
   assert.match(vm.runInContext('machineHealthMarkup({stability:null}, true)', context), /Waiting for metrics/);
   assert.match(section.innerHTML, /2 machines online/);
   assert.match(section.innerHTML, /majority/);
-  assert.match(section.innerHTML, /Receives chat messages/);
-  assert.match(section.innerHTML, /On standby/);
-  assert.match(section.innerHTML, /data-cluster-transfer="linux"/);
+  assert.match(mac, /Cluster coordinator/);
+  assert.match(linux, /Cluster member/);
+  assert.doesNotMatch(section.innerHTML, /data-cluster-transfer/);
   assert.doesNotMatch(section.innerHTML, /data-copy-panel-link/);
   const proxy = html.slice(html.indexOf('async function renderProxyTab('));
   assert.doesNotMatch(proxy, /data-copy-panel-link|data-agent-access/);

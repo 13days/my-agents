@@ -60,6 +60,18 @@ test('event cursors are scoped to a run and cannot skip the first events of its 
  const job=createChatJob({jobId:'new-job'}),res=subscriber();job.publish('text',{text:'new answer'});job.subscribe(res);assert.match(res.frames.join(''),/id: new-job:1/);job.close();
 });
 
+test('direct replay preserves individual cursors inside compacted text after a journal failure', async () => {
+  let seq = 0;
+  const job = createChatJob({}, {journal:{append(){ if (seq === 2) throw Error('disk full'); return ++seq; }}});
+  for (const text of ['first','second','third','fourth']) job.publish('text',{text,messageId:'turn'});
+  const {rows} = await job.page(1);
+  assert.deepEqual(rows.map(row => [row.seq,row.data.text]), [[2,'second'],[3,undefined],[4,'third'],[5,'fourth']]);
+  job.publish('text',{text:'fifth',messageId:'turn'});
+  assert.equal(rows.at(-1).data.text,'fourth');
+  assert.equal((await job.page(5)).rows[0].data.text,'fifth');
+  job.close();
+});
+
 test('disk errors cannot throw through engine output or silently discard live results',()=>{
  const job=createChatJob({jobId:'disk-full'},{journal:{append(){throw Object.assign(new Error('disk full'),{code:'ENOSPC'})}}});
  const res=subscriber();job.subscribe(res);assert.doesNotThrow(()=>job.publish('text',{text:'real answer'}));job.publish('done',{});

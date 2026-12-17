@@ -159,10 +159,10 @@ function createHeartflow({store,source,analyze,sessions,dispatch,observe=()=>nul
           const current=store.snapshot();
           if(d.sources.some(m=>current.messages[m.id]?.revision!==m.revision||current.messages[m.id]?.deleted)){store.delivery(d.id,{state:'blocked',error:'来源消息已更新，需重新确认执行范围'});continue;}
           const result=await dispatch(d);
-          store.delivery(d.id,{state:'accepted',sessionId:result.sessionId,runId:result.runId,error:''});
+          store.delivery(d.id,{state:'accepted',sessionId:result.sessionId,runId:result.runId,executionMachine:result.machineId,error:''});
         }catch(e){store.delivery(d.id,{state:'unknown',error:errorText(e)+'；未自动重发，请核对原会话'});}
       }
-      for(const d of Object.values(store.snapshot().deliveries).filter(d=>['accepted','running','unknown'].includes(d.state))){const status=observe(d);if(status)store.delivery(d.id,status);}
+      for(const d of Object.values(store.snapshot().deliveries).filter(d=>['accepted','running','unknown'].includes(d.state))){const status=await observe(d);if(status)store.delivery(d.id,status);}
     }finally{dispatching=false;}
   }
   async function notices() {

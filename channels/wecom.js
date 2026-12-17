@@ -22,7 +22,7 @@ function fitStream(value, limit = 20480) {
   return bytes.subarray(0, limit - Buffer.byteLength(suffix)).toString('utf8').replace(/\uFFFD$/, '') + suffix;
 }
 
-function createWecom({ dir, panel, canStart, connect = connectWecom }) {
+function createWecom({ dir, panel, canStart, changed, connect = connectWecom }) {
   const configFile = path.join(dir, 'panel-wecom.json');
   const stateFile = path.join(dir, 'panel-wecom-state.json');
   const defaults = { enabled: false, botId: '', secret: '', allowedUsers: [], engine: 'codex', workspaceId: '', machineId: '', cwd: '', model: '', worktree: false, ownerSessionCatalog: false };
@@ -36,7 +36,10 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
     saved = read(stateFile, { bindings: {}, recent: {}, seen: [], owners: {}, activity: {}, receipts: {}, lastMessageAt: 0 });
   }
   reload();
-  function persist(next) { write(stateFile, next); saved = next; }
+  function persist(next) {
+    if (changed && !canStart()) return;
+    write(stateFile, next); saved = next; changed?.();
+  }
   function historyFor(key) {
     const current = saved.bindings[key], recent = saved.recent[key] || [];
     return current && !recent.some(row => row.id === current.id) ? [current, ...recent] : recent;
@@ -143,11 +146,11 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
       const catalog = await panel.models({engine: next.engine, machineId: next.machineId, refresh: true});
       if (!catalog.models.some(item => item.id === next.model)) throw Error('所选执行机器和引擎当前无法使用这个模型，请重新选择');
     }
-    if (epoch !== generation) throw Error('机器人连接已变化，请刷新后重试');
+    if (epoch !== generation || (changed && !canStart())) throw Error('机器人连接已变化，请刷新后重试');
     if (next.enabled && (!next.botId || !next.secret)) throw Error('请填写智能机器人的 Bot ID 和 Secret');
     if (next.botId.length > 256 || next.secret.length > 2048) throw Error('机器人凭据过长');
     const reconnect = next.botId !== config.botId || next.secret !== config.secret || next.enabled !== config.enabled || phase === 'error';
-    write(configFile, next);
+    write(configFile, next); changed?.();
     if (reconnect) stop();
     config = next;
     start();
@@ -300,7 +303,7 @@ function createWecom({ dir, panel, canStart, connect = connectWecom }) {
       }
       if (action === 'status') {
         if (!binding || !visible(binding)) return answer('当前没有可用会话。直接发送任务，或发 /sessions 选择一条。');
-        const state = panel.sessionStatus(binding.id);
+        const state = await panel.sessionStatus(binding.id);
         return answer('当前会话：' + label(binding) + '\n执行状态：' + state);
       }
       if (action === 'new' && !arg) {

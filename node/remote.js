@@ -75,7 +75,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
     executorRestart: false,
     machineRestart: false,
   };
-  const node = registry.addNode({ id, label: info.label || id, host, remote: true, info: { recovery, sessionRecovery: !!info.runtimeCapabilities?.sessionRecovery, reports: Array.isArray(info.runtimeCapabilities?.reports) ? info.runtimeCapabilities.reports : [], toolbox: info.runtimeCapabilities?.toolbox === true, build: info.build, platform: info.platform, version: info.version, transport, home: info.home, lanOrigin: info.lanOrigin || '', projects: Array.isArray(info.projects) ? info.projects : [] } });
+  const node = registry.addNode({ id, label: info.label || id, host, remote: true, info: { recovery, directExecution: transport === 'cluster' && info.runtimeCapabilities?.directExecution === 1, sessionRecovery: !!info.runtimeCapabilities?.sessionRecovery, reports: Array.isArray(info.runtimeCapabilities?.reports) ? info.runtimeCapabilities.reports : [], toolbox: info.runtimeCapabilities?.toolbox === true, build: info.build, platform: info.platform, version: info.version, transport, home: info.home, lanOrigin: info.lanOrigin || '', projects: Array.isArray(info.projects) ? info.projects : [] } });
   node.peer = peer;
 
   if (routing?.target) serveRelay({ peer, target: routing.target });

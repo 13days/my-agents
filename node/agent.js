@@ -3,8 +3,8 @@ const { createRelayClient } = require('./relay');
 const VERSION = require('../package.json').version;
 
 // Node side of the hub ↔ node protocol: serves this machine's engine adapters
-// over an RPC peer. The hub owns sessions, history and channels; the node only
-// runs CLIs and streams their events back.
+// over an RPC peer. session.* is the legacy hub protocol, not a shared
+// controller for executor-owned jobs (execution.*).
 //
 // Calls (hub → node): hello, engine.owns, host.resolveDir, session.open,
 // session.submit, session.stop, session.close, session.permission.
@@ -13,7 +13,7 @@ const VERSION = require('../package.json').version;
 // Notifications (node → hub): session.event, session.idle, session.ready,
 // session.failed, session.accepted, session.closed. Each carries the session
 // state so the hub can answer currentId / busy synchronously.
-function serveNode({ peer, host, engines, id = os.hostname(), label = id, beforeOpen = () => {}, admitWork = () => {}, history = null, toolbox = null, reports = null, nativeLogins = null, runtime = null, executorProxy = null, ownerId = 'hub' }) {
+function serveNode({ peer, host, engines, id = os.hostname(), label = id, beforeOpen = () => {}, admitWork = () => {}, history = null, toolbox = null, reports = null, nativeLogins = null, runtime = null, directExecution = false, executorProxy = null, ownerId = 'hub' }) {
   const byId = new Map(engines.map(engine => [engine.id, engine]));
   const retained = runtime?.bind(ownerId, peer);
   const worktrees = retained ? (retained.worktrees ||= new Map()) : new Map();
@@ -38,7 +38,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     machineRestart: false,
   };
   peer.handle('hello', () => ({
-    runtimeCapabilities: { stopReceipt:true, validatesResumeDir: !!runtime, liveEffort: !!runtime, reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
+    runtimeCapabilities: { directExecution: directExecution ? 1 : 0, stopReceipt:true, validatesResumeDir: !!runtime, liveEffort: !!runtime, reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
     ...(typeof host.lanOrigin === 'function' ? { lanOrigin: host.lanOrigin() || '' } : {}),
     engines: engines.map(engine => {
       let cli = null;

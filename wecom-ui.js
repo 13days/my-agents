@@ -24,7 +24,7 @@ async function renderWecom(revision) {
       ['/whoami', '查看自己的 UserID 和身份', 'Check your UserID and role', '自分の UserID と役割を確認'],
     ];
     $('#render').innerHTML = imHeader(data) + `<header class="channel-status chart"><h2>${t('企业微信智能机器人', 'WeCom intelligent bot', 'WeCom インテリジェントボット')}</h2><span role="status" data-phase></span>
-      ${data.receiver ? '<small>'+t('接收消息的电脑', 'Message receiver', 'メッセージを受信するマシン')+' · '+esc(machineName(data.receiver))+'</small>' : ''}<span data-connection-error role="status"></span></header>
+      <span data-connection-error role="status"></span></header>
       <div class="gateway-columns"><section class="channel-setup"><form id="wecom-form" class="channel-form">
         <fieldset><legend>${t('连接机器人', 'Connect your bot', 'ボットを接続')}</legend>
         <p>${t('在企业微信创建智能机器人，选择 API 模式 → 长连接，填入 Bot ID 和 Secret。', 'Create an intelligent bot in WeCom, select API mode → Long connection and enter the credentials.', 'WeCom でインテリジェントボットを作成し、API モードで長時間接続を選び、Bot ID と Secret を入力してください。')}</p>
@@ -53,6 +53,7 @@ async function renderWecom(revision) {
     bindIMChannelControls();
     const form = $('#wecom-form'), section = $('#render');
     const valid = () => active() && form.isConnected;
+    const refreshReceiver = bindIMReceiver('wecom', section.querySelector('.channel-status'), valid);
     form.elements.engine.value = config.engine;
     let cwd = config.cwd || '';
     if (supportsRouting) {
@@ -157,6 +158,7 @@ async function renderWecom(revision) {
     if (disconnect) disconnect.onclick = () => save({enabled:false});
     const poll = async () => {
       if (!active() || !form.isConnected) return;
+      refreshReceiver();
       try { const status = await api('GET', 'wecom'); if (active() && form.isConnected) paint(status); }
       catch (error) { if (active()) section.querySelector('[data-connection-error]').textContent = error.message; }
       if (active() && form.isConnected) setTimeout(poll, 3500);

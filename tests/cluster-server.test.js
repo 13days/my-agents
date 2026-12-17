@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const portsUsed = new Set();
 async function port() { const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const value = server.address().port; await new Promise(resolve => server.close(resolve)); if (portsUsed.has(value)) return port(); portsUsed.add(value); return value; }
-test('three real isolated server processes expose build identity and connect their execution runtimes', { timeout: 30000 }, async t => {
+test('three real isolated server processes expose build identity and connect their execution runtimes', { timeout: 60000 }, async t => {
  const errors = [], envs = [];
  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cluster-boot-')), children = [], ids = ['audit-a','audit-b','audit-c'], ports = await Promise.all(ids.map(port)), proxyPorts = await Promise.all(ids.map(port));
  t.after(async () => { await Promise.all(children.map(child => new Promise(resolve => { if (child.exitCode !== null || child.signalCode) return resolve(); const timer = setTimeout(() => child.kill('SIGKILL'), 5000); child.once('exit', () => { clearTimeout(timer); resolve(); }); child.kill('SIGTERM'); }))); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -24,7 +24,15 @@ test('three real isolated server processes expose build identity and connect the
     fs.writeFileSync(path.join(receipt, 'meta.json'), JSON.stringify({ id: 'legacy-receipt', state: 'completed', agentRequest: { principal: legacy.id }, node: ids[0] }));
   }
   fs.writeFileSync(path.join(home, 'panel-cluster.json'), JSON.stringify({ clusterId: 'isolated-boot-audit', nodeId: ids[i], token: 'isolated-test-only', members: ids.map((id, n) => ({ id, url: `http://127.0.0.1:${ports[n]}`, voter: true })) }));
-  const env = { ...process.env, MY_AGENTS_HOME: home, DSH_CLI: dsh, CLAUDE_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), MY_AGENTS_BIND: '127.0.0.1', MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '0', PORT: String(ports[i]), PROXY_PORT: String(proxyPorts[i]) }; envs.push(env);
+  const fake = path.join(home,'fake-claude');
+  fs.writeFileSync(fake, `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('test-cli'); process.exit(); }
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+  const msg = JSON.parse(line);
+  if (msg.type === 'user') require('node:fs').appendFileSync(process.env.MY_AGENTS_HOME + '/fixture-inputs', process.pid + ':' + msg.uuid + '\\n');
+});
+`, {mode:0o755});
+  const env = { ...process.env, HOME: home, CLAUDE_CLI:fake, MY_AGENTS_HOME: home, DSH_CLI: dsh, CLAUDE_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), MY_AGENTS_BIND: '127.0.0.1', MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '0', PORT: String(ports[i]), PROXY_PORT: String(proxyPorts[i]) }; envs.push(env);
   const child = spawn(process.execPath,[path.join(__dirname,'..','server.js')],{env,stdio:['ignore','ignore','pipe']}); child.stderr.on('data', bytes => { const lines = bytes.toString().split('\n').filter(line => /集群执行连接|集群运行通道|ReferenceError|TypeError/.test(line)); errors.push(...lines); }); children.push(child);
  }
  let states;
@@ -234,7 +242,7 @@ test('three real isolated server processes expose build identity and connect the
  const fallback = await cli(['whoami']);
  assert.equal(fallback.preferredPanel,primary); assert.notEqual(fallback.panel,primary); assert.equal(fallback.role,'read');
  assert.ok((await cli(['reports','machines'])).machines.length===3);
- const restored = spawn(process.execPath,[script],{env:envs[receiver],stdio:'ignore'}); children.push(restored);
+ const restored = spawn(process.execPath,[script],{env:envs[receiver],stdio:'ignore'}); children[receiver] = restored;
  const readyBy=Date.now()+5000;
  while(Date.now()<readyBy){try{if((await request(receiver,'health')).ok)break;}catch{} await sleep(100);}
  assert.equal((await cli(['whoami'])).panel,primary);
@@ -258,5 +266,53 @@ test('three real isolated server processes expose build identity and connect the
  const localTasks = await (await request(0, 'tasks?localOnly=1')).json();
  assert.ok(Array.isArray(localTasks.items) && Array.isArray(localTasks.unavailable));
  assert.deepEqual(localTasks.monitors, []);
+
+ // A is only the ingress. Hold the CLI open on B, disconnect A, then attach C.
+ const post = async (i,route,data) => {
+   const res = await request(i, route, data);
+   if (!res.ok) assert.fail(`${route}: ${res.status} ${await res.text()}`);
+   return res;
+ };
+ const open = async res => {
+   const reader = res.body.getReader(), decoder = new TextDecoder(); let text = '';
+   while (!text.includes('event: replay_end')) {
+     const packet = await reader.read(); assert.ok(!packet.done, text); text += decoder.decode(packet.value,{stream:true});
+   }
+   const meta = JSON.parse(text.match(/event: meta\ndata: (.*)/)[1]);
+   return {meta, text, reader};
+ };
+ const launch = await open(await post(0,'chat',{engine:'claude',cwd:project,machineId:ids[1],prompt:'first',messageId:'direct-first'}));
+ const {jobId,sessionId} = launch.meta;
+ assert.equal(launch.meta.machineId,ids[1]);
+ assert.equal(launch.meta.node,'local','B owns the only run');
+ assert.equal(launch.meta.nativeAttached,false);
+ const chat = 'chat/'+sessionId+'/';
+ const local = await open(await post(1,chat+'events'));
+ assert.equal(local.meta.jobId,jobId);
+ await launch.reader.cancel();
+ await new Promise(resolve => { children[0].once('exit',resolve); children[0].kill('SIGTERM'); });
+ const history = await (await post(2,'sessions/'+sessionId+'/messages?pending=1')).json();
+ assert.equal(history.liveReplay,true); assert.equal(history.jobId,jobId);
+ const modelState = await (await post(2,'sessions/'+sessionId+'/model-state?view=control')).json();
+ assert.equal(modelState.mode,'panel'); assert.equal(modelState.jobId,jobId);
+ assert.equal((await request(2,chat+'permission',{id:'invalid',jobId,behavior:'allow'})).status,409);
+ const remote = await open(await post(2,chat+'events'));
+ assert.equal(remote.meta.jobId,jobId); assert.equal(remote.meta.nativeAttached,false);
+ const turn = {jobId, mode:'insert', prompt:'second',messageId:'direct-second'};
+ await Promise.all([1,2].map(i=>post(i,chat+'input',turn)));
+ const inputs = path.join(dir,ids[1],'fixture-inputs');
+ for(let i=0;i<100 && (!fs.existsSync(inputs)||!fs.readFileSync(inputs,'utf8').includes('direct-second'));i++) await sleep(30);
+ const lines = fs.readFileSync(inputs,'utf8').trim().split('\n');
+ assert.deepEqual(lines.map(line=>line.split(':')[1]),['direct-first','direct-second']);
+ assert.equal(new Set(lines.map(line=>line.split(':')[0])).size,1);
+ const resumed = await open(await post(2,chat+'events?after='+jobId+':1'));
+ assert.doesNotMatch(resumed.text,/id: [^\n]+:1\n/); assert.match(resumed.text,/direct-second/);
+ await resumed.reader.cancel();
+ assert.equal((await (await post(2,chat+'stop',{jobId:'old-job'})).json()).stopped,false);
+ assert.equal((await (await post(2,chat+'stop',{jobId})).json()).stopped,true);
+ for(const {reader} of [local,remote]) {
+   let text = ''; for(;;) { const packet = await reader.read(); if(packet.done) break; text+=Buffer.from(packet.value); }
+   assert.match(text,/direct-second/); assert.match(text,/event: stopped/);
+ }
 
 });

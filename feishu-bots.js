@@ -21,7 +21,7 @@ function createFeishuBots({ dir, create = createFeishuGateway, ...options }) {
     if (!gateway) { gateway = create({ dir, ...options, runtime: quietRuntime, files: botFiles(appId), inboxDir: path.join(dir, 'feishu-bots', appId) }); extras.set(appId, gateway); }
     return gateway;
   };
-  const discovered = () => { try { return fs.readdirSync(dir).map(name => name.match(BOT_FILE)?.[1]).filter(Boolean); } catch { return []; } };
+  const discovered = () => { try { return fs.readdirSync(dir).filter(name => !name.endsWith('-state.json')).map(name => name.match(BOT_FILE)?.[1]).filter(Boolean); } catch { return []; } };
   const all = () => [primary, ...extras.values()];
   const primaryApp = () => primary.status().config.appId;
   const find = appId => !appId || appId === primaryApp() ? primary : extras.get(appId);
@@ -58,7 +58,9 @@ function createFeishuBots({ dir, create = createFeishuGateway, ...options }) {
     const gateway = extras.get(appId);
     if (!gateway) throw new Error(appId === primaryApp() ? '主机器人不能在这里移除' : '机器人不存在');
     extras.delete(appId); await gateway.stop().catch(() => {});
+    if (options.leadership?.changed && !options.leadership.canStart()) throw new Error('飞书接收租约已变化，请重试');
     for (const name of Object.values(botFiles(appId))) fs.rmSync(path.join(dir, name), { force: true });
+    options.leadership?.changed?.();
     fs.rmSync(path.join(dir, 'feishu-bots', appId), { recursive: true, force: true });
     return status();
   }

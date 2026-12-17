@@ -257,7 +257,26 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 网页「会话动态」分为规划、子任务、监控和上下文。规划按当前已加载的 Claude 任务工具或 Codex `update_plan` 记录显示已完成数 / 总数；不从 `jobs list` 推测计划，缺少早期步骤时先加载更早的消息。子任务只展示关联的子执行及工具回执，完整执行记录仍使用 `jobs list`。
 
+## 飞书与企业微信的接收节点
+
+仅面板主人可以查看或修改。先查询 `machines` 中的机器 ID；`active` 是实际接收节点，不一定等于首选。每次只更新指定字段：
+
+```sh
+my-agents remote im-receivers get
+my-agents remote im-receivers save --default-machine MACHINE_ID
+my-agents remote im-receivers save --feishu OTHER_MACHINE_ID
+my-agents remote im-receivers save --data '{"feishu":"","wecom":""}'
+```
+
+渠道留空跟随公共默认；`--data '{"defaultMachine":""}'` 让公共默认跟随协调者。指定目标不可用时由协调者临时接管，目标稳定恢复后自动回切。保存超时先重读配置。`cluster transfer` 是移交协调者，会影响调度，不用于设置收消息的机器。
+
 ## 跨机执行与失联处理
+
+支持直连的集群面板把 `jobs submit` 发到执行机，入口保留轻量回执，执行机保存任务和日志。原入口退出后，可从另一个具备相同授权且直连执行机的入口用 `jobs show JOB_ID`、`jobs follow JOB_ID` 核对进度。回执不确定时查原任务，不换机器补发。入口与执行机都校验授权，已撤销、过期或范围不符时拒绝操作。
+
+托管对话的 `chat watch` 可用 `--after JOB_ID:SEQ` 续读。回答 `chat.permission` 时，在请求体里同时提交当前 `jobId`、审批请求 `id` 和 `behavior`（`allow` 或 `deny`）。切换入口不改变执行代次。执行机本身重启仍须等空闲。
+
+### 旧协议执行器
 
 面板主人通过 `GET /api/chat/status?cluster=1` 查看 `sources[].executors[]`。来源 `id` 是执行机，`controller` 是发起面板，`connected` 表示控制连接，不代表模型服务可用。`proxyMode` 为 `executor`（执行机代理）、`relay`（发起面板转发）或 `native`（未注入面板代理）。旧节点可能不返回执行器列表。
 

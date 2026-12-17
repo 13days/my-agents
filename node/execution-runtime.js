@@ -38,6 +38,12 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
   const sweepTimer = setInterval(sweepIdle, 60000);
   sweepTimer.unref?.();
   return {
+    // Legacy holders never become writable through another peer, even when idle.
+    holder(sessionId) {
+      if (sessionId) for (const [controller, entry] of owners) for (const record of entry.records.values()) {
+        if (!record.closed && record.sessionId === sessionId) return controller;
+      }
+    },
     detachedTarget(sessionId) {
       const found = detached(sessionId);
       if (found) return { jobId: found.jobId, messageId: found.messageId };
