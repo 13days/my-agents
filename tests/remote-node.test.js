@@ -482,13 +482,14 @@ test('a slow native-terminal probe is retried instead of failing the turn', asyn
   assert.equal(probes, 3);
 });
 
-for (const [busy, explicit] of [[true, true], [true, false], [false, true]]) test(
-  'changed ' + (explicit ? 'selected' : 'default') + ' model ' + (busy ? 'keeps active execution and delivers follow-up once' : 'replaces an idle executor'), async t => {
+for (const [busy, explicit, effortOnly] of [[true, true], [true, false], [false, true], [true, true, true], [false, true, true]]) test(
+  'changed ' + (explicit ? 'selected' : 'default') + (effortOnly ? ' effort ' : ' model ') + (busy ? 'keeps active execution and delivers follow-up once' : 'replaces an idle executor'), async t => {
   const runtime = require('../node/execution-runtime').createExecutionRuntime();
   const launches = [], inputs = [], closed = [];
   const engine = echoEngine();
+  if (effortOnly) engine.id = 'codex';
   engine.open = async options => {
-    launches.push(options.model);
+    launches.push(effortOnly ? options.effort : options.model);
     let current = '';
     return {
       ready: Promise.resolve(options.sessionId),
@@ -507,16 +508,21 @@ for (const [busy, explicit] of [[true, true], [true, false], [false, true]]) tes
   }
   const first = await connect();
   const sessionId = 'thread-on-node', cwd = os.tmpdir();
-  const original = await first.registry.adapter('echo','worker').open({ sessionId, cwd, model:'', emit(){}, onIdle(){}, onClosed(){} });
+  const original = await first.registry.adapter(engine.id,'worker').open({ sessionId, cwd, model:effortOnly ? 'ok-model' : '', effort:effortOnly ? 'high' : '', emit(){}, onIdle(){}, onClosed(){} });
   await original.ready;
   if (busy) { original.submit('first', {prompt:'original'}); await until(() => runtime.running().length === 1); }
   first.hub.close();
   const second = await connect();
   t.after(() => { second.hub.close(); runtime.shutdown(); });
   const manager = createSessionManager({ registry:second.registry, resolveModel:()=> 'ok-model', history:{ ownerOf:()=>null, messages:()=>null, touch(){} } });
-  const { run } = await manager.start({ engine:'echo', node:'worker', sessionId, cwd, model:explicit ? 'ok-model' : '', prompt:'follow-up' });
+  const { run } = await manager.start({ engine:engine.id, node:'worker', sessionId, cwd, effort:effortOnly ? 'xhigh' : '', model:explicit ? 'ok-model' : '', prompt:'follow-up' });
   await until(() => inputs.includes('follow-up'));
   assert.deepEqual(inputs, busy ? ['original','follow-up'] : ['follow-up']);
+  if (effortOnly) {
+    assert.deepEqual(launches, busy ? ['high'] : ['high', 'xhigh']);
+    assert.equal(run.job.meta.effort, busy ? 'high' : 'xhigh');
+    return;
+  }
   assert.deepEqual(launches, busy ? [''] : ['', 'ok-model']);
   assert.deepEqual(closed, busy ? [] : ['']);
   assert.equal(run.job.meta.model, busy ? '' : 'ok-model');

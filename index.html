@@ -4171,6 +4171,16 @@ function chatModelChoice(v) {
   if (v.switchMachine) return v.handoffModels?.[v.engine] || '';
   return localStorage.getItem('panel-session-model:' + v.engine + ':' + v.sessionId) ?? v.modelChoice ?? '';
 }
+function effortKey(v) { return 'panel-session-effort:' + v.engine + ':' + v.sessionId; }
+function chatEffortChoice(v) {
+  if (!['claude','codex'].includes(v.engine)) return '';
+  const value = !v.sessionId || v.switchMachine ? v.pendingEfforts?.[v.engine] : localStorage.getItem(effortKey(v)) ?? v.effort;
+  return ['low','medium','high','xhigh'].includes(value) ? value : '';
+}
+function saveChatEffort(v, value) {
+  if (!v.sessionId || v.switchMachine) (v.pendingEfforts ||= {})[v.engine] = value;
+  else localStorage.setItem(effortKey(v), value);
+}
 function saveChatModel(v, model) {
   if (!v.sessionId) localStorage.setItem('panel-chat-model-' + v.engine, model);
   else if (v.switchMachine) (v.handoffModels ||= {})[v.engine] = model;
@@ -4196,7 +4206,7 @@ function chatModelEvidence(request, transcript, labelOf = id => id) {
     const failed = request.state === 'error', pending = request.state === 'pending';
     const label = failed ? rt('最近请求失败', 'Last request failed', '最新のリクエストが失敗') : pending ? rt('正在请求', 'Request in progress', 'リクエスト中')
       : request.responseModel && request.responseModel === requested && request.model === requested ? rt('最近调用（上游已返回）', 'Last call (confirmed by upstream)', '最新の呼び出し（応答受信済み）') : rt('最近请求', 'Last request', '最新のリクエスト');
-    lines.push(label + ' · ' + fmt(requested));
+    lines.push([label, fmt(requested), request.effort].filter(Boolean).join(' · '));
     if (request.model && request.model !== requested) lines.push(rt('代理转发', 'Sent by proxy', 'プロキシ転送') + ' · ' + fmt(request.model));
     if (request.responseModel && (request.responseModel !== requested || request.model !== requested)) lines.push(rt('上游返回', 'Upstream response', '上流からの応答') + ' · ' + fmt(request.responseModel));
     else if (!request.responseModel && request.state === 'success') lines.push(rt('上游未报告响应模型', 'Upstream did not report a response model', '上流から応答モデルの報告なし'));
@@ -4227,7 +4237,7 @@ function chatDockSummary(v, route) {
     : v.worktree === null && rt('原目录','Original folder','元のディレクトリ'));
   return {
     location: v.machineId || rt('电脑','Machine','マシン'),
-    model: model || rt('模型','Model','モデル'),
+    model: [model || rt('模型','Model','モデル'), mode === 'panel' && chatEffortChoice(v)].filter(Boolean).join(' · '),
     route: account || rt('代理','Proxy','プロキシ'),
     description: [engineLabel(v.engine), project, workspace].filter(Boolean).join(' · '),
   };
@@ -4330,6 +4340,15 @@ function paintChatModel(v) {
   const mode = chatModelMode(v);
   editor.hidden = select.disabled = mode !== 'panel';
   syncChatPicker(select);
+  const effort = $('#chat-effort');
+  if (effort?.options?.length) {
+    const row = $('#chat-effort-row');
+    row.hidden = effort.disabled = mode !== 'panel' || !['codex','claude'].includes(v.engine);
+    row.querySelector('label').textContent = rt('推理强度', 'Reasoning effort', '推論の強度');
+    effort.options[0].textContent = rt('默认', 'Default', '既定');
+    effort.value = chatEffortChoice(v);
+    syncChatPicker(effort);
+  }
   const label = $('.chat-model-heading label');
   label.textContent = mode === 'panel' ? rt('下一轮请求模型', 'Next request model', '次のリクエストのモデル') : rt('会话模型', 'Session model', '会話のモデル');
   const heading = mode === 'terminal' ? rt('跟随终端', 'Follows terminal', '端末に従う') : mode === 'unknown' ? rt('暂时无法确认执行方式', 'Execution mode unavailable', '実行方法を確認できません')
@@ -4345,8 +4364,8 @@ function paintChatModel(v) {
   const hint = mode === 'terminal' ? rt('在原终端用 /model 切换。', 'Use /model in the original terminal to switch.', '元の端末で /model を使って変更してください。') : '';
   const busyRun = v.run && !v.run.nativeAttached && Array.from(v.run.turns?.values?.() || []).some(item => !item.finished);
   const nextModel = chatModelChoice(v);
-  const deferredNotice = mode === 'panel' && busyRun && nextModel !== (v.run.model || '')
-    ? rt(`当前回复仍使用 ${labelOf(v.run.model || request?.model || '当前模型')}，本轮结束后发下一条消息生效`, `Current reply still uses ${labelOf(v.run.model || request?.model || 'current model')}; the new model applies on your next message after this turn finishes`, `現在の応答は ${labelOf(v.run.model || request?.model || '現在のモデル')} を使用中です。変更はこのターン後の次のメッセージから適用されます`)
+  const deferredNotice = mode === 'panel' && busyRun && (nextModel !== (v.run.model || '') || chatEffortChoice(v) !== (v.run.effort || ''))
+    ? rt(`当前回复仍使用 ${labelOf(v.run.model || request?.model || '当前模型')}，本轮结束后发下一条消息生效`, `Current reply still uses ${labelOf(v.run.model || request?.model || 'current model')}; the new setting applies on your next message after this turn finishes`, `現在の応答は ${labelOf(v.run.model || request?.model || '現在のモデル')} を使用中です。変更はこのターン後の次のメッセージから適用されます`)
     : '';
   const hintEl = $('#chat-model-hint');
   if (hintEl && (deferredNotice || hintEl.dataset.deferred === '1')) {
@@ -4384,6 +4403,7 @@ async function refreshChatModelState(v, { fresh = false, refreshCatalog = false 
         if (view === 'request') state.request = data.request;
         else {
           state.mode = data.mode;
+          if (typeof data.effort === 'string' && !v.run?.metaSeen) v.effort = data.effort;
           if (typeof data.modelChoice === 'string' && !v.run?.metaSeen) {
             const previous = chatModelChoice(v);
             v.modelChoice = data.modelChoice;
@@ -5627,7 +5647,7 @@ async function openSessionChat(id, { fresh=false } = {}) {
     const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages?limit=30&pending=1`, null, controller ? { signal: controller.signal } : undefined), initialEngineLoad]);
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
     if (!Array.isArray(d.messages)) throw new Error(rt('会话数据暂未就绪，请稍后重试', 'Session data is not ready. Please try again.', '会話データを準備中です。しばらくしてから再試行してください'));
-    chatView = { sessionId: id, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', workspaceId:d.workspaceId, worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
+    chatView = { sessionId: id, effort: d.effort, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', workspaceId:d.workspaceId, worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
     const opened = chatView;
     updateChatMonitors(opened, d);
     // An active run can return its launch-time history; read the terminal's current receipts once.
@@ -5911,7 +5931,9 @@ function renderChat(position = null) {
     <header class="chat-settings">${launch ? `<div class="chat-launch-context"><button class="launch-folder" type="button" id="chat-launch-folder" disabled data-i18n-aria-label="chooseFolder">${icon('folder')}<span>${esc(rt('默认文件夹', 'Default folder', '既定のフォルダー'))}</span>${icon('chevron')}</button><div class="launch-machine">${icon('proxy')}</div><div class="launch-more"></div></div>` : ''}<div class="chat-top-actions">${existing ? `<button type="button" class="session-tool" id="chat-activity-toggle" hidden>${icon('inspector')}<span></span></button>` : ''}${detail}<button type="button" class="btn" id="chat-settings-toggle" aria-controls="chat-settings-panel"><span></span>${icon('chevron')}</button><details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section tabindex="-1"><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
     <div class="chat-top" id="chat-settings-panel" hidden><div class="chat-field"><label for="chat-machine" data-i18n="machine"></label><select id="chat-machine" data-i18n-aria-label="machine"><option value="">${esc(rt('读取中…', 'Loading…', '読み込み中…'))}</option></select></div><div class="chat-field"><label for="chat-project-map" data-i18n="projectFolder"></label><select id="chat-project-map"><option value="">${esc(rt('使用当前目录', 'Use current directory', '現在のディレクトリを使用'))}</option></select></div>
       ${launch ? '' : `<div class="chat-field"><span data-i18n="engine"></span>${engine}</div>`}
-      <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-editor"><select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select><small id="chat-model-hint" role="status"></small></div><div id="chat-model-status" role="status" hidden></div></div>
+      <div class="chat-field chat-model"><div class="chat-model-heading"><label for="chat-model" data-i18n="model"></label>${existing || can(v.engine, 'accounts') ? `<button type="button" class="chat-model-refresh" id="chat-model-refresh" data-i18n="refresh"></button>` : ''}</div><div id="chat-model-editor"><select id="chat-model" data-i18n-aria-label="model">${chatModelOptions([], chatModel)}</select>
+        <div id="chat-effort-row" hidden><label for="chat-effort"></label><select id="chat-effort"><option value=""></option><option>low</option><option>medium</option><option>high</option><option>xhigh</option></select></div>
+        <small id="chat-model-hint" role="status"></small></div><div id="chat-model-status" role="status" hidden></div></div>
       <div class="chat-field chat-route"${can(v.engine, 'accounts') ? '' : ' hidden'}><span data-i18n="${routeLabel}"></span><select id="chat-route" data-i18n-aria-label="${routeLabel}" data-i18n-title="${routeHint}">${routeOptions(chatRouteChoice(v))}</select></div>
       <div class="chat-settings-extra"><div id="chat-workspace">${chatWorkspaceControl(v, existing)}</div><span class="chat-live" id="chat-live" hidden></span>${replay}</div>
       <small id="chat-execution-hint"></small>
@@ -6032,6 +6054,11 @@ function renderChat(position = null) {
     }
   };
   paintRoutes();
+  $('#chat-effort').onchange = e => {
+    if (chatModelMode(v) !== 'panel') return;
+    saveChatEffort(v, e.target.value);
+    paintChatModel(v);
+  };
   $('#chat-model').onchange = e => {
     if (chatModelMode(v) !== 'panel') return;
     const model = e.target.value.trim(); saveChatModel(v, model);
@@ -6562,8 +6589,9 @@ async function sendChat(mode = 'auto') {
   if ((!prompt && !v.attachments?.length) || v.readingImages || v.changingModel) return;
   const images = (v.attachments || []).slice();
   const model = chatModelMode(v) === 'terminal' ? '' : chatModelChoice(v);
-  if (v.run && (v.switchMachine || (!v.run.nativeAttached && v.run.model !== model))) {
-    if (Array.from(v.run.turns.values()).some(item => !item.finished)) { toast(rt('当前回复完成后，再发送消息使用新模型', 'Wait for the current reply before sending with the new model', 'この応答の終了後、次のメッセージから新しいモデルが適用されます'), false); return; }
+  const effort = chatModelMode(v) === 'terminal' ? '' : chatEffortChoice(v);
+  if (v.run && (v.switchMachine || (!v.run.nativeAttached && (v.run.model !== model || (v.run.effort || '') !== effort)))) {
+    if (Array.from(v.run.turns.values()).some(item => !item.finished)) { toast(rt('当前回复完成后，再发送消息使用新模型设置', 'Wait for the current reply before sending with the new model', 'この応答の終了後、次のメッセージから新しいモデルが適用されます'), false); return; }
     const previous = v.run;
     v.changingModel = true;
     try { previous.abort.abort(); await previous.finished; }
@@ -6624,15 +6652,15 @@ async function sendChat(mode = 'auto') {
     deliveryRequest.finally(() => { if (v.deliveryRun === run && run.inputChain === deliveryRequest) v.deliveryRun = null; });
     updateChatSendState(v); return;
   }
-  return streamChat(v, { turn, prompt, images, model });
+  return streamChat(v, { turn, prompt, images, model, effort });
 }
-async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), reconnect = false, paintHistory }) {
+async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), effort = v.effort || '', reconnect = false, paintHistory }) {
   const abort = new AbortController();
   let resolveReady, rejectReady;
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; }); ready.catch(() => {});
   let resolveFinished;
   const finished = new Promise(resolve => { resolveFinished = resolve; });
-  const run = v.run = { abort, model, reconnect, finished, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', ready, inputChain: Promise.resolve(), statusCopy: [''], get lastStatus() { return rt(...this.statusCopy); }, permissions: new Map(), metaSeen: false, ended: false };
+  const run = v.run = { abort, model, effort, reconnect, finished, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', ready, inputChain: Promise.resolve(), statusCopy: [''], get lastStatus() { return rt(...this.statusCopy); }, permissions: new Map(), metaSeen: false, ended: false };
   let status = $('#chat-status');
   let replay = paintHistory ? [] : null;
   run.restoring = !!paintHistory;
@@ -6707,6 +6735,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       run.jobId = payload.jobId; run.engine = payload.engine; run.metaSeen = true;
       run.codexLogin = payload.codexLogin || { machineLabel: payload.machineId || payload.node, routed: !!payload.routed };
       run.nativeAttached = !!payload.nativeAttached;
+      run.effort = payload.effort || '';
       run.model = payload.requestedModel ?? run.model;
       // Engines may mint the thread id on the CLI side: replace the id the browser pre-allocated for a new chat.
       if (payload.sessionId && v.sessionId !== payload.sessionId) {
@@ -6717,6 +6746,12 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (payload.engine) v.engine = payload.engine;
       if (payload.cwd) v.cwd = payload.cwd;
       if (payload.machineId) v.machineId = payload.machineId;
+      if (turn && v.pendingEfforts?.[v.engine] !== undefined) {
+        localStorage.setItem(effortKey(v), v.pendingEfforts[v.engine]);
+      }
+      delete v.pendingEfforts;
+      v.effort = run.effort;
+      if (localStorage.getItem(effortKey(v)) === run.effort) localStorage.removeItem(effortKey(v));
       v.switchMachine = false;
       delete v.handoffAccount; delete v.accountId;
       v.modelChoice = run.nativeAttached ? undefined : run.model;
@@ -6887,7 +6922,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (resume && attempt && !run.lastSeq) resetRun();
         const response = await fetch(resume ? `/api/chat/${encodeURIComponent(v.sessionId)}/events` : '/api/chat', {
           method: resume ? 'GET' : 'POST', headers: resume ? (run.lastSeq ? { 'Last-Event-ID': `${v.lastReplayJobId}:${run.lastSeq}` } : undefined) : { 'Content-Type': 'application/json' },
-          body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, ...(v.draftId ? { draftId: v.draftId } : { sessionId: v.sessionId }), messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
+          body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, effort: run.effort, machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, ...(v.draftId ? { draftId: v.draftId } : { sessionId: v.sessionId }), messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
         });
         if (!response.ok) throw await responseError(response);
         run.reconnecting = false;

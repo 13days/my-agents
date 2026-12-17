@@ -136,10 +136,11 @@ test('an unacknowledged first POST survives navigation and releases its stream o
       }})));
     }),
   });
-  run(html.slice(html.indexOf('function pendingChatTurn('),html.indexOf('function upstreamWaitLabel(')) +
+  run(html.slice(html.indexOf('function effortKey('),html.indexOf('function chatEffortChoice(')) +
+    html.slice(html.indexOf('function pendingChatTurn('),html.indexOf('function upstreamWaitLabel(')) +
     html.slice(html.indexOf('async function streamChat('),html.indexOf('function updateChatContent(')));
   const turn = {id:'first',phase:'waiting',startedAt:Date.now(),finish(){this.finished=true;}};
-  const completed = c.streamChat(view,{turn,prompt:'First question',model:''});
+  const completed = c.streamChat(view,{turn,prompt:'First question',model:'',effort:'xhigh'});
   const pending = view.run;
   run('rememberChatPage()');
   c.chatView = {sessionId:'other'};
@@ -157,6 +158,7 @@ test('an unacknowledged first POST survives navigation and releases its stream o
   assert.equal(requests.length,1);
   assert.deepEqual(requests[0].slice(0,2),['/api/chat','POST']);
   assert.equal(requests[0][2].draftId,'a');
+  assert.equal(requests[0][2].effort,'xhigh');
   assert.equal('sessionId' in requests[0][2],false);
   assert.equal(view.draftId,undefined);
   assert.deepEqual(routes,[]);

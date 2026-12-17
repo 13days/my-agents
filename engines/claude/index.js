@@ -17,18 +17,22 @@ async function accountRouteEnv(accounts, { sessionId, accountId }) {
 // transcript lookup) are injected so the adapter also runs inside a remote node.
 function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nativeBusy = null, nativeSessions = null, policyHooks = null, timeoutMs = Number(process.env.CCP_CHAT_TIMEOUT_MS || 0), env = process.env } = {}) {
   const handovers = new Map();
-  async function openActual({ host, sessionId, resume, cwd, model, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
+  async function openActual({ host, sessionId, resume, cwd, model, effort, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
     // Enabled proxy accounts route through the panel (per-account usage); otherwise the CLI's own login is used.
     const clientEnv = routeEnv?.ANTHROPIC_BASE_URL ? { ...routeEnv } : accounts ? await accountRouteEnv(accounts, { sessionId, accountId }) : {};
-    if (clientEnv.ANTHROPIC_BASE_URL && useAccountModel) {
-      clientEnv.ANTHROPIC_CUSTOM_HEADERS = [clientEnv.ANTHROPIC_CUSTOM_HEADERS ?? env.ANTHROPIC_CUSTOM_HEADERS, 'x-my-agents-default-model: ' + (model || '*')].filter(Boolean).join('\n');
+    if (clientEnv.ANTHROPIC_BASE_URL && (useAccountModel || effort)) {
+      clientEnv.ANTHROPIC_CUSTOM_HEADERS = [
+        clientEnv.ANTHROPIC_CUSTOM_HEADERS ?? env.ANTHROPIC_CUSTOM_HEADERS,
+        useAccountModel && 'x-my-agents-default-model: ' + (model || '*'),
+        effort && 'x-my-agents-effort: ' + effort,
+      ].filter(Boolean).join('\n');
     }
     const info = resolveClaude({ env });
     const base = { ...env };
     // A routed session must reach the panel proxy, not a cloud provider configured in the shell.
     if (clientEnv.ANTHROPIC_BASE_URL) { delete base.CLAUDE_CODE_OAUTH_TOKEN; for (const key of PROVIDER_SWITCHES) delete base[key]; }
     const session = openClaudeSession({
-      host, cli: info.path, env: claudeEnvironment({ ...base, ...clientEnv, PWD: cwd }, info), cwd, sessionId, resume, model,
+      host, cli: info.path, env: claudeEnvironment({ ...base, ...clientEnv, PWD: cwd }, info), cwd, sessionId, resume, model, effort,
       settingsEnv: clientEnv.ANTHROPIC_BASE_URL ? { ...clientEnv, ...Object.fromEntries(PROVIDER_SWITCHES.map(key => [key, ''])) } : null,
       emit, onIdle, onClosed, timeoutMs, policyHooks,
       transcript: () => transcripts.messages(sessionId),
@@ -51,8 +55,8 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
     owns: id => !!transcripts.path(id),
     nativeSessionAvailable: id => !!nativeSessions?.find(id),
     // `routeEnv` comes from a hub when this adapter runs inside a remote node.
-    async open({ host, sessionId, resume, nativeOnly = false, cwd, model, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
-      const options = { host, sessionId, resume, cwd, model, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed };
+    async open({ host, sessionId, resume, nativeOnly = false, cwd, model, effort, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
+      const options = { host, sessionId, resume, cwd, model, effort, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed };
       if (resume && nativeSessions) {
         const record = nativeSessions.find(sessionId);
         if (record) {

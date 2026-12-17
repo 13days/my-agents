@@ -32,7 +32,7 @@ function createCodexEngine({ toolbox = null, sessions, nativeSessions = null, ca
     nativeSessionAvailable: async id => !!await nativeSessions?.find(id),
     // `routeEnv` comes from a hub when this adapter runs inside a remote node: the hub's proxy
     // via this node's relay, authenticated with a relay token instead of a local Codex login.
-    async open({ host, sessionId, nativeOnly = false, cwd, model, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
+    async open({ host, sessionId, nativeOnly = false, cwd, model, effort, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
       if (sessionId && await nativeSessions?.find(sessionId)) return nativeSessions.open({ sessionId, emit, onIdle, onClosed });
       if (nativeOnly) throw new Error('原 Codex 会话已退出或切换，未另起执行进程');
       // A resumed thread must keep the provider identifier it was created with.
@@ -50,7 +50,7 @@ function createCodexEngine({ toolbox = null, sessions, nativeSessions = null, ca
         onClosed();
       };
       const runner = createCodexRunner({
-        cli: info.path, cwd, threadId: sessionId, model, config: [...(proxy?.config || []), ...(provider ? [`model_provider=${JSON.stringify(provider)}`] : [])],
+        cli: info.path, cwd, threadId: sessionId, model, config: [...(proxy?.config || []), ...(effort ? [`model_reasoning_effort=${JSON.stringify(effort)}`] : []), ...(provider ? [`model_provider=${JSON.stringify(provider)}`] : [])],
         env: codexEnvironment({ ...env, ...(proxy?.env || {}), ...(provider === 'openai' && relayToken ? { CODEX_API_KEY: relayToken } : {}), ...(relayed ? { [RELAY_TOKEN_ENV]: relayed[RELAY_TOKEN_ENV], NO_PROXY: relayed.NO_PROXY, no_proxy: relayed.no_proxy } : {}), PWD: cwd }, info), spawnImpl: host.spawn, tmpDir: host.join(host.tmpDir(), 'my-agents-codex'),
         emit: (event, data) => {
           emit(event, data);

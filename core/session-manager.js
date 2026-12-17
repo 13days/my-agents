@@ -123,6 +123,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     // Keep ownership unless an explicit switch or an offline handoff selects a new execution.
     const owner = requested ? await history.ownerOf(requested) : null;
     const engineId = input.switchMachine === true ? input.engine || owner?.engine || registry.defaultId() : owner?.engine || input.engine || registry.defaultId();
+    let effort = require('./reasoning-effort').sessionEffort(engineId, input.effort);
     const location = resolveLocation ? await resolveLocation(input, owner) : null;
     if (authorizeLocation) await authorizeLocation(location, owner, requested, engineId);
     const nodeId = location?.node || owner?.node || input.node || 'local';
@@ -206,7 +207,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const nativeOnly = !handoff && known && !!await engine.nativeSessionAvailable?.(sessionId);
     let model = typeof input.model === 'string' && input.model.trim() && engine.validModel(input.model.trim()) ? input.model.trim() : '';
     const requestedModel = model;
-    if (nativeOnly) model = '';
+    if (nativeOnly) { model = ''; effort = ''; }
     else if (!model && resolveModel) model = await resolveModel({ engine: engineId, sessionId: sessionId || requested, accountId: input.accountId, node: nodeId }) || '';
     const buffered = [];
     let run = null, idleTimer;
@@ -245,7 +246,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     };
     let session;
     cancelled();
-    session = await engine.open({ host, sessionId, resume: known, nativeOnly, cwd, model, useAccountModel: !requestedModel && !nativeOnly, accountId: input.accountId, emit, onIdle: armIdle, onClosed });
+    session = await engine.open({ host, sessionId, resume: known, nativeOnly, cwd, model, effort, useAccountModel: !requestedModel && !nativeOnly, accountId: input.accountId, emit, onIdle: armIdle, onClosed });
     if (preparation.controller.signal.aborted) { session.close(); cancelled(); }
     const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });
     let realId;
@@ -254,7 +255,9 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       emit('input', { id: turn.messageId, prompt: turn.prompt, images: turn.images });
       if (session.retainedModel !== undefined) {
         model = session.retainedModel;
-        if (requestedModel && !nativeOnly) emit('warning', { messageId: turn.messageId, kind: 'retained_model', warning: '已接续正在执行的任务，本次追加沿用原模型。任务空闲后可切换模型。' });
+        const effortChanged = effort !== (session.retainedEffort || '');
+        effort = session.retainedEffort || '';
+        if ((requestedModel || effortChanged) && !nativeOnly) emit('warning', { messageId: turn.messageId, kind: 'retained_model', warning: '已接续正在执行的任务，本次追加沿用原模型和推理强度。任务空闲后可切换。' });
       }
       session.submit(turn.messageId, turn, false);
       realId = await Promise.race([session.ready, new Promise((_, reject) => setTimeout(() => reject(httpError(503, `${engine.meta.label} 启动超时（${Math.round(readyTimeoutMs / 1000)} 秒内未创建会话）`)), readyTimeoutMs).unref?.())]);
@@ -270,7 +273,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     if (requested && realId !== requested) { aliases.set(requested, realId); if (location?.handoff) handoffAliases.add(requested); }
     history.touch(realId, { engine: engineId, node: host.id, ...(location?.machineId ? { machineId: location.machineId } : {}), cwd, worktree, workspaceId: location?.workspaceId, handoff: location?.handoff, prompt: turn.prompt, created: !known });
 
-    const jobMeta = { ...(resumeFrom && { resumedFrom: resumeFrom }), conversationId: record?.conversationId || realId, ...(session.proxyMode && {proxyMode:session.proxyMode}), routed: !!session.routed, nativeAttached: !!session.nativeAttached, engine: engineId, node: host.id, machineId: location?.machineId, workspaceId: location?.workspaceId, handoff: location?.handoff, cwd, worktree, model: session.nativeAttached ? '' : model, requestedModel: session.retainedModel !== undefined && requestedModel ? model : requestedModel, sessionId: realId, jobId: record?.id || crypto.randomUUID() };
+    const jobMeta = { ...(resumeFrom && { resumedFrom: resumeFrom }), conversationId: record?.conversationId || realId, ...(session.proxyMode && {proxyMode:session.proxyMode}), routed: !!session.routed, nativeAttached: !!session.nativeAttached, engine: engineId, node: host.id, machineId: location?.machineId, workspaceId: location?.workspaceId, handoff: location?.handoff, cwd, worktree, effort: session.nativeAttached ? '' : effort, model: session.nativeAttached ? '' : model, requestedModel: session.retainedModel !== undefined && requestedModel ? model : requestedModel, sessionId: realId, jobId: record?.id || crypto.randomUUID() };
     if (record) runStore.update(record.id, { state: 'running', sessionId: realId, engine: engineId, node: host.id, jobMeta });
     const job = createChatJob(jobMeta, { journal: record ? runStore.journal(record.id) : null });
     run = { id: realId, engine: engineId, node: host.id, job, session, closed, baseHistory, baseMessages: baseHistory?.messages || [], stopped: false, requestedId: requested };
@@ -342,7 +345,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     }
     if (previous.stopped) throw httpError(409, '这轮任务已停止，请在当前会话继续发送');
     const meta = previous.job.meta;
-    const open = start({ sessionId: id, engine: meta.engine, node: meta.node, machineId: meta.machineId, cwd: meta.cwd, model: meta.requestedModel ?? meta.model,
+    const open = start({ sessionId: id, engine: meta.engine, node: meta.node, machineId: meta.machineId, cwd: meta.cwd, effort: meta.effort, model: meta.requestedModel ?? meta.model,
       prompt: input.prompt, images: input.images, messageId: input.messageId }, { resumeFrom: input.jobId });
     resumingInputs.set(id, { jobId: input.jobId, messageId: input.messageId, open });
     try {

@@ -16,11 +16,12 @@ const SKIP_NON_USER = head => {
 
 // One long-lived `claude -p --input-format stream-json` process per session.
 // Normalizes the CLI stream-json protocol into panel events.
-function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, settingsEnv, emit, onIdle, onClosed, transcript, transcriptPath, timeoutMs = 0, policyHooks = null }) {
+function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effort, settingsEnv, emit, onIdle, onClosed, transcript, transcriptPath, timeoutMs = 0, policyHooks = null }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--dangerously-skip-permissions'];
   args.push('--replay-user-messages');
   args.push(resume ? '--resume' : '--session-id', sessionId);
   if (model) args.push('--model', model);
+  if (effort) args.push('--effort', effort);
   // settings.json env outranks the process env; --settings guarantees routing through the panel proxy.
   if (settingsEnv && Object.keys(settingsEnv).length) args.push('--settings', JSON.stringify({ env: settingsEnv }));
   const child = host.spawn(cli, args, { cwd, env });

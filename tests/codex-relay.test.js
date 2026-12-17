@@ -242,13 +242,14 @@ for (const provider of ['openai', 'panel', 'custom-provider']) {
       const noop = () => {};
       let idle;
       const done = new Promise(resolve => { idle = resolve; });
-      const session = await engine.open({ host, sessionId: 'existing-thread', cwd: os.tmpdir(), emit: noop, onIdle: idle, onClosed: noop,
+      const session = await engine.open({ host, sessionId: 'existing-thread', effort: relayed ? 'xhigh' : '', cwd: os.tmpdir(), emit: noop, onIdle: idle, onClosed: noop,
         routeEnv: relayed ? { MY_AGENTS_CODEX_BASE: 'http://127.0.0.1:9999/backend-api/codex', [RELAY_TOKEN_ENV]: 'test-token' } : undefined });
       session.submit('resume-turn', { prompt: 'continue' });
       await done;
       const args = spawned[0].args;
       assert.ok(args.includes('resume'));
       assert.ok(args.includes('existing-thread'));
+      assert.deepEqual(args.filter(arg => arg.startsWith('model_reasoning_effort=')), relayed ? ['model_reasoning_effort="xhigh"'] : []);
       const selected = args.filter(arg => arg.startsWith('model_provider='));
       assert.equal(selected.at(-1), `model_provider=${JSON.stringify(provider)}`, 'override any global provider default');
       if (relayed) {

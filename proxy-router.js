@@ -258,6 +258,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
       let sessionId = '', model = '';
       try { const parsed = JSON.parse(body.toString()); sessionId = sessionIdOf(parsed); model = typeof parsed.model === 'string' ? parsed.model : ''; } catch {}
       const trusted = req.headers.authorization === 'Bearer ' + config.localToken || req.headers['x-api-key'] === config.localToken;
+      const effort = trusted && req.headers['x-my-agents-effort'];
       const marker = trusted && req.headers['x-my-agents-default-model'];
       const automatic = !!model && (marker === '*' || marker === model);
       const fallback = automatic && fallbackModel();
@@ -340,6 +341,11 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
         let data = body;
         try {
           const parsed = JSON.parse(body.toString());
+          // Claude Code can omit output_config for a custom model alias.
+          if (require('./core/reasoning-effort').isEffort(effort) && /^\/v1\/messages(?:\?|$)/.test(req.url)) {
+            parsed.output_config = { ...parsed.output_config, effort };
+            data = Buffer.from(JSON.stringify(parsed));
+          }
           attemptInfo.routing.effort = reasoningEffort(parsed);
           if (typeof parsed.model === 'string') {
             const mapped = actualModel(account);
@@ -355,6 +361,7 @@ function createRouter({ dir, claudeDir = dir, port, record = () => {}, reserveCa
         const association = associateBridge(account, trace);
         if (association) headers[TRACE_HEADER] = association;
         observeRoute({ ...attemptInfo, purpose, upstreamId: account.id, upstreamName: account.name, model: attemptInfo.routing.actualModel });
+        delete headers['x-my-agents-effort'];
         delete headers['x-my-agents-default-model'];
         delete headers['x-my-agents-session'];
         delete headers['x-my-agents-account'];

@@ -245,3 +245,18 @@ test('opening a conversation warms only model controls and slow proxy history ne
   assert.equal(ctx.chatModelMode(v),'terminal');
   assert.equal(v.modelState.request.model,'new');
 });
+
+test('changing only effort is session scoped and relaunches an idle engine', async () => {
+  const { ctx, calls } = fixture(false);
+  const v = ctx.chatView;
+  v.run.model = v.modelChoice;
+  v.run.effort = v.effort = 'high';
+  ctx.saveChatEffort(v, 'xhigh');
+  assert.equal(ctx.chatEffortChoice(v), 'xhigh');
+  assert.equal(ctx.chatEffortChoice({engine:'claude',sessionId:'other'}), '');
+  assert.equal(ctx.chatEffortChoice({...v,engine:'deepseek'}), '');
+  await ctx.sendChat();
+  assert.deepEqual(calls, [['detach'], ['start']]);
+  ctx.saveChatEffort(v, '');
+  assert.equal(ctx.chatEffortChoice(v), '');
+});

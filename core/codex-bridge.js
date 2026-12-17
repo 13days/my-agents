@@ -62,7 +62,9 @@ function toResponses(body) {
     } else if (['auto', 'any', 'none'].includes(body.tool_choice.type)) tool_choice = body.tool_choice.type === 'any' ? 'required' : body.tool_choice.type;
     else throw invalid('不支持的 tool_choice');
   }
-  return { model: body.model, instructions: instructions.join('\n\n'), input, tools, tool_choice, parallel_tool_calls: !body.tool_choice?.disable_parallel_tool_use, stream: true, store: false };
+  const effort = body.output_config?.effort;
+  const reasoning = require('./reasoning-effort').isEffort(effort) ? { reasoning: { effort } } : {};
+  return { model: body.model, ...reasoning, instructions: instructions.join('\n\n'), input, tools, tool_choice, parallel_tool_calls: !body.tool_choice?.disable_parallel_tool_use, stream: true, store: false };
 }
 function createOutput(body, res) {
   const id = 'msg_' + crypto.randomUUID().replaceAll('-', ''), blocks = [], toolIds = new Set();

@@ -36,7 +36,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     machineRestart: false,
   };
   peer.handle('hello', () => ({
-    runtimeCapabilities: { executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
+    runtimeCapabilities: { reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
     ...(typeof host.lanOrigin === 'function' ? { lanOrigin: host.lanOrigin() || '' } : {}),
     engines: engines.map(engine => {
       let cli = null;
@@ -78,11 +78,12 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   });
   peer.handle('host.cancelWorktree', ({ operationId }) => { worktrees.get(operationId)?.abort(); return true; });
 
-  handlePreparation('session.open', async ({ sid, engine: name, sessionId, resume, cwd, model, useAccountModel, routeEnv, proxyPlan, nativeOnly = false }) => {
+  handlePreparation('session.open', async ({ sid, engine: name, sessionId, resume, cwd, model, effort: requestedEffort, useAccountModel, routeEnv, proxyPlan, nativeOnly = false }) => {
+    const effort = require('../core/reasoning-effort').sessionEffort(name, requestedEffort);
     if (nativeOnly && !await engineOf(name).nativeSessionAvailable?.(sessionId)) throw new Error('原终端会话已退出或切换，未另起执行进程');
     if (sessions.has(sid) && !runtime?.record(ownerId, sid)?.closed) return { proxyMode: sessions.get(sid).proxyMode, routed: !!sessions.get(sid).routed, nativeAttached: !!sessions.get(sid).nativeAttached };
     await beforeOpen(sessionId, { engine: name });
-    runtime?.claim(ownerId, sid, { engine: name, sessionId, cwd, model });
+    runtime?.claim(ownerId, sid, { engine: name, sessionId, cwd, model, effort });
     const engine = engineOf(name);
     let session = null;
     const notify = (method, extra = {}) => { const data = { sid, ...extra, state: state(session) }; if (runtime) runtime.emit(ownerId, sid, method, data); else peer.notify(method, data); };
@@ -101,7 +102,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
         if (codexPath) routeEnv.MY_AGENTS_CODEX_BASE = url + codexPath;
       } else routeEnv = null;
       session = await engine.open({
-        host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: host.resolveDir(cwd), model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
+        host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: host.resolveDir(cwd), effort, model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
         emit: (event, data) => notify('session.event', { event, data }),
         onIdle: () => notify('session.idle'),
         onClosed: () => { if (!runtime) sessions.delete(sid); notify('session.closed'); },
@@ -122,7 +123,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     const record = [...retained.records.values()].find(row => row.engine === engine && row.sessionId === sessionId && !row.closed && sessions.has(row.sid));
     if (!record) return null;
     const snapshot = state(sessions.get(record.sid));
-    return { sid: record.sid, model: record.model, busy: !!(snapshot.busy || snapshot.currentId || snapshot.pendingCount) };
+    return { sid: record.sid, model: record.model, effort: record.effort, busy: !!(snapshot.busy || snapshot.currentId || snapshot.pendingCount) };
   });
   if (runtime) peer.handle('session.attach', ({ sid, after }) => runtime.attach(ownerId, sid, peer, after));
   peer.handle('session.stop', ({ sid }) => { sessions.get(sid)?.stop(); return true; });

@@ -394,6 +394,8 @@ summary.trace-line:hover, .trace-event[open] > summary { background: var(--panel
 .chat-model-heading { display: flex; align-items: center; justify-content: space-between; }
 .chat-model-refresh { padding: 0 4px; border: 0; background: transparent; color: var(--accent2); font-size: 0.6875rem; }
 #chat-model-hint { font-size: 0.625rem; line-height: 1.5; overflow-wrap: anywhere; }
+#chat-effort-row:not([hidden]) { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; }
+#chat-effort-row .panel-select { width:7rem; max-width:100%; }
 #chat-model-editor { display: grid; gap: 5px; min-width: 0; }
 #chat-settings-panel[data-picker] #chat-model-editor:not([hidden]) + #chat-model-status:not([hidden]) { padding-top:7px; border-top:1px solid var(--border); }
 #chat-model-editor[hidden], #chat-model-status[hidden] { display: none; }

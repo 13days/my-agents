@@ -649,3 +649,25 @@ test('a POST consumed before socket reset is not replayed to a backup', async t 
   assert.match(await response.text(), /投递结果未知/);
   assert.deepEqual(calls, [1, 0]);
 });
+
+test('only authenticated effort overrides survive model mapping and the Codex bridge', async t => {
+  const sent = [];
+  const f = await fixture(t, [(req,res,body) => {
+    sent.push([req.headers['x-my-agents-effort'], JSON.parse(body)]);
+    res.end('{}');
+  }]);
+  f.accounts[0].modelMap = {'*':'gpt-test'};
+  f.router.save({mode:'manual',selected:'a0',accounts:f.accounts});
+  const headers = {'x-my-agents-effort':'xhigh'};
+  const data = {model:'alias', messages:[], output_config:{detail:'test'}};
+  await f.send(data,{headers});
+  headers.authorization = 'Bearer ' + f.router.sharedCatalog().token;
+  await f.send(data,{headers});
+  const {toResponses} = require('../core/codex-bridge');
+  assert.deepEqual(sent.map(([header])=>header), [undefined, undefined]);
+  assert.equal(toResponses(sent[0][1]).reasoning, undefined);
+  assert.deepEqual(sent[1][1].output_config, {detail:'test',effort:'xhigh'});
+  assert.equal(toResponses(sent[1][1]).reasoning.effort, 'xhigh');
+  assert.equal(toResponses(sent[1][1]).model, 'gpt-test');
+  assert.throws(()=>require('../core/reasoning-effort').sessionEffort('claude','high\nInjected: header'), {status:400});
+});

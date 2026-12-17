@@ -107,6 +107,8 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 新会话启动时，先用 `jobId` 跟踪任务。等引擎确认 `sessionId` 后，再用它读取或续接对话。已知 ID 时可直接用 `sessions messages SESSION_ID --source transcript` 读取执行机器的记录，无需先列出会话。网页发送首条消息后可以直接切换会话，切回时会接上进度，无需重发。
 
+用 `chat start --engine codex --effort xhigh` 可以指定本次启动的推理强度。Codex 和 Claude Code 可选 `low`、`medium`、`high`、`xhigh`，省略时沿用引擎默认配置。可用档位取决于上游模型。运行中用 `chat send` 追加消息会沿用当前设置。要换档，请等本轮完成后用 `chat start --session-id <id> --effort high` 续聊。原终端接管的会话由终端控制。
+
 直接调用 `chat start` 新建对话时请省略 `sessionId`。网页首条消息使用临时 `draftId`，只用于启动期间配合 `messageId` 取消本次请求。收到 `meta` 后以其中的正式 `sessionId` 为准。
 
 执行期间用 `my-agents remote jobs show JOB_ID` 查看任务，或用 `my-agents remote jobs follow JOB_ID --format compact` 实时流式跟踪标准进度事件（`init` / `step_update` / `result`，支持 `--only phase,tool,permission,final`、`--after`、`--timeout`）。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、阻塞子任务数、最近输出或待确认项。跨集群查看全部机器的任务与准备中执行可用 `my-agents remote jobs list`（`?localOnly=1` 仅查当前入口面板）。

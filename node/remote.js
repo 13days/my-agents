@@ -97,11 +97,12 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
         ? connection.peer.call('engine.nativeSession', {engine:engine.id, id:sessionId}, { timeout:2000 })
         : probeNative(engine.id, sessionId),
       async open(options) {
+        if (options.effort && !info.runtimeCapabilities?.reasoningEffort) throw new Error('请先更新执行节点，或将推理强度设为默认');
         const retained = options.resume && info.runtimeCapabilities?.sessionRecovery ? await probe('session.find', { engine: engine.id, sessionId: options.sessionId }) : null;
         // A changed default must not strand a live turn. Older executors do not
         // report busy, so prefer attaching unless idle was positively confirmed.
         // session.open rechecks ownership in runtime.claim before replacing idle work.
-        const changed = retained && (retained.model || '') !== (options.model || '');
+        const changed = retained && ((retained.model || '') !== (options.model || '') || (retained.effort || '') !== (options.effort || ''));
         const existing = changed && retained.busy === false ? null : retained;
         // Do not register a not-yet-opened sid for recovery during these async checks.
         const nativeOnly = !existing && (options.nativeOnly || (!!options.resume && !!options.sessionId && await probeNative(engine.id, options.sessionId)));
@@ -122,14 +123,14 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
         let opened;
         try {
           if (existing) { opened = await connection.peer.call('session.attach', { sid, after: 0 }); if (opened.sessionId) proxy.resolveReady(opened.sessionId); if (opened.state) Object.assign(proxy.state, opened.state); } else {
-          opened = await connection.peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, useAccountModel: options.useAccountModel, nativeOnly, ...(plan ? { proxyPlan: plan } : {}), ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
+          opened = await connection.peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, effort: options.effort, useAccountModel: options.useAccountModel, nativeOnly, ...(plan ? { proxyPlan: plan } : {}), ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
           }
         }
         catch (e) { sessions.delete(sid); throw e; }
         const send = (method, params = {}) => connection.peer.call(method, { sid, ...params }).catch(e => { if (!done) options.emit('warning', { warning: `${host.label}：${e.message}` }); });
         return {
           ready, proxyMode: opened?.proxyMode, routed: !!opened?.routed, nativeAttached: !!opened?.nativeAttached,
-          ...(existing && changed ? { retainedModel: existing.model || '' } : {}),
+          ...(existing && changed ? { retainedModel: existing.model || '', retainedEffort: existing.effort || '' } : {}),
           submit(turnId, input, steer, onAccept, waitForDelivery = false) {
             if (done) throw inputClosed();
             // Optimistic state until the node reports back, so busy checks stay accurate.
