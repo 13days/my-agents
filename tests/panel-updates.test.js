@@ -148,3 +148,38 @@ test('an IM leader change cannot spend the same daily allowance on a different r
   await sends[0]({source:'git',target:'three'});assert.equal(count,1);
   time+=day+60001;await sends[2]({source:'git',target:'two'});assert.equal(count,2);
 });
+
+test('update dialog tracks foreground work, preserves checks during status polling and clears on failure', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  const nodes = new Map(), requests = [];
+  const $ = id => {
+    if (!nodes.has(id)) nodes.set(id, { classList:{ toggle() {} }, querySelector:()=>({}), replaceChildren() {}, showModal(){ this.open=true; } });
+    return nodes.get(id);
+  };
+  let start;
+  require('node:vm').runInNewContext(html.slice(html.indexOf('const updateView ='), html.indexOf('// ---------- 初始化 ----------', html.indexOf('const updateView ='))), {
+    $, splitFrame:false, rt:zh=>zh, document:{createElement:()=>({}),addEventListener(){}},
+    setTimeout: fn=>{start=fn;}, clearTimeout(){},
+    api: (_,url)=>new Promise((resolve,reject)=>requests.push({url,resolve,reject})),
+  });
+  const progress = $('#updates-progress');
+  const polling = start();
+  $('#updates-open').onclick();
+  assert.equal(progress.hidden, false);
+  requests[0].resolve({});
+  await polling;
+  assert.equal(requests[1].url, 'updates/check');
+  requests[1].reject(new Error('offline'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(progress.hidden, true);
+  const retry = $('#updates-check').onclick();
+  assert.equal(progress.hidden, false);
+  requests[2].resolve({source:'git',target:'next'});
+  await retry;
+  assert.equal(progress.hidden, true);
+  const applying = $('#updates-apply').onclick();
+  assert.equal(progress.hidden, false);
+  requests[3].resolve({job:{phase:'queued'}});
+  await applying;
+  assert.equal(progress.hidden, true);
+});

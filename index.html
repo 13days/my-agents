@@ -102,6 +102,7 @@ applyFontScale(savedFontScale);
 <dialog id="updates-dialog" aria-labelledby="updates-title">
   <header><h2 id="updates-title">检查更新</h2><button type="button" id="updates-close" aria-label="关闭">×</button></header>
   <p id="updates-message" role="status"></p>
+  <div id="updates-progress" role="progressbar" aria-labelledby="updates-message" hidden></div>
   <dl id="updates-builds"></dl>
   <p id="updates-note"></p>
   <footer><button type="button" class="btn" id="updates-check">重新检查</button><button type="button" class="btn primary" id="updates-apply" hidden>更新当前面板</button></footer>
@@ -8327,7 +8328,7 @@ document.addEventListener('keydown', e => {
 
 const updateView = (() => {
   const open = $('#updates-open'), dialog = $('#updates-dialog'), check = $('#updates-check'), apply = $('#updates-apply');
-  let data = {}, working = false, failure = '', timer, pageBuild = '';
+  let data = {}, working = '', checkPending = false, failure = '', timer, pageBuild = '';
   const phase = () => data.job?.phase;
   const active = () => ['preparing','queued','installing','installed','restarting'].includes(phase());
   const build = () => data.current?.commit || data.current?.version;
@@ -8335,6 +8336,7 @@ const updateView = (() => {
   const value = (channel, record) => record?.value ? (channel === 'git' ? record.value.slice(0, 8) : 'v' + record.value) : record?.error || '—';
   function render() {
     const available = !!data.target, running = active();
+    const checking = working === 'check' || checkPending;
     const label = available ? rt('有可用更新', 'Update available', '更新があります') : rt('检查更新', 'Check for updates', '更新を確認');
     open.title = open.ariaLabel = label;
     open.querySelector('span').textContent = label;
@@ -8354,13 +8356,16 @@ const updateView = (() => {
       installing: rt('正在安装更新…', 'Installing update…', '更新をインストール中…'),
       installed: rt('已安装。当前任务和代理请求结束后会自动切换到新版。', 'Installed. The panel will switch when active work finishes.', 'インストールしました。現在のタスクとプロキシリクエストの終了後に新版へ切り替わります。'),
       restarting: rt('正在切换到新版本…', 'Switching to the new build…', '新版に切り替え中…')
-    })[phase()] : working ? rt('正在检查…', 'Checking…', '確認中…') :
+    })[phase()] : working === 'apply' ? rt('正在提交更新…', 'Scheduling update…', '更新を予約中…') :
+      checking ? rt('正在检查…', 'Checking…', '確認中…') :
       phase() === 'manual' ? rt('新版本已安装。请在启动面板的终端重启服务。', 'Installed. Restart the panel in its original terminal.', '新版をインストールしました。パネルを起動した端末でサービスを再起動してください。') :
       phase() === 'failed' && data.job.target === data.target ? data.job.error :
       available ? rt('发现可用更新', 'An update is available', '更新があります') : phase() === 'done' ? rt('已更新，当前正在运行新版本。', 'Updated. The new build is running.', '更新しました。新版で動作中です。') :
       data.error || release?.error || (!data.checkedAt ? rt('等待检查', 'Waiting for a check', '確認待ち') :
       rt('当前已是最新版本', 'You’re up to date', '最新版を使用中')));
-    $('#updates-message').textContent = msg;
+    const message = $('#updates-message');
+    if (message.textContent !== msg) message.textContent = msg;
+    $('#updates-progress').hidden = !!failure || !(checking || working === 'apply' || ['preparing','installing','restarting'].includes(phase()));
     const rows = [[rt('当前运行', 'Running', '実行中のバージョン'), data.current ? 'v' + data.current.version + (data.current.commit ? ' · ' + data.current.commit.slice(0,8) : '') : '—'],
       ['GitHub · main', value('git', data.github)], ['npm · latest', value('npm', data.npm)]];
     const builds = $('#updates-builds');
@@ -8377,8 +8382,11 @@ const updateView = (() => {
     if (!splitFrame && !document.hidden) timer = setTimeout(() => request('status'), active() && dialog.open ? 2500 : dialog.open && !data.checkedAt ? 4000 : 60000);
   }
   async function request(action) {
-    if (working) return;
-    working = true;
+    if (working) {
+      if (working === 'status' && action === 'check') { checkPending = true; render(); }
+      return;
+    }
+    working = action;
     if (action !== 'status') { failure = ''; render(); }
     try {
       const next = action === 'status' ? await api('GET', 'updates') :
@@ -8388,7 +8396,13 @@ const updateView = (() => {
       failure = '';
     } catch (e) {
       if (action !== 'status' || dialog.open && !active()) failure = e.message;
-    } finally { working = false; render(); schedule(); }
+    } finally {
+      working = '';
+      const recheck = checkPending && !active();
+      checkPending = false;
+      if (recheck) request('check');
+      else { render(); schedule(); }
+    }
   }
   open.onclick = () => { dialog.showModal(); failure = ''; render(); request(active() ? 'status' : 'check'); };
   $('#updates-close').onclick = () => dialog.close();

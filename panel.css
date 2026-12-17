@@ -2291,6 +2291,18 @@ body[data-nav-collapsed="true"]:not([data-nav-preview="true"]) #updates-open.has
 #updates-dialog dt, #updates-note { color:var(--muted); }
 #updates-dialog dd { margin:0; text-align:right; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
 #updates-message { margin-top:12px; font-size:.875rem; }
+#updates-progress {
+  height:3px; margin:8px 0 -11px; overflow:hidden; border-radius:4px;
+  background:color-mix(in srgb,var(--accent) 16%,transparent);
+}
+#updates-progress::before {
+  content:""; display:block; height:100%; width:calc(100% / 3); border-radius:inherit;
+  background:var(--accent); animation:updates-scan 1.35s ease-in-out infinite alternate;
+}
+@keyframes updates-scan { from { transform:translateX(0); } to { transform:translateX(200%); } }
+@media (prefers-reduced-motion:reduce) {
+  #updates-progress::before { animation:none; width:100%; background:repeating-linear-gradient(115deg,var(--accent) 0 5px,transparent 5px 9px); }
+}
 #updates-note { font-size:.75rem; }
 #updates-dialog footer { justify-content:flex-end; border-top:1px solid var(--border); margin-top:16px; padding-top:14px; }
 #updates-dialog [hidden] { display:none; }
