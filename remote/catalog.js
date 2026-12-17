@@ -169,7 +169,7 @@ group('jobs', [
   ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors），对应网页「会话动态 → 子任务 / 监控」。规划步骤来自已加载的会话工具记录，上下文用量来自请求诊断','?localOnly=1','read'],
 ]);
 group('chat', [
-  ['start','POST','chat','启动会话并订阅 SSE。控制连接异常时区分未投递与投递未知，不自动重发。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话。网页自动压缩大图，API 调用方需自行控制大小','prompt, messageId, images? (最多 4 张，每张最多 5 MB，含 mimeType 和 base64 data，支持 PNG/JPEG/WebP/GIF), sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, model?, effort? (Codex / Claude Code: low|medium|high|xhigh), joinRunning? (运行中接续原任务), jobId? (限定接续任务), cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
+  ['start','POST','chat','启动会话并订阅 SSE。控制连接异常时区分未投递与投递未知，不自动重发。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话。手机网页回车换行，点发送按钮提交。网页自动压缩大图，API 调用方需自行控制大小','prompt, messageId, images? (最多 4 张，每张最多 5 MB，含 mimeType 和 base64 data，支持 PNG/JPEG/WebP/GIF), sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, model?, effort? (Codex / Claude Code: low|medium|high|xhigh), joinRunning? (运行中接续原任务), jobId? (限定接续任务), cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
   ['active','GET','chat/status','列出运行中会话 ID，面板主人可查询集群执行器、代理模式、控制连接和失联轮次 stopTarget','?cluster=1','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
   ['effort','POST','chat/:id/effort','变更当前代理任务后续模型请求的推理强度，applied=false 时保留原设置','jobId, effort (low|medium|high|xhigh，空字符串恢复默认)'],
   ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息，投递未知时先核对记录','prompt, messageId, mode?, jobId?, resumeIfClosed?'],

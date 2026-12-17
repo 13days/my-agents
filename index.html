@@ -4055,6 +4055,7 @@ const panelCopy = {
   message: ['消息','Message','メッセージ'],
   stop: ['停止任务', 'Stop task', 'タスクを停止'],
   send: ['发送', 'Send', '送信'],
+  touchKeyboard: ['回车换行 · 点发送按钮发送', 'Enter for a new line · Tap Send to submit', 'Enter で改行 · 送信ボタンで送信'],
   keyboard: ['回车发送 · Shift + 回车换行', 'Enter to send · Shift + Enter for a new line', 'Enter で送信 · Shift + Enter で改行'],
   attach: ['添加图片','Attach images','画像を追加'],
   resize: ['调整输入区高度','Resize message input','入力欄の高さを調整'],
@@ -6028,7 +6029,9 @@ function renderChat(position = null) {
   const routeHint = v.engine === 'codex' ? 'sessionProxy' : 'preferredProxyHint';
   const detail = existing ? chatDetailButton() : '';
   const replay = existing ? `<button type="button" class="btn" id="chat-replay">${esc(replayLabel())}</button>` : '';
-  const chatStatus = `<span id="chat-observed" role="status" hidden></span><span id="chat-status"><span class="chat-keyboard-hint" data-i18n="keyboard"></span></span>`;
+  const touchKeyboard = window.matchMedia('(pointer: coarse)').matches || navigator.userAgentData?.mobile;
+  const keyboardHint = touchKeyboard ? 'touchKeyboard' : 'keyboard';
+  const chatStatus = `<span id="chat-observed" role="status" hidden></span><span id="chat-status"><span class="chat-keyboard-hint" data-i18n="${keyboardHint}"></span></span>`;
   $('#render').innerHTML = `<section class="chat-shell${launch ? ' chat-launch' : ''}">
     ${launch ? launchHeading() : ''}
     <header class="chat-settings"><div class="chat-top-actions">${existing ? `<button type="button" class="session-tool" id="chat-activity-toggle" hidden>${icon('inspector')}<span></span></button>` : ''}${detail}<details class="chat-links" id="chat-links" hidden><summary class="session-tool" data-i18n-title="artifactsTitle">${icon('folder')}<span data-i18n="artifacts"></span><b class="chat-links-count">…</b></summary><section tabindex="-1"><h3 data-i18n="finalArtifacts"></h3><ul class="chat-links-list"></ul><button type="button" class="chat-links-more" hidden data-i18n="moreArtifacts"></button><button type="button" class="chat-links-note" hidden></button></section></details></div>
@@ -6043,7 +6046,7 @@ function renderChat(position = null) {
       <small id="chat-execution-hint"></small>
     </div></header>
     <div class="chat-conversation"><div class="chat-messages" id="chat-messages"><div class="chat-transcript"></div></div><div class="chat-scroll-controls" hidden><button type="button" id="chat-scroll-top" data-i18n-title="top" data-i18n-aria-label="top">↑</button><button type="button" id="chat-scroll-bottom" data-i18n-title="bottom" data-i18n-aria-label="bottom">↓</button></div></div>
-    <form class="chat-compose chat-dock" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" data-i18n-aria-label="resize" aria-controls="chat-prompt" data-i18n-title="resizeHint"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending data-i18n="clearPending"></button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p data-i18n="clearExplanation"></p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel data-i18n="cancel"></button><button type="button" class="btn" data-queue-accept data-i18n="confirmClear"></button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><div class="composer-line"><textarea data-i18n-aria-label="message" data-i18n-title="keyboard" autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" data-i18n-placeholder="${existing ? 'continuePrompt' : 'newPrompt'}"></textarea>${chatStatus}
+    <form class="chat-compose chat-dock" id="chat-form">${launch ? '' : `<div id="chat-resize" class="composer-grip" role="separator" tabindex="0" aria-orientation="horizontal" data-i18n-aria-label="resize" aria-controls="chat-prompt" data-i18n-title="resizeHint"></div>`}<details class="chat-native-queue" id="chat-native-queue" hidden><summary></summary><ul></ul><button type="button" class="btn" data-clear-pending data-i18n="clearPending"></button><div class="queue-confirm" data-queue-confirm hidden role="group" aria-labelledby="queue-confirm-title"><strong id="queue-confirm-title"></strong><p data-i18n="clearExplanation"></p><div class="queue-confirm-actions"><button type="button" class="btn" data-queue-cancel data-i18n="cancel"></button><button type="button" class="btn" data-queue-accept data-i18n="confirmClear"></button></div></div><span class="queue-clear-status" role="status" data-queue-status></span></details>${v.lastLoginFailure ? `<p class="chat-warning" id="chat-login-failure" role="status">${esc(v.lastLoginFailure.hint)}</p>` : ''}<div id="chat-attachments" class="chat-attachments" hidden></div><div class="composer-line"><textarea data-i18n-aria-label="message" data-i18n-title="${keyboardHint}"${touchKeyboard ? ' enterkeyhint="enter"' : ''} autocomplete="off" autocorrect="off" spellcheck="false" id="chat-prompt" rows="${launch ? 3 : 1}" data-i18n-placeholder="${existing ? 'continuePrompt' : 'newPrompt'}"></textarea>${chatStatus}
       <div class="chat-compose-footer"><button type="button" class="btn chat-attach" id="chat-attach" data-i18n-title="attach" data-i18n-aria-label="attach"${can(v.engine, 'images') ? '' : ' hidden'}>${icon('attachmentImage')}</button><input type="file" id="chat-image-file" accept="image/*" multiple hidden><button type="button" class="btn" id="chat-stop" hidden></button><button class="btn primary send-icon" type="submit" id="chat-send" data-i18n-aria-label="send"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="send-arrow" d="M12 19V5m-7 7 7-7 7 7"/><path class="send-queue" d="M3 5h17M3 11h10M3 17h6m8-4v8m-4-4h8"/></svg><span></span></button></div>
     </div></form>
   </section>`;
@@ -6157,6 +6160,7 @@ function renderChat(position = null) {
   const submitChat = mode => sendChat(mode).catch(error => toast(rt('发送失败：', 'Send failed: ', '送信に失敗しました：') + error.message, false));
   $('#chat-prompt').onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    if (touchKeyboard) return;
     e.preventDefault();
     if (e.ctrlKey && canInterruptChat(chatView)) submitChat('steer');
     else $('#chat-form').requestSubmit();
@@ -6221,7 +6225,7 @@ function renderChat(position = null) {
   if (v.detachedInputs?.length) paintNativeQueue(v, null, v.messages);
   $('#chat-prompt').oninput = () => syncChatDraftButtons(v);
   updateChatSendState(v);
-  if (!position && !splitFrame && !splitWorkspace?.multiple() && !window.matchMedia('(pointer: coarse)').matches) $('#chat-prompt').focus({ preventScroll: true });
+  if (!position && !splitFrame && !splitWorkspace?.multiple() && !touchKeyboard) $('#chat-prompt').focus({ preventScroll: true });
   restoreChatPosition(box, position);
   startChatHistoryFollow(v);
 }
@@ -6549,7 +6553,7 @@ function updateChatSendState(v) {
   const hint = native && liveInput
     ? rt('发送到原终端，终端就绪时接收', 'Deliver to the terminal when ready', '端末が受信可能になった時点で反映')
     : queue ? rt('当前回复结束后发送', 'Send after this reply', '応答が終わったら送信') : sendLabel;
-  send.title = canInterruptChat(v)
+  send.title = canInterruptChat(v) && $('#chat-prompt')?.enterKeyHint !== 'enter'
     ? hint + ' · ' + rt('Ctrl+Enter 中断当前回复并发送', 'Ctrl+Enter to interrupt and send', 'Ctrl+Enter で中断して送信')
     : hint;
   updateChatStopControl(v);

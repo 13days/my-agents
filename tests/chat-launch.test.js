@@ -101,9 +101,16 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
   await page.evaluate(async () => { applyFontScale(150); await setLang('en',false); });
   assert.match(await button.getAttribute('aria-label'),/Reasoning effort.*xhigh/);
   assert.equal(await page.locator('#chat-prompt').inputValue(),'test');
+  const prompt = page.locator('#chat-prompt');
+  await prompt.press('Enter');
+  assert.equal(await prompt.inputValue(),'test\n');
+  assert.equal(sent.length,0);
+  assert.equal(await prompt.getAttribute('enterkeyhint'),'enter');
+  await page.keyboard.insertText('second');
   const rect = await button.boundingBox();
   assert.ok(rect.x >= 0 && rect.x+rect.width <= 375);
   await Promise.all([page.waitForResponse('**/api/chat'),page.locator('#chat-send').tap()]);
+  assert.equal(sent[0].prompt,'test\nsecond');
   assert.deepEqual(sent.map(({engine,effort})=>[engine,effort]),[['codex','xhigh']]);
   await page.evaluate(()=>{
     chatView = {sessionId:'saved',engine:'codex',machineId:'local',messages:[]};
@@ -112,6 +119,10 @@ test('browser: new chat exposes effort before discovery and submits it on the fi
   await page.waitForFunction(()=>document.querySelector('#chat-quick-effort').value==='medium');
   assert.deepEqual(await controls(),initial);
   assert.ok(await button.isVisible());
+  await prompt.fill('续聊');
+  await prompt.press('Enter');
+  assert.equal(await prompt.inputValue(),'续聊\n');
+  assert.equal(sent.length,1);
   // Check actual hit areas, including when stop and queue are visible together.
   await page.setViewportSize({width:320,height:740});
   for (const scale of [85,100,150]) {

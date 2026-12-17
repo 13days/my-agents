@@ -89,7 +89,11 @@ test('Enter inserts a Claude follow-up (including attached native terminals) and
   ctx.api = async (method, url, input) => modes.push([input.prompt, input.mode]);
   controls['#chat-form'].requestSubmit = () => controls['#chat-form'].onsubmit({ preventDefault() {} });
   const handlers = html.slice(html.indexOf('  const submitChat = mode =>'), html.indexOf("  v.attachments ||= [];"));
+  ctx.touchKeyboard = true;
   vm.runInContext(handlers, ctx);
+  prompt.onkeydown({ key:'Enter', preventDefault() { assert.fail('touch Enter must insert a newline'); } });
+  assert.equal(prompt.value, 'Keep my message');
+  ctx.touchKeyboard = false;
   assert.doesNotMatch(html, /id="chat-steer"/);
   prompt.onkeydown({ key: 'Enter', preventDefault() {} });
   await run.inputChain;
