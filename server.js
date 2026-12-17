@@ -47,6 +47,7 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { messageTimestamp, annotateMessageTimings } = require('./message-timing');
 const { forEachLine, detachString } = require('./core/incremental-jsonl');
+const ChatTasks = require('./conversation-state').replyTasks;
 const { monitorState, monitorAtTime, consumeMonitorRow } = require('./core/claude-monitors');
 const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
 const { noResponseMarker } = require('./engines/claude/result');
@@ -830,12 +831,13 @@ function sessionMessages(id, options = {}) {
   const cached = sessionMessageCache.get(fp);
   if (cached?.revision === revision) return pageSessionMessages(cached.value, options);
   const messages = [];
-  const monitors = monitorState(id);
+  const monitors = monitorState(id), tasks = ChatTasks.create();
   const toolsById = new Map(), nativeUsers = new Set(), dropped = new Set();
   let previousInterrupted, transcriptModel;
   const ok = forEachLine(fp, line => {
     let d; try { d = JSON.parse(line); } catch { return; }
     consumeMonitorRow(monitors, d);
+    tasks.claude(d);
     const relay = claudeRelayMessage(d);
     if (d.isSidechain || d.isCompactSummary || (d.isMeta && !relay)) return;
     if (d.type === 'system' && d.subtype === 'turn_duration') {
@@ -852,7 +854,10 @@ function sessionMessages(id, options = {}) {
     if (d.type === 'user') {
       for (const block of Array.isArray(d.message.content) ? d.message.content : []) {
         const tool = block.type === 'tool_result' && toolsById.get(block.tool_use_id);
-        if (tool) { tool.output = clipToolOutput(block.content); tool.state = block.is_error ? 'error' : 'done'; }
+        if (tool) {
+          tool.output = clipToolOutput(block.content); tool.state = block.is_error ? 'error' : 'done';
+          tasks.result(tool, timestamp, d.toolUseResult || d.tool_use_result);
+        }
       }
       const t = relay?.text || transcriptUserText(d.message.content);
       // Preserve the searchable original. Only mark a separate handoff block,
@@ -888,6 +893,7 @@ function sessionMessages(id, options = {}) {
         else if (b.type === 'tool_use') {
           if (toolsById.has(b.id)) continue;
           const tool = { id: b.id, name: b.name, ...toolModel(!d.isApiErrorMessage && d.message.model), input: clipToolInput(b.input), state: 'interrupted' };
+          tasks.track(tool, timestamp);
           tools.push(tool); toolsById.set(b.id, tool);
         }
       }

@@ -168,6 +168,9 @@ test('all owned background tasks must settle; foreign, duplicate and user-writte
  await until(() => f.events.some(e => e.data.kind === 'native_summary'));
  assert.equal(f.events.filter(e => e.event === 'tool_result').length, 2);
  assert.equal(f.events.find(e => e.event === 'tool_result' && e.data.id === 'bash-b').data.isError, true);
+ const progress=f.events.filter(e=>e.event==='status' && e.data.kind==='background_task');
+ assert.deepEqual(progress.map(({data})=>[data.toolId,data.state]),[['agent-a','running'],['bash-b','running'],['agent-a','completed'],['bash-b','failed']]);
+ assert.ok(progress.every(e=>e.data.messageId==='background-request'));
  assert.equal(f.events.filter(e => e.event === 'done').length, 0);
  f.ended('Final report includes the failed check.'); await until(() => f.events.some(e => e.event === 'done'));
 });

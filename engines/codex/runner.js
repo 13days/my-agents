@@ -38,6 +38,7 @@ function reasoningText(item) {
   return typeof item.text === 'string' ? item.text : (Array.isArray(item.summary) ? item.summary : []).map(part => part?.text || '').filter(Boolean).join('\n\n');
 }
 function toolResult(item) {
+  if (item.type === 'collab_tool_call') return { output:{receiver_thread_ids:item.receiver_thread_ids,agents_states:item.agents_states}, isError:item.status === 'failed' };
   if (item.type === 'command_execution') return { output: item.aggregated_output || '', isError: item.status === 'failed' || (item.exit_code !== null && item.exit_code !== undefined && item.exit_code !== 0) };
   if (item.type === 'file_change') return { output: (item.changes || []).map(c => `${c.kind} ${c.path}`).join('\n'), isError: item.status === 'failed' };
   if (item.type === 'mcp_tool_call') return { output: item.error?.message || item.result?.content || item.result || '', isError: !!item.error || item.status === 'failed' };

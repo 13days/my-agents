@@ -117,7 +117,7 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 执行期间用 `my-agents remote jobs show JOB_ID` 查看任务，或用 `my-agents remote jobs follow JOB_ID --format compact` 实时流式跟踪标准进度事件（`init` / `step_update` / `result`，支持 `--only phase,tool,permission,final`、`--after`、`--timeout`）。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、阻塞子任务数、最近输出或待确认项。跨集群查看全部机器的任务与准备中执行可用 `my-agents remote jobs list`（`?localOnly=1` 仅查当前入口面板）。
 
-Claude Code 在对话里启动的盯盘会出现在 `jobs list` 的 `monitors` 中。按名称或原生任务 ID 查找，用 `sessionId` 回到原会话。在原对话右上角打开「会话动态 → 监控」，或在启动监控的回复下点击「查看监控任务」。跨对话查找可用「⌘K / Ctrl K → 任务」。读取 `sessions messages SESSION_ID --source transcript --limit 1` 也能从 `monitors` 拿到该会话的监控回执，包括更早消息启动的任务。`started` 表示引擎确认启动，`expiresAt` 为预计到期时间。超过期限且没有结束回执时显示 `deadline_passed`。已完成、失败和主动停止分别显示 `completed`、`failed` 和 `stopped`。部分机器离线或读不到监控时，查看 `unavailable` 和 `monitorsUnavailable`。
+Claude Code 在对话里启动的盯盘会出现在 `jobs list` 的 `monitors` 中。按名称或原生任务 ID 查找，用 `sessionId` 回到原会话。在原对话右上角打开「会话动态 → 监控」，或在启动监控的回复下展开「子任务」，点击「查看监控任务」。跨对话查找可用「⌘K / Ctrl K → 任务」。读取 `sessions messages SESSION_ID --source transcript --limit 1` 也能从 `monitors` 拿到该会话的监控回执，包括更早消息启动的任务。`started` 表示引擎确认启动，`expiresAt` 为预计到期时间。超过期限且没有结束回执时显示 `deadline_passed`。已完成、失败和主动停止分别显示 `completed`、`failed` 和 `stopped`。部分机器离线或读不到监控时，查看 `unavailable` 和 `monitorsUnavailable`。
 
 ```sh
 my-agents remote wait JOB_ID --timeout 180
@@ -252,6 +252,8 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 `sessions.fork`（`POST /api/sessions/:id/fork`）限具备原文权限的 owner，普通配对角色不可调用。请求示例：`{"forkAt":{"index":7},"title":"验证另一种方案"}`。索引从 0 开始，按该阶段全量消息计算；可加回复 `timestamp` 和正文 UTF-8 的 SHA-256 `digest`。只接受可精确定位的已完成 Claude/Codex 回复，成功返回新 `sessionId` 和 `started:false`，不发送问题。超时先检查会话列表，不自动重试。
 
 完整面板 `chat.start` 用 `switchMachine:true` 和 `machineId` 显式换机。受限远程任务与 IM 不获得原生记录迁移能力。网页对话直接提交消息，未发送的文字和图片仅在当前浏览器标签页按会话自动保存，CLI 不读取或发送草稿。路径建议、图片标注和引用不会通过 CLI 自动同步。
+
+用 `sessions messages SESSION_ID --source transcript` 读取回复下的子任务。启动工具的 `messages[].tools[].task` 包含类型 `kind`、名称 `name`、状态 `state`，引擎提供时还包含任务 ID、最近回报 `detail` 和更新时间。晚到的结果按任务 ID 回填到原工具，分页时请读取启动任务的那一页。`started` 只表示收到启动回执，`unknown` 表示缺少结果。仅通过实时事件上报的子任务可能不在原生历史里。
 
 网页「会话动态」分为规划、子任务、监控和上下文。规划按当前已加载的 Claude 任务工具或 Codex `update_plan` 记录显示已完成数 / 总数；不从 `jobs list` 推测计划，缺少早期步骤时先加载更早的消息。子任务只展示关联的子执行及工具回执，完整执行记录仍使用 `jobs list`。
 

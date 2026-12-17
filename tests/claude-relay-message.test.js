@@ -17,7 +17,7 @@ test('native history retains IM user boundaries and does not glue answers across
  const rows=[{type:'user',message:{content:'首次提问'}},assistant('第一轮'),{type:'user',isMeta:true,message:{content:'Skill instructions'}},relay('接下来呢'),assistant('第二轮'),relay('查到关键问题了吗'),assistant('第三轮'),{type:'user',isCompactSummary:true,message:{content:'internal summary'}}];
  fs.writeFileSync(file,rows.map(JSON.stringify).join('\n'));
  const source=fs.readFileSync(path.join(__dirname,'../server.js'),'utf8');
- const c=vm.createContext({ ...require('../core/claude-monitors'), ...require('../engines/claude/result'),...require('../message-timing'),...require('../core/incremental-jsonl'),visiblePromptText:require('../conversation-state').visiblePromptText,claudeRelayMessage,fs,path,Buffer,normalizeTitle:x=>x,isCodexSession:()=>false,readHistory:()=>[],transcriptPathFor:()=>file,transcriptHead:()=>({cwd:dir}),CLAUDE_DIR:dir});
+ const c=vm.createContext({ ChatTasks:require('../conversation-state').replyTasks, ...require('../core/tool-model'), ...require('../core/claude-monitors'), ...require('../engines/claude/result'),...require('../message-timing'),...require('../core/incremental-jsonl'),visiblePromptText:require('../conversation-state').visiblePromptText,claudeRelayMessage,fs,path,Buffer,normalizeTitle:x=>x,isCodexSession:()=>false,readHistory:()=>[],transcriptPathFor:()=>file,transcriptHead:()=>({cwd:dir}),CLAUDE_DIR:dir});
  vm.runInContext(source.slice(source.indexOf('function transcriptUserText('),source.indexOf('// Codex rollouts are keyed')),c);
  const result=c.sessionMessages('session');assert.deepEqual(Array.from(result.messages,m=>[m.role,m.text]),[['user','首次提问'],['assistant','第一轮'],['user','接下来呢'],['assistant','第二轮'],['user','查到关键问题了吗'],['assistant','第三轮']]);
  assert.equal(result.messages[2].source,'feishu');assert.equal(c.latestTranscriptPrompt(file).title,'查到关键问题了吗');
@@ -26,6 +26,18 @@ test('native history retains IM user boundaries and does not glue answers across
  fs.appendFileSync(file,'\n'+JSON.stringify({type:'user',message:{content:[header,prompt].map(text=>({type:'text',text}))}}));
  const msg=c.sessionMessages('session').messages.at(-1);
  assert.equal(msg.handoffLength,header.length);assert.equal(msg.text.slice(msg.handoffLength+1),prompt);
+ const launch=[
+  {type:'assistant',message:{content:[{type:'tool_use',name:'Agent',id:'a',input:{description:'Review'}}]}},
+  {type:'user',toolUseResult:{isAsync:true,agentId:'worker'},message:{content:[{type:'tool_result',tool_use_id:'a',content:'started'}]}},
+  relay('还有进展吗'),assistant('在检查'),
+ ];
+ fs.appendFileSync(file,'\n'+launch.map(JSON.stringify).join('\n'));
+ const earlier=c.sessionMessages('session',{limit:2}).historyBefore;
+ const read=()=>c.sessionMessages('session',{limit:1,before:earlier}).messages[0].tools[0].task;
+ assert.equal(read().state,'started');
+ fs.appendFileSync(file,'\n'+JSON.stringify({type:'attachment',attachment:{type:'queued_command',commandMode:'task-notification',prompt:'<task-notification><task-id>worker</task-id><status>completed</status></task-notification>'}}));
+ assert.equal(read().state,'completed');
+ assert.equal(c.sessionMessages('session',{limit:1}).messages[0].tools.length,0);
 });
 
 test('mid-turn native prompts support text blocks without exposing job notifications', () => {

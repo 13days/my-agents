@@ -1,3 +1,4 @@
+const ChatTasks = require('../../conversation-state').replyTasks;
 const { toolModel } = require('../../core/tool-model');
 const { deliveryMetadata } = require('../../conversation-state').links;
 const crypto = require('crypto');
@@ -66,10 +67,10 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
     else if (first && !activeAgents.size) waitingForSummary = true;
   }
   function readAgentNotification(row) {
-    if (row.origin?.kind !== 'task-notification' && row.turnOrigin !== 'task_notification') return;
-    const content = row.message?.content;
-    const text = typeof content === 'string' ? content : (Array.isArray(content) ? content.filter(b => b.type === 'text').map(b => b.text).join('') : '');
-    if (/<status>(completed|failed|stopped|cancelled)<\/status>/.test(text)) agentFinished(text.match(/<task-id>([^<]+)<\/task-id>/)?.[1]);
+    const notice = ChatTasks.notification(row);
+    if (!notice) return;
+    send('status', { kind:'background_task', ...notice });
+    if (notice.state !== 'running') agentFinished(notice.id);
   }
   const turnIds = [];
   const outputId = () => turnIds.at(-1) || queue.currentId;
@@ -124,7 +125,12 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
     if (!pendingTools.has(id)) return;
     const owner = pendingTools.get(id)?.messageId;
     pendingTools.delete(id);
-    send('tool_result', { ...(owner ? {messageId: owner} : {}), id, output: block.content, isError: !!block.is_error });
+    const taskReceipt = receipt && (receipt.agentId || receipt.backgroundTaskId || receipt.resumedAgentId || receipt.taskId || receipt.task_id) ? {
+      resolvedModel:receipt.resolvedModel, totalToolUseCount:receipt.totalToolUseCount,
+      agentId:receipt.agentId, backgroundTaskId:receipt.backgroundTaskId, taskId:receipt.taskId, task_id:receipt.task_id,
+      resumedAgentId:receipt.resumedAgentId, status:receipt.status, isAsync:receipt.isAsync,
+    } : undefined;
+    send('tool_result', { ...(taskReceipt && { taskReceipt }), ...(owner ? {messageId: owner} : {}), id, output: block.content, isError: !!block.is_error });
   };
   function resumedAgentIdFrom(block, receipt) {
     if (typeof receipt?.resumedAgentId === 'string' && receipt.resumedAgentId) return receipt.resumedAgentId;
@@ -147,17 +153,17 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
   };
   if (transcriptPath) { const initial = transcriptPath(); if (initial) initTailAtEnd(initial); }
   const syncToolResults = () => {
-    if (!pendingTools.size && !agentTools.size) return;
+    if (!pendingTools.size && !agentTools.size && !backgroundTasks.size) return;
     if (transcriptPath) {
       const fp = transcriptPath();
       if (fp) {
         if (fp !== tailFile) { tailFile = fp; tailState = null; }
         try {
           const next = updateJsonLines(fp, tailState, () => ({}), (_, row) => {
-            if (row.type !== 'user' || row.isSidechain) return;
+            if (row.isSidechain || row.parent_tool_use_id || !['user','attachment'].includes(row.type)) return;
             readAgentNotification(row);
             if (!Array.isArray(row.message?.content)) return;
-            for (const block of row.message.content) if (block?.type === 'tool_result') emitToolResult(block, row.toolUseResult);
+            for (const block of row.message.content) if (block?.type === 'tool_result') emitToolResult(block, row.toolUseResult || row.tool_use_result);
           }, { skip: SKIP_NON_USER });
           if (next) tailState = next;
           return;
@@ -199,6 +205,10 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
     if (msg.type === 'system' && msg.subtype === 'task_started' && msg.task_id) {
       backgroundTasks.add(msg.task_id);
       if (msg.tool_use_id) registerAgent(toolAliases.get(msg.tool_use_id) || msg.tool_use_id, msg.task_id, false);
+    }
+    if (msg.type === 'system' && !msg.parent_tool_use_id && msg.task_id && ['task_started','task_notification','task_progress'].includes(msg.subtype)) {
+      send('status', { kind:'background_task', id:msg.task_id, toolId:toolAliases.get(msg.tool_use_id) || msg.tool_use_id,
+        state:msg.subtype === 'task_notification' ? msg.status : 'running', detail:(msg.summary || msg.description)?.slice?.(0,600) });
     }
     if (msg.type === 'system' && msg.subtype === 'task_notification' && msg.task_id) {
       backgroundTasks.delete(msg.task_id);

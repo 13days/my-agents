@@ -60,3 +60,31 @@
 .chat-annotation::backdrop { background:#0009; }
 .chat-annotation canvas:not([hidden]) { display:block; max-width:78vw; max-height:58vh; margin:.7rem auto; touch-action:none; cursor:crosshair; background:white; }
 .chat-annotation > div { justify-content:flex-end; }
+
+/* A reply owns its work, including notifications that arrive on a later turn. */
+.reply-tasks {
+  margin-top:.65rem; padding-top:.25rem; border-top:1px solid color-mix(in srgb,var(--text) 13%,transparent);
+  min-width:0; font-size:.78rem; line-height:1.5; color:var(--muted);
+}
+.reply-tasks summary {
+  display:flex; align-items:center; gap:.5rem; cursor:pointer; list-style:none; min-height:2rem;
+}
+.reply-tasks summary::-webkit-details-marker { display:none; }
+.reply-tasks summary::after {
+  content:''; width:.38rem; height:.38rem; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+  transform:rotate(-45deg); flex:none; margin-inline:.25rem; opacity:.8;
+}
+.reply-tasks[open] > summary::after, .reply-tasks details[open] > summary::after { transform:rotate(45deg); }
+.reply-tasks summary > span { min-width:0; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.reply-tasks > summary > span { flex:none; font-weight:550; }
+.reply-tasks small { flex-shrink:0; max-width:58%; margin-inline-start:auto; text-align:end; font:inherit; font-size:.72rem; overflow-wrap:anywhere; }
+.reply-tasks summary::before { content:''; flex:none; width:6px; height:6px; border-radius:50%; background:var(--muted); }
+.reply-tasks:is([data-state=running],[data-state=started]) > summary::before,
+.reply-tasks details:is([data-state=running],[data-state=started]) > summary::before { background:var(--green); }
+.reply-tasks[data-state=failed] > summary::before, .reply-tasks details[data-state=failed] > summary::before { background:var(--danger); }
+.reply-tasks > div { padding-inline-start:.65rem; border-inline-start:2px solid var(--border); margin:.15rem 0 .35rem .12rem; }
+.reply-tasks details > div { padding:.3rem .4rem .6rem .9rem; white-space:pre-wrap; overflow-wrap:anywhere; max-height:16rem; overflow:auto; }
+.reply-tasks details[open] > summary > span { white-space:normal; overflow-wrap:anywhere; }
+.reply-tasks summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:.3rem; }
+.reply-tasks summary:hover { color:var(--text); }
+@media (pointer:coarse) { .reply-tasks summary { min-height:44px; } }

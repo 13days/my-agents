@@ -2,6 +2,8 @@
   'use strict';
   const panels = new WeakMap(), live = new WeakMap();
   const labels = {
+    deadline_passed: ['已过预计期限','Past expected end','予定期限超過'],
+    started: ['已启动','Started','起動済み'], timed_out: ['已超时','Timed out','タイムアウト'],
     preparing: ['准备中','Preparing','準備中'], preparing_workspace: ['准备工作区','Preparing workspace','作業環境を準備中'],
     running: ['执行中','Running','実行中'], completed: ['已完成','Completed','完了'],
     failed: ['失败','Failed','失敗'], cancelled: ['已停止','Stopped','停止済み'],
@@ -33,7 +35,9 @@
       if (message.role !== 'assistant') continue;
       for (const tool of message.tools || []) {
         const input = tool.input || {};
-        if (tool.name === 'Agent' || tool.name === 'Task') {
+        if (tool.task && tool.task.kind !== 'monitor') {
+          agents.push({ child:true, name:tool.task.name, state:tool.task.state, detail:tool.task.detail });
+        } else if (tool.name === 'Agent' || tool.name === 'Task') {
           const state = tool.state === 'done' ? (input.run_in_background === true ? 'receipt' : 'returned') : tool.state;
           agents.push({ child:true, name:text(input.description) || tool.name, state });
         }
@@ -64,7 +68,7 @@
   }
 
   function event(view, run, kind, data) {
-    if (!['meta','subtask_started','subtask_finished','tool_result','done','stopped','end','error'].includes(kind)) return;
+    if (!['meta','subtask_started','subtask_finished','tool','tool_result','done','stopped','end','error'].includes(kind) && !(kind === 'status' && data.kind === 'background_task')) return;
     let current = live.get(view);
     if (!current || current.run !== run.taskState.subtasks) {
       current = { run:run.taskState.subtasks, children:new Map() }; live.set(view, current);
@@ -102,6 +106,94 @@
   };
   function button(label, fn) {
     const node = el('button', label); node.type = 'button'; node.onclick = fn; return node;
+  }
+  // Keep the accordion local to a reply. The tool ID stays stable when its
+  // launch receipt arrives, and when the transcript replaces a streamed turn.
+  const openPanels = new WeakMap();
+  function replyTasks(body, message, view, tr) {
+    const article = body.parentElement;
+    if (!article || !view || message.role !== 'assistant') return;
+    const rows = [];
+    for (const tool of message.tools || []) {
+      const task = tool.task || globalThis.ConversationState?.replyTasks?.fromTool(tool);
+      if (task) rows.push({ task, tool });
+    }
+    for (const task of message.subtasks || []) rows.push({ task });
+    let group = article.querySelector(':scope > .reply-tasks');
+    if (!rows.length) { group?.remove(); return; }
+    if (!openPanels.has(view)) openPanels.set(view, new Set());
+    const expanded = openPanels.get(view);
+    function remember(node, key) {
+      node.open = expanded.has(key);
+      node.ontoggle = () => {
+        if (!node.isConnected) return;
+        if (node.open) expanded.add(key); else expanded.delete(key);
+      };
+    }
+    if (!group) {
+      group = el('details'); group.className = 'reply-tasks';
+      const summary = el('summary');
+      summary.append(el('span'),el('small'));
+      group.append(summary,el('div'));
+      remember(group, 'group:' + rows[0].task.key);
+      article.append(group);
+      const shortcut = article.querySelector(':scope > .chat-monitor-shortcut');
+      if (shortcut) group.append(shortcut);
+    }
+    const counts = new Map();
+    const states = rows.map(({task}) => {
+      let state = task.state;
+      if (task.kind === 'monitor' && task.id && ['started','receipt'].includes(state)) {
+        const monitor = view.monitorRows?.find(row=>row.id === task.id);
+        const status = monitor && monitorState(monitor);
+        if (status && status !== 'recorded') state = status === 'stopped' ? 'cancelled' : status;
+      }
+      counts.set(state,(counts.get(state) || 0) + 1);
+      return state;
+    });
+    const title = tr('子任务','Subtasks','サブタスク');
+    const summary = group.firstElementChild;
+    summary.firstElementChild.textContent = title + ' ' + rows.length;
+    const label = state => tr(...(Object.hasOwn(labels,state) ? labels[state] : labels.unknown));
+    summary.lastElementChild.textContent = [...counts].map(([state,n]) => (counts.size > 1 ? n + ' ' : '') + label(state)).join(' · ');
+    group.dataset.state = counts.has('running') ? 'running' : counts.has('failed') ? 'failed' : states[0];
+    const list = summary.nextElementSibling;
+    const draw = () => {
+      if (!group.open) return;
+      rows.forEach(({task,tool},i) => {
+        let row = list.children[i];
+        if (!row || row.dataset.key !== task.key) {
+          const next = el('details'); next.dataset.key = task.key;
+          const heading = el('summary');
+          heading.append(el('span'),el('small'));
+          next.append(heading,el('div'));
+          remember(next,'task:' + task.key);
+          if (row) row.replaceWith(next); else list.append(next);
+          row = next;
+        }
+        row.dataset.state = states[i];
+        const heading = row.firstElementChild;
+        heading.firstElementChild.textContent = task.name || title;
+        heading.lastElementChild.textContent = label(states[i]);
+        const info = row.lastElementChild;
+        const kind = task.kind === 'agent' ? tr('子 Agent','Agent','子エージェント')
+          : task.kind === 'monitor' ? tr('监控','Monitor','監視') : tr('后台任务','Background task','バックグラウンドタスク');
+        const timestamp = task.updatedAt || task.startedAt;
+        const time = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
+        const count = task.toolCount && tr(`${task.toolCount} 次工具调用`,`${task.toolCount} tool calls`,`ツール ${task.toolCount} 回`);
+        const meta = [kind,tool?.input?.subagent_type,task.model,count,Number.isFinite(time) && new Date(time).toLocaleTimeString()].filter(Boolean);
+        const output = Array.isArray(tool?.output) ? tool.output.find(b=>b?.type === 'text')?.text : tool?.output;
+        const request = tool?.input?.prompt || tool?.input?.message || tool?.input?.content || tool?.input?.command || tool?.input?.cmd;
+        const result = task.detail || (['completed','failed'].includes(states[i]) && output);
+        const lines = [meta.join(' · '), request !== task.name && request, result, task.id].filter(x=>typeof x === 'string' && x);
+        const content = lines.map(line=>line.length > 1600 ? line.slice(0,1600)+'…' : line).join('\n');
+        if (info.textContent !== content) info.textContent = content;
+      });
+      while (list.children.length > rows.length) list.lastElementChild.remove();
+    };
+    if (!group.draw) group.addEventListener('toggle', () => group.draw());
+    group.draw = draw;
+    draw();
   }
   function monitorState(row, now = Date.now()) {
     return row.state === 'started' && row.expiresAt && row.expiresAt <= now ? 'deadline_passed' : row.state;
@@ -181,7 +273,7 @@
       const records = toolTasks(view.messages);
       const steps = records.filter(row => !row.child);
       const agents = [...children, ...records.filter(row => row.child)];
-      const running = children.filter(row => row.state === 'running').length;
+      const running = agents.filter(row => row.state === 'running').length;
       const done = steps.filter(row => row.state === 'completed').length;
       choices.plan.textContent = tr('规划','Plan','計画') + (steps.length ? ` ${done}/${steps.length}` : '');
       choices.tasks.textContent = tr('子任务','Subtasks','サブタスク') + (running ? ` ${running}` : '');
@@ -362,7 +454,7 @@
       if (menu.isConnected) repaint();
     }, Math.min(due - now, 2147483647));
   }
-  const api = { mount, monitorState, refresh:view => panels.get(view)?.sync(),
+  const api = { replyTasks, mount, monitorState, refresh:view => panels.get(view)?.sync(),
     showMonitor:(view,id) => panels.get(view)?.showMonitor(id), event, annotate, jobs, toolTasks, captures, inputUsage, scheduleExpiry };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.ChatInsights = api;

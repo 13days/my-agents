@@ -574,5 +574,187 @@
     return [...rows.values()].sort((a,b) => (b.createdAt || b.observedAt || 0) - (a.createdAt || a.observedAt || 0) || (b.order || 0) - (a.order || 0));
   }
 
-  return { inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  // One index per transcript or live job. Keep state on the launching tool so
+  // pagination, new user messages and late results never change the owning reply.
+  const replyTasks = (() => {
+    const clean = (value, max = 240) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+    const text = content => Array.isArray(content) ? content.filter(b => b?.type === 'text').map(b => b.text).join('\n') : content;
+    const parse = value => {
+      if (typeof value !== 'string') return value;
+      if (value.trimStart().startsWith('{')) { try { return JSON.parse(value); } catch {} }
+    };
+    const terminal = new Set(['completed','failed','cancelled','interrupted','timed_out']);
+    function outcome(value) {
+      const state = typeof value === 'object' && value ? Object.keys(value)[0] : value;
+      if (['stopped','cancelled','shutdown','closed'].includes(state)) return 'cancelled';
+      if (['errored','error','not_found'].includes(state)) return 'failed';
+      if (terminal.has(state)) return state;
+      if (['running','in_progress','pending_init'].includes(state)) return 'running';
+    }
+    function notification(row) {
+      const queued = row.type === 'attachment' && row.attachment?.type === 'queued_command' && row.attachment.commandMode === 'task-notification';
+      if (!queued && !(row.type === 'user' && (row.origin?.kind === 'task-notification' || row.turnOrigin === 'task_notification'))) return;
+      const body = text(queued ? row.attachment.prompt : row.message?.content);
+      if (typeof body !== 'string' || !body.trimStart().startsWith('<task-notification>')) return;
+      const header = body.split(/<(?:summary|event|output|result)>/,1)[0];
+      const id = header.match(/<task-id>([\w-]+)<\/task-id>/)?.[1];
+      const state = outcome(header.match(/<status>([\w-]+)<\/status>/)?.[1]);
+      if (id && state) return { id, state, detail:clean(body.match(/<summary>([\s\S]*?)<\/summary>/)?.[1],600) };
+    }
+    function create(changed = () => {}) {
+      const ids = new Map(), calls = new Map();
+      function update(id, status, detail, at, toolId) {
+        if (id && toolId && calls.has(toolId)) {
+          const task = calls.get(toolId);
+          task.id = id;
+          ids.set(id,task);
+        }
+        const task = ids.get(id), state = outcome(status);
+        if (!task || !state || terminal.has(task.state)) return;
+        if (task.state !== state) delete task.detail;
+        task.state = state;
+        if (at) task.updatedAt = at;
+        const note = clean(detail || (typeof status === 'object' && status?.[Object.keys(status)[0]]),600);
+        if (note) task.detail = note;
+        changed(task);
+      }
+      function track(tool, at, receipt) {
+        const input = tool.input || {}, name = typeof tool.name === 'string' ? tool.name.split('.').pop() : '';
+        const spawn = ['spawn_agent','spawnAgent','spawnAgentTool'].includes(name);
+        const resumed = name === 'SendMessage' && (receipt?.resumedAgentId || parse(text(tool.output))?.resumedAgentId);
+        const agent = spawn || name === 'Task' || name === 'Agent' || resumed;
+        const monitor = name === 'Monitor';
+        const background = receipt?.backgroundTaskId || input.run_in_background === true;
+        if (!agent && !monitor && !background && !tool.task) return;
+        const task = tool.task ||= { key:tool.id, kind:agent ? 'agent' : monitor ? 'monitor' : 'background', startedAt:at };
+        if (tool.id) calls.set(tool.id,task);
+        task.name = clean(input.description || input.task_name || input.name || input.subject || input.prompt || input.message || input.content || input.command || input.cmd || input.subagent_type || tool.name);
+        if (at) task.updatedAt = at;
+        const data = receipt || parse(text(tool.output));
+        if (data?.resolvedModel) task.model = clean(data.resolvedModel,120);
+        if (Number.isSafeInteger(data?.totalToolUseCount)) task.toolCount = data.totalToolUseCount;
+        const id = clean(data?.agentId || data?.resumedAgentId || data?.backgroundTaskId || data?.taskId || data?.agent_id || data?.task_name || data?.receiver_thread_ids?.[0] || data?.receiverThreadIds?.[0] || (monitor && monitorReceipt(tool)?.id) || task.id,128);
+        if (id) {
+          task.id = id; ids.set(id, task);
+          if (data?.task_name) ids.set(data.task_name, task);
+          if (spawn && input.task_name) ids.set(input.task_name,task);
+        }
+        if (terminal.has(task.state)) return;
+        if (tool.state === 'error') task.state = 'failed';
+        else if (data?.status && terminal.has(outcome(data.status))) task.state = outcome(data.status);
+        else if (tool.state === 'running') task.state = 'running';
+        else if (tool.state === 'interrupted') task.state = 'unknown';
+        else if (spawn || background || monitor || data?.isAsync || resumed) task.state = id ? 'started' : 'receipt';
+        else task.state = 'completed';
+        changed(task);
+      }
+      function claude(row) {
+        if (row.isSidechain || row.parent_tool_use_id) return;
+        const event = notification(row);
+        if (event) update(event.id, event.state, event.detail, row.timestamp);
+        if (row.type === 'system' && ['task_started','task_notification','task_progress'].includes(row.subtype)) {
+          update(row.task_id, row.subtype === 'task_notification' ? row.status : 'running', row.summary || row.description, row.timestamp, row.tool_use_id);
+        }
+      }
+      function codex(content, at) {
+        for (const block of Array.isArray(content) ? content : []) {
+          if (typeof block?.text !== 'string') continue;
+          const match = block.text.match(/^\s*<subagent_notification>\s*([\s\S]+?)\s*<\/subagent_notification>\s*$/);
+          const event = match && parse(match[1]);
+          if (event) update(event.agent_id || event.agent_path || event.task_name, event.status, event.message, at);
+        }
+      }
+      function result(tool, at, receipt) {
+        const name = typeof tool.name === 'string' ? tool.name.split('.').pop() : '';
+        // Codex records a yielded shell session in the tool envelope. Never
+        // interpret command stdout (which follows Output:) as process status.
+        if (['exec_command','write_stdin'].includes(name) && typeof tool.output === 'string') {
+          const header = tool.output.slice(0,512).split(/^Output:/m,1)[0];
+          const session = header.match(/^Process running with session ID (\d+)\s*$/m)?.[1];
+          if (name === 'exec_command' && session) {
+            track(tool,at,{backgroundTaskId:'shell:'+session});
+          } else if (name === 'write_stdin' && Number.isSafeInteger(tool.input?.session_id)) {
+            const code = header.match(/^Process exited with code (-?\d+)\s*$/m)?.[1];
+            if (code) update('shell:'+tool.input.session_id,code === '0' ? 'completed' : 'failed',tool.output.split(/^Output:\s*/m,2)[1],at);
+          }
+          return;
+        }
+        if (name === 'TaskStop' && tool.state === 'done') {
+          const id = (receipt || parse(text(tool.output)))?.task_id;
+          if (id && id === tool.input?.task_id) update(id,'cancelled','',at);
+        }
+        if (['wait_agent','wait','waitAgent','close_agent','closeAgent'].includes(name)) {
+          const data = parse(text(tool.output));
+          const states = data?.agents_states || data?.agentsStates || data?.status;
+          if (states && typeof states === 'object') for (const [id, info] of Object.entries(states)) {
+            update(id,info?.status || info,info?.message,at);
+          }
+        }
+        track(tool,at,receipt);
+      }
+      return { track, result, claude, codex, update };
+    }
+    function stream(run, repaint) {
+      const byId = new Map(), owners = new Map();
+      const tasks = create(task => {
+        const owner = owners.get(task.key);
+        if (owner) repaint(owner);
+      });
+      function event(kind, data) {
+        if (kind === 'stopped' || kind === 'error' || kind === 'end') {
+          for (const {task,owner} of byId.values()) if (task.state === 'running') {
+            task.state = 'unknown'; repaint(owner);
+          }
+        }
+        if (kind === 'status' && data.kind === 'background_task') {
+          // A foreground shell may be moved into the background after launch.
+          if (data.toolId && !owners.has(data.toolId) && data.state === 'running') {
+            const owner = run.turns.get(data.messageId || run.activeId);
+            const item = owner?.answer.tools?.find(t=>t.id === data.toolId);
+            if (item) {
+              owners.set(item.id,owner);
+              tasks.track(item,data.timestamp,{backgroundTaskId:data.id});
+            }
+          }
+          tasks.update(data.id, data.state, data.detail, data.timestamp, data.toolId);
+          return;
+        }
+        if (kind !== 'subtask_started' && kind !== 'subtask_finished') return;
+        const id = data.taskId || data.id;
+        if (!id) return;
+        let entry = byId.get(id);
+        if (!entry) {
+          const owner = run.turns.get(data.messageId || run.activeId);
+          if (!owner || kind !== 'subtask_started') return;
+          const task = { key:id, id, name:clean(data.name) || id, kind:data.kind === 'background' ? 'background' : 'agent', startedAt:data.timestamp };
+          entry = {owner,task}; byId.set(id,entry);
+          (owner.answer.subtasks ||= []).push(task);
+        }
+        if (terminal.has(entry.task.state)) return;
+        entry.task.state = kind === 'subtask_started' ? 'running' : data.isError ? 'failed' : 'completed';
+        entry.task.updatedAt = data.timestamp;
+        entry.task.detail = clean(data.summary || data.error,600);
+        repaint(entry.owner);
+      }
+      function tool(owner, item, data) {
+        owners.set(item.id,owner);
+        if (item.state === 'running') tasks.track(item,data.timestamp);
+        else tasks.result(item,data.timestamp,data.taskReceipt);
+        if (!item.task) owners.delete(item.id);
+      }
+      return { event, tool };
+    }
+    // Read-only projection for old peers which only include raw tools.
+    function fromTool(tool) {
+      if (tool.task) return tool.task;
+      if (typeof tool.name !== 'string' || (!['Agent','Task','Monitor','spawn_agent','spawnAgent','SendMessage','exec_command'].includes(tool.name.split('.').pop()) && !tool.input?.run_in_background)) return;
+      const copy = { ...tool };
+      create().result(copy);
+      if (copy.task?.state === 'completed' && !copy.task.id) copy.task.state = 'returned';
+      return copy.task;
+    }
+    return { create, notification, stream, fromTool };
+  })();
+
+  return { replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

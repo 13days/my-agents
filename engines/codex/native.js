@@ -115,9 +115,10 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
           const tool = item.type === 'commandExecution' ? { name: 'shell', input: { command: item.command } }
             : item.type === 'mcpToolCall' ? { name: item.server + '.' + item.tool, input: item.arguments }
             : item.type === 'fileChange' ? { name: 'apply_patch', input: { changes: item.changes } }
+            : item.type === 'collabAgentToolCall' ? {name:item.tool, input:item}
             : item.type === 'dynamicToolCall' ? { name: item.tool, input: item.arguments } : null;
           if (tool && !previous) publish(entry, 'tool', { id, ...codexCallId(item.callId, item.id), ...toolModel(turn.model, 'settings'), ...tool });
-          if (tool && ['completed', 'failed', 'declined'].includes(item.status) && previous?.status !== item.status) publish(entry, 'tool_result', { id, ...codexCallId(item.callId, item.id), output: item.aggregatedOutput || item.result?.content || item.error?.message || '', isError: item.status !== 'completed' });
+          if (tool && ['completed', 'failed', 'declined'].includes(item.status) && previous?.status !== item.status) publish(entry, 'tool_result', { id, ...codexCallId(item.callId, item.id), output: item.type === 'collabAgentToolCall' ? {receiverThreadIds:item.receiverThreadIds,agentsStates:item.agentsStates} : item.aggregatedOutput || item.result?.content || item.error?.message || '', isError: item.status !== 'completed' });
         }
         entry.items.set(item.id, item);
       }

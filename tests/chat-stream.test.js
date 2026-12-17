@@ -255,6 +255,9 @@ test('an asynchronous Agent keeps the original turn through its progress result,
   h.send({type:'assistant',message:{id:'summary',content:[{type:'text',text:finalText}]}});
   h.send({type:'result',subtype:'success',result:finalText});
   const events = h.events(), done = events.filter(e=>e.type==='done');
+  assert.equal(events.find(e=>e.type==='tool_result').data.taskReceipt.agentId,'worker');
+  const updates=events.filter(e=>e.type==='status' && e.data.kind==='background_task');
+  assert.deepEqual(updates.map(e=>[e.data.id,e.data.state]),[['worker','completed']]);
   assert.equal(done.length,1); assert.equal(done[0].data.messageId,'original'); assert.equal(done[0].data.finalText,finalText);
   assert.equal(events.filter(e=>e.type==='text').map(e=>e.data.text).join(''),'Checking.\n\n'+finalText);
   const state = require('../conversation-state'), view = state.create();

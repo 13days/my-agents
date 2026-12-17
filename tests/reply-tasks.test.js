@@ -1,0 +1,135 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {replyTasks} = require('../conversation-state');
+const path = require('node:path');
+const root = path.resolve(__dirname,'..');
+
+test('late notifications update only their launcher; unrelated or user-authored content cannot mark it done', () => {
+  const index = replyTasks.create();
+  const agent = {id:'call-a',name:'Agent',input:{description:'Review',run_in_background:true},state:'done'};
+  const bash = {id:'call-b',name:'Bash',input:{command:'test'},state:'done'};
+  index.result(agent,1,{agentId:'a',isAsync:true,resolvedModel:'worker-model'});
+  index.result(bash,2,{backgroundTaskId:'b'});
+  assert.equal(agent.task.state,'started');
+  assert.equal(agent.task.model,'worker-model');
+  const prompt = '<task-notification><task-id>a</task-id><status>completed</status><summary>Passed</summary></task-notification>';
+  index.claude({type:'user',message:{content:prompt}});
+  index.claude({type:'attachment',attachment:{type:'queued_command',commandMode:'prompt',prompt}});
+  assert.equal(agent.task.state,'started');
+  index.claude({type:'attachment',attachment:{type:'queued_command',commandMode:'task-notification',prompt}});
+  assert.equal(agent.task.state,'completed');
+  assert.equal(agent.task.detail,'Passed');
+  index.update('a','running','late');
+  assert.equal(agent.task.state,'completed');
+  assert.equal(bash.task.state,'started');
+  index.result({name:'TaskStop',input:{task_id:'b'},state:'done'},4,{task_id:'b'});
+  assert.equal(bash.task.state,'cancelled');
+  assert.equal(replyTasks.fromTool({name:'Bash',state:'done'}),undefined);
+});
+
+test('live tasks and progress remain on the original reply across a follow-up and a replay', () => {
+  const a = {answer:{}}, b = {answer:{}};
+  const run = {turns:new Map([['a',a],['b',b]]),activeId:'a'};
+  const paints = [];
+  const live = replyTasks.stream(run, turn=>paints.push(turn));
+  const tool = {name:'Agent',id:'launch',input:{description:'Read'},state:'running'};
+  live.tool(a,tool,{});
+  live.event('status',{kind:'background_task',id:'worker',toolId:'launch',state:'running',detail:'Starting checks'});
+  assert.equal(tool.task.id,'worker');
+  assert.equal(tool.task.detail,'Starting checks');
+  live.event('subtask_started',{taskId:'job',name:'Build'});
+  run.activeId = 'b';
+  tool.state = 'done';
+  live.tool(a,tool,{taskReceipt:{isAsync:true,agentId:'worker'}});
+  live.event('status',{kind:'background_task',id:'worker',state:'running',detail:'Running checks'});
+  assert.equal(tool.task.detail,'Running checks');
+  live.event('status',{kind:'background_task',id:'worker',state:'failed'});
+  live.event('subtask_finished',{taskId:'job'});
+  live.event('subtask_finished',{taskId:'job',isError:true});
+  assert.equal(tool.task.state,'failed');
+  assert.equal(tool.task.detail,undefined);
+  assert.deepEqual(a.answer.subtasks.map(t=>t.state),['completed']);
+  assert.equal(b.answer.subtasks,undefined);
+  assert.ok(paints.length && paints.every(turn=>turn===a));
+});
+
+test('a regular shell moved to the background updates its launcher after a follow-up', () => {
+  const shell={name:'Bash',id:'build',state:'running',input:{command:'make'}};
+  const a={answer:{tools:[shell]}}, b={answer:{tools:[]}};
+  const run={turns:new Map([['first',a],['next',b]]),activeId:'next'};
+  const live=replyTasks.stream(run,owner=>assert.equal(owner,a));
+  live.tool(a,shell,{});
+  assert.equal(shell.task,undefined);
+  const event={kind:'background_task',messageId:'first',id:'work',toolId:'build'};
+  live.event('status',{...event,state:'running'});
+  assert.equal(shell.task.name,'make');
+  live.event('status',{...event,state:'cancelled'});
+  shell.state='done';
+  live.tool(a,shell,{});
+  assert.equal(shell.task.state,'cancelled');
+});
+
+test('Codex wait and notification update a spawned agent, without conflating spawn success and agent success', () => {
+  const index=replyTasks.create();
+  const spawn={id:'c',name:'collaboration.spawn_agent',input:{task_name:'audit'},state:'done',output:'{"agent_id":"abc"}'};
+  index.result(spawn,1);
+  assert.equal(spawn.task.state,'started');
+  index.codex([{text:'<subagent_notification>{"agent_id":"abc","status":{"completed":"reviewed"}}</subagent_notification>'}],2);
+  assert.equal(spawn.task.detail,'reviewed');
+  const second={id:'d',name:'spawnAgent',state:'done',output:{receiverThreadIds:['def']}};
+  index.result(second,3);
+  index.result({name:'wait',state:'done',output:{agentsStates:{def:{status:'failed',message:'failed build'}}}},4);
+  assert.equal(second.task.state,'failed');
+  assert.equal(second.task.detail,'failed build');
+});
+
+test('yielded Codex commands follow their shell session and ignore status text in stdout', () => {
+  const index=replyTasks.create();
+  const shell={name:'exec_command',id:'run',input:{cmd:'npm test'},state:'done',output:'Wall time: 1 seconds\nProcess running with session ID 317\nOutput:\nstarting'};
+  index.result(shell,1);
+  assert.equal(shell.task.name,'npm test');
+  assert.equal(shell.task.state,'started');
+  const ordinary={...shell,task:undefined,output:'Process exited with code 0\nOutput:\nProcess running with session ID 317'};
+  index.result(ordinary,2);
+  assert.equal(ordinary.task,undefined);
+  index.result({name:'write_stdin',input:{session_id:317},output:'Process exited with code 1\nOutput:\ntest failed'},3);
+  assert.equal(shell.task.state,'failed');
+  assert.equal(shell.task.detail,'test failed');
+});
+
+test('mobile, split and desktop: inspect only this reply and preserve disclosure through status updates', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const browser=await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({hasTouch:true,viewport:{width:380,height:700}});
+  await page.setContent('<div id="render"><article class="chat-message assistant"><div class="chat-message-body">正在检查部署和消息同步。</div></article></div>');
+  for(const file of ['panel.css','chat-insights.css','themes/paper.css','themes/obsidian.css']) await page.addStyleTag({path:path.join(root,file)});
+  for(const file of ['conversation-state.js','chat-insights.js']) await page.addScriptTag({path:path.join(root,file)});
+  await page.addStyleTag({content:'body{display:block;padding:12px} #render{width:100%;display:block;padding:0} .chat-message{width:100%;max-width:100%}'});
+  await page.evaluate(()=>{
+    document.documentElement.dataset.skin='paper';
+    const view={}, body=document.querySelector('.chat-message-body');
+    const message={role:'assistant',tools:[{name:'Agent',input:{description:'检查执行机直连',prompt:'部署前验证连接'},task:{key:'a',state:'running',kind:'agent',name:'检查执行机直连'}},
+      {name:'Bash',input:{command:'npm test'},task:{key:'b',state:'completed',kind:'background',name:'运行回归测试'}}]};
+    window.drawTasks=state=>{
+      message.tools[0].task.state=state;
+      if(state==='failed') message.tools[0].task.detail='<img src=x onerror=alert(1)>网络错误';
+      ChatInsights.replyTasks(body,message,view,zh=>zh);
+    };
+    window.drawTasks('running');
+  });
+  const group=page.locator('.reply-tasks');
+  await group.locator(':scope > summary').tap();
+  await group.locator('details summary').first().tap();
+  await page.waitForFunction(()=>document.querySelector('.reply-tasks details[open]'));
+  await page.evaluate(()=>drawTasks('failed'));
+  assert.equal(await group.locator('details[open]').count(),1);
+  assert.match(await group.innerText(),/网络错误/);
+  assert.equal(await group.locator('img').count(),0);
+  for(const [width,theme] of [[320,'paper'],[380,'obsidian'],[900,'light']]) {
+    await page.evaluate(theme=>document.documentElement.dataset.skin=theme,theme);
+    await page.setViewportSize({width,height:720});
+    assert.ok(await group.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  }
+  await group.locator(':scope > summary').press('Enter');
+  assert.equal(await group.locator('details:visible').count(),0);
+});

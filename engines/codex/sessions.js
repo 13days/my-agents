@@ -1,3 +1,4 @@
+const ChatTasks = require('../../conversation-state').replyTasks;
 const { toolModel } = require('../../core/tool-model');
 const fs = require('fs');
 const path = require('path');
@@ -154,7 +155,7 @@ function createCodexSessions({ home } = {}) {
   function messages(id, options) {
     const fp = pathFor(id);
     if (!fp) return null;
-    const state = updateRecords(fp, messageCache.get(fp), () => ({ out: [], tools: new Map(), project: '', explicitDuration: new WeakSet() }), (state, { ts, kind, p }) => {
+    const state = updateRecords(fp, messageCache.get(fp), () => ({ out: [], tools: new Map(), tasks: ChatTasks.create(), project: '', explicitDuration: new WeakSet() }), (state, { ts, kind, p }) => {
       const { out, tools } = state;
       const assistant = () => {
         const prev = out[out.length - 1];
@@ -177,6 +178,7 @@ function createCodexSessions({ home } = {}) {
       }
       if (kind !== 'response_item') return;
       if (p.type === 'message' && p.role === 'user') {
+        state.tasks.codex(p.content, timestamp);
         const text = codexUserText(p.content), images = codexImages(p.content);
         if (text || images.length) out.push({ role: 'user', text, images, ...(timestamp ? { timestamp } : {}) });
       } else if (p.type === 'message' && p.role === 'assistant') {
@@ -192,10 +194,11 @@ function createCodexSessions({ home } = {}) {
         if (!id || tools.has(id)) return;
         const name = p.namespace && p.namespace !== 'functions' ? `${p.namespace}.${p.name}` : p.name || p.type;
         const tool = { id, name, ...toolModel(state.turnModel, 'settings'), input: p.type === 'custom_tool_call' ? { input: p.input } : parseArgs(p.arguments ?? p.action), state: 'interrupted' };
+        state.tasks.track(tool, timestamp);
         tools.set(id, tool); assistant().tools.push(tool);
       } else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
         const tool = tools.get(p.call_id);
-        if (tool) { tool.output = toolOutput(p.output); tool.state = 'done'; }
+        if (tool) { tool.output = toolOutput(p.output); tool.state = 'done'; state.tasks.result(tool, timestamp); }
       } else if (p.type === 'web_search_call') {
         const id = p.id || `ws-${tools.size}`;
         const tool = { id, ...toolModel(state.turnModel, 'settings'), name: 'web_search', input: p.action || {}, state: 'done' };

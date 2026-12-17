@@ -1,6 +1,6 @@
 const { queuedPromptText } = require('./claude-relay-message');
 const { toolModel } = require('./tool-model');
-const { deliveryMetadata } = require('../conversation-state').links;
+const { replyTasks, links: { deliveryMetadata } } = require('../conversation-state');
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
@@ -247,13 +247,14 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
       if (row.type === 'user' || row.type === 'api-request') active.answerEndedAt = null;
       // A task notification belongs to this request only when the CLI identifies
       // its system origin and its task ID was launched by a tool we observed.
-      const notification = row.type === 'user' && (row.origin?.kind === 'task-notification' || row.turnOrigin === 'task_notification');
-      if (notification) {
-        const text = textOf(message), taskId = text.match(/<task-id>([^<]+)<\/task-id>/)?.[1], status = text.match(/<status>([^<]+)<\/status>/)?.[1];
-        if (active.background.has(taskId) && ['completed', 'failed', 'stopped', 'cancelled'].includes(status)) {
-          const toolId = active.background.get(taskId); active.background.delete(taskId);
+      const notice = !row.parent_tool_use_id && replyTasks.notification(row);
+      if (notice && active.background.has(notice.id)) {
+        const toolId = active.background.get(notice.id);
+        emit('status', { messageId:active.ownerId, kind:'background_task', toolId, ...notice });
+        if (notice.state !== 'running') {
+          active.background.delete(notice.id);
           active.endCandidate = false; active.turnEnded = false; active.needsSeparator = active.text.size > 0;
-          emit('tool_result', { messageId: active.ownerId, id: toolId, output: status === 'completed' ? '后台任务已完成，等待原会话汇总' : '后台任务已结束：' + status, isError: status === 'failed' });
+          emit('tool_result', { messageId: active.ownerId, id: toolId, output: notice.state === 'completed' ? '后台任务已完成，等待原会话汇总' : '后台任务已结束：' + notice.state, isError: notice.state === 'failed' || notice.state === 'timed_out' });
           backgroundState();
         }
       }
@@ -282,14 +283,19 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
       } else if (row.type === 'user' && Array.isArray(message.content)) {
         for (const block of message.content) if (block.type === 'tool_result' && active.tools.has(block.tool_use_id) && !active.results.has(block.tool_use_id)) {
           active.results.add(block.tool_use_id);
-          const result = row.toolUseResult, taskId = result?.isAsync === true && result?.status === 'async_launched' ? result.agentId || result.taskId : result?.backgroundTaskId;
+          const result = row.toolUseResult || row.tool_use_result, taskId = result?.isAsync === true && result?.status === 'async_launched' ? result.agentId || result.taskId : result?.backgroundTaskId;
           if (!block.is_error && typeof taskId === 'string' && /^[\w-]{1,128}$/.test(taskId)) {
-            active.background.set(taskId, block.tool_use_id); backgroundState();
+            active.background.set(taskId, block.tool_use_id);
+            emit('status', { messageId:active.ownerId, kind:'background_task', toolId:block.tool_use_id, id:taskId, state:'running' });
+            backgroundState();
           } else {
             // TaskStop or similar tool results may stop an owned background task without a task-notification.
             const contentText = typeof block.content === 'string' ? block.content : Array.isArray(block.content) ? block.content.map(b => b?.text || '').join('') : '';
             const stoppedId = result?.task_id || contentText.match(/Successfully stopped task:\s*([\w-]{1,128})/)?.[1];
-            if (!block.is_error && stoppedId && active.background.has(stoppedId)) active.background.delete(stoppedId);
+            if (!block.is_error && stoppedId && active.background.has(stoppedId)) {
+              emit('status', { messageId:active.ownerId, kind:'background_task', toolId:active.background.get(stoppedId), id:stoppedId, state:'cancelled' });
+              active.background.delete(stoppedId);
+            }
             emit('tool_result', { messageId: active.ownerId, id: block.tool_use_id, output: block.content, isError: block.is_error });
           }
         }
