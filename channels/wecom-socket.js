@@ -2,12 +2,12 @@
 const WebSocket = require('ws');
 const { randomUUID } = require('crypto');
 
-function connectWecom({ botId, secret, onMessage, onEnter, onStatus, url = 'wss://openws.work.weixin.qq.com' }) {
+function connectWecom({ botId, secret, onMessage, onEnter, onStatus, active = () => true, url = 'wss://openws.work.weixin.qq.com' }) {
   let socket, retry, interval, attempts = 0, stopped = false;
   const pending = new Map();
   function request(cmd, body, reqId = cmd + '_' + randomUUID()) {
     return new Promise((resolve, reject) => {
-      if (!socket || socket.readyState !== WebSocket.OPEN) return reject(Error('企业微信连接已断开'));
+      if (stopped || !active() || !socket || socket.readyState !== WebSocket.OPEN) return reject(Error('企业微信连接已断开'));
       if (pending.has(reqId)) return reject(Error('企业微信上一条回复仍在等待回执'));
       const finish = error => { clearTimeout(timer); pending.delete(reqId); error ? reject(error) : resolve(); };
       const timer = setTimeout(() => finish(Error('企业微信回执超时')), 10000);
@@ -17,19 +17,19 @@ function connectWecom({ botId, secret, onMessage, onEnter, onStatus, url = 'wss:
   }
   const sendMarkdown = (chatid, content) => request('aibot_send_msg', { chatid, msgtype: 'markdown', markdown: { content } });
   function open() {
-    if (stopped) return;
+    if (stopped || !active()) return;
     onStatus(attempts ? 'reconnecting' : 'connecting', '');
     const ws = socket = new WebSocket(url, { handshakeTimeout: 12000, maxPayload: 2 * 1024 * 1024 });
     let ready = false, reason = '';
     ws.on('open', async () => {
       try {
         await request('aibot_subscribe', { bot_id: botId, secret });
-        if (stopped || socket !== ws) return;
+        if (stopped || !active() || socket !== ws) return;
         ready = true; attempts = 0; onStatus('connected', '');
         interval = setInterval(() => request('ping').catch(() => ws.terminate()), 30000);
         interval.unref();
       } catch (error) {
-        if (stopped) return;
+        if (stopped || !active()) return;
         if (typeof error.code === 'number') { stopped = true; onStatus('error', '企业微信拒绝认证（' + error.code + '），请核对 Bot ID 和 Secret 后重新连接。'); }
         ws.terminate();
       }
@@ -38,7 +38,7 @@ function connectWecom({ botId, secret, onMessage, onEnter, onStatus, url = 'wss:
       let frame;
       try { frame = JSON.parse(raw); } catch { return; }
       const id = frame?.headers?.req_id;
-      if (!id || stopped) return;
+      if (typeof id !== 'string' || !id || stopped || socket !== ws || !active()) return;
       if (frame.cmd === 'aibot_msg_callback') {
         if (ready) onMessage(frame.body,
           (stream, content, finish) => request('aibot_respond_msg', { msgtype: 'stream', stream: { id: stream, content, finish } }, id),
@@ -57,12 +57,16 @@ function connectWecom({ botId, secret, onMessage, onEnter, onStatus, url = 'wss:
     ws.on('close', () => {
       clearInterval(interval);
       for (const finish of pending.values()) finish(Error('企业微信连接已断开'));
-      if (stopped) return;
+      if (stopped || !active()) return;
       onStatus('reconnecting', reason || '连接中断，正在重新连接。');
       retry = setTimeout(open, Math.min(30000, 1000 * 2 ** Math.min(attempts++, 5))); retry.unref();
     });
   }
   open();
-  return { sendMarkdown, close() { stopped = true; clearTimeout(retry); clearInterval(interval); socket?.terminate(); } };
+  return { sendMarkdown, close() {
+    stopped = true; clearTimeout(retry); clearInterval(interval);
+    if (!socket || socket.readyState === WebSocket.CLOSED) return;
+    return new Promise(resolve => { socket.once('close', resolve); socket.terminate(); });
+  } };
 }
 module.exports = { connectWecom };

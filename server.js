@@ -282,6 +282,8 @@ if (['help', '--help', '-h'].includes(CLI_CMD)) {
 const CLAUDE_DIR = process.env.CLAUDE_DIR || path.join(os.homedir(), '.claude');
 // The panel's own files; Claude's files (settings, transcripts) stay in CLAUDE_DIR.
 const DATA_DIR = require('./core/data-dir').resolveDataDir({ claudeDir: CLAUDE_DIR }).dir;
+const releaseOwner = HISTORY_WORKER ? null : require('./core/execution-owner').claimExecution(DATA_DIR);
+if (releaseOwner) process.once('exit', releaseOwner);
 // A new version that keeps crashing before it can confirm itself is rolled back here, before anything else loads.
 if (!HISTORY_WORKER && isMainThread) {
   try { if (require('./core/self-heal/node-update').bootGuard({ dir: DATA_DIR, root: __dirname })?.justRolledBack) process.exit(1); }
@@ -726,9 +728,6 @@ function transcriptHead(fp) {
   return head;
 }
 // 用户消息里真正由人输入的文本（排除工具返回、命令回显等系统注入内容）
-function isChatAsset(pathname) {
-  return /^\/chat-(?:timeline|actions|insights|window|drafts|code|code-worker)\.(?:js|css)$/.test(pathname);
-}
 function transcriptUserText(content) {
   const text = typeof content === 'string' ? content
     : Array.isArray(content) ? content.filter(b => b?.type === 'text').map(b => visiblePromptText(b.text)).filter(Boolean).join('\n') : '';
@@ -1792,6 +1791,7 @@ function readBody(req, limit = 5 * 1024 * 1024) {
 // ---------- Inspector：本地反向代理抓包 ----------
 // 用法：ANTHROPIC_BASE_URL=http://localhost:<PROXY_PORT> claude
 // 面板即可看到每个请求的完整 payload（系统提示词、工具定义、消息、流式响应含 thinking）
+const proxyProcess = HISTORY_WORKER ? undefined : require('./core/proxy-process').createProxyProcess();
 const CAPTURES_FILE = path.join(DATA_DIR, 'panel-captures.jsonl');
 const captureStore = createCaptureStore(CAPTURES_FILE);
 const proxyObservation = createProxyObservation({ lastCapture: (id, window) => captureStore.latestProxyRoute(id, window) });
@@ -2005,6 +2005,7 @@ function liveEffort(engine, id) {
   return executionRuntime?.liveEffort(engine, id);
 }
 const accountRouter = require('./proxy-router').createRouter({
+  request: proxyProcess,
   liveEffort,
   dir: DATA_DIR, claudeDir: CLAUDE_DIR, port: PROXY_PORT, record: recordExchange,
   reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
@@ -2030,6 +2031,7 @@ if (!HISTORY_WORKER) {
 const readCodexAuth = () => { try { return JSON.parse(fs.readFileSync(path.join(CODEX_HOME, 'auth.json'), 'utf8')); } catch { return null; } };
 let accountPool;
 const codexProxy = createCodexProxy({
+  request: proxyProcess,
   liveEffort,
   observation: proxyObservation,
   record: recordExchange, reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
@@ -2044,6 +2046,7 @@ if (!HISTORY_WORKER) {
   catch (error) { if (error.code !== 'ENOENT') throw error; bridgeToken = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(bridgeTokenFile, bridgeToken, { flag: 'wx', mode: 0o600 }); }
 }
 const subscriptionProxy = createCodexProxy({
+  request: proxyProcess,
   observation: proxyObservation,
   record: recordExchange, reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
   relay: { token: codexRelayToken, fallbackEffort: () => accountPool?.defaultEffort('codex'), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced, { subscriptionOnly: true }), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
@@ -2922,7 +2925,12 @@ function imModels({ engine, sessionId, refresh, node = 'local' }) {
   if (!clusterNetwork?.peer(node)) throw new Error('无法读取这台执行机器的账号模型列表，可以沿用引擎默认模型');
   return clusterNetwork.call(node, 'accounts.models', {engine, sessionId, refresh}, {timeout: 10000});
 }
+const imProcess = require('./channels/im-process').createIMProcess({
+  canReceive: channel => !!cluster?.canReceive(channel),
+  leaseRemainingMs: channel => cluster?.imLeaseRemainingMs(channel) ?? 0,
+});
 const feishuGateway = require('./feishu-bots').createFeishuBots({
+  imProcess,
   dir: DATA_DIR, runtime: macRuntime, replyURL: `http://127.0.0.1:${PORT}/api/feishu/reply`, leadership: clusterLeadership,
   panel: {
     schedules: {
@@ -3013,6 +3021,7 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
 });
 
 const wecom = require('./channels/wecom').createWecom({
+  imProcess,
   dir: DATA_DIR, canStart: () => !!cluster?.canReceive('wecom'), changed: () => cluster?.imChanged('wecom'),
   panel: {
     engines: () => registry.list().map(engine => ({ id: engine.id, label: engine.meta.label })),
@@ -3058,7 +3067,7 @@ const imGateways = {
   },
   status: () => feishuGateway.status(),
   start() { wecom.start(); return feishuGateway.start(); },
-  stop() { wecom.stop(); return feishuGateway.stop(); },
+  stop() { return Promise.all([wecom.stop(), feishuGateway.stop()]); },
   reload() { wecom.reload(); return feishuGateway.reload(); },
 };
 // Scanning a new bot adds it next to the existing ones; it never replaces the primary bot.
@@ -3462,7 +3471,7 @@ const scheduler = HISTORY_WORKER ? null : require('./core/scheduler').createSche
   },
 });
 const pairRendezvous = HISTORY_WORKER ? null : require('./core/pair-rendezvous').createPairRendezvous();
-const { pairApprovalCard, pairApprovalHtml } = require('./core/pair-ui');
+const { pairApprovalCard } = require('./core/pair-ui');
 function panelEndpointsList() {
   const selfId = machineId();
   const out = [];
@@ -3607,15 +3616,17 @@ const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgent
   },
 });
 // ---------- server ----------
-const panelThemes = HISTORY_WORKER ? null : require('./http/panel-themes').loadPanelThemes(path.join(__dirname, 'themes'));
+const web = require('./http/web-process').createWebProcess();
+const { isAsset } = require('./http/web-assets');
 const server = http.createServer(async (req, res) => {
   if (req.url.split('?')[0].startsWith('/codex-subscription/')) {
     if (draining || stoppingPanel) return sendJSON(res, 503, { error:'面板正在更新，请稍后重试' });
     trackProxyResponse(res);
     return codexBridge.handle(req, res);
   }
-  // 仅本机访问
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  let url;
+  try { url = new URL(req.url, `http://${req.headers.host || 'localhost'}`); }
+  catch { return sendJSON(res, 400, { error:'无效的请求地址' }); }
   const parts = url.pathname.split('/').filter(Boolean); // e.g. ['api','skills','lark']
   const langParam = url.searchParams.get('lang');
   const lang = SUPPORTED_LANGS.includes(langParam) ? langParam : DEFAULT_LANG;
@@ -3628,8 +3639,8 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Referrer-Policy', 'no-referrer');
       if (req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" });
-        return res.end(fs.readFileSync(path.join(__dirname, 'http/panel-access.html')));
+        res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+        return web.serve(res, '/access');
       }
       if (req.method !== 'POST') return sendJSON(res, 405, { error: 'method not allowed' });
       if (req.headers['sec-fetch-site'] === 'cross-site' || !String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 403, { error: '拒绝跨站请求' });
@@ -3638,29 +3649,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth.redeemAccessLink(key, res)) return sendJSON(res, 401, { error: '链接已使用或已失效，请在原面板重新复制。' });
       return sendJSON(res, 200, { ok: true });
     }
-    if (req.method === 'GET' && (isChatAsset(url.pathname) || ['/remote/access-ui.js', '/toolbox-ui.mjs', '/panel-wallpaper.js', '/reports-ui.js', '/session-library.js', '/schedules-ui.js', '/directory-browser.js', '/heartflow-ui.js', '/health-ui.js', '/feishu-help.js', '/wecom-ui.js', '/conversation-state.js', '/mermaid-ui.js', '/vendor/mermaid/mermaid.tiny.js', '/vendor/highlight/highlight.min.js', '/vendor/qr.js'].includes(url.pathname))) {
-      const assetPath = path.join(__dirname, url.pathname.slice(1));
-      const assetType = url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript';
-      const stream = fs.createReadStream(assetPath);
-      stream.once('open', () => { res.writeHead(200, { 'Content-Type': assetType + '; charset=utf-8', 'Cache-Control': 'no-cache' }); stream.pipe(res); });
-      stream.once('error', () => { if (!res.headersSent) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Asset not found'); } else res.destroy(); });
-      return;
-    }
-    if (url.pathname === '/feishu-ui.js' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(fs.readFileSync(path.join(__dirname, 'feishu-ui.js')));
-    }
-    if (url.pathname === '/assets/my-agents.png' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' });
-      return res.end(fs.readFileSync(path.join(__dirname, 'assets/my-agents.png')));
-    }
-    if (req.method === 'GET' && (url.pathname === '/panel.css' || parts[0] === 'themes')) {
-      const asset = url.pathname === '/panel.css' ? { file: path.join(__dirname, 'panel.css'), type: 'text/css; charset=utf-8' } : panelThemes.assets.get(url.pathname);
-      if (!asset) { res.writeHead(404, { 'Cache-Control': 'no-store' }); return res.end('Theme asset not found'); }
-      const bytes = fs.readFileSync(asset.file);
-      res.writeHead(200, { 'Content-Type': asset.type, 'Cache-Control': 'no-cache' });
-      return res.end(bytes);
-    }
+    if (req.method === 'GET' && isAsset(url.pathname)) return web.serve(res, '/asset' + url.pathname);
     if (parts[0] !== 'api') {
       // 静态页面
       if (auth.login(req, res, url)) { res.writeHead(302, { Location: '/' }); return res.end(); }
@@ -3671,8 +3660,9 @@ const server = http.createServer(async (req, res) => {
         const hostHeader = req.headers.host || `127.0.0.1:${PORT}`;
         const relayOrigin = `http://${hostHeader}`;
         const workspaces = auth.pageAllowed(req) ? (workspaceStore.view().projects || []) : [];
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" });
-        return res.end(pairApprovalHtml({ info, workspaces, coldStart, relayOrigin }));
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+        return web.serve(res, '/pair', { info, workspaces, coldStart, relayOrigin });
       }
       if (!auth.pageAllowed(req)) { res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('需要访问令牌。请在已登录的面板进入「远程接入 → 浏览器打开」，点击「复制登录链接」，或使用启动日志中的登录链接。'); }
       // A missing script must never receive the SPA document during a rolling update.
@@ -3680,9 +3670,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end('Asset not found');
       }
-      const html = panelThemes.render(fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8'));
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(html);
+      return web.serve(res, '/page');
     }
 
     // Every API route shares one Host/Origin/token guard.
@@ -3726,7 +3714,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (await agentPanel.handle(req, res, url, parts, grant)) return;
     } catch (error) { return sendJSON(res, error.status || 400, { error: error.message, ...(error.delivery && {delivery:error.delivery}) }); }
-    if (url.pathname === '/api/themes' && req.method === 'GET') return sendJSON(res, 200, { themes: panelThemes.themes });
+    if (url.pathname === '/api/themes' && req.method === 'GET') return web.serve(res, '/themes');
     if (url.pathname === '/api/panel-network' && ['GET', 'POST'].includes(req.method)) {
       res.setHeader('Cache-Control', 'no-store');
       if (grant && grant.role !== 'owner') return sendJSON(res, 403, { error: '仅限面板主人管理局域网访问' });
@@ -3903,11 +3891,20 @@ const server = http.createServer(async (req, res) => {
     if (type === 'health' && req.method === 'GET') {
       const tasks = panelTaskCounts();
       return sendJSON(res, 200, {
-        build: require('./core/build-info').buildInfo, ready: true, tasks, restartBlockers: restartBlockers(tasks),
+        build: require('./core/build-info').buildInfo, releaseCommit:components.release(), components:components.status(), ready: !stoppingPanel, tasks, restartBlockers: restartBlockers(tasks),
         captureIndex: captureStore.status(), taskStore: runStore.status(),
         cluster: { leader: cluster?.status().leader, hasQuorum: cluster?.status().hasQuorum },
         stability: healthMonitor?.snapshot() || null,
       });
+    }
+    if (url.pathname === '/api/health/restart' && req.method === 'POST') {
+      if (grant) return sendJSON(res, 403, { error:'仅面板主人可重启组件' });
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return sendJSON(res, 415, { error:'需要 application/json' });
+      let input;
+      try { input = JSON.parse(await readBody(req, 1024)); } catch { return sendJSON(res, 400, { error:'请求格式错误' }); }
+      const op = require('./remote/catalog').match('POST', 'health/restart');
+      if (!input || !require('./remote/catalog').validateInput(op, input).valid || Object.keys(input).some(k => !['component','generation'].includes(k))) return sendJSON(res, 400, { error:'请指定组件和当前 generation' });
+      return sendJSON(res, 200, await components.restart(input));
     }
     if (type === 'health' && req.method === 'POST' && parts[2] === 'clean') {
       req.resume();
@@ -5045,7 +5042,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });
-  cluster = require('./core/cluster').createCluster({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, ownedSessions: () => manager.liveSessions(), canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
+  cluster = require('./core/cluster').createCoordination({ dir: DATA_DIR, config: clusterConfig, network: clusterNetwork, gateway: imGateways, ownedSessions: () => manager.liveSessions(), canTransfer: () => manager.running().length === 0 && executionRuntime.running().length === 0 && !accountRouter.sessions().items.some(item => item.running) });
   clusterNetwork.handle('accounts.configureProxy', (_, input) => saveClaudeProxy(input));
   clusterNetwork.handle('accounts.sessionRoute', (_, { sessionId, accountId, interrupt = true }) => {
     const prefix = 'cluster:' + machineId() + ':';
@@ -5070,7 +5067,10 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     if (!cluster.canStart()) throw new Error('主节点已切换，请重试');
     return sessionFolders.edit(input);
   });
-  clusterNetwork.handle('sessions.mergeRecord', (_, input) => sessionMerges.record(input.targetId, input.sourceId, input));
+  clusterNetwork.handle('sessions.mergeRecord', (_, input) => {
+    if (!cluster.canStart()) throw new Error('当前节点没有共享状态写入租约');
+    return sessionMerges.record(input.targetId, input.sourceId, input);
+  });
   clusterNetwork.handle('sessions.forkLocal', (_, input) => sessionFork.local(input));
   clusterNetwork.handle('sessions.cloneLocal', (_, input) => cloneLocalSession(input));
   clusterNetwork.handle('sessions.exportClaudeRaw', (_, input) => exportLocalClaudeRaw(input));
@@ -5166,20 +5166,25 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     return { path: auth.issueAccessLink(), lanOrigin };
   });
 } else cluster = require('./core/cluster').createStandalone(imGateways);
+const components = require('./core/components').createComponents({
+  root:__dirname, dir:DATA_DIR, web, proxy:proxyProcess, im:imProcess, coordination:cluster,
+  stopping:() => stoppingPanel || draining, proxyBusy:() => activeProxyRequests > 0,
+  imBusy:() => Object.values(imGateways.channels).some(channel => channel.busy()),
+});
 function panelTaskCounts() {
   return { running: manager.running().length, preparing: manager.preparing().length, executing: executionRuntime.running().length };
 }
 function restartBlockers(tasks = panelTaskCounts()) {
   const activity = { ...tasks, executorPreparation: executionRuntime.preparing(), chatInput: pendingChatInputs,
-    proxy: activeProxyRequests, feishu: feishuGateway.busy(), wecom: wecom.busy() };
-  return Object.keys(activity).filter(key => activity[key]);
+    proxy: activeProxyRequests, feishu: imGateways.channels.feishu.busy(), wecom: imGateways.channels.wecom.busy() };
+  return [...Object.keys(activity).filter(key => activity[key]), ...components.blockers()];
 }
 const backgroundPanel = process.env.CCP_BACKGROUND_SERVICE === '1';
 // launchd and systemd restart the panel when it exits; a foreground panel replaces its own process.
 const supervisedPanel = backgroundPanel || !!process.env.INVOCATION_ID || !!process.env.XPC_SERVICE_NAME && process.env.XPC_SERVICE_NAME !== '0';
 if (!HISTORY_WORKER) {
   selfHeal = require('./core/self-heal').createSelfHeal({
-    dir: DATA_DIR, root: __dirname, selfId: machineId(), runningCommit: require('./core/build-info').buildInfo.gitCommit,
+    dir: DATA_DIR, root: __dirname, selfId: machineId(), components, runningCommit: require('./core/build-info').buildInfo.gitCommit,
     isCoordinator: () => !cluster?.status?.().enabled || cluster.canStart(),
     leader: () => cluster?.status?.().leader || '',
     network: clusterNetwork,
@@ -5206,7 +5211,7 @@ if (!HISTORY_WORKER) {
     },
     setDraining, busy: () => restartBlockers(),
     restart: () => supervisedPanel ? stopPanel(0) : typeof process.execve === 'function' && process.platform !== 'win32' ? stopPanel(0, true) : Promise.reject(new Error('面板不是由系统服务托管，无法自动重启')),
-    connected: () => !clusterConfig?.members?.length || (clusterNetwork?.connected().length || 0) > 0 && !!cluster?.status?.().leader,
+    connected: () => components.healthy() && (!clusterConfig?.members?.length || (clusterNetwork?.connected().length || 0) > 0 && !!cluster?.status?.().leader),
   });
   selfHeal.register(clusterNetwork);
   selfHeal.start();
@@ -5218,7 +5223,7 @@ const panelNetwork = HISTORY_WORKER ? null : require('./http/panel-network').cre
     : process.env.INVOCATION_ID || process.env.XPC_SERVICE_NAME && process.env.XPC_SERVICE_NAME !== '0' ? () => stopPanel(0) : null,
 });
 const panelUpdates = HISTORY_WORKER ? null : require('./core/panel-updates').createPanelUpdates({
-  dir: DATA_DIR,
+  dir: DATA_DIR, components,
   setDraining, busy: () => restartBlockers().length > 0,
   restart: backgroundPanel || typeof process.execve === 'function' && process.platform !== 'win32' ? () => stopPanel(0, !backgroundPanel) : null,
   notify: require('./core/update-notices').createUpdateNotices({ dir: DATA_DIR, cluster, network: clusterNetwork, recipient() {
@@ -5285,7 +5290,12 @@ const imWatchdog = HISTORY_WORKER ? null : require('./core/im-watchdog').createI
 });
 imWatchdog?.start();
 server.on('upgrade', (req, socket, head) => { if (clusterNetwork?.upgrade(req, socket, head)) return; if (!nodeHub.upgrade(req, socket, head)) socket.destroy(); });
-if (!HISTORY_WORKER) server.listen(PORT, BIND_HOST, () => {
+// Give the initial Web generation a chance to become ready, but its failure
+// must not prevent the execution daemon from accepting peer or API traffic.
+web.start().catch(e => console.warn('Web 启动：' + e.message)).then(() => {
+  if (!stoppingPanel) server.listen(PORT, BIND_HOST, onListening);
+});
+function onListening() {
   console.log(`my-agents 已启动: http://localhost:${PORT}`);
   if (auth.requireToken) console.log(`远程访问链接（含令牌，勿外传）: http://<host>:${PORT}/?token=${auth.token}`);
   console.log(`管理目录: ${CLAUDE_DIR}`);
@@ -5322,7 +5332,7 @@ if (!HISTORY_WORKER) server.listen(PORT, BIND_HOST, () => {
   const historicalAgents = runStore.list().map(row => row.agentRequest?.principal).filter(id => id && id !== 'owner');
   agentPanel.recordConnections(historicalAgents);
   cluster.start().catch(e => console.warn('集群启动：' + e.message));
-});
+}
 const stopPanel = async (code = 0, replaceProcess = false) => {
   if (stoppingPanel) return;
   stoppingPanel = true;
@@ -5344,10 +5354,12 @@ const stopPanel = async (code = 0, replaceProcess = false) => {
   historyWorker?.close();
   try { conversations.flush(); } catch {}
   await cluster.stop().catch(() => {});
+  await Promise.allSettled([web.stop(), imProcess.stop(), proxyProcess.stop()]);
   heartflow?.stop();
   manager.shutdown();
   executionRuntime.shutdown();
   nodeHub.stop();
+  if (replaceProcess) releaseOwner();
   if (replaceProcess) process.execve(process.execPath, [process.execPath, ...process.execArgv, __filename, ...process.argv.slice(2)], process.env);
   process.exit(code);
 };

@@ -65,7 +65,13 @@ function bootGuard({ dir, root, now = Date.now, exec = require('child_process').
   const check = args => exec('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore','pipe','ignore'], timeout: 5000 });
   const boots = (state.boots || 0) + 1;
   try {
-    if (check(['rev-parse', 'HEAD']).trim() !== state.target) throw Error('磁盘版本已变化，停止启动保护');
+    const disk = check(['rev-parse', 'HEAD']).trim();
+    if (state.deferred && state.phase === 'waiting_idle' && disk === state.previous) {
+      // Objects were fetched but the live checkout was never touched.
+      write(dir, { ...state, phase:'restart_failed', reason:'等待排空时服务已重启，未安装目标版本' });
+      return read(dir);
+    }
+    if (disk !== state.target) throw Error('磁盘版本已变化，停止启动保护');
     if (boots > MAX_BOOTS) {
       if (!canRestore(state)) throw Error('本次重启没有可安全回退的提交');
       check(['diff', '--quiet', 'HEAD', '--']);
@@ -79,12 +85,12 @@ function bootGuard({ dir, root, now = Date.now, exec = require('child_process').
   return read(dir);
 }
 
-function createNodeUpdater({ dir, root, busy, restart, connected, commit, setDraining, now = Date.now, log = console, confirmMs = CONFIRM_MS, pollMs = 3000 }) {
-  let restartTimer, confirmTimer, stopped = false, pending;
+function createNodeUpdater({ dir, root, components, busy, restart, connected, commit, setDraining, now = Date.now, log = console, confirmMs = CONFIRM_MS, pollMs = 3000 }) {
+  let restartTimer, confirmTimer, stopped = false, pending, activating = false;
   const { idle, drain } = createDrain(busy, setDraining);
   const head = () => git(root, ['rev-parse', 'HEAD']);
   async function checkClean() {
-    if (await git(root, ['status', '--porcelain', '--untracked-files=no'])) throw new Error('本机仓库有未提交的改动，请先处理后再更新');
+    if (await git(root, ['status', '--porcelain', components ? '--untracked-files=normal' : '--untracked-files=no'])) throw new Error('本机仓库有未提交的改动，请先处理后再更新');
   }
   async function restore(state) {
     if (!canRestore(state)) throw Error('没有可回退的版本');
@@ -92,11 +98,11 @@ function createNodeUpdater({ dir, root, busy, restart, connected, commit, setDra
     if (await head() !== state.target) throw Error('磁盘版本已变化，拒绝回退');
     await git(root, ['reset', '--keep', state.previous]);
   }
-  async function applyBundle({ bundle, target }) {
+  async function applyBundle({ bundle, target }, install = false) {
     if (!SHA.test(target || '')) throw new Error('目标提交无效');
     const current = await head();
     if (current === target) {
-      if ((commit ?? current) === target) return { already: true };
+      if ((components?.release() ?? commit ?? current) === target) return { already: true };
       await checkClean();
       return { previous: current, target, restartOnly: true };
     }
@@ -110,6 +116,13 @@ function createNodeUpdater({ dir, root, busy, restart, connected, commit, setDra
     try { await git(root, ['merge-base', '--is-ancestor', current, target]); }
     catch { throw new Error('目标提交不是当前版本的后续版本，拒绝覆盖本机改动'); }
     await checkClean();
+    // A new lazy worker or crash recovery must never import a shared change
+    // from disk while an older daemon still owns live work. Fetch first, but
+    // defer the checkout itself until the appropriate admission gate is held.
+    if (components && !install) {
+      const component = await components.canSwitch(current, target);
+      if (!component || !components.available(component)) return { previous:current, target, component, deferred:true };
+    }
     const changed = (await git(root, ['diff', '--name-only', current, target])).split('\n').filter(Boolean);
     if (stopped || await head() !== current) throw Error('磁盘版本已变化，停止更新');
     await git(root, ['merge', '--ff-only', '--no-overwrite-ignore', '--quiet', target]);
@@ -132,10 +145,33 @@ function createNodeUpdater({ dir, root, busy, restart, connected, commit, setDra
       if (stopped || pending !== state) return;
       try {
         if (now() - state.at > 6 * 3600 * 1000) { write(dir, { ...state, phase: 'waiting_idle_timeout' }); return; }
-        if (!idle()) return retry();
+        if (state.component ? !components.available(state.component) : !idle()) return retry();
         const disk = await head();
         if (stopped || pending !== state) return;
-        if (disk !== state.target) throw Error('磁盘版本已变化，取消重启');
+        if (state.deferred) {
+          if (disk !== state.previous) throw Error('等待期间磁盘版本已变化，取消安装');
+          if (state.component) {
+            if (!components.available(state.component)) return retry();
+          } else {
+            drain(true);
+            if (!idle()) { drain(false); return retry(); }
+          }
+          activating = true;
+          try {
+            await applyBundle({target:state.target}, true);
+            state.deferred = false;
+            write(dir,state);
+          } finally { activating = false; }
+          if (stopped || pending !== state) return;
+        } else if (disk !== state.target) throw Error('磁盘版本已变化，取消重启');
+        if (state.component) {
+          activating = true;
+          try { if (!await components.activate(state.component, state.target)) return retry(); }
+          finally { activating = false; }
+          if (stopped || pending !== state) return;
+          write(dir, { ...state, phase:state.rollback ? 'rolled_back' : 'confirmed', confirmedAt:now() });
+          return;
+        }
         drain(true);
         if (!idle()) { drain(false); return retry(); }
         write(dir, { ...state, phase: 'restarting', boots: 0, restartAt: now() });
@@ -153,9 +189,31 @@ function createNodeUpdater({ dir, root, busy, restart, connected, commit, setDra
   async function update({ bundle, target, rolloutId, coordinator }, parent) {
     const release = reserveDeployment(dir, { parent });
     try {
+      const from = components?.release();
       const result = await applyBundle({ bundle, target });
       if (result.already) return { ok: true, commit: target, restarted: false, already: true };
       const state = { rolloutId, coordinator, ...result, phase: 'waiting_idle', at: now() };
+      if (result.deferred) {
+        write(dir, state);
+        scheduleRestart(state);
+        return { ok:true, ...result, commit:target, waiting:busy() };
+      }
+      const component = from && (result.restartOnly || result.previous === from) && await components.canSwitch(from, target);
+      if (component) {
+        state.component = component;
+        write(dir, state);
+        try {
+          if (!await components.activate(component, target)) {
+            scheduleRestart(state);
+            return { ok:true, ...result, commit:target, component, waiting:busy() };
+          }
+          write(dir, { ...state, phase:'confirmed', confirmedAt:now() });
+          return { ok:true, ...result, commit:target, component, confirmed:true };
+        } catch (error) {
+          write(dir, { ...state, phase:'restart_failed', reason:error.message });
+          throw error;
+        }
+      }
       write(dir, state);
       scheduleRestart(state);
       return { ok: true, ...result, commit: target, waiting: busy() };
@@ -164,6 +222,7 @@ function createNodeUpdater({ dir, root, busy, restart, connected, commit, setDra
   async function rollback({ to, target, rolloutId, reason = '协调节点要求回退' }) {
     const release = reserveDeployment(dir, { rollback: true });
     try {
+      if (activating) throw Error('组件正在切换，请在确认结果后回退');
       const state = read(dir);
       if (!state || state.rolloutId !== rolloutId || (target && target !== state.target) || (to && to !== state.previous) ||
           !['waiting_idle', 'waiting_idle_timeout', 'restart_failed', 'booting', 'confirmed'].includes(state.phase) || !canRestore(state)) {
@@ -172,11 +231,29 @@ function createNodeUpdater({ dir, root, busy, restart, connected, commit, setDra
       pending = null;
       clearTimeout(restartTimer);
       clearTimeout(confirmTimer);
+      if (state.deferred && await head() === state.previous) {
+        write(dir, { ...state, phase:'rolled_back', rollback:true, reason, at:now() });
+        return { ok:true, commit:state.previous };
+      }
       try { await restore(state); }
       catch (error) { write(dir, { ...state, phase: 'rollback_failed', reason: error.message }); throw error; }
+      if (components && state.component && components.release() === state.target && await components.classify(state.previous, state.target) === state.component) {
+        try {
+          if (!await components.activate(state.component, state.previous)) {
+            const next = { ...state, target:state.previous, phase:'waiting_idle', rollback:true, reason, at:now() };
+            write(dir, next); scheduleRestart(next);
+            return { ok:true, commit:state.previous };
+          }
+          write(dir, { ...state, phase:'rolled_back', rollback:true, reason, at:now() });
+          return { ok:true, commit:state.previous };
+        } catch (error) {
+          write(dir, { ...state, phase:'rollback_failed', reason:error.message });
+          throw error;
+        }
+      }
       // Cancelling a queued update often restores the very build still running.
-      const phase = commit === state.previous ? 'rolled_back' : 'waiting_idle';
-      const next = { ...state, target: state.previous, phase, rollback: true, reason, boots: 0, at: now() };
+      const phase = (components?.release() ?? commit) === state.previous ? 'rolled_back' : 'waiting_idle';
+      const next = { ...state, component:undefined, target: state.previous, phase, rollback: true, reason, boots: 0, at: now() };
       write(dir, next);
       if (phase === 'waiting_idle') scheduleRestart(next);
       return { ok: true, commit: next.target };
@@ -211,7 +288,8 @@ function createNodeUpdater({ dir, root, busy, restart, connected, commit, setDra
     async status() {
       const diskCommit = await head().catch(() => '');
       const runningCommit = commit ?? diskCommit;
-      return { ...read(dir), commit: runningCommit, runningCommit, diskCommit, busy: busy() };
+      return { ...read(dir), commit: runningCommit, runningCommit, diskCommit, busy: busy(),
+        ...(components && { releaseCommit:components.release(), components:components.status() }) };
     },
     stop() { stopped = true; pending = null; clearTimeout(restartTimer); clearTimeout(confirmTimer); drain(false); },
   };

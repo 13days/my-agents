@@ -16,7 +16,7 @@ async function freePort() {
     const packed = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', temp], { encoding: 'utf8' }))[0];
     execFileSync('tar', ['-xzf', path.join(temp, packed.filename), '-C', temp]);
     const cwd = path.join(temp, 'package');
-    for (const asset of ['assets/my-agents.png', 'vendor/qr.js', 'chat-code.js', 'chat-code-worker.js',
+    for (const asset of ['core/proxy-process-worker.js', 'channels/im-worker.js', 'core/coordination-worker.js', 'http/web-worker.js', 'assets/my-agents.png', 'vendor/qr.js', 'chat-code.js', 'chat-code-worker.js',
       'vendor/highlight/highlight.min.js', 'vendor/highlight/LICENSE', 'scripts/ensure-node.sh',
       'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',
       'wecom-ui.js', 'toolbox-ui.mjs', 'reports-ui.js', 'session-library.js',
@@ -55,6 +55,9 @@ async function freePort() {
         if (fs.readFileSync(path.join(skillInstallDir, 'my-agents', 'SKILL.md'), 'utf8') !== fs.readFileSync(path.join(cwd, 'skills/my-agents/SKILL.md'), 'utf8')) {
           throw Error('Installed SKILL.md does not match packaged SKILL.md');
         }
+        const swapped = JSON.parse(execFileSync(process.execPath, ['server.js','remote','panel','restart-component','--component','web','--generation',String(ready.components.web.generation)], { cwd, env:clientEnv, encoding:'utf8' }));
+        assert.ok(swapped.ready && swapped.pid !== ready.components.web.pid && swapped.generation > ready.components.web.generation);
+        assert.equal(ready.components.execution.pid,child.pid);
         const identity = JSON.parse(execFileSync(process.execPath, ['server.js','remote','whoami'], {cwd, env: clientEnv, encoding:'utf8'}));
         if (identity.protocol !== 1 || identity.panel !== base) throw Error('Packaged remote CLI could not connect to packaged panel');
         const work = JSON.parse(execFileSync(process.execPath, ['server.js','remote','reports','work','--days','7'], {cwd, env:clientEnv, encoding:'utf8'}));

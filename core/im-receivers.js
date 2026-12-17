@@ -33,10 +33,19 @@ function createReceivers({ dir, config, network, gateway, leaseMs, stableMs, clo
     const s = slots[c];
     return !!s && s.term === state().term && clock() < s.localUntil && (s.source === self ? isLeader() : promised() && leader() === s.source);
   };
+  // Only local grants are write capabilities. A route to a peer is just a hint.
+  const remaining = c => owner(c) ? Math.max(0, slots[c].localUntil - clock()) : 0;
+  function grants() {
+    return Object.fromEntries(channels.map(c => {
+      const s = slots[c], id = active(c);
+      if (id === self && owner(c)) return [c, { id, token: s.token, until: s.localUntil }];
+      return [c, { id, until: isLeader() ? s.confirmedUntil : undefined }];
+    }));
+  }
   const active = c => {
     if (owner(c)) return self;
     const s = slots[c];
-    if (isLeader()) return s.confirmed && clock() < s.confirmedUntil ? s.receiver : '';
+    if (isLeader()) return s.confirmed && s.receiver !== self && clock() < s.confirmedUntil ? s.receiver : '';
     if (!promised() || !leader()) return '';
     return routes[c] === self ? '' : routes[c] || '';
   };
@@ -66,15 +75,15 @@ function createReceivers({ dir, config, network, gateway, leaseMs, stableMs, clo
     if (!isLeader() || state().term !== record.term || !majority(replies)) throw fail('接收偏好尚未获多数派确认，请检查集群版本和连接后重试');
     return view();
   }
-  network.handle('cluster.imReceivers', (_, { patch }) => {
-    if (!isLeader()) throw fail('集群主节点已切换');
+  network.handle('cluster.imReceivers', (_, { patch, term }) => {
+    if (!isLeader() || (term !== undefined && term !== state().term)) throw fail('集群主节点已切换');
     return patch === undefined ? view() : update(patch);
   });
   async function settings(patch) {
     if (patch !== undefined) validate(patch);
     if (isLeader()) return patch === undefined ? view() : update(patch);
     if (leader() && promised() && leader() !== self) {
-      try { return await network.call(leader(), 'cluster.imReceivers', { patch }, { timeout: 5000 }); }
+      try { return await network.call(leader(), 'cluster.imReceivers', { patch, term: state().term }, { timeout: 5000 }); }
       catch (error) { if (patch !== undefined) throw fail(error.message); }
     }
     if (patch !== undefined) throw fail('当前没有有效集群主节点租约');
@@ -170,7 +179,7 @@ function createReceivers({ dir, config, network, gateway, leaseMs, stableMs, clo
     const data = checkpoint(c);
     if (data.version?.term !== s.term || data.version.grant !== s.token) return;
     const ok = isLeader() ? await replicate(c, data) : await network.call(s.source, 'cluster.imWrite', { channel: c, data, confirm }, { timeout: 10000 });
-    if (!ok) throw fail('IM 检查点回传未确认');
+    if (!ok || !owner(c) || s.term !== data.version.term || s.token !== data.version.grant) throw fail('IM 检查点回传未确认');
   }
   function fence(c) {
     const s = slots[c];
@@ -197,22 +206,30 @@ function createReceivers({ dir, config, network, gateway, leaseMs, stableMs, clo
   }
   async function revoke(c, grant) {
     const s = slots[c];
-    if (s.localUntil && (s.token !== grant || gateway.channels[c].busy?.() || s.starting)) return { busy: true };
-    if (s.token === grant && s.localUntil) await fence(c);
-    await s.serial;
-    return { stopped: true, data: checkpoint(c) };
+    if (s.revoking || (s.localUntil && (s.token !== grant || s.starting))) return { busy: true };
+    // In the forked coordinator the parent checks busy and closes admission in
+    // the same turn. Do not admit a racing grant during that round trip.
+    const term = state().term;
+    s.revoking = true;
+    try {
+      if (s.localUntil && await gateway.channels[c].busy?.()) return { busy: true };
+      if (term !== state().term || (s.localUntil && s.token !== grant)) return { busy: true };
+      if (s.localUntil) await fence(c);
+      await s.serial;
+      if (term !== state().term || s.localUntil) return { busy: true };
+      if (challenge) { challenge.used.add(c); challenge.revoked.add(c); }
+      return { stopped: true, data: checkpoint(c) };
+    } finally { s.revoking = false; }
   }
   // A successful revocation invalidates any outstanding challenge, including a
   // delayed grant sent before a planned leadership transfer. Busy receivers may renew.
   network.handle('cluster.imRevoke', async (from, { channel: c, term, grant }) => {
     if (!capable || !channels.includes(c) || !promised() || from !== leader() || term !== state().term) throw fail('无效的 IM 租约撤销');
-    const result = revoke(c, grant);
-    if (!slots[c].localUntil && challenge) { challenge.used.add(c); challenge.revoked.add(c); }
-    return result;
+    return revoke(c, grant);
   });
   network.handle('cluster.imLease', async (from, req) => {
     const { channel: c, term, grant, nonce, ttl } = req;
-    const valid = () => capable && channels.includes(c) && promised() && from === leader() && term === state().term && challenge?.nonce === nonce;
+    const valid = () => capable && channels.includes(c) && !slots[c].revoking && promised() && from === leader() && term === state().term && challenge?.nonce === nonce;
     if (!valid() || challenge.used.has(c)) throw fail('无效或过期的 IM 租约');
     challenge.used.add(c);
     if (!(ttl > 0 && ttl <= leaseMs)) throw fail('无效的 IM 租约时长');
@@ -336,6 +353,6 @@ function createReceivers({ dir, config, network, gateway, leaseMs, stableMs, clo
       }
     } catch (error) { paused = false; throw error; }
   }
-  return { ack, message, renew, stop, drain, settings, active, owner, changed, flush, applySnapshot };
+  return { ack, message, renew, stop, drain, settings, active, owner, grants, remaining, changed, flush, applySnapshot };
 }
 module.exports = { createReceivers, channelOf, defaults };

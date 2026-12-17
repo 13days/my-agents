@@ -157,3 +157,11 @@ MY_AGENTS_HOME="$HOME/.my-agents" node server.js witness --config "$HOME/.my-age
 - **回滚**：记录升级前提交与服务配置。仅在空闲时恢复已验证版本，并核对数据格式兼容；不要以 `git reset --hard` 覆盖其他人的修改。
 
 运行状态不正常时，先检查网络、监听、令牌、成员表与系统时间。多数派集群不是对任意网络分区、时钟异常和进程冻结的无条件可用保证。
+
+
+### 从单进程版本迁移
+
+1. 先核对每台机器服务实际工作目录、仓库来源、分支、未提交文件和运行 SHA。只快进到同一个已验证目标，不清除别人的改动。首次升级仍须逐机等待原服务 `restartBlockers` 为空，读不到状态就暂停。不要再单独启动另一份 `server.js`。
+2. 先更新非协调节点，恢复连接和多数派后再继续。系统服务仍只托管一个执行守护进程；它拉起 Web 和协调进程，IM 及模型出站按需启动。`scripts/deploy.js` 是整机发布入口，不再提供跳过忙碌检查的 `--force`。后续兼容单组件更新可通过面板安装或滚动升级完成。
+3. 逐机直读 `/api/health` 和 `/api/selfheal`，对照 `diskCommit`、`runningCommit`、`releaseCommit`、`components.*.build`、PID 和启动时间。整机更新后活动进程应全部加载目标；`idle` 不是故障。再看 `/api/cluster` 中的 `runtimeConnected`、多数派和 `/api/im-receivers` 及实际机器人连接。旧协调者未提供新接口时，不把空的接收状态视为已完成切换。
+4. 构建不匹配、未确认停收或失去多数派时暂停扩批。先查版本与授权，再按已验证的发布回退流程处理；恢复时不重放未确认输入。完整边界见[当前架构](architecture-current.md)。

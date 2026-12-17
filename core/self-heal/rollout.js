@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const { atomicWriteJson } = require('../safe-fs');
 const { git, reserveDeployment } = require('./node-update');
 
-const running = s => s.runningCommit ?? s.commit;
+const running = s => s.releaseCommit ?? s.runningCommit ?? s.commit;
 const disk = s => s.diskCommit ?? s.commit;
 const atTarget = (s, target) => running(s) === target && disk(s) === target;
 const failed = s => s.rollback || ['rolled_back', 'rollback_failed', 'restart_failed', 'waiting_idle_timeout'].includes(s.phase);
@@ -56,7 +56,7 @@ function createRollout({ dir, root, selfId, runningCommit, members, call, local,
     for (const item of [...done].reverse()) {
       try {
         const s = await call(item.id, 'selfheal.status', {}, { timeout: 8000 });
-        if (s.rolloutId !== state.id || s.rollback || disk(s) !== state.target || s.previous !== item.previous) {
+        if (s.rolloutId !== state.id || s.rollback || (disk(s) !== state.target && !(s.deferred && disk(s) === item.previous)) || s.previous !== item.previous) {
           results.push(`${item.label} 状态已变化，跳过回退`);
           continue;
         }
@@ -109,7 +109,17 @@ function createRollout({ dir, root, selfId, runningCommit, members, call, local,
     }
     save({ phase: 'self', pushed, skipped });
     const result = await local.update({ target, rolloutId, coordinator: selfId }, reservation);
-    if (result.already) return finish();
+    if (result.already || result.confirmed) return finish();
+    if (result.component) {
+      const deadline = now() + waitMs;
+      while (now() < deadline) {
+        await sleep(pollMs);
+        const current = await local.status();
+        if (current.rolloutId !== rolloutId || failed(current)) throw Error(current.reason || '组件更新失败');
+        if (current.phase === 'confirmed' && atTarget(current, target)) return finish();
+      }
+      throw Error('等待本机组件确认超时');
+    }
     if (!result.restartOnly && result.previous !== target) {
       done.push({ id: selfId, label: members().find(m => m.id === selfId)?.label || selfId, previous: result.previous });
       save({ done });

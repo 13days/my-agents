@@ -289,6 +289,17 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
  const chat = 'chat/'+sessionId+'/';
  const local = await open(await post(1,chat+'events'));
  assert.equal(local.meta.jobId,jobId);
+ // Replacing the coordinator on B must not close the peer carrying execution.*.
+ const components = async () => (await (await request(1,'health')).json()).components;
+ // The receiver process above was just restarted. The execution peer may
+ // already be ready while the previous coordination lease is still fenced.
+ const leaseReadyBy = Date.now()+20000;
+ while (!(await (await request(1,'health')).json()).cluster.hasQuorum && Date.now()<leaseReadyBy) await sleep(100);
+ const first = await components();
+ assert.ok(first.coordination.ready && first.coordination.pid !== children[1].pid);
+ const replaced = await post(1, 'health/restart', { component:'coordination', generation:first.coordination.generation });
+ assert.notEqual((await replaced.json()).pid,first.coordination.pid);
+ assert.equal((await components()).execution.pid,first.execution.pid);
  await launch.reader.cancel();
  await new Promise(resolve => { children[0].once('exit',resolve); children[0].kill('SIGTERM'); });
  const history = await (await post(2,'sessions/'+sessionId+'/messages?pending=1')).json();

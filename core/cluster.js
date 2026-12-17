@@ -6,9 +6,13 @@ const { createReceivers, channelOf, defaults } = require('./im-receivers');
 const { performance } = require('perf_hooks');
 const { atomicWriteFile, atomicWriteJson } = require('./safe-fs');
 
-const load = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
+function load(file, fallback) {
+  // Unreadable promises must not become an empty vote on a process restart.
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
+}
 function atomic(file, value) { atomicWriteJson(file, value, { spaces: 2, trailingNewline: true, mode: 0o600, dirMode: 0o700 }); }
-function createCluster({ dir, config, network, gateway = { start: async () => {}, stop: async () => {} }, canTransfer = () => true, ownedSessions = () => [], now = Date.now, monotonicNow = () => performance.now(), random = Math.random, heartbeatMs = 1000, electionMinMs = 6000, leaseMs = 12000, receiverStableMs = leaseMs, log = console }) {
+function createCluster({ dir, config, network, gateway = { start: async () => {}, stop: async () => {} }, canTransfer = () => true, ownedSessions = () => [], now = Date.now, monotonicNow = () => performance.now(), random = Math.random, heartbeatMs = 1000, electionMinMs = 6000, leaseMs = 12000, receiverStableMs = leaseMs, log = console, persistSelfLease = false }) {
   const stateFile = path.join(dir, 'panel-cluster-state.json');
   const members = config.members || [], self = members.find(item => item.id === config.nodeId);
   if (!self) throw new Error('本机不在集群成员列表中');
@@ -155,6 +159,9 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   const observeTerm = async term => {
     if (!(term > saved.term)) return false;
     persist({ term, votedFor: '' });
+    // The parent must never see the previous leader paired with a new term
+    // while the old gateways are still stopping.
+    leaderId = '';
     await gatewayStop();
     if (saved.term === term && !stopped) { role = self.witness ? 'witness' : 'follower'; leaderId = ''; resetElection(); }
     return true;
@@ -183,6 +190,9 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
       if ((value.snapshotIndex || 0) < snapshot.index) pushSnapshot(id, snapshot, value.snapshotCodec === 2);
     }
     if (acks >= quorum) {
+      // A replacement coordinator must not re-use the old process's implicit
+      // vote while an authorization issued to the panel can still be live.
+      if (persistSelfLease) acknowledge(config.nodeId, leaseMs);
       leaseUntil = startedAt + leaseMs;
       if (monotonicNow() >= leaseUntil) { stepDown('heartbeat_slower_than_lease'); await gatewayStop(); role = 'follower'; resetElection(); return; }
       role = 'leader'; watchLease();
@@ -244,7 +254,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     return { term: saved.term, accepted: true, snapshotIndex: saved.snapshotIndex, gateway: gatewayPhase(), snapshotCodec: 2, owned: ownedNow(), im: receivers.ack(request.im) };
   });
   network.handle('cluster.snapshot', async (from, snapshot) => {
-    if (!(from === leaderId && role !== 'leader' && snapshot.term === saved.term)) return { term: saved.term, applied: false, snapshotIndex: saved.snapshotIndex };
+    if (stopped || !promised() || from !== saved.promisedLeader || from !== leaderId || role === 'leader' || snapshot.term !== saved.term) return { term: saved.term, applied: false, snapshotIndex: saved.snapshotIndex };
     if (snapshot.index <= saved.snapshotIndex) return { term: saved.term, applied: false, snapshotIndex: saved.snapshotIndex };
     let full;
     try { full = decodeSnapshot(snapshot); } catch (error) { if (error.needFull) return { term: saved.term, applied: false, needFull: true, snapshotIndex: saved.snapshotIndex }; throw error; }
@@ -253,7 +263,7 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
   // Only the authenticated leader we acknowledged can release its promise, once, for the
   // next term. Advance the term to reject delayed heartbeats from before gatewayStop().
   function release(from, request) {
-    if (stopped || from !== leaderId || from !== saved.promisedLeader || request.term !== saved.term + 1 || !eligible(request.target)) return false;
+    if (stopped || !promised() || from !== leaderId || from !== saved.promisedLeader || request.term !== saved.term + 1 || !eligible(request.target)) return false;
     persist({ term: request.term, votedFor: '', promisedLeader: '', promisedMs: 0 });
     promisedUntil = 0; leaderId = '';
     resetElection();
@@ -266,17 +276,26 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     timer = setTimeout(() => runCampaign({ handover: true }), 0);
     return { accepted: true };
   });
-  network.handle('cluster.move', (_, request) => { if (!validLeader()) throw new Error('当前节点没有有效主节点租约'); return transfer(request.target); });
+  network.handle('cluster.move', (_, request) => {
+    if (!validLeader() || (request.term !== undefined && request.term !== saved.term)) throw new Error('当前节点没有有效主节点租约');
+    return transfer(request.target);
+  });
   async function transfer(target) {
-    if (!validLeader()) { if (leaderId && monotonicNow() - lastLeaderAt < leaseMs) return network.call(leaderId, 'cluster.move', { target }, { timeout: 5000 }); throw Object.assign(new Error('当前没有已确认的主节点，请先恢复集群通信'), { status: 409 }); }
-    if (!canTransfer()) throw Object.assign(new Error('存在运行中的任务，请等待任务完成后移交 IM 主节点'), { status: 409 });
+    if (!validLeader()) {
+      if (leaderId && leaderId !== config.nodeId && promised() && monotonicNow() - lastLeaderAt < leaseMs) {
+        return network.call(leaderId, 'cluster.move', { target, term: saved.term }, { timeout: 5000 });
+      }
+      throw Object.assign(new Error('当前没有已确认的主节点，请先恢复集群通信'), { status: 409 });
+    }
+    const term = saved.term;
+    if (!await canTransfer()) throw Object.assign(new Error('存在运行中的任务，请等待任务完成后移交 IM 主节点'), { status: 409 });
+    if (!validLeader() || term !== saved.term) throw new Error('主节点已切换，请重试');
     if (!eligible(target)) throw new Error('目标节点不存在或不能承载网关');
     if (target === config.nodeId) return status();
     // Leadership transfer (Raft TimeoutNow): stop the gateway first so its last state is final, push
     // that state to the target, then let the target campaign immediately. Followers that recently
     // heard from us would refuse a pre-vote, and a target one snapshot behind would lose every
     // vote, so without this the next leader was whoever won a later election, often us again.
-    const term = saved.term;
     if (gateway.channels) await receivers.drain();
     if (!validLeader() || term !== saved.term) throw new Error('主节点已切换，请重试');
     preferred = target; await gatewayStop();
@@ -331,13 +350,22 @@ function createCluster({ dir, config, network, gateway = { start: async () => {}
     const owner = owners[sessionId] || '';
     return owner && members.some(item => item.id === owner) ? owner : '';
   }
-  return { start, stop, status, transfer, campaign, canStart: validLeader, canReceive: receivers.owner,
+  // These deadlines never leave the host. The IPC peer uses the *same*
+  // monotonic clock, not a new lease starting when it receives this view.
+  function coordinationView() {
+    const info = status();
+    const until = info.lease.valid ? leaseUntil : info.leader && info.leader !== config.nodeId
+      ? Math.min(promisedUntil, lastLeaderAt + leaseMs) : 0;
+    return { info, until, grants: receivers.grants(), owners };
+  }
+  return { start, stop, status, transfer, campaign, coordinationView, canStart: validLeader, canReceive: receivers.owner, imLeaseRemainingMs: receivers.remaining,
     imReceivers: receivers.settings, receiver: receivers.active, imChanged: receivers.changed, flushIM: receivers.flush, ownerOf, owners: () => ({ ...owners }) };
 }
 function createStandalone(gateway) { return {
-  canReceive: () => true, receiver: () => 'local', imChanged() {}, async flushIM() {},
+  canReceive: () => true, imLeaseRemainingMs: () => Infinity, receiver: () => 'local', imChanged() {}, async flushIM() {},
   async imReceivers(patch) {
     if (patch !== undefined) throw Object.assign(new Error('未配置集群'), { status: 409 });
     return { ...defaults, active: { feishu: 'local', wecom: 'local' }, enabled: false, machines: [{ id: 'local', label: '本机', online: true }] };
   }, ownerOf: () => '', owners: () => ({}), start: () => gateway.start(), stop: () => gateway.stop(), status: () => ({ enabled: false, role: 'leader', leader: 'local', automaticFailover: false, members: [] }), transfer: async () => { throw new Error('未配置集群'); }, canStart: () => true }; }
-module.exports = { createCluster, createStandalone };
+function createCoordination(options) { return require('./coordination-process').createCoordination(options); }
+module.exports = { createCluster, createStandalone, createCoordination };

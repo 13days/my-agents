@@ -114,12 +114,12 @@ function createInstaller({ root = path.resolve(__dirname, '..'), run, fetchJson 
   return { source, github, npm, prepare, install, head: () => git('rev-parse', 'HEAD') };
 }
 
-function createPanelUpdates({ dir, build = buildInfo, installer = createInstaller(), now = Date.now,
+function createPanelUpdates({ dir, components, build = buildInfo, installer = createInstaller(), now = Date.now,
   busy = () => false, restart, setDraining, notify = async () => {}, log = console }) {
   const { idle: noWork, drain } = createDrain(busy, setDraining);
   let release;
   const file = path.join(dir, 'panel-update-install.json');
-  const current = { version: build.version, commit: build.gitCommit };
+  const current = { version: build.version, get commit() { return components?.release() ?? build.gitCommit; } };
   let state = { current, source: '', checkedAt: 0, github: null, npm: null, target: '', job: null };
   let checking, advancing, initial, timer, retry, stopped = false;
   const runningVersion = kind => kind === 'git' ? current.commit : current.version;
@@ -163,24 +163,36 @@ function createPanelUpdates({ dir, build = buildInfo, installer = createInstalle
   function resume() {
     const job = state.job;
     if (stopped || advancing || !['preparing','queued','installed'].includes(job?.phase)) return advancing;
-    const idle = () => !stopped && noWork();
+    let hot = false;
+    const idle = () => !stopped && (hot ? components.available(hot) : noWork());
     advancing = Promise.resolve().then(async () => {
       release ||= reserveDeployment(dir); // recovered job
+      if (job.from !== runningVersion(job.source)) throw Error('运行版本已变化，请重新检查');
+      const base = components ? { ...build, gitCommit:current.commit } : build;
       if (job.phase === 'preparing') {
-        await installer.prepare(job.source, job.target, build);
+        await installer.prepare(job.source, job.target, base);
         saveJob({ ...job, phase: 'queued' });
       }
+      // Recompute on recovery; never trust a fast-path flag in the journal.
+      hot = job.source === 'git' && components && await components.canSwitch(job.from, job.target);
       if (!idle()) return;
-      drain(true);
+      if (!hot) drain(true);
       if (!idle()) return;
       if (state.job.phase === 'queued') {
         saveJob({ ...job, phase: 'installing' });
-        const installed = await installer.install(job.source, job.target, build, idle);
+        const installed = await installer.install(job.source, job.target, base, idle);
         saveJob({ ...job, phase: installed === false ? 'queued' : 'installed' });
         if (installed === false || !idle()) return;
       }
       if (restart && job.source === 'git' && installer.head && await installer.head() !== job.target) throw Error('磁盘版本已变化，取消重启');
       if (!idle()) return;
+      if (hot) {
+        saveJob({ ...job, component:hot, phase:'restarting' });
+        if (!await components.activate(hot, job.target)) return saveJob({ ...job, phase:'installed' });
+        state = { ...state, target:'', checkedAt:0, github:{ value:job.target, newer:false } };
+        saveJob({ ...job, component:hot, phase:'done' });
+        return;
+      }
       saveJob({ ...job, phase: restart ? 'restarting' : 'manual' });
       if (restart) await restart();
     }).catch(error => saveJob({ ...job, phase: 'failed', error: error.message })).finally(() => {

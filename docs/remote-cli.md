@@ -170,7 +170,14 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 `jobs input` 和 `chat send` 向运行中的远端任务补充消息时会等待投递回执。`jobs show` 查看整个任务；同一任务还有待执行消息时，前一条完成不代表任务结束。查指定轮次用 `jobs result` 并传 `messageId`。`jobs stop` 和 `chat stop` 停止已运行的远端会话时等待执行机关闭回执，发送停止信号本身不算成功。超时或断线时先核对原任务，恢复连接后按原目标重试停止，不要重新投递输入。
 
-`panel clean` 只报告待人工检查的旧工作区，即使磁盘紧急清理也不自动删除工作区。`selfheal status` 的 `node.runningCommit` 是进程加载的提交，`node.diskCommit` 是磁盘提交。两者不一致时不能视为更新完成。面板空闲更新在安装和重启前暂停接收新任务；遇到 503 时先区分未发送与投递未知。控制连接可以重连到存活的执行器，但重启执行机面板进程不能保证原执行继续。
+`panel clean` 只报告待人工检查的旧工作区，即使磁盘紧急清理也不自动删除工作区。`selfheal status` 的 `node.runningCommit` 是执行进程加载的提交，`node.diskCommit` 是磁盘提交，`node.releaseCommit` 是完成切换的兼容发布。只有单组件兼容升级才允许未受影响的进程保留原构建。共享版本更新仍需排空；503 或连接断开时先区分未发送与投递未知，不自动重发。
+
+### 单独重启本机服务（仅面板主人）
+
+先运行 `my-agents remote panel health`，读取目标 `components` 的 `generation`。例如 `my-agents remote panel restart-component --component web --generation 3` 对应 `POST /api/health/restart`，JSON 为 `{"component":"web","generation":3}`。必须使用当前代次，不要照抄示例数字。该命令只作用于所连接的面板，不能通过普通 `manage`、项目或只读配对凭证调用。返回新进程状态；超时先复查，不盲重试。
+
+- 可选 `web`、`proxy`、`im`、`coordination`；没有 `execution`。`idle` 未启动、单机未配置、忙碌、过时代次、无多数派的协调服务或正在部署时拒绝不安全的切换（409）。网关就绪后还要检查实际渠道连接，协调服务就绪后仍要等有效租约。
+- `updates apply` 对兼容的单组件 Git 变更只等待该组件，其他更新整机排空。独立 Web 切换后刷新页面即可；不会停止正在执行的 CLI。系统服务重启仍可能中断执行。
 
 网页输入区的圆形方块按钮直接停止当前托管任务及其排队消息。跨机器操作时，读取会话列表中 `stopTarget` 的 `jobId` 和 `messageId`，连同 `nativeAttached: false` 提交给 `POST /api/chat/:id/stop`。仅在返回 `stopped: true` 后确认已停止。若任务已切换，请刷新列表，避免误停下一轮。网页接入独立终端时隐藏停止按钮，切换页面后自动恢复同步。原终端继续运行。
 

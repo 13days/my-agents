@@ -143,7 +143,7 @@ function createCodexBridge({ token, port, relayToken, models, version = () => '0
       res.once('close', () => { entry.inflight--; entry.lastAt = Date.now(); });
       if (live.size > 500) for (const [key, value] of live) { if (!value.inflight) live.delete(key); if (live.size <= 500) break; }
       output = createOutput(body, res);
-      ping = setInterval(() => output.ping(), 15000); ping.unref?.();
+      ping = setInterval(() => { if (!res.writableNeedDrain) output.ping(); }, 15000); ping.unref?.();
       const data = Buffer.from(JSON.stringify(request));
       const traceKey = observation?.resolve(req.headers[TRACE_HEADER]) ? req.headers[TRACE_HEADER] : '';
       upstream = http.request({ hostname: '127.0.0.1', port, path: '/codex-subscription/internal/responses', method: 'POST', headers: { authorization: 'Bearer ' + relayToken, 'content-type': 'application/json', 'content-length': data.length, 'session-id': session, originator: 'codex_cli_rs', version: version(), ...(traceKey ? { [TRACE_HEADER]: traceKey } : {}) } }, response => {
@@ -163,7 +163,17 @@ function createCodexBridge({ token, port, relayToken, models, version = () => '0
           const error = []; response.on('data', c => { total += c.length; if (total < 65536) error.push(c); });
           response.on('end', () => { let message = 'Codex 订阅请求失败：HTTP ' + response.statusCode; try { const e = JSON.parse(Buffer.concat(error)); message += ' · ' + (e.error?.message || e.error || e.message || ''); } catch {} fail(Object.assign(new Error(message), { status: response.statusCode })); }); return;
         }
-        response.on('data', c => { try { consume(decoder.write(c)); } catch (err) { fail(err); } });
+        // Propagate backpressure through the local subscription relay and its
+        // outbound worker instead of accumulating converted SSE in res.write.
+        const resume = () => response.resume();
+        response.once('close', () => res.off('drain', resume));
+        response.on('data', c => {
+          try { consume(decoder.write(c)); } catch (err) { return fail(err); }
+          if (res.writableNeedDrain && !output.done()) {
+            response.pause();
+            res.once('drain', resume);
+          }
+        });
         response.on('end', () => { try { consume(decoder.end() + '\n'); if (!output.done()) throw new Error('Codex 上游提前结束，未收到完成事件'); } catch (err) { fail(err); } finally { clearInterval(ping); } });
       });
       upstream.setTimeout(10 * 60 * 1000, () => upstream.destroy(new Error('Codex 订阅请求超时')));

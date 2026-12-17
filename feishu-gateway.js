@@ -60,7 +60,7 @@ async function updateTaskCard(transport, messageId, card, terminal) {
   }
 }
 
-function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '', leadership = null, now = Date.now, files = {}, inboxDir = dir }) {
+function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = imProcess?.channelFactory, replyURL = '', leadership = null, now = Date.now, files = {}, inboxDir = dir }) {
   // Additional bots keep their own config, state and inbox; the primary bot keeps the original names.
   const configFile = path.join(dir, files.config || 'panel-feishu.json'), stateFile = path.join(dir, files.state || 'panel-feishu-state.json');
   fs.mkdirSync(inboxDir, { recursive: true, mode: 0o700 });
@@ -80,7 +80,11 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   // `config.model` predates per-engine models and always meant the Claude model.
   const modelFor = engine => config.models?.[engine] ?? (engine === 'claude' ? config.model : '');
   const waiting = new Map(), locks = new Map(), inFlight = new Set(), monitors = new Set(), pairAttempts = new Map();
-  let channelEpoch = 0;
+  let channelEpoch = 0, closing;
+  // Local-only provenance follows message copies (form/merge/continue), but
+  // never goes into the replicated JSON or a card under the user's control.
+  const sourceEpoch = Symbol('channelEpoch');
+  const currentInput = msg => msg[sourceEpoch] === channelEpoch && (!leadership || leadership.canStart());
   const replyTargets = new Map();
   const contacts = require('./feishu-contacts').createContactDirectory({ inbox, getChannel: () => channel, getAppId: () => config.appId, now });
   const topicMarks = new Map();
@@ -203,6 +207,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     return state.bindings[key];
   }
   async function send(msg, content) {
+    if (msg[sourceEpoch] != null && !currentInput(msg)) throw new Error('飞书接收租约或连接代次已变化');
     if (typeof content.text === 'string' || typeof content.markdown === 'string') return sendMarkdown(channel, { ...msg, threadId: threadOf(msg) }, content.markdown ?? content.text);
     return channel.send(msg.chatId, widen(msg, content), { replyTo: msg.messageId, replyInThread: true });
   }
@@ -244,7 +249,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (!replyURL) return '';
     for (const [token, target] of replyTargets) if (target.expires <= now()) replyTargets.delete(token);
     const token = crypto.randomBytes(24).toString('hex');
-    replyTargets.set(token, { turn, appId: config.appId, msg: { senderName: msg.senderName, messageId: msg.messageId, senderId: msg.senderId, chatId: msg.chatId, chatType: msg.chatType, threadId: threadOf(msg), rootId: msg.rootId }, expires: now() + 2 * 60 * 60 * 1000 });
+    replyTargets.set(token, { turn, appId: config.appId, msg: { [sourceEpoch]: msg[sourceEpoch], senderName: msg.senderName, messageId: msg.messageId, senderId: msg.senderId, chatId: msg.chatId, chatType: msg.chatType, threadId: threadOf(msg), rootId: msg.rootId }, expires: now() + 2 * 60 * 60 * 1000 });
     const { engine, node } = turn;
     const cli = panel.engineInfo?.(engine, node);
     const where = node === 'local' ? '本机' : `远程节点「${nodeLabel(node)}」上的`;
@@ -254,7 +259,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   async function sendReply(input) {
     const target = typeof input?.token === 'string' && replyTargets.get(input.token);
     if (!target || target.expires <= now() || target.appId !== config.appId) throw new Error('发送上下文已过期，请从原对话重新发起请求');
-    if (!channel || !config.enabled || !allowed(target.msg)) throw new Error('原对话当前未获准发送');
+    if (!channel || !config.enabled || !currentInput(target.msg) || !allowed(target.msg)) throw new Error('原对话当前未获准发送');
     if (['chatId', 'receive_id', 'threadId', 'appId'].some(key => key in input)) throw new Error('发送目标由原消息固定，不能覆盖');
     if (!!input.card === (typeof input.text === 'string')) throw new Error('请提供 card 或 text 中的一项');
     if (input.card && (typeof input.card !== 'object' || Array.isArray(input.card) || input.card.schema !== '2.0')) throw new Error('请提供飞书 JSON 2.0 卡片对象');
@@ -572,6 +577,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       const resolved = await panel.resolveSession(binding.id, binding);
       if (resolved) Object.assign(binding, bindingFor({ ...resolved, started: true }));
     }
+    if (!currentInput(msg) || !allowed(msg)) throw new Error('飞书接收租约或授权已变化');
     const engine = engineOf(binding);
     if (binding.engine !== engine) { binding.engine = engine; persist(); }
     if (panel.machineId?.() && panel.machineId() !== 'local' && !binding.machineId) throw new Error('此旧会话尚未记录执行机器，请发送 /node 选择机器和项目，再继续。系统不会把旧目录默认用于当前主节点');
@@ -894,7 +900,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     });
   }
   async function processMessage(msg) {
-    if (!writable() || config.disabledUserIds.includes(msg.senderId)) return;
+    if (!currentInput(msg) || config.disabledUserIds.includes(msg.senderId)) return;
     const text = commandText(msg, channel?.botIdentity), match = text.match(/^\/(\w+)(?:\s+([\s\S]*))?$/), name = match?.[1]?.toLowerCase(), command = name === 'session' ? 'sessions' : name, arg = match?.[2]?.trim() || '';
     if (command === 'pair') { await pair(msg, arg); return; }
     if (!allowed(msg)) { if (msg.chatType === 'p2p') await send(msg, { text: '此账号尚未配对。请在「远程接入 → 飞书 / Lark」生成配对码，再发送 /pair 配对码。' }); return; }
@@ -1087,6 +1093,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     const epoch = channelEpoch;
     if (!writable() || !msg?.messageId || !msg.senderId || !msg.chatId || inFlight.has(msg.messageId) || state.receipts.includes(msg.messageId)) return;
     inFlight.add(msg.messageId);
+    msg = { ...msg, [sourceEpoch]: epoch };
     const appId = config.appId;
     const userAllowed = msg.chatType !== 'p2p' || config.allowAllUsers || config.allowedUserIds.includes(msg.senderId);
     const senderType = msg.raw?.sender?.sender_type || msg.raw?.event?.sender?.sender_type;
@@ -1130,8 +1137,8 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
     if (['new_submit','sessions_search'].includes(value?.action)) value = { ...value, fields: evt.action?.form_value || evt.raw?.action?.form_value || evt.raw?.event?.action?.form_value || {} };
     let keyChatType;
     try { const parts = JSON.parse(value?.key); if (Array.isArray(parts) && parts.length === 3 && parts[1] === evt.chatId && value.owner === evt.operator?.openId) keyChatType = parts[0] === value.owner ? 'p2p' : parts[0] === '*' ? 'group' : undefined; } catch {}
-    const msg = { messageId: evt.messageId, senderId: evt.operator?.openId, chatId: evt.chatId, chatType: evt.chatType || inbox.chatType(config.appId, evt.chatId) || state.cards[evt.messageId]?.chatType || keyChatType || 'group', content: '' };
-    if (!value || typeof value !== 'object' || !allowed(msg)) return;
+    const msg = { [sourceEpoch]: channelEpoch, messageId: evt.messageId, senderId: evt.operator?.openId, chatId: evt.chatId, chatType: evt.chatType || inbox.chatType(config.appId, evt.chatId) || state.cards[evt.messageId]?.chatType || keyChatType || 'group', content: '' };
+    if (!currentInput(msg) || !value || typeof value !== 'object' || !allowed(msg)) return;
     if (value.owner !== msg.senderId) return send(msg, { text: '这张卡片仅限发起人操作，请发送 /sessions 获取自己的会话列表。' });
     if (value.action === 'heartflow_review') {
       try { if(!panel.heartflowReview)throw new Error('当前节点尚未支持助理，请同步升级');await panel.heartflowReview(value,msg.senderId);return send(msg,{text:'助理 check 已记录；执行进度可在助理页面查看。'}); }
@@ -1160,7 +1167,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (thread !== 'main') msg.threadId = thread;
     }
     const key = scope(msg);
-    return withLock(contextKey(msg), () => cardAction(msg, key, value));
+    return withLock(contextKey(msg), () => currentInput(msg) && allowed(msg) && cardAction(msg, key, value));
   }
   async function cardAction(msg, key, value) {
     try {
@@ -1233,6 +1240,7 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       if (!item && value.action === 'history' && state.bindings[key]?.id === targetId) return send(msg, { text: '这段会话暂无已保存的对话，发送问题开始后可再查看。' });
       if (!item) return recoverSessionCard(msg,key,targetId);
       if (['stop','permission'].includes(value.action) && value.taskMessageId && panel.activeMessageId && await panel.activeMessageId(item.id) !== value.taskMessageId) throw new Error('这张卡片对应的任务已结束，请发送 /current 查看当前任务');
+      if (!currentInput(msg) || !allowed(msg)) return;
       if (value.action === 'continue_task') {
         if (!origin?.canContinue || referenceId(origin.sessionId) !== targetId) throw new Error('此任务已续接或不需要继续，请查看当前会话');
         if (panel.running?.(item.id)) throw new Error('该会话仍有任务运行，请等待结束后继续');
@@ -1280,7 +1288,8 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       containers.set('chat:' + item.chatId, { type: 'chat', id: item.chatId, chatType: item.chatType });
       if (item.threadId) containers.set('thread:' + item.threadId, { type: 'thread', id: item.threadId, chatType: item.chatType });
     }
-    const { normalize } = require('@larksuiteoapi/node-sdk');
+    const normalize = channel?.normalize || (imProcess ? null : require('@larksuiteoapi/node-sdk').normalize);
+    if (!normalize || !ownsConnection()) return;
     for (const container of [...containers.values()].slice(0, 30)) {
       let result;
       try { result = await client.im.v1.message.list({ params: { container_id_type: container.type, container_id: container.id, start_time: String(Math.floor(start / 1000)), sort_type: 'ByCreateTimeAsc', page_size: 50 } }); }
@@ -1312,16 +1321,20 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
   }
   async function stop() {
     channelEpoch++;
+    if (closing) return closing;
     for (const stopFollowUp of followUps.values()) stopFollowUp();
     const old = channel; channel = null;
-    await Promise.allSettled([...monitors].map(finish => finish()).concat(old ? [old.disconnect()] : []));
     phase = 'disabled';
+    closing = Promise.allSettled([...monitors].map(finish => finish()).concat(old ? [old.disconnect()] : []));
+    try { await closing; } finally { closing = null; }
   }
   async function start() {
     if (connecting) return connecting;
     if (leadership && !leadership.canStart()) throw Object.assign(new Error('当前节点没有飞书接收租约'), { status: 409 });
     if (!config.enabled) { phase = 'disabled'; return; }
-    if (phase === 'connected' && (!channel?.getConnectionStatus || channel.getConnectionStatus()?.state === 'connected')) return;
+    // Lease renewals also call start(). A worker or SDK reconnect must not
+    // tear down the business monitors or replay pending inputs on each grant.
+    if (channel?.recovering || (phase === 'connected' && (!channel?.getConnectionStatus || channel.getConnectionStatus()?.state === 'connected'))) return;
     connecting = (async () => {
       const before = channelEpoch;
       await inbox.ready;
@@ -1329,14 +1342,17 @@ function createFeishuGateway({ dir, panel, runtime, channelFactory, replyURL = '
       await stop();
       if (before + 1 !== channelEpoch || !writable()) return;
       phase = 'connecting'; lastError = '';
-      const factory = channelFactory || (options => require('@larksuiteoapi/node-sdk').createLarkChannel(options));
-      const sdk = channelFactory ? null : require('@larksuiteoapi/node-sdk');
-      channel = factory({ includeRawEvent: true, appId: config.appId, appSecret: config.appSecret, domain: config.domain === 'lark' ? sdk?.Domain.Lark || 'https://open.larksuite.com' : sdk?.Domain.Feishu || 'https://open.feishu.cn', policy: { dmMode: 'open', requireMention: false, respondToMentionAll: true }, safety: { chatQueue: { enabled: false }, batch: { text: { delayMs: 0, longDelayMs: 0, maxMessages: 1 }, media: { delayMs: 0, maxItems: 1 } } }, wsConfig: { pingTimeout: 20 }, outbound: { streamThrottleMs: 1200 }, logger: { error: rememberError, warn() {}, info() {}, debug() {}, trace() {} }, loggerLevel: sdk?.LoggerLevel.error });
+      if (!channelFactory) throw new Error('尚未接入 IM 网关进程');
+      channel = channelFactory(require('./channels/im-feishu').channelOptions(config));
       const candidate = channel, epoch = channelEpoch;
       const ownsConnection = () => channel === candidate && epoch === channelEpoch && (!leadership || leadership.canStart());
       channel.on('message', msg => { if (ownsConnection()) receive(msg).catch(rememberError); }); channel.on('cardAction', evt => { if (ownsConnection()) action(evt).catch(rememberError); });
       channel.on('error', error => { if (ownsConnection()) rememberError(error); }); channel.on('reconnecting', () => { if (ownsConnection()) phase = 'reconnecting'; }); channel.on('reconnected', () => { if (!ownsConnection()) return; phase = 'connected'; if (/\[ws\]|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|WebSocket/i.test(lastError)) lastError = ''; });
-      await candidate.connect();
+      try { await candidate.connect(); }
+      catch (error) {
+        if (candidate !== channel || epoch !== channelEpoch) return; // stop cancelled the handshake
+        throw error;
+      }
       if (!ownsConnection()) { await candidate.disconnect().catch(() => {}); return; }
       phase = 'connected';
       await recoverTaskCards(ownsConnection);

@@ -11,13 +11,13 @@ const { createNodeUpdater } = require('./node-update');
 
 const DEFAULTS = { enabled: true, autoFix: true, threshold: 2, maxPerDay: 6, cooldownMs: 6 * 3600 * 1000, engine: 'claude' };
 
-function createSelfHeal({ dir, root, selfId, runningCommit, isCoordinator, leader, network, members, startTask, waitTask, notifyOwner, busy, setDraining, restart, connected, log = console, now = Date.now }) {
+function createSelfHeal({ dir, root, components, selfId, runningCommit, isCoordinator, leader, network, members, startTask, waitTask, notifyOwner, busy, setDraining, restart, connected, log = console, now = Date.now }) {
   const configFile = path.join(dir, 'panel-selfheal.json');
   const readConfig = () => { try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configFile, 'utf8')) }; } catch { return { ...DEFAULTS }; } };
   let config = readConfig();
   const incidentsFile = path.join(dir, 'panel-selfheal-incidents.json');
   const incidents = createIncidents({ load: () => { try { return JSON.parse(fs.readFileSync(incidentsFile, 'utf8')); } catch { return null; } }, save: value => atomicWriteJson(incidentsFile, value, { mode: 0o600 }), now });
-  const local = createNodeUpdater({ dir, root, busy, setDraining, restart, connected, commit: runningCommit, log });
+  const local = createNodeUpdater({ dir, root, components, busy, setDraining, restart, connected, commit: runningCommit, log });
 
   const card = async ({ card: build, messageId }) => notifyOwner({ build: owner => build(owner, selfId), messageId });
   const rollout = createRollout({
@@ -84,7 +84,7 @@ function createSelfHeal({ dir, root, selfId, runningCommit, isCoordinator, leade
 
   // Rolling out an arbitrary commit (e.g. after a manual merge) uses the same canary path.
   function deploy({ target }) {
-    if (!isCoordinator()) throw Object.assign(new Error('请在 IM 主节点上发起上线'), { status: 409 });
+    if (!isCoordinator()) throw Object.assign(new Error('请在集群协调节点上发起上线'), { status: 409 });
     return rollout.start({ target, reason: '手动上线' });
   }
 

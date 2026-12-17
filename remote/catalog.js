@@ -11,6 +11,9 @@ const preferenceFields = {
   effort: { type:'string', enum:['','low','medium','high','xhigh'], description:'省略保留，空字符串恢复继承' },
 };
 const SCHEMAS = {
+  'panel.restart-component': { type:'object', additionalProperties:false, required:['component','generation'], properties:{
+    component:{ type:'string', enum:['web','proxy','coordination','im'] }, generation:{ type:'integer', minimum:0 },
+  } },
   'im-receivers.save': { type:'object', additionalProperties:false, properties:{ defaultMachine:{type:'string'}, feishu:{type:'string'}, wecom:{type:'string'} } },
   'proxy.account-model': { type:'object', required:['engine','accountId'], properties:{ ...preferenceFields, accountId:{type:'string'} } },
   'proxy.default': { type:'object', required:['engine'], properties:{ ...preferenceFields, engine:{type:'string', enum:['claude','codex','deepseek'], description:'DeepSeek Harness 只支持共享 Claude 的模型设置'} } },
@@ -123,7 +126,8 @@ function group(area, rows) {
   }
 }
 group('panel', [
-  ['health','GET','health','运行版本、集群与任务状态','','read'],
+  ['health','GET','health','运行版本、各服务进程和代次、集群与任务状态','','read'],
+  ['restart-component','POST','health/restart','按代次独立重启本机组件，不停止执行服务；忙碌或状态未知时拒绝','component, generation','owner'],
   ['clean','POST','health/clean','执行磁盘清理，工作区只报告、不删除'],
   ['settings','GET','panel-config','读取面板偏好'], ['configure','PUT','panel-config','更新面板偏好','JSON 配置对象'],
   ['views','GET','agent-views','网页工作区和交互视图链接（含远程接入下的飞书、企业微信、外部 Agent 和「浏览器打开」，以及按工具区分账号、终端和用量的接入页、支持中文、英文、日文即时切换并保留当前输入和运行状态的对话视图（新对话与续聊共用项目和引擎面包屑及输入工具栏，可选机器、目录、模型和代理账号，Codex 与 Claude Code 可在模型旁或模型浮窗选择推理强度，窄屏通过「更多操作」打开详情、产物、分屏和显示设置，同步历史或加载更早消息时保持阅读位置）、按浏览器保存选择的主题画廊和自选背景图（在显示菜单上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
@@ -247,7 +251,7 @@ group('assistant', [
 ]);
 group('agent-auth',[['start','POST','agent-auth/start','发起外部 Agent 设备码配对','name?, clientHost?, role?, publicKey?, coldStart?'],['inspect','GET','agent-auth/inspect/:code','查询配对核对码公开信息','','read'],['poll','POST','agent-auth/poll','轮询配对审批状态并一次性换取凭据','deviceCode'],['fulfill','POST','agent-auth/fulfill','冷启动向暗号板回传端到端加密凭据','userCode, sealed'],['approve','POST','agent-auth/approve','批准外部 Agent 接入','userCode, role?, workspaceId?'],['deny','POST','agent-auth/deny','拒绝外部 Agent 接入','userCode']]);
 group('selfheal',[['status','GET','selfheal','自愈状态：故障、修复、上线进度和配置，区分 node.runningCommit 与 node.diskCommit','','read'],['config','PUT','selfheal','调整自愈配置','enabled?, autoFix?, threshold?, maxPerDay?, engine?'],['fix','POST','selfheal/fix/:id','立即为某个故障起草修复'],['review','POST','selfheal/review','批准、驳回或暂缓修复','id, decision'],['deploy','POST','selfheal/deploy','把指定提交灰度上线到所有节点','target']]);
-group('updates',[['status','GET','updates','当前安装与更新状态','','read'],['check','POST','updates/check','检查 GitHub / npm'],['apply','POST','updates/apply','安排空闲时更新，安装与重启前暂停接收新任务','target']]);
+group('updates',[['status','GET','updates','当前安装与更新状态','','read'],['check','POST','updates/check','检查 GitHub / npm'],['apply','POST','updates/apply','纯 Web 兼容更新热切换，其他更新排空后重启','target']]);
 group('usage', ['stats','usage','wrapped','voyage','statusline','live'].map(n=>[n,'GET',n,'读取 '+n+' 用量或回顾',n==='wrapped'?'?machineId, days':['stats','voyage'].includes(n)?'?machineId':'','read']));
 group('reports', [
   ['machines','GET','reports/machines','列出各电脑及支持的报告','','read'],

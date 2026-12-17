@@ -2,9 +2,7 @@ const { retryableStatus, cooldownSeconds } = require('./core/route-policy');
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const http = require('http');
-const https = require('https');
-const { upstreamNetwork } = require('./upstream-network');
+const { requestUpstream } = require('./core/upstreams');
 const crypto = require('crypto');
 const { modelDefaults } = require('./model-defaults');
 const { captureMetadata } = require('./capture-store');
@@ -51,7 +49,7 @@ function sessionIdOf(parsed) {
   return m ? m[1].toLowerCase() : '';
 }
 const SESSION_ROUTES_MAX = 500, LIVE_TTL = 30 * 60 * 1000;
-function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port, record = () => {}, reserveCapture = () => ({}), observeRoute = () => {}, associateBridge = () => '', preferredModel = () => '', fallbackModel = () => '', preferredEffort = () => '', fallbackEffort = () => '', recoveryWaitMs = 65000 }) {
+function createRouter({ request: transport, liveEffort = () => undefined, dir, claudeDir = dir, port, record = () => {}, reserveCapture = () => ({}), observeRoute = () => {}, associateBridge = () => '', preferredModel = () => '', fallbackModel = () => '', preferredEffort = () => '', fallbackEffort = () => '', recoveryWaitMs = 65000 }) {
   const file = path.join(dir, 'panel-proxy.json');
   let config = { mode: 'manual', selected: '', order: [], accounts: [], localToken: crypto.randomBytes(32).toString('hex') };
   if (fs.existsSync(file)) config = { ...config, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
@@ -400,7 +398,7 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
           accountHealth.set(account.id, { ...accountHealth.get(account.id), lastStatus: status, cooldownUntil: Date.now() + seconds * 1000 });
         };
         let activeResponse = null;
-        const upstream = (target.protocol === 'https:' ? https : http).request({ ...upstreamNetwork, timeout: 120000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: requestPath, method: req.method, headers }, response => {
+        const upstream = requestUpstream(transport, { timeout: 120000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: requestPath, method: req.method, headers }, response => {
           activeResponse = response;
           if (res.destroyed) { response.destroy(); return; }
           const code = response.statusCode;
@@ -493,7 +491,14 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
             if(shouldRetry){moved=true;attempt();}
           });
           response.on('close', () => saveResponse(!response.complete));
-          response.on('error', () => { saveResponse(true); res.destroy(); });
+          response.on('error', error => {
+            saveResponse(true);
+            if (moved || res.destroyed) return;
+            // A lost worker while buffering a rejection is not confirmation
+            // that the original POST failed. Do not invite a client replay.
+            if (error.delivery === 'unknown' && !res.headersSent) return fail(422, '模型连接中断，投递结果未知，未自动重发');
+            res.destroy();
+          });
           if (shouldRetry || inspectModelError) { response.resume(); return; }
           if(!countTokens&&code>=200&&code<300)modelHealth.set(modelKey(account,attemptInfo.routing.actualModel),{ok:true,at:Date.now()});
           if (!retry) accountHealth.set(account.id, { lastStatus: code, cooldownUntil: 0, lastUsedAt: Date.now() });
@@ -502,16 +507,11 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
           armSseIdle();
           response.pipe(res);
         });
-        let connected = false;
-        upstream.on('socket', socket => {
-          if (!socket.connecting && (target.protocol !== 'https:' || socket.encrypted && !socket.secureConnecting)) connected = true;
-          else socket.once(target.protocol === 'https:' ? 'secureConnect' : 'connect', () => { connected = true; });
-        });
         activeRequest = upstream;
-        upstream.setTimeout(120000, () => upstream.destroy(new Error('upstream timeout')));
-        upstream.on('error', () => {
+        upstream.on('error', error => {
           if (moved || res.destroyed) return;
-          if (connected && req.method === 'POST' && !countTokens) {
+          if (error.delivery === 'not_sent') return fail(503, '模型代理暂不可用，请稍后重试');
+          if (error.delivery === 'unknown' || upstream.connected && req.method === 'POST' && !countTokens) {
             const message = '模型连接中断，投递结果未知，未自动重发';
             saveAttempt(422, Buffer.from(JSON.stringify({ error: message })));
             return fail(422, message);
@@ -589,11 +589,21 @@ function createRouter({ liveEffort = () => undefined, dir, claudeDir = dir, port
           if (account.authType === 'api-key') headers['x-api-key'] = account.token; else headers.authorization = `Bearer ${account.token}`;
           if (account.authType === 'oauth') headers['anthropic-beta'] = 'oauth-2025-04-20';
           const startedAt = Date.now(), info = { ...reserveCapture(), sessionId, method: 'GET', routing: { mode: config.mode, reason: pinned ? 'session_pin' : 'model_discovery', attempt: 1, requestedModel: '', actualModel: '' } };
-          let response, text;
-          try { response = await fetch(url, { headers, signal: AbortSignal.timeout(3000) }); text = await response.text(); }
-          catch { try { record(new URL(url).pathname, 502, Date.now() - startedAt, Buffer.alloc(0), Buffer.from('{"error":"model discovery failed"}'), false, {}, '', account.id, account.name, info); } catch {} return { models: [], available: false }; }
-          try { record(new URL(url).pathname, response.status, Date.now() - startedAt, Buffer.alloc(0), Buffer.from(text), false, {}, '', account.id, account.name, info); } catch {}
-          if (!response.ok) return { models: [], available: false };
+          let status, text;
+          try {
+            if (transport?.catalog) ({ status, text } = await transport.catalog(url, headers));
+            else {
+              const response = await fetch(url, { headers, signal: AbortSignal.timeout(3000) });
+              status = response.status; text = await response.text();
+            }
+          } catch (error) {
+            // A local process restart is not a negative provider discovery result.
+            if (error.delivery && modelCache.get(cacheKey) === entry) modelCache.delete(cacheKey);
+            try { record(new URL(url).pathname, error.delivery ? 503 : 502, Date.now() - startedAt, Buffer.alloc(0), Buffer.from('{"error":"model discovery failed"}'), false, {}, '', account.id, account.name, info); } catch {}
+            return { models: [], available: false };
+          }
+          try { record(new URL(url).pathname, status, Date.now() - startedAt, Buffer.alloc(0), Buffer.from(text), false, {}, '', account.id, account.name, info); } catch {}
+          if (status < 200 || status >= 300) return { models: [], available: false };
           const body = JSON.parse(text);
           if (!Array.isArray(body.data)) return { models: [], available: false };
           return { available: true, models: body.data.filter(model => model && typeof model.id === 'string' && model.id.trim()).map(model => ({ id: model.id, name: typeof (model.display_name || model.name) === 'string' ? (model.display_name || model.name) : model.id })) };

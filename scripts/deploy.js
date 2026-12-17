@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 // Rolling deploy of the current `main` to every cluster machine without interrupting work:
 //   - a machine is restarted only when it has no running panel task (wait up to --wait minutes);
-//   - followers first, the IM leader last, after moving leadership to an updated node so the
+//   - followers first, the coordinator last, after moving leadership to an updated node so the
 //     Feishu gateway is already connected elsewhere before the old leader goes down;
 //   - each restart is confirmed by the cluster reporting the node online on the new commit.
-// Usage: node scripts/deploy.js [--wait 60] [--force]
+// Usage: node scripts/deploy.js [--wait 60]
 const { spawnSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 
 const args = process.argv.slice(2);
-const force = args.includes('--force');
 const waitMinutes = Number(args[args.indexOf('--wait') + 1]) > 0 && args.includes('--wait') ? Number(args[args.indexOf('--wait') + 1]) : 60;
 const repo = path.resolve(__dirname, '..');
 const { SERVICE } = require('../node/service-cli');
@@ -82,12 +81,11 @@ async function busyTasks(machine, request = api) {
   } catch (error) { log(`  ${machine.label}: 无法读取任务状态（${error.message}），按忙碌处理`); return ['unknown']; }
 }
 async function waitIdle(machine) {
-  if (force) return;
   const deadline = Date.now() + waitMinutes * 60000; let told = false;
   for (;;) {
     const busy = await busyTasks(machine);
     if (!busy.length) return;
-    if (Date.now() > deadline) throw new Error(`${machine.label} 上 ${busy.length} 类任务 ${waitMinutes} 分钟内未结束，已停止部署（未重启任何正在运行的机器）。可加 --force 强制`);
+    if (Date.now() > deadline) throw new Error(`${machine.label} 上 ${busy.length} 类任务 ${waitMinutes} 分钟内未结束，已停止部署（未重启任何正在运行的机器）。`);
     if (!told) { log(`  ${machine.label}: ${busy.length} 类任务正在运行，等待结束后再重启…`); told = true; }
     await sleep(10000);
   }
@@ -120,6 +118,17 @@ function restart(machine) {
   } else if (machine.local) run('systemctl', ['--user', 'restart', SERVICE]);
   else ssh(machine.host, `systemctl --user restart ${SERVICE}`);
 }
+function componentsLoaded(health, commit) {
+  if (!health?.ready || health.build?.gitCommit !== commit) return false;
+  if (!('components' in health)) return true; // legacy panel
+  return ['execution','web','coordination','proxy','im'].every(name => {
+    const part = health.components?.[name];
+    if (!part) return false;
+    if (['im','proxy'].includes(name) && part.state === 'idle' && !part.pid) return true;
+    if (name === 'coordination' && part.state === 'standalone') return true;
+    return part.ready === true && part.pid > 0 && part.build?.gitCommit === commit && part.build?.protocolVersion === health.build.protocolVersion;
+  });
+}
 async function waitHealthy(machine, commit) {
   const deadline = Date.now() + 3 * 60000;
   while (Date.now() < deadline) {
@@ -129,7 +138,7 @@ async function waitHealthy(machine, commit) {
       const health = await api(machine, 'health');
       const cluster = await localApi('cluster');
       const member = cluster.members.find(item => item.id === machine.id);
-      if (health?.ready && health.build?.gitCommit === commit && member?.online && cluster.leader) return;
+      if (componentsLoaded(health, commit) && member?.online && member.runtimeConnected !== false && cluster.leader) return;
     } catch {}
   }
   throw new Error(`${machine.label} 重启后 3 分钟内未以新版本上线，请检查`);
@@ -169,9 +178,9 @@ async function deploy() {
       if (target) {
         // A freshly restarted panel does heavy startup work; let it settle before it takes the IM gateway.
         await sleep(45000);
-        // Tasks on every machine are driven through the leader: wait for all of them.
-        for (const other of all) await waitIdle(other);
-        log(`  将 IM 主节点从 ${machine.label} 移交给 ${target.label}`);
+        // The coordinator does not own tasks on other execution machines.
+        await waitIdle(machine);
+        log(`  将集群协调权从 ${machine.label} 移交给 ${target.label}`);
         await api(machine, 'cluster/transfer', 'POST', { target: target.id });
         const view = await waitGateway(machine.id); leader = view.cluster.leader; log(`  ${all.find(m => m.id === leader)?.label || leader} 已接管，机器人全部在线`);
       }
@@ -183,8 +192,8 @@ async function deploy() {
     log(`  ${machine.label}: 已以 ${commit.slice(0, 7)} 上线`);
   }
   const view = await waitGateway();
-  log(`完成。IM 主节点：${view.cluster?.leader}；机器人：${(view.bots || []).map(b => b.appId.slice(-6) + ' ' + b.phase).join('，')}`);
+  log(`完成。集群协调节点：${view.cluster?.leader}；机器人：${(view.bots || []).map(b => b.appId.slice(-6) + ' ' + b.phase).join('，')}`);
 }
 
-module.exports = { busyTasks, remoteApi };
+module.exports = { busyTasks, remoteApi, componentsLoaded };
 if (require.main === module) deploy().catch(error => { console.error('部署中止：' + error.message); process.exit(1); });

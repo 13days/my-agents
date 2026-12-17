@@ -1,11 +1,11 @@
 // HTML approval / cold-start landing page and Feishu Timi approval card
 // for one-click external agent pairing (/pair/:code and /connect/:code).
-const { card, button, buttons } = require('../feishu-cards');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const literal = content => ({ tag: 'div', text: { tag: 'plain_text', content: String(content) } });
 
 function pairApprovalCard({ info, owner, coordinator, verificationUrl = '', decision = '' }) {
+  const { card, button, buttons } = require('../feishu-cards');
   const review = (act, role) => ({ action: 'agent_auth_review', userCode: info.userCode, owner, coordinator, decision: act, ...(role ? { role } : {}) });
   const headerText = decision === 'approve'
     ? '外部 Agent 接入 · 已批准'

@@ -2,7 +2,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { searchSessions } = require('../core/session-directory');
-const { connectWecom } = require('./wecom-socket');
 
 function read(file, defaults) {
   try { return { ...defaults, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; }
@@ -22,12 +21,12 @@ function fitStream(value, limit = 20480) {
   return bytes.subarray(0, limit - Buffer.byteLength(suffix)).toString('utf8').replace(/\uFFFD$/, '') + suffix;
 }
 
-function createWecom({ dir, panel, canStart, changed, connect = connectWecom }) {
+function createWecom({ dir, panel, canStart, changed, imProcess, connect = imProcess?.connectWecom }) {
   const configFile = path.join(dir, 'panel-wecom.json');
   const stateFile = path.join(dir, 'panel-wecom-state.json');
   const defaults = { enabled: false, botId: '', secret: '', allowedUsers: [], engine: 'codex', workspaceId: '', machineId: '', cwd: '', model: '', worktree: false, ownerSessionCatalog: false };
   let config, saved, socket, generation = 0, phase = 'disabled', lastError = '';
-  let saving = Promise.resolve();
+  let saving = Promise.resolve(), closing;
   const starting = new Map(), watches = new Set(), choices = new Map();
   let pendingMessages = 0;
 
@@ -65,15 +64,26 @@ function createWecom({ dir, panel, canStart, changed, connect = connectWecom }) 
   }
   function stop() {
     generation++;
-    socket?.close();
+    const closed = socket?.close();
+    if (closed) closing = closed.finally(() => { closing = null; });
     socket = null;
     for (const cancel of watches) cancel();
     starting.clear(); choices.clear();
     phase = 'disabled';
     lastError = '';
+    return closing;
   }
   function start() {
-    if (socket || !config.enabled || !canStart()) return;
+    if (!config.enabled || !canStart()) return;
+    // Independent expiry invalidates this handle. Only a fresh, authorized
+    // start may replace it, after the old transport has acknowledged close.
+    if (socket?.expired) stop();
+    if (socket) return;
+    if (closing) {
+      const epoch = generation;
+      return closing.then(() => { if (generation === epoch) return start(); });
+    }
+    if (!connect) throw new Error('尚未接入 IM 网关进程');
     if (!owner()) {
       const users = new Set(Object.keys(saved.bindings).map(key => JSON.parse(key)).filter(([id]) => id === config.botId).map(([, , user]) => user));
       if (users.size === 1) persist({ ...saved, owners: { ...saved.owners, [config.botId]: [...users][0] } });

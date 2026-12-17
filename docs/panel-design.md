@@ -11,7 +11,11 @@
 | 文件夹与标签 | `session-library.js`、`index.html` 的 `renderList` | 置顶、合并会话、拖动、切换目录后的位置 |
 | 运行状态 | `index.html` 的 `pollActivity`、`paintSessionActivity` | 执行节点短暂失联、工具调用之间、切走再回来 |
 | 主题颜色和预览 | [主题说明](../themes/README.md)、`themes/*.json`、同名 CSS | 浅色、深色、跟随系统、其他皮肤、上传背景 |
-| 主题加载 | `http/panel-themes.js`、`server.js` | 进程启动时读取清单。核对实际服务版本和页面内的 `panelThemes`，仅刷新网页可能仍然使用旧清单 |
+| 主题加载 | `http/panel-themes.js`、`http/web-worker.js` | Web 每代启动时读取清单。核对实际服务版本和页面内的 `panelThemes`，仅刷新网页可能仍然使用旧清单 |
+
+## 2026-12-17　Web 资源切换
+
+页面与主题目录来自同一个 Web 进程快照，避免更新时新主题清单配上旧页面。候选加载失败不替换旧代。浏览器公开资源在 `http/web-assets.js` 明列，前后端共用脚本不能仅更新浏览器侧。登录和单次链接仍由常驻入口校验；刷新或重连只追赶事件，不补发输入。未改布局和操作手势。回归检查安装包、主题清单与 CSS/背景、缺失脚本 404、窄屏和桌面加载、换代后登录与会话续读。
 
 ## 2026-12-17　统一导航和黑色主题
 

@@ -13,7 +13,8 @@ const INHERITED = ['defaultProject', 'defaultMachine', 'defaultEngine', 'worktre
 
 function createFeishuBots({ dir, create = createFeishuGateway, ...options }) {
   const primary = create({ dir, ...options });
-  const extras = new Map();
+  const extras = new Map(), retiring = new Map();
+  let epoch = 0;
   // Extra bots must not toggle machine-wide runtime settings owned by the primary bot.
   const quietRuntime = { ...options.runtime, keepAwake() {}, nativeAutoAccept() {} };
   const open = appId => {
@@ -30,10 +31,19 @@ function createFeishuBots({ dir, create = createFeishuGateway, ...options }) {
     const results = await Promise.allSettled(all().map(fn));
     if (results[0].status === 'rejected') throw results[0].reason;
   }
+  // A bot being removed can still have a live socket. Include its close in
+  // lease handoff, and never rediscover it from disk while removal is pending.
+  async function retire(appId, gateway, afterClose) {
+    extras.delete(appId);
+    const closed = gateway.stop();
+    retiring.set(appId, closed);
+    try { await closed; afterClose?.(); }
+    finally { retiring.delete(appId); }
+  }
   async function syncExtras() {
     const present = new Set(discovered());
-    for (const appId of present) open(appId);
-    for (const [appId, gateway] of extras) if (!present.has(appId)) { extras.delete(appId); await gateway.stop().catch(() => {}); }
+    for (const appId of present) if (!retiring.has(appId)) open(appId);
+    for (const [appId, gateway] of extras) if (!present.has(appId)) await retire(appId, gateway);
   }
   syncExtras();
   function bots() {
@@ -46,6 +56,7 @@ function createFeishuBots({ dir, create = createFeishuGateway, ...options }) {
   async function addOrConfigure(input) {
     if (!primaryApp() || input.appId === primaryApp()) return primary.configure(input);
     if (!/^cli_[\w-]{4,100}$/.test(input.appId || '')) throw new Error('应用 ID 无效');
+    if (retiring.has(input.appId)) throw new Error('机器人正在停收，请稍后重试');
     const fresh = !extras.has(input.appId);
     const gateway = open(input.appId);
     if (fresh) {
@@ -57,21 +68,23 @@ function createFeishuBots({ dir, create = createFeishuGateway, ...options }) {
   async function removeBot(appId) {
     const gateway = extras.get(appId);
     if (!gateway) throw new Error(appId === primaryApp() ? '主机器人不能在这里移除' : '机器人不存在');
-    extras.delete(appId); await gateway.stop().catch(() => {});
-    if (options.leadership?.changed && !options.leadership.canStart()) throw new Error('飞书接收租约已变化，请重试');
-    for (const name of Object.values(botFiles(appId))) fs.rmSync(path.join(dir, name), { force: true });
-    options.leadership?.changed?.();
-    fs.rmSync(path.join(dir, 'feishu-bots', appId), { recursive: true, force: true });
+    const before = epoch;
+    await retire(appId, gateway, () => {
+      if (before !== epoch || (options.leadership?.changed && !options.leadership.canStart())) throw new Error('飞书接收租约已变化，请重试');
+      for (const name of Object.values(botFiles(appId))) fs.rmSync(path.join(dir, name), { force: true });
+      options.leadership?.changed?.();
+      fs.rmSync(path.join(dir, 'feishu-bots', appId), { recursive: true, force: true });
+    });
     return status();
   }
   function status() { return { ...primary.status(), bots: bots() }; }
   return {
     ...primary,
     status, bots, addOrConfigure, removeBot,
-    busy: () => all().some(gateway => gateway.busy()),
+    busy: () => retiring.size > 0 || all().some(gateway => gateway.busy()),
     bot: appId => find(appId) || null,
-    async start() { await syncExtras(); await each(gateway => gateway.start()); },
-    async stop() { await Promise.allSettled(all().map(gateway => gateway.stop())); },
+    async start() { const before = epoch; await syncExtras(); if (before === epoch) await each(gateway => gateway.start()); },
+    async stop() { epoch++; await Promise.all([...retiring.values(), ...all().map(gateway => gateway.stop())]); },
     async reload() { await syncExtras(); await Promise.allSettled([...extras.values()].map(gateway => gateway.reload())); return primary.reload().then(status); },
     async bootstrap() { await syncExtras(); await each(gateway => gateway.bootstrap()); },
     async sendReply(input) { return (all().find(gateway => gateway.hasReplyTarget?.(input?.token)) || primary).sendReply(input); },

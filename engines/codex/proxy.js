@@ -1,10 +1,8 @@
-const http = require('http');
-const https = require('https');
+const { requestUpstream } = require('../../core/upstreams');
 const crypto = require('crypto');
 const { resolveEffort, applyEffort } = require('../../core/reasoning-effort');
 const { reasoningEffort, TRACE_HEADER } = require('../../core/proxy-observation');
 const { retryableStatus } = require('../../core/route-policy');
-const { upstreamNetwork } = require('../../upstream-network');
 
 // Pass-through capture for Codex. Codex keeps its own credentials (ChatGPT
 // subscription OAuth or OPENAI_API_KEY); the panel only relays the bytes and
@@ -145,7 +143,7 @@ function extractResponses(reqText, resText, isStream) {
 }
 
 // `relay`: { token, credentials(mode) → headers | null } for remote-node Codex (see above).
-function createCodexProxy({ liveEffort = () => undefined, record = () => {}, reserveCapture = () => ({}), request = { http, https }, relay = null, observation = null } = {}) {
+function createCodexProxy({ liveEffort = () => undefined, record = () => {}, reserveCapture = () => ({}), request, relay = null, observation = null } = {}) {
   const { createBoundedMap } = require('../../core/bounded-map');
   const live = createBoundedMap({ maxEntries: 500, ttlMs: 60 * 60 * 1000 });
   let directUnavailableUntil = 0;
@@ -205,7 +203,7 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
     const sessionId = String(req.headers['session-id'] || req.headers['thread-id'] || '').slice(0, 100);
     Object.assign(info, { sessionId, method: req.method, routing: { mode: 'passthrough', reason: route.mode === 'chatgpt' ? 'codex_subscription' : 'codex_api_key', attempt: 1, requestedModel: '', actualModel: '' } });
     const chunks = [];
-    let size = 0, upstream;
+    let size = 0, upstream, cancelAttempt;
     req.on('data', c => { size += c.length; if (size > 32 * 1024 * 1024) { res.writeHead(413); res.end(); req.destroy(); } else chunks.push(c); });
     req.on('end', () => {
       if (res.destroyed) return;
@@ -280,7 +278,7 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
       if (outgoing.length) headers['content-length'] = outgoing.length;
       observation?.begin({ ...attemptInfo, purpose: trace?.purpose || (turn ? 'model_request' : 'other'), upstreamId: selectedAccount?.accountId || '', upstreamName: selectedAccount?.label || '', model: attemptInfo.routing.actualModel });
       attemptInfo.routing.egress = delegatedURL ? egressTried.at(-1) || 'remote' : 'local';
-      let saved = false, connectTimer, connected = false, abortResponse;
+      let saved = false, abortResponse;
       const interrupted = () => {
         if (res.destroyed) return;
         if (res.headersSent) return res.destroy();
@@ -292,8 +290,7 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
         if (saved) return; saved = true;
         try { record(req.url, code, Date.now() - started, outgoing, responseBody, stream, req.headers, encoding || '', selectedAccount?.accountId || (route.mode === 'chatgpt' ? 'codex-chatgpt' : 'codex-api'), selectedAccount?.label || (route.mode === 'chatgpt' ? 'Codex 订阅' : 'Codex API Key'), { ...attemptInfo, incomplete: !!incomplete }); } catch {}
       };
-      const attemptRequest = (target.protocol === 'https:' ? request.https : request.http).request({ ...upstreamNetwork, timeout: 10 * 60 * 1000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: target.pathname + target.search, method: req.method, headers }, response => {
-        clearTimeout(connectTimer);
+      const attemptRequest = requestUpstream(request, { connectTimeout: 12000, timeout: 10 * 60 * 1000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: target.pathname + target.search, method: req.method, headers }, response => {
         if (saved || res.destroyed) return response.destroy();
         const code = response.statusCode;
         const egressFailure = !!delegatedURL && pooled && !relayedEgress && code === 502 && egressTried.length > 0;
@@ -350,20 +347,26 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
         response.pipe(res, { end: false });
       });
       upstream = attemptRequest;
-      attemptRequest.setTimeout(10 * 60 * 1000, () => attemptRequest.destroy(new Error('upstream timeout')));
-      connectTimer = setTimeout(() => attemptRequest.destroy(new Error('upstream connect timeout')), 12000); connectTimer.unref?.();
-      attemptRequest.on('socket', socket => {
-        const ready = () => { connected = true; clearTimeout(connectTimer); };
-        if (!socket.connecting && (target.protocol !== 'https:' || socket.encrypted && !socket.secureConnecting)) ready();
-        else socket.once(target.protocol === 'https:' ? 'secureConnect' : 'connect', ready);
-      });
+      // Destroying an IPC attempt before headers doesn't generate a synthetic
+      // socket error. Record that cancellation here, not as a provider failure.
+      cancelAttempt = () => {
+        if (abortResponse) abortResponse();
+        else save(499, Buffer.from('{"error":"client disconnected before response"}'), false, '', true);
+      };
       attemptRequest.on('error', async e => {
-        clearTimeout(connectTimer);
         if (saved) return;
         if (abortResponse) return abortResponse();
-        save(connected && turn && !res.headersSent ? 422 : 502, Buffer.from(JSON.stringify({ error: e.message })), false, '', true);
+        if (e.delivery === 'not_sent') {
+          const message = JSON.stringify({ error: '模型代理暂不可用，请稍后重试' });
+          save(503, Buffer.from(message), false, '', true);
+          if (res.destroyed) return;
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          return res.end(message);
+        }
+        const uncertain = e.delivery === 'unknown' || attemptRequest.connected && turn;
+        save(uncertain && turn && !res.headersSent ? 422 : 502, Buffer.from(JSON.stringify({ error: e.message })), false, '', true);
         if (res.destroyed) return;
-        if (connected && turn) return interrupted();
+        if (uncertain) return interrupted();
         if (!res.headersSent && !delegatedURL) directUnavailableUntil = Date.now() + 5 * 60 * 1000;
         // Exhaust egress for this account, then follow the pool's routing policy.
         // No retries once response bytes have reached the caller.
@@ -374,7 +377,12 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
       };
       if (directUnavailableUntil > Date.now()) useEgress().then(() => { if (!res.destroyed) send(); }); else send();
     });
-    res.on('close', () => { if (!res.writableFinished) upstream?.destroy(); });
+    res.on('close', () => {
+      if (!res.writableFinished) {
+        cancelAttempt?.();
+        upstream?.destroy();
+      }
+    });
   }
   const sessions = () => [...live.entries()].map(([id, e]) => ({ id, running: e.inflight > 0, lastAt: e.lastAt, engine: 'codex' }));
   return { handle, sessions };

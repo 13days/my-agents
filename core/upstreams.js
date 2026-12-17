@@ -23,4 +23,29 @@ function createUpstreams() {
   };
   return upstreams;
 }
-module.exports = { createUpstreams };
+// The production transport owns its own sockets/timers. Keep the native path
+// for standalone adapters, injected clients and the outbound worker itself.
+function requestUpstream(transport, options, onResponse) {
+  if (transport?.request) return transport.request(options, onResponse);
+  const { connectTimeout = options.timeout || 120000, ...target } = options;
+  const tls = target.protocol === 'https:';
+  const client = tls ? transport?.https || require('https') : transport?.http || require('http');
+  const { upstreamNetwork } = require('../upstream-network');
+  const req = client.request({ ...upstreamNetwork, ...target }, response => {
+    connected();
+    onResponse(response);
+  });
+  const timer = setTimeout(() => req.destroy(Object.assign(new Error('upstream connect timeout'), { code: 'ETIMEDOUT' })), connectTimeout);
+  timer.unref();
+  const clear = () => clearTimeout(timer);
+  function connected() { req.connected = true; clear(); }
+  req.once('socket', socket => {
+    if (!socket.connecting && (!tls || socket.encrypted && !socket.secureConnecting)) connected();
+    else socket.once(tls ? 'secureConnect' : 'connect', connected);
+  });
+  req.once('error', clear);
+  req.once('close', clear);
+  req.setTimeout(target.timeout ?? 120000, () => req.destroy(Object.assign(new Error('upstream timeout'), { code: 'ETIMEDOUT' })));
+  return req;
+}
+module.exports = { createUpstreams, requestUpstream };
