@@ -6,5 +6,6 @@
   },
   "scheme": "dark",
   "order": 20,
-  "baseOnly": true
+  "palette": true,
+  "preview": ["#161615", "#232321", "#eeede8", "#dfbf8e"]
 }

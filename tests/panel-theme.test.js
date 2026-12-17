@@ -44,9 +44,13 @@ test('appearance preferences restore the color scheme and load only the chosen s
     ['light', 'light', 'light'], ['dark', 'dark', 'dark'], ['retired', 'system', 'dark'], [null, 'system', 'dark'],
   ]) {
     context.applyTheme(preference);
-    assert.deepEqual(dataset, { skin, theme });
-    assert.equal(attributes.has('href'), false);
+    assert.deepEqual(dataset, { skin, theme, ...(theme === 'dark' && { palette:'' }) });
+    assert.equal(attributes.get('href'), theme === 'dark' ? '/themes/dark.css' : undefined);
   }
+  media.matches = false;
+  context.applyTheme(null);
+  assert.deepEqual(dataset, { skin:'system', theme:'light' });
+  assert.equal(attributes.has('href'), false);
 });
 
 test('palette themes provide localized names and readable foregrounds', () => {

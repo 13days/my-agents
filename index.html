@@ -26,13 +26,15 @@ function applyTheme(preference) {
   const styles = document.getElementById('skinStyles');
   const scheme = theme?.scheme && theme.scheme !== 'system' ? theme.scheme : (systemTheme.matches ? 'dark' : 'light');
   themePreference = theme && theme !== defaultTheme ? theme.id : null;
-  if (theme?.stylesheet) {
-    if (styles.getAttribute('href') !== theme.stylesheet) styles.setAttribute('href', theme.stylesheet);
+  const appearance = theme?.scheme === 'system' && !theme.stylesheet
+    ? themes.find(item => item.id === scheme) : theme;
+  if (appearance?.stylesheet) {
+    if (styles.getAttribute('href') !== appearance.stylesheet) styles.setAttribute('href', appearance.stylesheet);
   } else if (styles.hasAttribute('href')) {
     styles.removeAttribute('href');
   }
   root.dataset.skin = theme?.id || 'system';
-  if (theme?.palette) root.dataset.palette = '';
+  if (appearance?.palette) root.dataset.palette = '';
   else delete root.dataset.palette;
   if (root.dataset.theme !== scheme) root.dataset.theme = scheme;
 }
@@ -3924,7 +3926,8 @@ function syncThemeControl() {
         pane.className = 'theme-mini';
         pane.dataset.scheme = scheme;
         pane.innerHTML = '<i></i><i></i><i></i>';
-        theme.preview?.forEach((color, i) => pane.style.setProperty(['--canvas','--rail','--ink','--tint'][i], color));
+        const preview = theme.preview || themes.find(item => item.id === scheme)?.preview;
+        preview?.forEach((color, i) => pane.style.setProperty(['--canvas','--rail','--ink','--tint'][i], color));
         sample.append(pane);
       }
       gallery.append(tile);
