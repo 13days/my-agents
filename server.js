@@ -2352,7 +2352,7 @@ function sessionRouteObservation(sessionId, node, window) {
 function previousModelChoice(id, meta) {
   return meta?.sessionId === id && !meta.nativeAttached ? meta.requestedModel : undefined;
 }
-async function sessionModelState(id) {
+async function sessionModelState(id, view) {
   const run = manager.current(id);
   const live = run?.id === id && !run.stopped && !run.job.closed ? run : null;
   const metadata = sessionStore.read()[id], saved = conversations.get(id);
@@ -2368,15 +2368,26 @@ async function sessionModelState(id) {
   async function control() {
     if (live) return live.job.meta.nativeAttached ? 'terminal' : 'panel';
     if (!adapter) return 'unknown';
-    try { return await adapter.nativeSessionAvailable?.(id) ? 'terminal' : 'panel'; }
+    try { return await adapter.nativeSessionAvailable?.(id, { preview:true }) ? 'terminal' : 'panel'; }
     catch { return 'unknown'; }
   }
-  const [mode, { request }] = await Promise.all([control(), sessionRouteObservation(id, owner)]);
-  const lastMeta = live?.job.meta || runStore.find(id)?.jobMeta;
-  return { sessionId: id, engine, mode, modelChoice: previousModelChoice(id, lastMeta), request: request && {
-    requestedModel: request.requestedModel, model: request.model, responseModel: request.responseModel,
-    state: request.state, at: request.startedAt, proxyName: request.proxyName,
-  } };
+  const [mode, observation] = await Promise.all([
+    view === 'request' ? null : control(),
+    view === 'control' ? null : sessionRouteObservation(id, owner),
+  ]);
+  const result = { sessionId:id, engine };
+  if (mode) {
+    result.mode = mode;
+    result.modelChoice = previousModelChoice(id, live?.job.meta || runStore.find(id)?.jobMeta);
+  }
+  if (observation) {
+    const { request } = observation;
+    result.request = request && {
+      requestedModel: request.requestedModel, model: request.model, responseModel: request.responseModel,
+      state: request.state, at: request.startedAt, proxyName: request.proxyName,
+    };
+  }
+  return result;
 }
 function restoreInterruptedInputs(sessionId, messages) {
   const ids = new Set(messages.filter(m => m.interrupted && !m.text && !m.images?.length).map(m => m.id));
@@ -4348,7 +4359,7 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         const id = decodeURIComponent(parts[2]);
         if (!validLinkSession(id)) return sendJSON(res, 400, { error: '无效的会话 ID' });
-        const result = await sessionModelState(id);
+        const result = await sessionModelState(id, url.searchParams.get('view'));
         return result ? sendJSON(res, 200, result) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'merge-preview') {

@@ -216,3 +216,32 @@ test('composer keeps one submit action and distinguishes live input from queued 
   assert.equal(send['aria-label'], '发送');
   assert.equal(label.textContent, '');
 });
+
+test('opening a conversation warms only model controls and slow proxy history never blocks selection', async () => {
+  const { ctx } = fixture(false);
+  const v = ctx.chatView = {engine:'codex',sessionId:'a',machineId:'node'};
+  const calls = [], catalogs = [];
+  Object.assign(ctx, { AbortSignal, paintChatModel(){}, loadChatModels:force=>catalogs.push(force),
+    api:(_,url)=>new Promise(resolve=>calls.push({url,resolve})) });
+  const warm = ctx.refreshChatModelState(v);
+  assert.equal(calls.length,1);
+  assert.match(calls[0].url,/view=control$/);
+  v.settingsOpen = true;
+  const open = ctx.refreshChatModelState(v,{fresh:true});
+  assert.equal(calls.length,2);
+  assert.match(calls[1].url,/view=request$/);
+  calls[0].resolve({sessionId:'a',engine:'codex',mode:'panel'});
+  await warm;
+  assert.equal(ctx.chatModelMode(v),'panel');
+  assert.deepEqual(catalogs,[false]);
+  calls[1].resolve({sessionId:'a',engine:'codex',request:{model:'actual'}});
+  await open;
+  assert.equal(v.modelState.request.model,'actual');
+  assert.equal(ctx.chatModelMode(v),'panel');
+  const refresh = ctx.refreshChatModelState(v,{fresh:true,refreshCatalog:true});
+  calls[3].resolve({sessionId:'a',engine:'codex',request:{model:'new'}});
+  calls[2].resolve({sessionId:'a',engine:'codex',mode:'terminal'});
+  await refresh;
+  assert.equal(ctx.chatModelMode(v),'terminal');
+  assert.equal(v.modelState.request.model,'new');
+});

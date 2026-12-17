@@ -92,7 +92,10 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
       detect: () => engine.cli,
       validModel: model => MODEL.test(model),
       owns: sessionId => probe('engine.owns', { engine: engine.id, id: sessionId }),
-      nativeSessionAvailable: sessionId => probeNative(engine.id, sessionId),
+      // A picker can ask again. Opening a session still uses the recovery probe.
+      nativeSessionAvailable: (sessionId, { preview = false } = {}) => preview
+        ? connection.peer.call('engine.nativeSession', {engine:engine.id, id:sessionId}, { timeout:2000 })
+        : probeNative(engine.id, sessionId),
       async open(options) {
         const retained = options.resume && info.runtimeCapabilities?.sessionRecovery ? await probe('session.find', { engine: engine.id, sessionId: options.sessionId }) : null;
         // A changed default must not strand a live turn. Older executors do not

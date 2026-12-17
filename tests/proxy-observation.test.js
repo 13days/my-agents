@@ -126,3 +126,16 @@ test('session model settings follow a newer observation when the proxy moved to 
   const result = await findTurnObservation({ sessionId: SID, node: 'executor', peers: ['other', 'gateway'], lookup });
   assert.equal(result.request.model, 'gateway');
 });
+
+test('unscoped model evidence polls peers concurrently even when the executor stalls', async () => {
+  let release;
+  const waiting = new Promise(resolve=>{release=resolve;});
+  const calls = [];
+  const result = findTurnObservation({sessionId:SID,node:'executor',peers:['executor','hub'],lookup:machine=>{
+    calls.push(machine);
+    return machine === 'executor' ? waiting : {request:{sessionId:SID,model:'latest'}};
+  }});
+  assert.deepEqual(calls,['executor','hub']);
+  release(null);
+  assert.equal((await result).request.model,'latest');
+});

@@ -158,6 +158,8 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 读取最新消息时可传 `pending=1`，通过 `queuedInputs` 查看尚未开始执行的托管输入。即使历史记录返回 `unchanged: true`，队列也可能变化。按消息 ID 区分重复提问，刷新时无需重新发送。
 
+面板主人可用 `GET /api/sessions/:id/model-state` 查询会话模型。传 `view=control` 只确认执行方式和上次的模型选择，传 `view=request` 只查最近调用记录。省略参数会同时返回两者。`mode=unknown` 表示本次无法确认，不能据此判断会话由面板控制。
+
 `chat active` 返回本机管理或执行的运行中会话 ID，执行节点使用引擎已确认的会话 ID。面板主人可在 `GET /api/chat/status` 加上 `?cluster=1` 获取集群去重后的 `running` 和各节点的 `sources`。节点的 `requests` 仅表示代理请求，`unavailable` 表示本次未取得状态。网页运行时，发送箭头补充当前任务，标有「排队」时会等当前回复结束。支持中断的托管会话可用 Ctrl+Enter 打断当前回复并发送。
 
 网页输入区的圆形方块按钮直接停止当前托管任务及其排队消息。跨机器操作时，读取会话列表中 `stopTarget` 的 `jobId` 和 `messageId`，连同 `nativeAttached: false` 提交给 `POST /api/chat/:id/stop`。仅在返回 `stopped: true` 后确认已停止。若任务已切换，请刷新列表，避免误停下一轮。独立终端的「断开同步」只取消面板中等待投递的消息，终端继续运行。

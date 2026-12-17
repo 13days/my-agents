@@ -4179,7 +4179,7 @@ function saveChatModel(v, model) {
 function chatModelMode(v) {
   if (!v.sessionId || v.switchMachine) return 'panel';
   if (v.run?.metaSeen && !v.run.ended && !v.run.stopped) return v.run.nativeAttached ? 'terminal' : 'panel';
-  return v.modelState?.sessionId === v.sessionId && v.modelState.engine === v.engine ? v.modelState.mode : 'loading';
+  return v.modelState?.sessionId === v.sessionId && v.modelState.engine === v.engine ? v.modelState.mode || 'loading' : 'loading';
 }
 function resetChatModelPicker(v) {
   const select = $('#chat-model'), value = chatModelChoice(v);
@@ -4353,36 +4353,60 @@ function paintChatModel(v) {
     hintEl.textContent = deferredNotice;
     hintEl.dataset.deferred = deferredNotice ? '1' : '';
   }
-  const text = [heading, evidence, mode === 'terminal' && !evidence && rt('尚无模型调用记录', 'No recorded model call yet', 'モデル呼び出しの記録なし'), hint].filter(Boolean).join('\n');
+  const text = [mode === 'loading' && evidence ? '' : heading, evidence, mode === 'terminal' && !evidence && rt('尚无模型调用记录', 'No recorded model call yet', 'モデル呼び出しの記録なし'), hint].filter(Boolean).join('\n');
   if (status.textContent !== text) status.textContent = text;
   status.hidden = !text;
   status.title = evidence && request ? [request.proxyName, request.at && new Date(request.at).toLocaleString(document.documentElement.lang)].filter(Boolean).join(' · ') : '';
 }
 async function refreshChatModelState(v, { fresh = false, refreshCatalog = false } = {}) {
-  const select = $('#chat-model');
-  if (!select || !v.sessionId || v.switchMachine || !v.settingsOpen) return;
+  if (!$('#chat-model') || !v.sessionId || v.switchMachine) return;
   const id = v.sessionId, engine = v.engine;
-  const key = engine + ':' + id;
-  if (v.modelRead === key || !fresh && Date.now() - (v.modelChecked || 0) < 10000) return;
-  v.modelRead = key;
-  try {
-    const data = await api('GET', 'sessions/' + encodeURIComponent(id) + '/model-state');
-    if (data.sessionId === id && data.engine === engine && v.sessionId === id && v.engine === engine && !v.switchMachine) {
-      v.modelState = data;
-      if (typeof data.modelChoice === 'string' && !v.run?.metaSeen) {
-        const previous = chatModelChoice(v);
-        v.modelChoice = data.modelChoice;
-        if (v === chatView && previous !== chatModelChoice(v)) resetChatModelPicker(v);
-      }
-    }
-  } catch {
-    if (v.sessionId === id && v.engine === engine && !v.switchMachine) v.modelState = { sessionId: id, engine, mode: 'unknown' };
-  } finally {
-    if (v.modelRead !== key) return;
-    v.modelRead = null;
-    if (v.sessionId === id && v.engine === engine && !v.switchMachine) v.modelChecked = Date.now();
-    if (v === chatView && $('#chat-model') && v.settingsOpen) { paintChatModel(v); loadChatModels(refreshCatalog); }
+  const key = JSON.stringify([id, engine, v.machineId]);
+  if (v.modelReads?.key !== key) {
+    v.modelReads = { key };
+    v.modelState = null;
   }
+  const reads = v.modelReads;
+  const current = () => v.modelReads === reads && key === JSON.stringify([v.sessionId, v.engine, v.machineId]) && !v.switchMachine;
+  // Warm only the execution mode on entry. Proxy history may involve several
+  // nodes and must never delay the picker or overwrite the control response.
+  async function read(view) {
+    const slot = reads[view] ||= {};
+    if (refreshCatalog && view === 'control') slot.refreshCatalog = true;
+    if (slot.pending) return slot.pending;
+    if (!refreshCatalog && Date.now() - (slot.at || 0) < (fresh ? 1500 : 10000)) return;
+    slot.pending = (async () => {
+      try {
+        const signal = AbortSignal.timeout?.(view === 'control' ? 3500 : 6500);
+        const data = await api('GET', 'sessions/' + encodeURIComponent(id) + '/model-state?view=' + view, null, { signal });
+        if (!current() || data.sessionId !== id || data.engine !== engine) return;
+        const state = v.modelState ||= { sessionId:id, engine };
+        if (view === 'request') state.request = data.request;
+        else {
+          state.mode = data.mode;
+          if (typeof data.modelChoice === 'string' && !v.run?.metaSeen) {
+            const previous = chatModelChoice(v);
+            v.modelChoice = data.modelChoice;
+            if (v === chatView && previous !== chatModelChoice(v)) resetChatModelPicker(v);
+          }
+        }
+        slot.at = data.mode === 'unknown' ? 0 : Date.now();
+      } catch {
+        if (current() && view === 'control') {
+          v.modelState = { sessionId:id, engine, mode:'unknown', request:v.modelState?.request };
+        }
+      } finally {
+        slot.pending = null;
+        if (current() && v === chatView && $('#chat-model')) {
+          paintChatModel(v);
+          if (view === 'control' && v.settingsOpen) loadChatModels(!!slot.refreshCatalog);
+        }
+        slot.refreshCatalog = false;
+      }
+    })();
+    return slot.pending;
+  }
+  await Promise.all([read('control'), v.settingsOpen && read('request')]);
 }
 function chatModelOptions(models, current, defaultLabel = rt('跟随默认设置', 'Use default settings', '既定の設定に従う')) {
   const unique = new Map(models.map(model => [model.id, model]));
@@ -4986,7 +5010,7 @@ function adoptChatSessionId(v, payload) {
   const item = rows.find(row => row.key === previous);
   const destination = rows.find(row => row.key === payload.sessionId);
   v.autoDraft?.rekey(payload.sessionId);
-  v.sessionId = payload.sessionId; v.modelState = null; v.transcriptModel = null; v.modelChecked = 0;
+  v.sessionId = payload.sessionId; v.modelState = null; v.transcriptModel = null; v.modelReads = null;
   if (item && payload.handoff) {
     const named = listedConversation(previous, rows);
     const stage = destination || { key:payload.sessionId, name:named.name, titleSource:named.titleSource, titleUpdatedAt:named.titleUpdatedAt, origin:'user' };
