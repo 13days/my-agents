@@ -121,7 +121,7 @@ group('panel', [
   ['themes','GET','themes','列出面板主题、多语言名称、明暗模式、可选的预览色 preview 和公共配色标记 palette','','read'],
   ['network','GET','panel-network','读取当前面板的局域网监听、重启能力及任务阻塞状态（单机可用）','','owner'],
   ['enable-lan','POST','panel-network','主人确认开启当前面板局域网访问，持久化并空闲重启；其他设备仍需登录','enabled: true','owner'],
-  ['login-link','POST','panel-access-link','为其他设备生成十分钟内可用一次的浏览器登录链接；仅本机监听时先启用局域网访问','machineId?','owner'],
+  ['login-link','POST','panel-access-link','为其他设备生成十分钟内可用一次的浏览器登录链接；仅本机监听时先启用局域网访问。签发超时检查直连，不中转登录凭证','machineId?','owner'],
   ['export','GET','export','导出配置包','?scope','owner'], ['import','POST','import','导入配置包','完整的配置包','owner'],
 ]);
 group('access', [
@@ -154,7 +154,7 @@ group('tags', [['list','GET','session-tags','列出标签、会话绑定和 AI �
 group('search', [['messages','GET','search','跨项目搜索历史问答','?q (必填), engine, before','read']]);
 group('jobs', [
   ['submit','POST','agent-jobs','后台启动或接续并返回持久任务标识。新任务默认使用原目录','prompt, messageId (重试键), sessionId?, engine?, machineId?, workspaceId?, cwd?, model?, worktree? (默认 false)','project'],
-  ['show','GET','agent-jobs/:id','读取指定任务的状态及会话链接','','project'],
+  ['show','GET','agent-jobs/:id','读取指定任务的状态、异常投递标记及会话链接','','project'],
   ['result','GET','agent-jobs/:id/result','读取指定一轮的答复、错误和产物','?messageId (默认首轮)','project'],
   ['events','GET','agent-jobs/:id/events','分页读取指定任务持久事件','?after (数字游标), limit','project'],
   ['input','POST','agent-jobs/:id/input','向同一运行中的任务补充消息','prompt, messageId, mode? (insert/queue/steer)','project'],
@@ -162,9 +162,9 @@ group('jobs', [
   ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors），对应网页「会话动态 → 子任务 / 监控」。规划步骤来自已加载的会话工具记录，上下文用量来自请求诊断','?localOnly=1','read'],
 ]);
 group('chat', [
-  ['start','POST','chat','启动会话并订阅 SSE。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, model?, effort? (Codex / Claude Code: low|medium|high|xhigh), cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
+  ['start','POST','chat','启动会话并订阅 SSE。控制连接异常时区分未投递与投递未知，不自动重发。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话','prompt, messageId, sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, model?, effort? (Codex / Claude Code: low|medium|high|xhigh), cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
   ['active','GET','chat/status','列出运行中会话 ID，面板主人可查询集群执行器、代理模式、控制连接和失联轮次 stopTarget','?cluster=1','read'], ['watch','GET','chat/:id/events','流式跟踪现有会话','?after=jobId:seq'],
-  ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息','prompt, messageId, mode?, jobId?'],
+  ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息，投递未知时先核对记录','prompt, messageId, mode?, jobId?, resumeIfClosed?'],
   ['stop','POST','chat/:id/stop','停止会话任务，可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次；失联执行器仅限面板主人且必须传三项','jobId?, messageId?, nativeAttached?'],
   ['permission','POST','chat/:id/permission','回答引擎的审批请求','id, behavior'],
   ['clear-pending','POST','chat/:id/clear-pending','清理待接收输入','ids[]'],
@@ -172,7 +172,7 @@ group('chat', [
 group('workspaces', [
   ['list','GET','workspaces','已配置的项目、机器和目录'],['save','PUT','workspaces','更新项目映射或默认目录','projects[], previousProjects? | directory | defaultMachine'],
   ['browse','GET','workspaces/directories','浏览执行机器文件夹','?machineId, path, hidden, offset'],
-  ['check','GET','workspaces/check','在指定机器上核对目录和原会话，连接失败时不切换机器','?machineId, workspaceId, path, sessionId, engine'],
+  ['check','GET','workspaces/check','在指定机器上核对目录和原会话，超时可经受信节点只读探测，不切换执行机','?machineId, workspaceId, path, sessionId, engine'],
   ['projects','GET','projects','已知的项目目录','','read'],['choose','POST','choose-folder','在面板所在电脑打开目录选择器'],
 ]);
 group('machines', [
@@ -180,7 +180,7 @@ group('machines', [
   ['provision','POST','nodes/provision','通过 SSH 接入机器','ssh, label?'],['remove','DELETE','nodes/:id','移除节点'],
   ['reconnect','POST','nodes/:id/reconnect','重新连接节点'],
 ]);
-group('cluster',[['status','GET','cluster','集群成员、选举与服务状态'],['transfer','POST','cluster/transfer','移交 IM 主节点','target']]);
+group('cluster',[['status','GET','cluster','集群成员、选举、服务状态和 diagnostics[].control 控制通道健康'],['transfer','POST','cluster/transfer','移交 IM 主节点','target']]);
 group('engines',[['list','GET','engines','当前可用引擎、机器与能力','','read'],['claude','GET','claude','Claude Code 安装状态'],['codex','GET','codex','Codex 安装状态']]);
 group('accounts', [
   ...['claude','codex'].flatMap(engine => [

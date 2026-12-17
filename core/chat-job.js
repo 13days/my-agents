@@ -29,6 +29,8 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
     else if (event === 'turn') queued.delete(id);
     else if (event === 'stopped' || event === 'end') { queued.clear(); open.clear(); }
     else if (event === 'done' || event === 'error') {
+      // A follow-up with no receipt must not finish the already-running turn.
+      if (data.delivery === 'unknown' && id && !open.has(id)) return;
       const finished = open.has(id) ? id : open.keys().next().value;
       queued.delete(finished);
       open.delete(finished);

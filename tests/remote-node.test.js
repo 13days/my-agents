@@ -579,3 +579,79 @@ test('lost relay acknowledgement aborts once per POST, then opens a circuit', as
   }
   assert.deepEqual([calls,aborts,relay.health().cooling],[2,2,true]);
 });
+
+
+test('cluster resumes reuse the last verified directory but the executor validates it again before launch', async t => {
+  const [a,b] = pairTransports(), peer = createPeer(a), worker = createPeer(b);
+  const registry = createRegistry(), engine = echoEngine();
+  const runtime = require('../node/execution-runtime').createExecutionRuntime();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'verified-resume-'));
+  const store = require('../core/run-store').createRunStore({dir});
+  const project = path.join(dir,'project'); fs.mkdirSync(project);
+  serveNode({ peer:worker, host:createLocalHost(), engines:[engine], id:'worker', runtime });
+  let probes=0;
+  worker.handle('host.resolveDir', ({dir}) => { probes++; return createLocalHost().resolveDir(dir); });
+  await attachRemoteNode({registry,peer,transport:'cluster',log:{warn(){}}});
+  const history = {ownerOf:()=>({node:'worker',project,engine:'echo'}),messages:()=>null,touch(){}};
+  const manager = createSessionManager({registry,history,runStore:store});
+  t.after(()=>{ manager.shutdown(); peer.close(); runtime.shutdown(); fs.rmSync(dir,{recursive:true,force:true}); });
+  const input={sessionId:'thread-on-node',prompt:'once'};
+  const {run}=await manager.start(input);
+  await until(()=>run.job.events.some(e=>e.event==='done'));
+  run.session.close(); await until(()=>run.job.closed);
+  manager.shutdown();
+  const restored = createSessionManager({registry, history, runStore:require('../core/run-store').createRunStore({dir})});
+  t.after(() => restored.shutdown());
+  const next = await restored.start(input);
+  await until(() => next.run.job.events.some(e => e.event === 'done'));
+  next.run.session.close(); await until(() => next.run.job.closed);
+  assert.equal(probes, 1, 'restored from the last successful open');
+  fs.rmdirSync(project);
+  await assert.rejects(restored.start(input), {status:400});
+  assert.equal(engine.opened.length,2);
+  assert.equal(probes,1,'no second preflight on an unchanged resume');
+});
+
+
+for (const acknowledged of [true, false]) test(`lost submit reply: accepted=${acknowledged} survives reattach without a second write`, async t => {
+  const runtime = require('../node/execution-runtime').createExecutionRuntime();
+  const registry = createRegistry(), engine = echoEngine(), events = [];
+  let writes = 0, active = '', accepted = 0;
+  engine.open = async options => {
+    engine.opened.push(options);
+    return {
+      ready: Promise.resolve(options.sessionId),
+      submit(id, input, steer, accept) { writes++; active = id; accept(); },
+      get currentId() { return active; }, get busy() { return !!active; }, pendingCount: 0,
+      close: options.onClosed, stop: options.onClosed,
+    };
+  };
+  async function connect(drop) {
+    const [a, b] = pairTransports(), send = b.send;
+    if (drop) b.send = text => {
+      const frame = JSON.parse(text);
+      if (frame.method === 'session.accepted' && !acknowledged) return;
+      if (frame.result?.currentId === 'once-only') return setImmediate(() => b.close());
+      send(text);
+    };
+    const peer = createPeer(a);
+    serveNode({peer:createPeer(b), host:createLocalHost(), engines:[engine], id:'worker', runtime});
+    await attachRemoteNode({peer, registry, transport:'cluster', log:{warn(){}}});
+    return peer;
+  }
+  t.after(() => { registry.node('worker')?.peer.close(); runtime.shutdown(); });
+  await connect(true);
+  const session = await registry.adapter('echo','worker').open({sessionId:'thread-on-node', cwd:os.tmpdir(),
+    emit:(event,data) => events.push({event,data}), onIdle(){}, onClosed(){}});
+  const sent = session.submit('once-only', {prompt:'run once'}, false, () => accepted++, true);
+  if (acknowledged) await sent;
+  else await assert.rejects(sent, {delivery:'unknown'});
+  assert.equal(events.filter(row => row.data.delivery === 'unknown').length, acknowledged ? 0 : 1);
+  assert.equal(session.busy, true);
+  active = '';
+  await connect(false);
+  assert.equal(session.busy, false);
+  assert.equal(accepted, 1);
+  assert.equal(writes, 1);
+  assert.equal(engine.opened.length, 1);
+});

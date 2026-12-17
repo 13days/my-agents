@@ -28,6 +28,7 @@ function createRunStore({ dir, now = Date.now }) {
   function indexRecord(row) {
     if (!row) return;
     if (row.messageId) messageIndex.set(row.messageId, row.id);
+    for (const mid of row.uncertainIds || []) messageIndex.set(mid, row.id);
     if (Array.isArray(row.messageIds)) for (const mid of row.messageIds) if (mid) messageIndex.set(mid, row.id);
     if (row.sessionId) {
       if (!sessionIndex.has(row.sessionId)) sessionIndex.set(row.sessionId, new Set());
@@ -42,6 +43,7 @@ function createRunStore({ dir, now = Date.now }) {
   }
   function deindexRecord(row) {
     if (!row) return;
+    for (const mid of row.uncertainIds || []) if (messageIndex.get(mid) === row.id) messageIndex.delete(mid);
     if (row.messageId && messageIndex.get(row.messageId) === row.id) messageIndex.delete(row.messageId);
     if (Array.isArray(row.messageIds)) for (const mid of row.messageIds) if (messageIndex.get(mid) === row.id) messageIndex.delete(mid);
     if (row.sessionId) { const set = sessionIndex.get(row.sessionId); if (set) { set.delete(row.id); if (!set.size) sessionIndex.delete(row.sessionId); } }
@@ -81,8 +83,15 @@ function createRunStore({ dir, now = Date.now }) {
       } finally { fs.closeSync(fd); }
       const current = records.get(id);
       const doneState = data.isError ? 'failed' : data.terminalInterrupted ? 'cancelled' : data.terminalTakeover ? 'unknown' : 'completed';
-      const state = event === 'input' || event === 'turn' ? 'running' : event === 'done' ? doneState : event === 'error' ? 'failed' : event === 'stopped' ? 'cancelled' : event === 'end' && !TERMINAL.has(current.state) ? 'unknown' : current.state;
-      if (state !== current.state) update(id, { state });
+      const state = event === 'input' || event === 'turn' ? 'running' : event === 'done' ? doneState : event === 'error' ? (data.delivery === 'unknown' ? 'unknown' : 'failed') : event === 'stopped' ? 'cancelled' : event === 'end' && !TERMINAL.has(current.state) ? 'unknown' : current.state;
+      // Reserve lost receipts separately: they block duplicate submissions but
+      // are not proof of acceptance. Replayed input resolves only its own id.
+      if (event === 'error' && data.delivery === 'unknown' && messageId) {
+        update(id, { state, delivery: 'unknown', uncertainIds: [...new Set([...(current.uncertainIds || []), messageId])] });
+      } else if (['input', 'turn', 'done'].includes(event) && current.uncertainIds?.includes(messageId)) {
+        const uncertainIds = current.uncertainIds.filter(mid => mid !== messageId);
+        update(id, { state, uncertainIds, delivery: uncertainIds.length ? 'unknown' : undefined });
+      } else if (state !== current.state) update(id, { state });
       return row.seq;
     } };
     journals.set(id, value); return value;

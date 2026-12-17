@@ -15,9 +15,19 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, resolveToolModel = null, runStore = null, remoteOwner = null, log = console }) {
   const runs = new Map(), resumingInputs = new Map();
   const aliases = new Map(), handoffAliases = new Set(), preparations = new Map();
+  // Only successful opens establish canonical directories. Never reuse a hint
+  // supplied by the browser or a failed preparation as a verified path.
+  const verified = new Map();
+  function rememberDirectory(meta) {
+    if (!meta?.sessionId || !meta.cwd || meta.node === 'local') return;
+    verified.delete(meta.sessionId);
+    verified.set(meta.sessionId, { node:meta.node, engine:meta.engine, cwd:meta.cwd });
+    if (verified.size > 500) verified.delete(verified.keys().next().value);
+  }
   runStore?.recover();
   for (const row of runStore?.list() || []) {
     if (!row.sessionId) continue;
+    if (verified.size < 500 && !verified.has(row.sessionId)) rememberDirectory(row.jobMeta);
     const handoff = row.jobMeta?.handoff;
     for (const source of [row.requestedId, handoff?.previousSessionId]) {
       if (!source || aliases.has(source)) continue;
@@ -115,7 +125,11 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     preparations.set(preparingId, preparation);
     prepared?.(record);
     try { return await startActual(input, turn, record, preparation, resumeFrom, authorizeLocation, agentRequest || authorizeLocation ? null : nativeHandoff); }
-    catch (error) { if (record) runStore.update(record.id, { state: preparation.controller.signal.aborted ? 'cancelled' : 'failed', error: error.message }); throw error; }
+    catch (error) {
+      if (record) runStore.update(record.id, { state: preparation.controller.signal.aborted ? 'cancelled' : error.delivery === 'unknown' ? 'unknown' : 'failed',
+        error: error.message, ...(error.delivery && {delivery:error.delivery}) });
+      throw error;
+    }
     finally { preparations.delete(preparingId); }
   }
   async function startActual(input, turn, record, preparation, resumeFrom, authorizeLocation, nativeHandoff) {
@@ -127,6 +141,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const location = resolveLocation ? await resolveLocation(input, owner) : null;
     if (authorizeLocation) await authorizeLocation(location, owner, requested, engineId);
     const nodeId = location?.node || owner?.node || input.node || 'local';
+    if (record) runStore.update(record.id, { node:nodeId, machineId:location?.machineId || (nodeId === 'local' ? undefined : nodeId), engine:engineId });
     await ensureNode(nodeId);
     const engine = registry.adapter(engineId, nodeId);
     if (!engine) throw httpError(400, `节点 ${nodeId} 上没有引擎：${engineId}`);
@@ -134,8 +149,11 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const cancelled = () => { if (preparation.controller.signal.aborted) throw httpError(409, '任务准备已取消，未开始执行'); };
     cancelled();
     const directory = location?.cwd || owner?.project || input.cwd;
+    const saved = requested && verified.get(requested);
+    const reuse = host.validatesResumeDir && !location?.handoff && !input.switchMachine && !input.worktree &&
+      owner?.node === nodeId && saved?.node === nodeId && saved.engine === engineId && saved.cwd === directory;
     let cwd;
-    try { cwd = await host.resolveDir(directory); }
+    try { cwd = reuse ? saved.cwd : await host.resolveDir(directory); }
     catch (error) {
       cancelled();
       // Only a directory validation failure warrants changing the project mapping.
@@ -165,7 +183,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     // Engines that discover their own ids treat unknown ids as new sessions.
     let known = !location?.handoff && !!requested && await engine.owns(requested);
     cancelled();
-    if (resumeFrom && !known) throw httpError(409, '暂时无法接续原会话，消息尚未投递。请核对执行机器后重试');
+    if ((reuse || resumeFrom) && !known) throw Object.assign(httpError(409, '暂时无法接续原会话，消息尚未投递。请核对执行机器后重试'), { delivery: 'not_sent' });
     // A resumed session keeps its original directory; only fresh tasks isolate.
     let worktree = location?.handoff && (location.handoff.from !== location.handoff.to || location.cwd !== owner?.project) ? null : owner?.worktree || null;
     if (!known && (!owner || location?.handoff) && !worktree && input.worktree === true) {
@@ -262,6 +280,8 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       session.submit(turn.messageId, turn, false);
       realId = await Promise.race([session.ready, new Promise((_, reject) => setTimeout(() => reject(httpError(503, `${engine.meta.label} 启动超时（${Math.round(readyTimeoutMs / 1000)} 秒内未创建会话）`)), readyTimeoutMs).unref?.())]);
     } catch (e) {
+      const pending = buffered.find(([event, data]) => event === 'error' && data.delivery === 'unknown' && data.messageId === turn.messageId);
+      if (pending) throw Object.assign(httpError(503, pending[1].error), { delivery: 'unknown' });
       session.stop();
       throw e.status ? e : httpError(503, e.message);
     } finally { preparation.controller.signal.removeEventListener('abort', cancelLaunch); }
@@ -274,6 +294,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     history.touch(realId, { engine: engineId, node: host.id, ...(location?.machineId ? { machineId: location.machineId } : {}), cwd, worktree, workspaceId: location?.workspaceId, handoff: location?.handoff, prompt: turn.prompt, created: !known });
 
     const jobMeta = { ...(resumeFrom && { resumedFrom: resumeFrom }), conversationId: record?.conversationId || realId, ...(session.proxyMode && {proxyMode:session.proxyMode}), routed: !!session.routed, nativeAttached: !!session.nativeAttached, engine: engineId, node: host.id, machineId: location?.machineId, workspaceId: location?.workspaceId, handoff: location?.handoff, cwd, worktree, effort: session.nativeAttached ? '' : effort, model: session.nativeAttached ? '' : model, requestedModel: session.retainedModel !== undefined && requestedModel ? model : requestedModel, sessionId: realId, jobId: record?.id || crypto.randomUUID() };
+    rememberDirectory(jobMeta);
     if (record) runStore.update(record.id, { state: 'running', sessionId: realId, engine: engineId, node: host.id, jobMeta });
     const job = createChatJob(jobMeta, { journal: record ? runStore.journal(record.id) : null });
     run = { id: realId, engine: engineId, node: host.id, job, session, closed, baseHistory, baseMessages: baseHistory?.messages || [], stopped: false, requestedId: requested };

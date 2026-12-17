@@ -11,6 +11,7 @@ const receipt = row => ({
   ...(row.parentRunId ? { parentRunId: row.parentRunId } : {}),
   ...(row.rootRunId ? { rootRunId: row.rootRunId } : {}),
   ...(row.kind && row.kind !== 'foreground' ? { kind: row.kind } : {}),
+  ...(row.delivery && { delivery: row.delivery }),
   updatedAt: row.updatedAt, error: row.error || row.reason || undefined,
 });
 function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, runs, machineId, readBody, sendJSON, connectionInfo, routes = () => null, forwardAccess = null, capabilitiesContext = null }) {
@@ -244,7 +245,7 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
     if (op.name==='jobs.show') return display(200,{...receipt(row),progress:await summarizeProgress(row)});
     if (op.name==='jobs.result') {
       const id=url.searchParams.get('messageId') || row.messageId;
-      if (id!==row.messageId && !row.messageIds?.includes(id)) throw fail(404,'此任务没有该轮消息');
+      if (id!==row.messageId && !row.messageIds?.includes(id) && !row.uncertainIds?.includes(id)) throw fail(404,'此任务没有该轮消息');
       let text='', artifacts=[], error=row.error, truncated=false, finished=false;
       const max=256*1024;
       for await (const event of runs.eventRows(row.id)) {
@@ -262,7 +263,8 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
           finished=true;error=data.error||error;artifacts=data.replyArtifacts||[];
         }
       }
-      return display(200,{...receipt(row),messageId:id,finished,text,artifacts,error,truncated});
+      const delivery = row.uncertainIds?.includes(id) ? 'unknown' : id === row.messageId && !row.uncertainIds?.length ? row.delivery : undefined;
+      return display(200,{...receipt(row),messageId:id,delivery,finished,text,artifacts,error,truncated});
     }
     if (op.name==='jobs.input') {
       const input=await body(req,30*1024*1024);

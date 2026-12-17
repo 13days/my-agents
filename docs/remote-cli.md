@@ -245,3 +245,13 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 控制连接断开后，先查看执行机的会话历史和运行状态，不要重发原输入。仅当执行器返回 `stopTarget` 时，面板主人可以用 `chat stop`（`POST /api/chat/:id/stop`）提交原样的 `jobId`、`messageId` 和 `nativeAttached:false`。轮次变化、原面板重连或外部终端会话均拒绝此操作。`stopped:false` 时先刷新状态。其他面板不会接管输入和审批，原控制面板重连后恢复事件。
 
 新集群节点从本机已授权账号池生成代理环境。内置 Codex 订阅桥需来源面板升级并完成一次同步；第三方回环服务仍依赖来源机器。旧进程、普通 SSH/WS 节点可能继续使用转发。凭证续期仍受集群多数派约束。转发连续两次未确认时冷却 60 秒。HTTP 422 提示“投递结果未知”时，应先核对会话记录，不要自动重试；这不是额度耗尽的证据。
+
+### 节点在线但操作超时
+
+`my-agents remote cluster status`（`GET /api/cluster`）的 `diagnostics[].control` 提供最近 RPC 确认时间 `lastAckAt`、耗时 `latencyMs`、连续失败次数 `failures`、最近超时的方法及时间 `lastProbe`、`lastProbeAt`、主动断开时间 `lastResetAt` 和最近一次成功只读中转 `lastVia`、`lastViaAt`。时间戳为毫秒；首次确认前 `lastAckAt` 为 0。WebSocket 在线不等于业务请求能及时返回。
+
+新版集群每 10 秒检查一次控制请求，连续两次超时会断开并重拨。启动前的读取或 `panel login-link` 签发超时会立即检查连接。登录链接仍只由目标面板签发，不经第三台机器中转，也不自动重发；恢复后重新点击「复制登录链接」。
+
+`workspaces check` 和启动准备中的目录、会话存在性和终端状态查询可经受信的非见证成员转发一跳。执行机不变；任务查找、启动、输入、工作区创建和审批不经第三方重放。同机同目录续聊可复用上次启动记录，新进程启动前仍在执行机核验路径。
+
+`chat start` 返回 `delivery:not_sent` 表示准备探测未通过，恢复后可用新 `messageId` 提交原输入。`delivery:unknown` 表示启动、接续或提交未获确认；先用 `jobs list`、会话历史和运行状态核对，不能仅因超时再次发送。已进入事件流时，查看对应 `error` 事件；`chat send` 补充输入也可能收到投递状态。后台任务用 `jobs show` 查看异常投递标记，或用 `jobs result` 指定 `--message-id` 核对该轮。网页沿用自动草稿恢复规则，不会后台重发。

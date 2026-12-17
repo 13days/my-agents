@@ -36,7 +36,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     machineRestart: false,
   };
   peer.handle('hello', () => ({
-    runtimeCapabilities: { reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
+    runtimeCapabilities: { validatesResumeDir: !!runtime, reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
     ...(typeof host.lanOrigin === 'function' ? { lanOrigin: host.lanOrigin() || '' } : {}),
     engines: engines.map(engine => {
       let cli = null;
@@ -82,6 +82,8 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     const effort = require('../core/reasoning-effort').sessionEffort(name, requestedEffort);
     if (nativeOnly && !await engineOf(name).nativeSessionAvailable?.(sessionId)) throw new Error('原终端会话已退出或切换，未另起执行进程');
     if (sessions.has(sid) && !runtime?.record(ownerId, sid)?.closed) return { proxyMode: sessions.get(sid).proxyMode, routed: !!sessions.get(sid).routed, nativeAttached: !!sessions.get(sid).nativeAttached };
+    const directory = await host.resolveDir(cwd);
+    if (runtime && resume && directory !== cwd) throw Object.assign(Error('原会话工作目录已变化，请重新核对路径'), {status:400});
     await beforeOpen(sessionId, { engine: name });
     runtime?.claim(ownerId, sid, { engine: name, sessionId, cwd, model, effort });
     const engine = engineOf(name);
@@ -102,7 +104,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
         if (codexPath) routeEnv.MY_AGENTS_CODEX_BASE = url + codexPath;
       } else routeEnv = null;
       session = await engine.open({
-        host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: host.resolveDir(cwd), effort, model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
+        host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: directory, effort, model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
         emit: (event, data) => notify('session.event', { event, data }),
         onIdle: () => notify('session.idle'),
         onClosed: () => { if (!runtime) sessions.delete(sid); notify('session.closed'); },
@@ -116,7 +118,12 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   peer.handle('session.submit', ({ sid, turnId, input, steer, accept }) => {
     const session = sessions.get(sid);
     if (!session) throw Object.assign(new Error('节点上的会话已结束'), { status: 404 });
-    session.submit(turnId, input, !!steer, accept ? () => peer.notify('session.accepted', { sid, turnId, state: state(session) }) : undefined);
+    session.submit(turnId, input, !!steer, accept ? () => {
+      // Acceptance can precede the queue updating currentId. The reply or
+      // reattach snapshot carries the authoritative post-submit state.
+      if (runtime) runtime.emit(ownerId, sid, 'session.accepted', { sid, turnId });
+      else peer.notify('session.accepted', { sid, turnId, state: state(session) });
+    } : undefined);
     return state(session);
   });
   if (runtime) peer.handle('session.find', ({ engine, sessionId }) => {

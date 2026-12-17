@@ -18,7 +18,7 @@ const probeLabels = {
 // `pin` fixes the id/label for nodes the hub launched itself (saved SSH nodes).
 // `routing` lets remote engines use the hub's proxy: { target: proxy URL, engines: { [id]: options => env | null } }.
 // A hook with `accounts = false` routes without offering the hub's account picker.
-async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, routing = null, log = console }) {
+async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead = null, pin = null, routing = null, log = console }) {
   const info = { ...await peer.call('hello', {}, { timeout: 15000 }), ...(pin?.id ? { id: pin.id } : {}), ...(pin?.label ? { label: pin.label } : {}) };
   const id = String(info?.id || '').trim();
   if (!/^[\w.-]{1,64}$/.test(id) || id === 'local') throw new Error(`节点名称无效：${id || '(空)'}`);
@@ -32,26 +32,33 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
   // Only retry reads before submission. A recovering executor rebinds connection.peer
   // after hello. Never replay open, createWorktree or submit on an ambiguous failure.
   async function probe(method, params) {
-    const timeouts = [8000, 12000, 20000];
+    const recover = transport === 'cluster' && info.runtimeCapabilities?.sessionRecovery && recoverRead;
+    const timeouts = recover ? [3500, 6000] : [8000, 12000, 20000];
     for (const [attempt, timeout] of timeouts.entries()) {
-      try { return await connection.peer.call(method, params, { timeout }); }
+      const link = connection.peer;
+      try { return await link.call(method, params, { timeout }); }
       catch (error) {
         const dropped = error.code === 'NODE_DISCONNECTED' || error.message === '节点连接已断开';
         if (!dropped && error.code !== 'NODE_TIMEOUT' && !error.message?.startsWith('节点响应超时：')) throw error;
         if (attempt === timeouts.length - 1 || (connection.peer.closed && !info.runtimeCapabilities?.sessionRecovery)) {
           const reason = dropped ? '连接中断' : '响应超时';
-          throw Object.assign(new Error(`执行机器「${info.label || id}」${reason}，未能确认${probeLabels[method]}。请等待连接恢复后重试`, { cause: error }), { status: 503 });
+          throw Object.assign(new Error(`执行机器「${info.label || id}」${reason}，未能确认${probeLabels[method]}。本次消息未投递，请等待连接恢复后重试`, { cause: error }), { status: 503, delivery: 'not_sent' });
         }
+        const result = recover && !dropped ? await recover(id, link, method, params) : undefined;
+        // Even if a neighbour answered, wait for the direct executor to bind
+        // before sending any session mutations. False is a valid read result.
         if (connection.peer.closed) {
           const deadline = Date.now() + 5000;
           while (connection.peer.closed && Date.now() < deadline) await wait(100);
-        } else if (!dropped) await wait(500 * (attempt + 1));
+        } else if (!dropped && result === undefined) await wait(500 * (attempt + 1));
+        if (result !== undefined && !connection.peer.closed) return result;
       }
     }
   }
   const host = {
     id, label: info.label || id, platform: info.platform, remote: true,
     homeDir: () => info.home || '~',
+    validatesResumeDir: transport === 'cluster' && info.runtimeCapabilities?.validatesResumeDir === true,
     resolveDir: dir => probe('host.resolveDir', { dir }),
     listDirectories: options => connection.peer.call('host.listDirectories', options),
     createWorktree: info.worktrees ? async (dir, options = {}) => {
@@ -126,7 +133,14 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
           opened = await connection.peer.call('session.open', { sid, engine: engine.id, sessionId: options.sessionId, resume: options.resume, cwd: options.cwd, model: options.model, effort: options.effort, useAccountModel: options.useAccountModel, nativeOnly, ...(plan ? { proxyPlan: plan } : {}), ...(env ? { routeEnv: env } : {}) }, { timeout: 60000 });
           }
         }
-        catch (e) { sessions.delete(sid); throw e; }
+        catch (e) {
+          sessions.delete(sid);
+          if (e.code === 'NODE_TIMEOUT' || e.code === 'NODE_DISCONNECTED') {
+            e.delivery = 'unknown';
+            e.message += '；执行器启动或接续结果未知，请先核对任务，未自动重发';
+          }
+          throw e;
+        }
         const send = (method, params = {}) => connection.peer.call(method, { sid, ...params }).catch(e => { if (!done) options.emit('warning', { warning: `${host.label}：${e.message}` }); });
         return {
           ready, proxyMode: opened?.proxyMode, routed: !!opened?.routed, nativeAttached: !!opened?.nativeAttached,
@@ -137,16 +151,31 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
             if (proxy.state.currentId) proxy.state.pendingCount++; else proxy.state.currentId = turnId;
             proxy.state.busy = true;
             let accepted = false;
-            if (onAccept) proxy.accepts.set(turnId, () => { accepted = true; onAccept(); });
+            const confirm = !!onAccept || !!info.runtimeCapabilities?.sessionRecovery;
+            if (confirm) proxy.accepts.set(turnId, () => { accepted = true; onAccept?.(); });
             // A rejected turn (e.g. images sent to a native terminal) must end that turn, not look like a retry.
-            const delivery = connection.peer.call('session.submit', { sid, turnId, input, steer, accept: !!onAccept }).then(state => { if (state) Object.assign(proxy.state, state); }, e => {
-              proxy.accepts.delete(turnId);
-              if (proxy.state.currentId === turnId) { proxy.state.currentId = ''; proxy.state.busy = proxy.state.pendingCount > 0; } else proxy.state.pendingCount = Math.max(0, proxy.state.pendingCount - 1);
+            const delivery = connection.peer.call('session.submit', { sid, turnId, input, steer, accept: confirm }).then(state => {
+              if (!onAccept) proxy.accepts.delete(turnId);
+              if (state) Object.assign(proxy.state, state);
+            }, e => {
+              if (e.code === 'NODE_TIMEOUT' || e.code === 'NODE_DISCONNECTED') {
+                // A sequenced acceptance is authoritative even if the RPC reply was lost.
+                if (accepted) return;
+                e.delivery = 'unknown';
+                e.message += '；投递结果未知，请先核对会话，未自动重发';
+              }
+              // Retain callbacks and optimistic state for replay on a recoverable link.
+              if (!e.delivery || !info.runtimeCapabilities?.sessionRecovery) {
+                proxy.accepts.delete(turnId);
+                if (proxy.state.currentId === turnId) { proxy.state.currentId = ''; proxy.state.busy = proxy.state.pendingCount > 0; }
+                else proxy.state.pendingCount = Math.max(0, proxy.state.pendingCount - 1);
+              }
               if (waitForDelivery && !accepted && (e.status === 404 || e.status === 410)) {
                 if (e.status === 404) proxy.closed();
                 throw inputClosed();
               }
-              if (!done) options.emit('error', { messageId: turnId, error: `${host.label}：${e.message}` });
+              if (!done) options.emit('error', { messageId: turnId, error: `${host.label}：${e.message}`, ...(e.delivery && {delivery:e.delivery}) });
+              if (e.delivery === 'unknown') proxy.rejectReady(e);
               if (waitForDelivery) throw e;
             });
             if (waitForDelivery) return delivery;
@@ -162,9 +191,14 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', pin = null, 
     }, id);
   }
 
-  if (saved) for (const [sid, proxy] of sessions) {
-    try { await peer.call('session.attach', { sid, after: proxy.lastSeq || 0 }); }
-    catch (error) { proxy.options.emit('warning', { kind: 'recovery_unknown', warning: error.message }); proxy.closed(); }
+  if (saved) for (const [sid, proxy] of [...sessions]) {
+    try {
+      const snapshot = await peer.call('session.attach', { sid, after: proxy.lastSeq || 0 });
+      if (connection.peer !== peer || peer.closed) break;
+      if (snapshot.state) Object.assign(proxy.state, snapshot.state);
+      if (snapshot.closed) proxy.closed();
+    }
+    catch (error) { if (connection.peer !== peer || peer.closed) break; proxy.options.emit('warning', { kind: 'recovery_unknown', warning: error.message }); proxy.closed(); }
   }
   peer.onClose(() => {
     if (connection.peer !== peer) return;

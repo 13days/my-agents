@@ -3514,11 +3514,17 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(res, 201, { path: auth.issueAccessLink(), lanOrigin, machineId: selfId });
       }
       const member = clusterConfig?.members?.find(m => m.id === targetId && !m.witness);
-      if (!member || !clusterNetwork?.peer(targetId)) return sendJSON(res, 409, { error: `目标电脑「${member?.label || targetId}」当前未连接，无法签发登录链接` });
+      const link = clusterNetwork?.peer(targetId);
+      if (!member || !link) return sendJSON(res, 409, { error: `目标电脑「${member?.label || targetId}」当前未连接，无法签发登录链接` });
       try {
-        const remote = await clusterNetwork.call(targetId, 'panel.accessLink', {}, { timeout: 8000 });
+        const remote = await link.call('panel.accessLink', {}, { timeout: 8000 });
         return sendJSON(res, 201, { path: remote.path, lanOrigin: remote.lanOrigin || member.url || '', machineId: targetId });
       } catch (error) {
+        if (error.code === 'NODE_TIMEOUT') {
+          // Check the original link only. Never relay or replay a credential request.
+          clusterNetwork.recoverRead(targetId, link, 'panel.accessLink').catch(() => {});
+          return sendJSON(res, 502, { error: `「${member.label || targetId}」签发登录链接超时，正在检查直连，请稍后重新复制` });
+        }
         return sendJSON(res, 502, { error: `无法从「${member.label || targetId}」生成登录链接：${error.message}` });
       }
     }
@@ -3977,7 +3983,7 @@ const server = http.createServer(async (req, res) => {
         return subscribeChat(run, req, res, url);
       } catch (e) {
         if (!e.status) console.warn('会话启动失败：', e.message);
-        return sendJSON(res, e.status || 400, { error: e.message });
+        return sendJSON(res, e.status || 400, { error: e.message, ...(e.delivery && {delivery:e.delivery}) });
       } finally { pendingChatInputs--; }
     }
 
@@ -4687,7 +4693,7 @@ async function attachClusterRuntime(id, peer) {
       try {
         if (!activePeer || activePeer.closed) throw new Error('集群执行连接正在重连');
         require('./node/relay').serveRelay({ peer: activePeer, target: runtimeRouting.target });
-        return await require('./node/remote').attachRemoteNode({ peer: activePeer, registry, transport: 'cluster', pin: { id, label: member?.label || id }, routing: runtimeRouting });
+        return await require('./node/remote').attachRemoteNode({ peer: activePeer, registry, transport: 'cluster', recoverRead: clusterNetwork.recoverRead, pin: { id, label: member?.label || id }, routing: runtimeRouting });
       } catch (error) { if (attempt === 2) throw error; await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1))); }
     }
   })();

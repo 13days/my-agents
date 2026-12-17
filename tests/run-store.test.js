@@ -41,3 +41,20 @@ test('detached terminal attachments retain outstanding inputs without requeueing
   assert.ok(restored.hasMessage('waiting-id'));
   assert.ok(restored.journal(row.id).read().some(entry => entry.event === 'input' && entry.data.id === 'waiting-id'));
 });
+
+
+test('unknown follow-up is reserved across restart without claiming acceptance', t => {
+  const dir = fixture(t), store = createRunStore({dir});
+  const row = store.begin({}, {messageId:'initial-message', prompt:'original'});
+  const journal = store.journal(row.id);
+  const job = createChatJob({jobId:row.id}, {journal});
+  job.publish('input', {id:'initial-message', prompt:'original'});
+  job.publish('error', {messageId:'lost-reply', delivery:'unknown', error:'disconnected'});
+  assert.deepEqual(job.openTurns(), ['initial-message']);
+  job.publish('end', {});
+  const restored = createRunStore({dir});
+  assert.equal(restored.byId(row.id).state, 'unknown');
+  assert.equal(restored.byId(row.id).delivery, 'unknown');
+  assert.equal(restored.acceptedByJob(row.id, 'lost-reply'), false);
+  assert.throws(() => restored.begin({}, {messageId:'lost-reply'}), {status:409});
+});

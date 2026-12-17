@@ -159,3 +159,92 @@ test('the side that accepted a connection redials after it drops instead of wait
   await until(() => z.connected().length === 0);
   await until(() => a.connected().length === 1 && z.connected().length === 1);
 });
+
+
+test('a stalled RPC link with a live socket uses one trusted read hop and redials without replaying writes', async t => {
+  const members = [{id:'a'},{id:'b'},{id:'c'},{id:'w',witness:true}], servers=[], networks=[];
+  t.after(()=>{ networks.forEach(n=>n.stop()); servers.forEach(s=>s.close()); });
+  for (const member of members) {
+    const server=http.createServer(); servers.push(server);
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    member.url=`http://127.0.0.1:${server.address().port}`;
+  }
+  for (const [i,m] of members.entries()) {
+    const net=createClusterNetwork({token:'control-test',selfId:m.id,members,retryMs:20,controlTimeout:60});
+    networks.push(net); servers[i].on('upgrade',(...args)=>net.upgrade(...args));
+  }
+  const [a,b,c,w]=networks;
+  let writes=0;
+  b.handle('host.resolveDir',(source,{dir})=>source+dir);
+  b.handle('session.submit',()=>++writes);
+  for (const [i, network] of networks.entries()) {
+    network.start();
+    await until(() => networks.slice(0, i + 1).every(n => n.connected().length === 3) &&
+      networks.slice(i + 1).every(n => n.connected().length === i + 1));
+  }
+  const direct=a.peer('b');
+  b.peer('a').handle('cluster.controlPing',()=>new Promise(()=>{}));
+  const params={target:'b',method:'host.resolveDir',params:{dir:'/project'}};
+  await assert.rejects(w.call('c','cluster.readProbe',params),{status:403});
+  await assert.rejects(a.call('c','cluster.readProbe',{...params,method:'session.submit'}),{status:403});
+  for (const method of ['session.find','panel.accessLink','session.open','session.permission','host.createWorktree']) {
+    await assert.rejects(a.call('c','cluster.readProbe',{...params,method}), {status:403});
+  }
+  assert.equal(writes,0);
+  assert.equal(await a.recoverRead('b',direct,params.method,params.params),'c/project');
+  await until(()=>a.peer('b') && a.peer('b')!==direct);
+  assert.equal(await a.call('b','host.resolveDir',params.params),'a/project');
+  assert.equal(a.status().find(r=>r.id==='b').control.lastVia,'c');
+});
+
+
+test('stalled direct directory probe resumes on the new owner connection exactly once', async t => {
+  const {serveNode} = require('../node/agent'), {attachRemoteNode} = require('../node/remote');
+  const registry = require('../core/registry').createRegistry({defaultEngine:'echo'});
+  const runtime = require('../node/execution-runtime').createExecutionRuntime();
+  const members = [{id:'a'}, {id:'b'}, {id:'c'}], servers = [], networks = [], writes = [];
+  const host = {homeDir:() => '/', resolveDir:dir => dir};
+  let direct, probes = 0;
+  t.after(() => { networks.forEach(n => n.stop()); servers.forEach(s => s.close()); runtime.shutdown(); });
+  for (const item of members) {
+    const server = http.createServer(); servers.push(server);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    item.url = `http://127.0.0.1:${server.address().port}`;
+  }
+  for (const [i, item] of members.entries()) {
+    const network = createClusterNetwork({token:'probe-test', selfId:item.id, members, retryMs:30, controlTimeout:200,
+      onPeer(from, peer) {
+        if (item.id === 'a' && from === 'b') {
+          return attachRemoteNode({peer, registry, transport:'cluster', recoverRead:network.recoverRead, log:{warn(){}}});
+        }
+        if (item.id !== 'b') return;
+        const engine = {id:'echo', meta:{label:'Echo'}, capabilities:{sessionId:'assigned'}, owns:() => true,
+          open(options) {
+            writes.push(['open', from, peer === direct, options.cwd]);
+            return {ready:Promise.resolve(options.sessionId), submit(id, input, steer, accept) {
+              writes.push(['submit', from, peer === direct, input.prompt]); accept?.(); options.emit('done', {});
+            }, close:options.onClosed, stop:options.onClosed};
+          }};
+        serveNode({peer, host, engines:[engine], runtime, ownerId:from, id:item.id});
+        if (from === 'c') peer.handle('host.resolveDir', ({dir}) => { probes++; return dir; });
+      }});
+    networks.push(network); servers[i].on('upgrade', (...args) => network.upgrade(...args));
+  }
+  const [a,b] = networks;
+  // Dial in one direction so the test never selects a short-lived duplicate.
+  networks[0].start();
+  await until(() => registry.node('b') && a.peer('c'));
+  networks[1].start();
+  await until(() => b.peer('c') && networks[2].peer('b'));
+  direct = b.peer('a');
+  const stalled = () => new Promise(() => {});
+  direct.handle('host.resolveDir', stalled).handle('cluster.controlPing', stalled);
+  const manager = require('../core/session-manager').createSessionManager({registry,
+    history:{ownerOf:() => ({node:'b', project:'/project', engine:'echo'}), messages:() => null, touch(){}}});
+  t.after(() => manager.shutdown());
+  const {run} = await manager.start({sessionId:'project-thread', prompt:'once'});
+  await until(() => run.job.events.some(e => e.event === 'done'));
+  assert.equal(probes, 1);
+  assert.deepEqual(writes, [['open','a',false,'/project'],['submit','a',false,'once']]);
+  assert.ok(a.status().find(row => row.id === 'b').control.lastResetAt);
+});

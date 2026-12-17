@@ -38,6 +38,7 @@ test('three real isolated server processes expose build identity and connect the
   await sleep(150);
  }
  assert.ok(states?.every(s => s.quorum?.online === 3 && s.hasQuorum && s.members.every(m => m.runtimeConnected && m.build?.protocolVersion === 2)), 'real cluster runtimes did not finish connecting: ' + JSON.stringify({ states: states?.map(s => ({node:s.nodeId,leader:s.leader,quorum:s.quorum,members:s.members?.map(m=>({id:m.id,runtime:m.runtimeConnected,build:m.build}))})),errors }));
+ assert.ok(states.every(s => s.diagnostics.length === 2 && s.diagnostics.every(row => Number.isInteger(row.control?.failures))));
  for (const port of ports) { const response = await fetch(`http://127.0.0.1:${port}/api/health`), health = await response.json(); assert.equal(health.ready, true); assert.ok(Array.isArray(health.restartBlockers)); assert.equal(health.build.protocolVersion, 2); }
  const project = path.join(dir, ids[1], 'claude', 'projects', 'remote');
  fs.mkdirSync(project, { recursive: true });
