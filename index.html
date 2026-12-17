@@ -1238,6 +1238,7 @@ function createConversationSearch() {
 <script src="/session-library.js"></script>
 <script src="/chat-timeline.js"></script>
 <script src="/chat-window.js"></script>
+<script src="/chat-drafts.js"></script>
 <script src="/chat-actions.js"></script>
 <script src="/chat-insights.js"></script>
 <script src="/reports-ui.js"></script>
@@ -2347,6 +2348,7 @@ function editSession(item, action) {
         sessionVisitHistory.updateId(id, null);
         localStorage.removeItem('panel-link-history:' + id);
         state.items = state.items.filter(it => it.key !== id);
+        view?.autoDraft?.dispose(); globalThis.ChatDrafts?.remove(id);
         chatPageCache.delete(id);
         if (sessionNavigation?.current === id) sessionNavigation.current = '';
       }
@@ -4956,6 +4958,7 @@ function observeChatLayout(box) {
   chatScrollObserver.observe(box.firstElementChild);
 }
 const chatPageCache = new Map();
+globalThis.addEventListener?.('pagehide', () => chatView?.autoDraft?.capture());
 const sessionIdAliases = new Map();
 let sessionNavigation = null;
 function retainStartingChats(items) {
@@ -4975,6 +4978,7 @@ function adoptChatSessionId(v, payload) {
   const rows = state.type === 'sessions' ? state.items : sessionNavigation?.items || [];
   const item = rows.find(row => row.key === previous);
   const destination = rows.find(row => row.key === payload.sessionId);
+  v.autoDraft?.rekey(payload.sessionId);
   v.sessionId = payload.sessionId; v.modelState = null; v.transcriptModel = null; v.modelChecked = 0;
   if (item && payload.handoff) {
     const named = listedConversation(previous, rows);
@@ -5041,6 +5045,7 @@ function rememberChatPage() {
   if (confirmation && !confirmation.hidden) $('#chat-native-queue [data-queue-cancel]')?.click();
   const actions = $('#chat-toolbar > .chat-top-actions');
   if (actions) $('.chat-settings').prepend(actions);
+  chatView.autoDraft?.capture();
   const key=chatView.sessionId||'__draft__',box=$('#chat-messages');
   // A POST must receive its session ID before we can detach and resume by GET.
   const run = chatView.run;
@@ -5937,6 +5942,10 @@ function renderChat(position = null) {
   };
   $('#chat-form').onsubmit = e => { e.preventDefault(); return submitChat(); };
   v.attachments ||= [];
+  v.autoDraft ||= globalThis.ChatDrafts?.bind(v, () => {
+    if (chatView === v && $('#chat-prompt')) { paintChatAttachments(v); syncChatDraftButtons(v); }
+  }, () => toast(rt('存储空间不足或不可用，草稿仅在内存中保留', 'Storage unavailable. Draft kept in memory only.', 'ストレージを使用できないため下書きはメモリ内のみです'), false));
+  v.autoDraft?.mount($('#chat-prompt'));
   paintChatAttachments(v);
   const addImages = async files => {
     if (v.readingImages) return;
@@ -5949,7 +5958,7 @@ function renderChat(position = null) {
         v.attachments.push({ mimeType: file.type, data });
       }
     } catch (e) { toast(e.message, false); }
-    finally { v.readingImages = false; if (chatView === v && $('#chat-send')) { paintChatAttachments(v); updateChatSendState(v); } }
+    finally { v.readingImages = false; v.autoDraft?.capture(); if (chatView === v && $('#chat-send')) { paintChatAttachments(v); updateChatSendState(v); } }
   };
   $('#chat-prompt').onpaste = e => { const files = Array.from(e.clipboardData?.items || []).filter(item => item.kind === 'file' && item.type.startsWith('image/')).map(item => item.getAsFile()).filter(Boolean); if (files.length) { e.preventDefault(); addImages(files); } };
   const form = $('#chat-form');
@@ -6222,11 +6231,11 @@ function paintChatAttachments(v) {
     const img = document.createElement('img'); img.src = `data:${image.mimeType};base64,${image.data}`; img.alt = `[Image #${i + 1}]`;
     const label = document.createElement('span'); label.textContent = img.alt;
     const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label', rt('移除图片', 'Remove image', '画像を削除') + ` ${i + 1}`);
-    remove.onclick = () => { v.attachments.splice(i, 1); paintChatAttachments(v); updateChatSendState(v); };
+    remove.onclick = () => { v.attachments.splice(i, 1); v.autoDraft?.capture(); paintChatAttachments(v); updateChatSendState(v); };
     preview.append(img, label, remove); gallery.append(preview);
     globalThis.ChatInsights?.annotate(preview, image, rt, replacement => {
       if (chatView !== v || v.attachments[i] !== image || !preview.isConnected) return;
-      v.attachments[i] = replacement; paintChatAttachments(v); updateChatSendState(v);
+      v.attachments[i] = replacement; v.autoDraft?.capture(); paintChatAttachments(v); updateChatSendState(v);
     });
   });
 }
@@ -6463,11 +6472,13 @@ async function sendChat(mode = 'auto') {
     // The sidebar needs a key immediately. Only an acknowledged session has
     // an owner to look up across the cluster.
     v.draftId = v.sessionId;
+    v.autoDraft?.rekey(v.sessionId);
     saveChatModel(v, model);
     chatPageCache.delete('__draft__');
     renderChat();
   }
   const turn = createChatTurn(v, prompt, images);
+  turn.restoreDraft = v.autoDraft?.take();
   v.attachments = []; paintChatAttachments(v); $('#chat-prompt').value = ''; syncChatDraftButtons(v);
   if (v.deliveryRun || v.run) {
     const run = v.deliveryRun || v.run;
@@ -6490,6 +6501,7 @@ async function sendChat(mode = 'auto') {
         if (delivery === 'insert' && run.nativeAttached && err.status === 409 && /暂不支持运行中插入消息/.test(err.message)) receipt = await postInput('queue');
         else throw err;
       }
+      delete turn.restoreDraft;
       if (receipt?.reconnected) {
         v.revision = ''; v.needsReconcile = true;
         // Read the new job's journal. Its first input already contains this message.
@@ -6497,6 +6509,7 @@ async function sendChat(mode = 'auto') {
         if (chatView === v && !v.run && state.type === 'sessions') await refreshOpenChat();
       }
     }).catch(err => {
+      turn.restoreDraft?.(); delete turn.restoreDraft;
       turn.finish('⚠ ' + err.message); updateChatSendState(v);
     });
     deliveryRequest.finally(() => { if (v.deliveryRun === run && run.inputChain === deliveryRequest) v.deliveryRun = null; });
@@ -6581,6 +6594,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     }
     if (kind === 'stopped') { run.markStopped(payload); return; }
     if (kind === 'meta') {
+      if (turn) delete turn.restoreDraft;
       run.jobId = payload.jobId; run.engine = payload.engine; run.metaSeen = true;
       run.codexLogin = payload.codexLogin || { machineLabel: payload.machineId || payload.node, routed: !!payload.routed };
       run.nativeAttached = !!payload.nativeAttached;
@@ -6806,6 +6820,8 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     else if (!run.stopped) { run.statusCopy = ['任务仍在后台运行', 'Task continues in the background', 'タスクはバックグラウンドで続行中です']; run.turns.forEach(item => { if (!item.finished) item.finish(''); }); }
   } finally {
     clearInterval(timer);
+    if (turn && failure && !run.metaSeen) turn.restoreDraft?.();
+    if (turn) delete turn.restoreDraft;
     resolveFinished();
     if (failure) {
       rejectReady(failure);

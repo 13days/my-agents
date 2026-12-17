@@ -76,6 +76,7 @@
     "chat-timeline.css",
     "chat-window.js",
     "chat-window.css",
+    "chat-drafts.js",
     "chat-actions.js",
     "chat-actions.css",
     "chat-insights.js",

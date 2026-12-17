@@ -17,7 +17,7 @@ async function send(ready, fail) {
   return { errors, calls, input };
 }
 
-test('send submits text and attachments once, without a local draft or receipt list', async () => {
+test('send submits text and attachments once, without a manual queue or receipt list', async () => {
   assert.doesNotMatch(html, /chat-outbox|ChatOutbox|\.outbox\b/);
   const ok = await send(Promise.resolve());
   assert.equal(ok.calls.length, 1);

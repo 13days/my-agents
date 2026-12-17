@@ -132,7 +132,7 @@ group('access', [
 group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
   ['list','GET','sessions','列出会话名称、标签和运行状态，可停止的托管轮次带 stopTarget。新会话以引擎确认的 ID 为准。自动名称取用户正文或任务主题。等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
-  ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗支持调用记录和筛选。网页支持跨页查找、引用、@ 最近路径、图片标注、任务与上下文诊断；网页直接提交消息，不保存本地草稿','','read'],
+  ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗支持调用记录和筛选。网页支持跨页查找、引用、@ 最近路径、图片标注、任务与上下文诊断；网页直接提交消息，未发送的文字和图片仅在当前浏览器标签页按会话自动保存，CLI 不读取或发送草稿','','read'],
   ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。跨机器历史按 previousSessionId 逐段独立分页。Claude 原生历史附本会话的 monitors。view=inputs 只返回用户输入、时间和原消息位置。pending=1 同时读取已排队但未执行的托管输入。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs, pending=1','project'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
   ['media','GET','sessions/:id/media','从执行机器读取最终回复链接的媒体、文档或 ZIP，支持相对路径和 Range','?path, download=1','owner'],

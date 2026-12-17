@@ -19,7 +19,7 @@ async function freePort() {
     for (const asset of ['assets/my-agents.png', 'vendor/qr.js', 'scripts/ensure-node.sh',
       'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',
       'wecom-ui.js', 'toolbox-ui.mjs', 'reports-ui.js', 'session-library.js',
-      'chat-timeline.js', 'chat-timeline.css', 'chat-window.js', 'chat-window.css', 'chat-actions.js', 'chat-actions.css', 'chat-insights.js', 'chat-insights.css',
+      'chat-timeline.js', 'chat-timeline.css', 'chat-window.js', 'chat-window.css', 'chat-drafts.js', 'chat-actions.js', 'chat-actions.css', 'chat-insights.js', 'chat-insights.css',
       'core/session-folders.js', 'core/machine-reports.js', 'directory-browser.js', 'engines/deepseek/index.js', 'engines/deepseek/history.js']) {
       if (!fs.statSync(path.join(cwd, asset)).size) throw Error('Missing packaged asset: ' + asset);
     }

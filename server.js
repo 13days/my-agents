@@ -725,7 +725,7 @@ function transcriptHead(fp) {
 }
 // 用户消息里真正由人输入的文本（排除工具返回、命令回显等系统注入内容）
 function isChatAsset(pathname) {
-  return /^\/chat-(?:timeline|actions|insights|window)\.(?:js|css)$/.test(pathname);
+  return /^\/chat-(?:timeline|actions|insights|window|drafts)\.(?:js|css)$/.test(pathname);
 }
 function transcriptUserText(content) {
   const text = typeof content === 'string' ? content
