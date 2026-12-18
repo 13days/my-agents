@@ -1,22 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { jobs, toolTasks, captures, inputUsage } = require('../chat-insights');
+const { planSteps, captures, inputUsage } = require('../chat-insights');
 const html = fs.readFileSync(require.resolve('../index.html'),'utf8');
 
-test('session jobs include child runs, not expired monitors or another session', () => {
-  const rows = jobs({ items:[
-    { id:'run',sessionId:'s',state:'failed',messageId:'m' },
-    { id:'child',parentRunId:'run',state:'unknown' },
-    { id:'monitor',sessionId:'s',kind:'monitor',state:'deadline_passed' },
-    { id:'other',sessionId:'other',conversationId:'s',state:'completed' },
-  ], preparing:[{ requestedId:'s',messageId:'m',state:'preparing' }] },'s');
-  assert.deepEqual(rows.map(r => [r.child,r.state]),[[false,'failed'],[true,'unknown']]);
+test('global task search retains explicit and elapsed monitor states', () => {
   assert.match(html,/deadline_passed: \['elapsed', '监控已过预计期限，结果未知'/);
   assert.match(html,/timed_out: \['elapsed'/);
 });
 
-test('only confirmed task edits and assistant tools count; launch does not imply completion', () => {
+test('only confirmed plan edits appear in the plan, separate from child runs', () => {
   const tools = [
     { name:'TaskCreate',input:{subject:'Build'},output:[{type:'text',text:'Task #2 created successfully: Build'}] },
     { name:'TaskUpdate',input:{taskId:'2',status:'in_progress'} },
@@ -24,8 +17,8 @@ test('only confirmed task edits and assistant tools count; launch does not imply
     { name:'Agent',input:{description:'Review',run_in_background:true} },
     { name:'Monitor',input:{description:'Watch'} },
   ].map(t => ({ state:'done',...t }));
-  const rows = toolTasks([{role:'user',tools},{role:'assistant',tools}]);
-  assert.deepEqual(rows.map(r => [r.name,r.state]),[['#2 Build','in_progress'],['Review','receipt']]);
+  const rows = planSteps([{role:'user',tools},{role:'assistant',tools}]);
+  assert.deepEqual(rows.map(r => [r.name,r.state]),[['#2 Build','in_progress']]);
 });
 
 test('captures use only successful matching session and engine requests; summary separate', () => {
@@ -71,10 +64,9 @@ test('activity only expires started monitors and respects explicit results', () 
   }
 });
 
-test('conversation activity is anchored in the toolbar and monitor shortcuts open its monitor list', () => {
-  assert.match(html, /class="chat-top-actions">[^\n]*id="chat-activity-toggle"/);
-  assert.doesNotMatch(html, /<details class="chat-monitors"/);
-  assert.match(html, /ChatInsights\?\.showMonitor\(chatView, shortcut.dataset.monitorId\)/);
+test('reply-level monitors replace toolbar activity and its jump shortcut', () => {
+  assert.doesNotMatch(html, /chat-activity-toggle|chat-monitor-shortcut|showMonitor/);
+  assert.match(html, /ChatInsights.*contextUsage/);
 });
 
 test('Codex plan snapshots replace older steps, preserve unknown statuses and exclude failed writes', () => {
@@ -82,7 +74,7 @@ test('Codex plan snapshots replace older steps, preserve unknown statuses and ex
     { name:'update_plan',state:'done',input:{items:[{text:'one',completed:true},{text:'two',completed:false}]} },
     { name:'update_plan',state:'error',input:{plan:[]} },
   ];
-  const read = () => toolTasks([{role:'assistant',tools}]);
+  const read = () => planSteps([{role:'assistant',tools}]);
   assert.deepEqual(read().map(row=>row.state), ['completed','pending']);
   tools.push({name:'update_plan',state:'done',input:{plan:[{step:'latest',status:'in_progress'},{step:'unknown'}]}});
   assert.deepEqual(read(), [{name:'latest',state:'in_progress'},{name:'unknown',state:'unknown'}]);

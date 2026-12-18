@@ -1,10 +1,8 @@
 (function () {
   'use strict';
-  const panels = new WeakMap(), live = new WeakMap();
   const labels = {
     deadline_passed: ['已过预计期限','Past expected end','予定期限超過'],
     started: ['已启动','Started','起動済み'], timed_out: ['已超时','Timed out','タイムアウト'],
-    preparing: ['准备中','Preparing','準備中'], preparing_workspace: ['准备工作区','Preparing workspace','作業環境を準備中'],
     running: ['执行中','Running','実行中'], completed: ['已完成','Completed','完了'],
     failed: ['失败','Failed','失敗'], cancelled: ['已停止','Stopped','停止済み'],
     unknown: ['结果待核对','Outcome unknown','結果未確認'], interrupted: ['已中断','Interrupted','中断'],
@@ -12,35 +10,13 @@
     error: ['工具调用失败','Tool call failed','ツール呼び出し失敗'], pending: ['待处理','Pending','未着手'], in_progress: ['进行中','In progress','進行中'],
   };
   const text = value => typeof value === 'string' ? value.trim().slice(0, 180) : '';
-  function jobs(snapshot, id) {
-    if (!id) return [];
-    const rows = [...(snapshot.items || []), ...(snapshot.preparing || [])].filter(row => row.kind !== 'monitor');
-    const matches = row => (row.sessionId || row.requestedId || row.conversationId) === id;
-    const roots = new Set(rows.filter(matches).map(row => row.id).filter(Boolean));
-    const seen = new Set();
-    return rows.filter(row => {
-      if (!matches(row) && !roots.has(row.parentRunId) && !roots.has(row.rootRunId)) return false;
-      const key = row.messageId || row.id;
-      if (key && seen.has(key)) return false;
-      seen.add(key); return true;
-    }).map(row => ({ child: !!row.parentRunId || row.kind === 'background', state: row.state,
-      name: text(row.prompt) || row.id, detail: text(row.error || row.reason) }));
-  }
-
-  // A successful Agent tool call may only be a launch receipt. Never derive an
-  // agent's outcome from its parent's result or from monitor expiry.
-  function toolTasks(messages) {
-    const agents = [], tasks = new Map(); let todos = [];
+  const planTools = new Set(['TaskCreate','TaskUpdate','update_plan','TodoWrite']);
+  function planSteps(messages) {
+    const tasks = new Map(); let todos = [];
     for (const message of messages) {
       if (message.role !== 'assistant') continue;
       for (const tool of message.tools || []) {
         const input = tool.input || {};
-        if (tool.task && tool.task.kind !== 'monitor') {
-          agents.push({ child:true, name:tool.task.name, state:tool.task.state, detail:tool.task.detail });
-        } else if (tool.name === 'Agent' || tool.name === 'Task') {
-          const state = tool.state === 'done' ? (input.run_in_background === true ? 'receipt' : 'returned') : tool.state;
-          agents.push({ child:true, name:text(input.description) || tool.name, state });
-        }
         if (tool.state !== 'done') continue;
         if (tool.name === 'update_plan') {
           // Native Codex rollouts have plan/step; the streaming runner has items/text.
@@ -64,26 +40,7 @@
         }
       }
     }
-    return [...todos, ...tasks.values(), ...agents];
-  }
-
-  function event(view, run, kind, data) {
-    if (!['meta','subtask_started','subtask_finished','tool','tool_result','done','stopped','end','error'].includes(kind) && !(kind === 'status' && data.kind === 'background_task')) return;
-    let current = live.get(view);
-    if (!current || current.run !== run.taskState.subtasks) {
-      current = { run:run.taskState.subtasks, children:new Map() }; live.set(view, current);
-    }
-    const id = data.taskId || data.id;
-    if (id && (kind === 'subtask_started' || kind === 'subtask_finished')) {
-      const name = text(data.name) || current.children.get(id)?.name || id;
-      const state = kind === 'subtask_started' ? 'running' : data.isError ? 'failed' : 'completed';
-      current.children.set(id, { child:true, name, state });
-    }
-    if (['stopped','error','end'].includes(kind)) {
-      for (const row of current.children.values()) if (row.state === 'running') row.state = 'unknown';
-    }
-    // The stream updates tool records and adopts the real session id synchronously.
-    queueMicrotask(() => panels.get(view)?.onEvent());
+    return [...todos, ...tasks.values()];
   }
 
   function captures(items, sessionId, engine) {
@@ -113,16 +70,19 @@
   function replyTasks(body, message, view, tr) {
     const article = body.parentElement;
     if (!article || !view || message.role !== 'assistant') return;
-    const rows = [];
+    if (!message.tools?.length && !message.subtasks?.length) return;
+    const rows = [], monitors = [];
     for (const tool of message.tools || []) {
       const task = tool.task || globalThis.ConversationState?.replyTasks?.fromTool(tool);
-      if (task) rows.push({ task, tool });
+      if (task?.kind === 'monitor') monitors.push({task,tool});
+      else if (task) rows.push({ task, tool });
     }
     for (const task of message.subtasks || []) rows.push({ task });
-    let group = article.querySelector(':scope > .reply-tasks');
-    if (!rows.length) { group?.remove(); return; }
+    const plan = message.tools?.find(t => t.state === 'done' && planTools.has(t.name));
+    if (!rows.length && !monitors.length && !plan) return;
     if (!openPanels.has(view)) openPanels.set(view, new Set());
     const expanded = openPanels.get(view);
+    const label = state => tr(...(Object.hasOwn(labels,state) ? labels[state] : labels.unknown));
     function remember(node, key) {
       node.open = expanded.has(key);
       node.ontoggle = () => {
@@ -130,35 +90,72 @@
         if (node.open) expanded.add(key); else expanded.delete(key);
       };
     }
-    if (!group) {
-      group = el('details'); group.className = 'reply-tasks';
-      const summary = el('summary');
-      summary.append(el('span'),el('small'));
-      group.append(summary,el('div'));
-      remember(group, 'group:' + rows[0].task.key);
-      article.append(group);
-      const shortcut = article.querySelector(':scope > .chat-monitor-shortcut');
-      if (shortcut) group.append(shortcut);
-    }
-    const counts = new Map();
-    const states = rows.map(({task}) => {
-      let state = task.state;
-      if (task.kind === 'monitor' && task.id && ['started','receipt'].includes(state)) {
-        const monitor = view.monitorRows?.find(row=>row.id === task.id);
-        const status = monitor && monitorState(monitor);
-        if (status && status !== 'recorded') state = status === 'stopped' ? 'cancelled' : status;
+    function section(cls, key, title) {
+      let group = article.querySelector(':scope > .' + cls);
+      if (!group) {
+        group = el('details'); group.className = 'reply-work ' + cls;
+        const summary = el('summary');
+        summary.append(el('span'),el('small'));
+        group.append(summary,el('div'));
+        remember(group, cls + ':' + key);
+        group.addEventListener('toggle', () => { if (group.open) group.draw(); });
+        article.append(group);
       }
-      counts.set(state,(counts.get(state) || 0) + 1);
-      return state;
-    });
+      group.firstElementChild.firstElementChild.textContent = title;
+      return group;
+    }
+    if (plan) {
+      // TaskUpdate can reference a previous reply. Never include later changes.
+      const at = message.tools.some(t=>t.name === 'TaskUpdate' || t.name === 'TaskCreate') ? view.messages?.findIndex(m=>m.tools===message.tools) : -1;
+      const steps = planSteps(at >= 0 ? view.messages.slice(0,at+1) : [message]);
+      if (steps.length) {
+        const panel = section('reply-plan',plan.id,tr('规划','Plan','計画'));
+        panel.firstElementChild.lastElementChild.textContent = steps.filter(step=>step.state==='completed').length + '/' + steps.length;
+        panel.dataset.state = steps.some(step=>step.state==='in_progress') ? 'running' : '';
+        panel.draw = () => panel.lastElementChild.replaceChildren(...steps.map((step,i)=>{
+          const row = el('div');
+          if (step.state === 'in_progress') row.setAttribute('aria-current','step');
+          row.append(el('span',step.state === 'completed' ? '✓' : String(i+1)), el('span',step.name), el('small',label(step.state)));
+          return row;
+        }));
+        if (panel.open) panel.draw();
+      } else article.querySelector(':scope > .reply-plan')?.remove();
+    }
+    if (monitors.length) {
+      const panel = section('reply-monitors',monitors[0].task.key,tr('监控','Monitors','監視')+' '+monitors.length);
+      panel.refresh = () => {
+        const items = monitors.map(({task,tool})=>{
+          const id = task.id || globalThis.ConversationState?.monitorReceipt(tool)?.id;
+          const record = id && view.monitorRows?.find(row=>row.id === id);
+          const expiresAt = record?.expiresAt || task.expiresAt;
+          let state = task.state;
+          if (['started','receipt','running','unknown'].includes(state)) {
+            if (record && record.state !== 'recorded') state = record.state === 'stopped' ? 'cancelled' : record.state;
+            state = monitorState({state,expiresAt});
+          }
+          return {id,state,expiresAt,name:record?.description || task.name,detail:task.detail};
+        });
+        summarize(panel,items.map(item=>item.state),label);
+        panel.draw = () => panel.lastElementChild.replaceChildren(...items.map(item=>{
+          const row = el('div'); row.dataset.state = item.state;
+          const status = item.state === 'deadline_passed'
+            ? tr('已过预计期限，结果未知','Past due, outcome unknown','予定期限超過・結果不明') : label(item.state);
+          row.append(el('span',item.name),el('small',status));
+          if (item.detail && item.detail !== item.name) row.append(el('small',item.detail));
+          const due = item.expiresAt && tr('预计到期','Due','終了予定') + ' ' + new Date(item.expiresAt).toLocaleString(document.documentElement.lang || undefined);
+          if (due || item.id) row.append(el('small',[due,item.id].filter(Boolean).join(' · ')));
+          return row;
+        }));
+        if (panel.open) panel.draw();
+      };
+      panel.refresh();
+    }
+    if (!rows.length) return;
     const title = tr('子任务','Subtasks','サブタスク');
-    const summary = group.firstElementChild;
-    summary.firstElementChild.textContent = title + ' ' + rows.length;
-    const label = state => tr(...(Object.hasOwn(labels,state) ? labels[state] : labels.unknown));
-    summary.lastElementChild.replaceChildren(...[...counts].map(([state,n]) =>
-      el('span', (counts.size > 1 ? n + ' ' : '') + label(state))));
-    group.dataset.state = counts.has('running') ? 'running' : counts.has('failed') ? 'failed' : states[0];
-    const list = summary.nextElementSibling;
+    const group = section('reply-tasks',rows[0].task.key,title+' '+rows.length);
+    const states = rows.map(row=>row.task.state);
+    summarize(group,states,label);
+    const list = group.lastElementChild;
     const draw = () => {
       if (!group.open) return;
       rows.forEach(({task,tool},i) => {
@@ -178,7 +175,7 @@
         heading.lastElementChild.textContent = label(states[i]);
         const info = row.lastElementChild;
         const kind = task.kind === 'agent' ? tr('子 Agent','Agent','子エージェント')
-          : task.kind === 'monitor' ? tr('监控','Monitor','監視') : tr('后台任务','Background task','バックグラウンドタスク');
+          : tr('后台任务','Background task','バックグラウンドタスク');
         const timestamp = task.updatedAt || task.startedAt;
         const time = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
         const count = task.toolCount && tr(`${task.toolCount} 次工具调用`,`${task.toolCount} tool calls`,`ツール ${task.toolCount} 回`);
@@ -192,147 +189,30 @@
       });
       while (list.children.length > rows.length) list.lastElementChild.remove();
     };
-    if (!group.draw) group.addEventListener('toggle', () => group.draw());
     group.draw = draw;
     draw();
   }
   function monitorState(row, now = Date.now()) {
     return row.state === 'started' && row.expiresAt && row.expiresAt <= now ? 'deadline_passed' : row.state;
   }
-  function mount(anchor, view, api, tr, monitorStatus) {
-    const menu = el('section'), header = el('header'), body = el('div'), list = el('ol'), monitors = el('ol');
-    menu.className = 'chat-insights';
-    menu.popover = 'auto';
-    menu.setAttribute('role','dialog');
-    anchor.popoverTargetElement = menu;
-    anchor.after(menu);
-    anchor.hidden = false;
-    const note = el('small'), context = el('p');
+  function summarize(group,states,label) {
+    const counts = new Map();
+    for (const state of states) counts.set(state,(counts.get(state) || 0)+1);
+    group.firstElementChild.lastElementChild.replaceChildren(...[...counts].map(([state,n]) =>
+      el('span',(counts.size > 1 ? n + ' ' : '') + label(state))));
+    group.dataset.state = ['failed','running','started','deadline_passed'].find(s=>counts.has(s)) || states[0];
+  }
+  function refresh(view, box) {
+    if (!box || !view.monitorRows?.length) return;
+    for (const panel of box.querySelectorAll('.reply-monitors')) panel.refresh();
+    scheduleExpiry(box,view.monitorRows || [],()=>refresh(view,box));
+  }
+  function contextUsage(actions, view, api, tr) {
+    const context = el('div'); context.className = 'session-input-usage';
     context.setAttribute('role','status');
-    const refresh = button('', load), inspect = button('', readUsage);
-    const close = button('×', () => menu.hidePopover());
-    const plan = el('ol'); plan.className = 'activity-plan';
-    const sections = { plan, tasks:list, monitors, context };
-    const choices = {};
-    for (const name of Object.keys(sections)) {
-      choices[name] = button('', () => select(name));
-      header.append(choices[name]);
-    }
-    header.append(close);
-    const controls = el('footer');
-    controls.append(note, refresh, inspect);
-    body.append(plan, list, monitors, context);
-    menu.append(header, body, controls);
-    let snapshot = [], owner = '', revision = 0, selected = 'plan', requestedMonitor = '';
-    const key = () => JSON.stringify([view.sessionId,view.machineId,view.engine]);
-    const opened = () => menu.matches(':popover-open');
-    function select(name) {
-      selected = name;
-      body.scrollTop = 0;
-      paint();
-      if (name === 'tasks' && !refresh.disabled) load();
-      if (name === 'context' && !inspect.disabled) readUsage();
-    }
-    function paintMonitors(rows) {
-      monitors.replaceChildren();
-      for (const row of rows) {
-        const item = el('li'), state = monitorState(row);
-        const label = Object.hasOwn(monitorStatus,state) ? tr(...monitorStatus[state].slice(1)) : tr('状态未知','Status unknown','状態不明');
-        const tag = el('strong', label); tag.dataset.state = state;
-        item.dataset.monitorId = row.id;
-        item.tabIndex = -1;
-        const due = row.expiresAt && ['started','deadline_passed'].includes(state)
-          ? tr('预计到期','Due','終了予定') + ' ' + new Date(row.expiresAt).toLocaleString(document.documentElement.lang) : '';
-        item.append(el('span',row.description || tr('后台监控','Background monitor','バックグラウンドモニター')),tag,
-          el('small',[due,row.id].filter(Boolean).join(' · ')));
-        monitors.append(item);
-      }
-      if (!rows.length) monitors.append(el('li',tr('此对话暂无监控','No monitors in this conversation','この会話に監視はありません')));
-    }
-    function updateIndicator() {
-      const rows = view.monitorRows || [];
-      const active = [...(live.get(view)?.children.values() || [])].some(c => c.state === 'running') || rows.some(r => monitorState(r) === 'started');
-      const title = tr('会话动态','Activity','会話の状況');
-      const label = anchor.querySelector('span');
-      if (label.textContent !== title) label.textContent = title;
-      anchor.title = title + (active ? tr(' · 进行中',' · Active',' · 実行中') : '');
-      anchor.setAttribute('aria-label',anchor.title);
-      anchor.classList.toggle('has-activity',active);
-      menu.setAttribute('aria-label',title);
-    }
-    function paint() {
-      if (owner !== key()) {
-        owner = key(); revision++; snapshot = []; context.textContent = note.textContent = '';
-        refresh.disabled = inspect.disabled = false;
-      }
-      updateIndicator();
-      if (!opened()) return;
-      const children = [...(live.get(view)?.children.values() || [])];
-      const rows = view.monitorRows || [];
-
-      close.setAttribute('aria-label',tr('关闭','Close','閉じる'));
-      const records = toolTasks(view.messages);
-      const steps = records.filter(row => !row.child);
-      const agents = [...children, ...records.filter(row => row.child)];
-      const running = agents.filter(row => row.state === 'running').length;
-      const done = steps.filter(row => row.state === 'completed').length;
-      choices.plan.textContent = tr('规划','Plan','計画') + (steps.length ? ` ${done}/${steps.length}` : '');
-      choices.tasks.textContent = tr('子任务','Subtasks','サブタスク') + (running ? ` ${running}` : '');
-      choices.monitors.textContent = tr('监控','Monitors','監視') + (rows.length ? ' ' + rows.length : '');
-      choices.context.textContent = tr('上下文','Context','コンテキスト');
-      for (const [name, section] of Object.entries(sections)) {
-        choices[name].setAttribute('aria-pressed', String(name === selected));
-        section.hidden = name !== selected;
-      }
-      refresh.textContent = inspect.textContent = tr('刷新','Refresh','更新');
-      note.hidden = refresh.hidden = selected !== 'tasks';
-      inspect.hidden = selected !== 'context';
-      controls.hidden = selected === 'monitors' || selected === 'plan';
-      if (selected === 'plan') {
-        plan.replaceChildren();
-        for (const [index, step] of steps.entries()) {
-          const state = Object.hasOwn(labels, step.state) ? step.state : 'unknown';
-          const item = el('li'), name = el('span',step.name);
-          const marker = el('strong',state === 'completed' ? '✓' : String(index+1));
-          marker.dataset.state = state;
-          if (state === 'in_progress') item.setAttribute('aria-current','step');
-          item.append(marker, name, el('small',tr(...labels[state]))); plan.append(item);
-        }
-        if (!steps.length) plan.append(el('li',tr('已加载的消息中没有规划步骤','No plan in loaded messages','読み込み済みの計画はありません')));
-        return;
-      }
-      if (selected === 'monitors') return paintMonitors(rows);
-      if (selected !== 'tasks') return;
-      paintTasks(agents);
-    }
-    function paintTasks(children) {
-      const rows = [...children, ...snapshot.filter(row => row.child)];
-      list.replaceChildren();
-      for (const row of rows) {
-        const item = el('li'), state = Object.hasOwn(labels,row.state) ? row.state : 'unknown';
-        const tag = el('strong', tr(...labels[state])); tag.dataset.state = state;
-        item.append(tag, el('span', (row.child ? tr('子任务 · ','Subtask · ','子タスク · ') : '') + (row.name || choices.tasks.textContent)));
-        if (row.detail) item.append(el('small', row.detail));
-        list.append(item);
-      }
-      if (!rows.length) list.append(el('li',tr('暂无子任务','No subtasks','サブタスクはありません')));
-    }
-    async function load() {
-      const token = revision;
-      refresh.disabled = true; note.textContent = tr('读取中…','Loading…','読み込み中…');
-      try {
-        const result = await api('GET','tasks');
-        if (token !== revision || owner !== key()) return;
-        snapshot = jobs(result,view.sessionId);
-        note.textContent = result.unavailable?.length ? tr('部分面板不可用','Some panels unavailable','一部のパネルを取得できません') : '';
-      } catch {
-        if (token === revision) note.textContent = tr('执行记录暂不可读，未更新','Run history unavailable; not refreshed','実行履歴を更新できません');
-      } finally { if (token === revision) { refresh.disabled = false; paint(); } }
-    }
-    async function readUsage() {
-      const token = revision, { sessionId, machineId, engine } = view;
-      if (!sessionId || !machineId || view.draftId) { context.textContent = tr('会话位置尚未确认','Session location unknown','会話の場所が未確認です'); return; }
-      const valid = () => token === revision && owner === key();
+    const inspect = button(tr('上下文用量','Context usage','コンテキスト使用量'),async () => {
+      const { sessionId, machineId, engine } = view;
+      const valid = () => inspect.isConnected;
       inspect.disabled = true; context.textContent = tr('查询请求诊断…','Checking inspector…','リクエストを確認中…');
       const lines = [];
       try {
@@ -349,48 +229,9 @@
         lines.push(tr('未提供当前窗口占用率或压缩阈值','Window utilization and compaction threshold unavailable','使用率・圧縮しきい値は不明です'));
       } catch { lines.push(tr('请求诊断暂不可读','Inspector unavailable','リクエスト情報を取得できません')); }
       finally { if (valid()) { inspect.disabled = false; context.textContent = lines.join('\n'); } }
-    }
-    function sync() {
-      scheduleExpiry(anchor, view.monitorRows || [], sync);
-      paint();
-    }
-    function focusMonitor() {
-      select('monitors');
-      const item = [...monitors.children].find(node => node.dataset.monitorId === requestedMonitor);
-      requestedMonitor = '';
-      if (item) {
-        item.focus({ preventScroll:true });
-        body.scrollTop = item.offsetTop;
-      }
-    }
-    function position() {
-      const rect = anchor.getBoundingClientRect();
-      const space = document.documentElement.clientWidth;
-      const toolbar = anchor.closest('#toolbar').getBoundingClientRect();
-      menu.style.width = Math.max(0, toolbar.width - 16) + 'px';
-      menu.style.top = (toolbar.bottom + 4) + 'px';
-      menu.style.right = Math.max(8, Math.min(space - rect.right, space - toolbar.left - menu.offsetWidth - 8)) + 'px';
-    }
-    const observer = new ResizeObserver(position);
-    menu.onbeforetoggle = event => {
-      if (event.newState === 'closed') observer.disconnect();
-    };
-    menu.ontoggle = () => {
-      if (!opened()) return;
-      observer.observe(anchor.closest('#toolbar'));
-      position();
-      if (requestedMonitor) focusMonitor();
-      else select(selected);
-    };
-    panels.set(view,{ sync, onEvent() {
-      if (selected === 'tasks' || selected === 'plan' || !opened() || owner !== key()) paint();
-      else updateIndicator();
-    }, showMonitor(id) {
-      requestedMonitor = id;
-      if (opened()) focusMonitor();
-      else menu.showPopover();
-    } });
-    sync();
+    });
+    inspect.className = 'btn';
+    actions.append(inspect, context);
   }
 
   function annotate(preview, image, tr, apply) {
@@ -447,16 +288,15 @@
     });
     edit.className = 'chat-annotate'; preview.append(edit);
   }
-  function scheduleExpiry(menu, rows, repaint) {
-    clearTimeout(menu.expiryTimer);
+  function scheduleExpiry(box, rows, repaint) {
+    clearTimeout(box.expiryTimer);
     const now = Date.now();
     const due = rows.reduce((next, row) => row.state === 'started' && row.expiresAt > now ? Math.min(next, row.expiresAt) : next, Infinity);
-    if (Number.isFinite(due)) menu.expiryTimer = setTimeout(() => {
-      if (menu.isConnected) repaint();
+    if (Number.isFinite(due)) box.expiryTimer = setTimeout(() => {
+      if (box.isConnected) repaint();
     }, Math.min(due - now, 2147483647));
   }
-  const api = { replyTasks, mount, monitorState, refresh:view => panels.get(view)?.sync(),
-    showMonitor:(view,id) => panels.get(view)?.showMonitor(id), event, annotate, jobs, toolTasks, captures, inputUsage, scheduleExpiry };
+  const api = { replyTasks, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.ChatInsights = api;
 })();

@@ -146,7 +146,7 @@ group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
   ['list','GET','sessions','列出会话名称、标签和运行状态，可停止的托管轮次带 stopTarget。新会话以引擎确认的 ID 为准。自动名称取首个有效任务，后续追问保留原名，手动改名优先。等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗支持调用记录和筛选。网页支持跨页查找、引用、@ 最近路径、图片标注、任务与上下文诊断；网页直接提交消息，未发送的文字和图片仅在当前浏览器标签页按会话自动保存，CLI 不读取或发送草稿','','read'],
-  ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。messages[].tools[].task 可选，记录这条回复启动的子 Agent、后台命令或监控的状态与最近回报。started 仅确认启动。跨机器历史按 previousSessionId 逐段独立分页。Claude 原生历史包含运行中已接收的插话和本会话的 monitors。checkpoint 为部分记录。view=inputs 只返回用户输入、时间和原消息位置。pending=1 同时读取已排队但未执行的托管输入。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs, pending=1','project'],
+  ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。messages[].tools[].task 可选，记录这条回复启动的子 Agent、后台命令或监控的状态与最近回报。started 仅确认启动。跨机器历史按 previousSessionId 逐段独立分页。Claude 原生历史包含运行中已接收的插话和本会话的 monitors，以 task.id 匹配监控的 id 查看状态和 expiresAt。checkpoint 为部分记录。view=inputs 只返回用户输入、时间和原消息位置。pending=1 同时读取已排队但未执行的托管输入。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs, pending=1','project'],
   ['model-state','GET','sessions/:id/model-state','读取会话执行方式和最近模型调用，支持单独查询','?view=control|request','owner'],
   ['artifacts','GET','sessions/:id/links','读取已保存产物','','project'],
   ['media','GET','sessions/:id/media','从执行机器读取最终回复链接的媒体、文档或 ZIP，以及 Codex 主对话进度消息中链接的视频，支持相对路径和 Range，忽略 Markdown 链接目标两端的空白','?path, download=1','owner'],
@@ -172,7 +172,7 @@ group('jobs', [
   ['events','GET','agent-jobs/:id/events','分页读取指定任务持久事件','?after (数字游标), limit','project'],
   ['input','POST','agent-jobs/:id/input','向同一运行中的任务补充消息，等待投递回执，结果未知时先核对任务','prompt, messageId, mode? (insert/queue/steer)','project'],
   ['stop','POST','agent-jobs/:id/stop','按任务标识停止对应执行，远程运行中的会话需等待执行机关闭回执','','project'],
-  ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors），对应网页「会话动态 → 子任务 / 监控」。规划步骤来自已加载的会话工具记录，上下文用量来自请求诊断','?localOnly=1','read'],
+  ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors），可在网页全局搜索的「任务」中查找。单条回复下可直接展开监控和子任务','?localOnly=1','read'],
 ]);
 group('chat', [
   ['start','POST','chat','启动会话并订阅 SSE。Codex 确认写入冲突且无法接入原终端时返回 409 CODEX_WRITER_BUSY，未发送。控制连接异常时区分未投递与投递未知，不自动重发。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话。手机网页回车换行，点发送按钮提交。网页自动压缩大图，API 调用方需自行控制大小','prompt, messageId, images? (最多 4 张，每张最多 5 MB，含 mimeType 和 base64 data，支持 PNG/JPEG/WebP/GIF), sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, model?, effort? (Codex / Claude Code: low|medium|high|xhigh), joinRunning? (运行中接续原任务), jobId? (限定接续任务), cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],

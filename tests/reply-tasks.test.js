@@ -139,3 +139,57 @@ test('mobile, split and desktop: inspect only this reply and preserve disclosure
   await group.locator(':scope > summary').press('Enter');
   assert.equal(await group.locator('details:visible').count(),0);
 });
+
+test('live monitor receipts use the launch event time and retain separate deadlines', () => {
+  const {chatMonitors}=require('../conversation-state');
+  const tools=['one','two'].map(id=>({id,name:'Monitor',state:'done',input:{description:id}}));
+  const index=replyTasks.create();
+  tools.forEach((tool,i)=>index.result(tool,1000,{taskId:tool.id,timeoutMs:500*(i+1)}));
+  const rows=chatMonitors([],{messages:[{role:'assistant',timestamp:'2026-01-01',tools}]});
+  assert.deepEqual(rows.map(r=>r.expiresAt).sort(),[1500,2000]);
+  assert.equal(chatMonitors(rows,{messages:[{role:'assistant',tools:[{name:'TaskStop',state:'done',input:{task_id:'one'},output:{task_id:'one'}}]}]}).find(r=>r.id==='one').state,'stopped');
+});
+
+test('one click reveals only the monitors launched in this reply, including late stops and expiry', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const browser=await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({hasTouch:true,viewport:{width:320,height:720}});
+  await page.setContent('<main><article><div></div></article><article><div></div></article></main>');
+  for (const file of ['panel.css','chat-insights.css','themes/paper.css','themes/obsidian.css']) await page.addStyleTag({path:path.join(root,file)});
+  for (const file of ['conversation-state.js','chat-insights.js']) await page.addScriptTag({path:path.join(root,file)});
+  await page.addStyleTag({content:'body{display:block}main{width:224px}html{font-size:24px}'});
+  await page.evaluate(()=>{
+    document.documentElement.dataset.skin='paper';
+    const tools=['watch-a','watch-b'].map(id=>({id,name:'Monitor',input:{description:id},state:'done',output:{taskId:id}}));
+    tools.push({name:'Agent',id:'agent',state:'running'},{name:'update_plan',id:'plan',state:'done',input:{plan:[{step:'检查结果',status:'in_progress'}]}});
+    const msg={role:'assistant',tools}, other={role:'assistant',tools:[]};
+    const view={messages:[msg,other],monitorRows:['watch-a','watch-b','other'].map((id,i)=>({id,description:'部署核验 '+id,state:'started',expiresAt:Date.now()+(i?60000:-100)}))};
+    const box=document.querySelector('main');
+    view.messages.forEach((m,i)=>ChatInsights.replyTasks(box.children[i].firstChild,m,view,zh=>zh));
+    window.change=(state,expiresAt)=>{
+      Object.assign(view.monitorRows[1],{state,expiresAt});
+      ChatInsights.refresh(view,box);
+    };
+  });
+  const group=page.locator('.reply-monitors');
+  assert.equal(await group.count(),1);
+  assert.equal(await page.locator('article').last().locator('.reply-work').count(),0);
+  assert.equal(await page.locator('.reply-tasks > summary span').first().textContent(),'子任务 1');
+  assert.equal(await group.locator('button').count(),0);
+  await group.locator('summary').tap();
+  await page.waitForFunction(()=>document.querySelector('.reply-monitors').innerText.includes('预计到期'));
+  const content=await group.innerText();
+  assert.match(content,/部署核验 watch-a/);
+  assert.match(content,/已过预计期限，结果未知/);
+  assert.match(content,/部署核验 watch-b/);
+  assert.doesNotMatch(content,/other/);
+  await page.evaluate(()=>change('started',Date.now()+80));
+  await page.waitForFunction(()=>document.querySelectorAll('.reply-monitors > div > [data-state=deadline_passed]').length===2);
+  await page.evaluate(()=>change('stopped'));
+  assert.match(await group.innerText(),/已停止/);
+  assert.ok(await group.evaluate(g=>g.open && g.scrollWidth<=g.clientWidth+1));
+  await group.locator('summary').press('Enter');
+  await page.evaluate(()=>document.documentElement.dataset.skin='obsidian');
+  await page.locator('.reply-plan summary').press('Enter');
+  await page.waitForFunction(()=>document.querySelector('.reply-plan').innerText.includes('检查结果'));
+});

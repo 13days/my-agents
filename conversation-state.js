@@ -547,9 +547,10 @@
       const id = result?.task_id;
       return typeof id === 'string' && id === tool.input?.task_id && /^[\w-]{1,128}$/.test(id) ? { id, state:'stopped' } : null;
     }
-    const id = typeof result === 'string' ? result.match(/^Monitor started \(task ([\w-]{1,128})[,)]/)?.[1] : result?.taskId;
+    const id = tool.task?.id || (typeof result === 'string' ? result.match(/^Monitor started \(task ([\w-]{1,128})[,)]/)?.[1] : result?.taskId);
     if (typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id)) return null;
-    return { id, state:'recorded', description: String(tool.input?.description || '').slice(0,300) };
+    const expiry = tool.task?.expiresAt;
+    return { id, state:expiry ? 'started' : 'recorded', ...(expiry && {expiresAt:expiry}), description: String(tool.input?.description || '').slice(0,300) };
   }
 
   function chatMonitors(previous, page) {
@@ -631,6 +632,10 @@
         task.name = clean(input.description || input.task_name || input.name || input.subject || input.prompt || input.message || input.content || input.command || input.cmd || input.subagent_type || tool.name);
         if (at) task.updatedAt = at;
         const data = receipt || parse(text(tool.output));
+        if (monitor && Number.isSafeInteger(data?.timeoutMs) && data.timeoutMs > 0) {
+          const start = typeof at === 'number' ? at : Date.parse(at);
+          if (Number.isFinite(start) && start + data.timeoutMs <= 8.64e15) task.expiresAt = start + data.timeoutMs;
+        }
         if (data?.resolvedModel) task.model = clean(data.resolvedModel,120);
         if (Number.isSafeInteger(data?.totalToolUseCount)) task.toolCount = data.totalToolUseCount;
         const id = clean(data?.agentId || data?.resumedAgentId || data?.backgroundTaskId || data?.taskId || data?.agent_id || data?.task_name || data?.receiver_thread_ids?.[0] || data?.receiverThreadIds?.[0] || (monitor && monitorReceipt(tool)?.id) || task.id,128);

@@ -117,7 +117,7 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 执行期间用 `my-agents remote jobs show JOB_ID` 查看任务，或用 `my-agents remote jobs follow JOB_ID --format compact` 实时流式跟踪标准进度事件（`init` / `step_update` / `result`，支持 `--only phase,tool,permission,final`、`--after`、`--timeout`）。支持实时进度的面板会在 `progress` 中返回当前阶段、活跃工具、阻塞子任务数、最近输出或待确认项。跨集群查看全部机器的任务与准备中执行可用 `my-agents remote jobs list`（`?localOnly=1` 仅查当前入口面板）。
 
-Claude Code 在对话里启动的盯盘会出现在 `jobs list` 的 `monitors` 中。按名称或原生任务 ID 查找，用 `sessionId` 回到原会话。在原对话右上角打开「会话动态 → 监控」，或在启动监控的回复下展开「子任务」，点击「查看监控任务」。跨对话查找可用「⌘K / Ctrl K → 任务」。读取 `sessions messages SESSION_ID --source transcript --limit 1` 也能从 `monitors` 拿到该会话的监控回执，包括更早消息启动的任务。`started` 表示引擎确认启动，`expiresAt` 为预计到期时间。超过期限且没有结束回执时显示 `deadline_passed`。已完成、失败和主动停止分别显示 `completed`、`failed` 和 `stopped`。部分机器离线或读不到监控时，查看 `unavailable` 和 `monitorsUnavailable`。
+Claude Code 在对话里启动的盯盘会出现在 `jobs list` 的 `monitors` 中。按名称或原生任务 ID 查找，用 `sessionId` 回到原会话。网页在发起任务的回复下单列「监控」，展开即可查看每项监控的状态、期限和 ID。跨对话查找可用「⌘K / Ctrl K → 任务」。读取 `sessions messages SESSION_ID --source transcript --limit 1` 也能从 `monitors` 拿到该会话的监控回执，包括更早消息启动的任务。`started` 表示引擎确认启动，`expiresAt` 为预计到期时间。超过期限且没有结束回执时显示 `deadline_passed`。已完成、失败和主动停止分别显示 `completed`、`failed` 和 `stopped`。部分机器离线或读不到监控时，查看 `unavailable` 和 `monitorsUnavailable`。
 
 ```sh
 my-agents remote wait JOB_ID --timeout 180
@@ -262,7 +262,7 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 用 `sessions messages SESSION_ID --source transcript` 读取回复下的子任务。启动工具的 `messages[].tools[].task` 包含类型 `kind`、名称 `name`、状态 `state`，引擎提供时还包含任务 ID、最近回报 `detail` 和更新时间。晚到的结果按任务 ID 回填到原工具，分页时请读取启动任务的那一页。`started` 只表示收到启动回执，`unknown` 表示缺少结果。仅通过实时事件上报的子任务可能不在原生历史里。
 
-网页「会话动态」分为规划、子任务、监控和上下文。规划按当前已加载的 Claude 任务工具或 Codex `update_plan` 记录显示已完成数 / 总数；不从 `jobs list` 推测计划，缺少早期步骤时先加载更早的消息。子任务只展示关联的子执行及工具回执，完整执行记录仍使用 `jobs list`。
+网页将「规划」「监控」和「子任务」分别放在对应回复下。规划来自已加载的 Claude 任务工具或 Codex `update_plan` 记录，显示截至该回复的进度。缺少早期步骤时可加载更早的消息。完整执行记录仍使用 `jobs list`。网页「详情」中的「上下文用量」按需查询请求诊断。
 
 ## 飞书与企业微信的接收节点
 

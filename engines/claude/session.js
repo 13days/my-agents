@@ -128,7 +128,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
     const taskReceipt = receipt && (receipt.agentId || receipt.backgroundTaskId || receipt.resumedAgentId || receipt.taskId || receipt.task_id) ? {
       resolvedModel:receipt.resolvedModel, totalToolUseCount:receipt.totalToolUseCount,
       agentId:receipt.agentId, backgroundTaskId:receipt.backgroundTaskId, taskId:receipt.taskId, task_id:receipt.task_id,
-      resumedAgentId:receipt.resumedAgentId, status:receipt.status, isAsync:receipt.isAsync,
+      resumedAgentId:receipt.resumedAgentId, status:receipt.status, isAsync:receipt.isAsync, timeoutMs:receipt.timeoutMs,
     } : undefined;
     send('tool_result', { ...(taskReceipt && { taskReceipt }), ...(owner ? {messageId: owner} : {}), id, output: block.content, isError: !!block.is_error });
   };

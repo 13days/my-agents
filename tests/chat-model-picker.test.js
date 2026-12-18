@@ -17,7 +17,7 @@ test('new chats remember the last explicit workspace choice across reloads and e
     });
     vm.runInContext(html.slice(html.indexOf('const CHAT_WORKSPACE_MODE_KEY'),html.indexOf('function openNewChat(')) +
       'startChatDraft(); const v = chatView;\n' +
-      html.slice(html.indexOf("  document.querySelectorAll('[data-workspace]').forEach(button"),html.indexOf('  const monitorsMenu =')), ctx);
+      html.slice(html.indexOf("  document.querySelectorAll('[data-workspace]').forEach(button"),html.indexOf("  const box = $('#chat-messages'), transcript", html.indexOf('function renderChat('))), ctx);
     return {view:ctx.chatView, isolated:buttons[0], shared:buttons[1]};
   }
   const first = openDraft('claude');

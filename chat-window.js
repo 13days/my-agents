@@ -34,7 +34,7 @@
     const record = records.get(row);
     // Only discard nodes created by the history renderer, not adjacent controls.
     record.body.textContent = record.body.timing.text || '';
-    for (const node of row.querySelectorAll(':scope > :is(.chat-image-gallery,.chat-tool-trace,.chat-reasoning,.chat-monitor-shortcut,.reply-tasks)')) node.remove();
+    for (const node of row.querySelectorAll(':scope > :is(.chat-image-gallery,.chat-tool-trace,.chat-reasoning,.reply-work)')) node.remove();
     row.style.containIntrinsicBlockSize = `auto ${height}px`;
     row.classList.replace('chat-window-hot', 'chat-window-cold');
     record.mounted = false;
