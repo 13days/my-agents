@@ -1,8 +1,9 @@
 // Resolve historical IDs independently of the panel currently receiving IM.
 // Stable recorded ownership is authoritative, including while that host is offline.
 function createSessionResolver({ metadata, selfId, nodes, owns, history, remember = () => {} }) {
-  return async function resolve(id, hint = {}) {
+  return async function resolve(id, hint) {
     if (!/^[a-zA-Z0-9-]{8,100}$/.test(id || '')) return null;
+    hint ??= {}; // Older peers explicitly send null for a new topic.
     const meta = metadata(id) || {};
     if (meta.deleted) throw new Error('此会话已明确删除，请选择其他会话');
     const stable = record => record.machineId && record.machineId !== 'local' ? record.machineId : record.node && record.node !== 'local' ? record.node : '';

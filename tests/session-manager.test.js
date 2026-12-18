@@ -45,6 +45,14 @@ function setup() {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('executor ownership lookup failure is a definite rejection before opening the engine', async () => {
+  const { registry, opened } = setup();
+  const manager = createSessionManager({registry, history:{ownerOf: async () => { throw Error('ownership unavailable'); }}});
+  await assert.rejects(manager.start({sessionId:'provisional-id',prompt:'hello'}, {execution:{target:'dev'}}),
+    {message:'ownership unavailable', delivery:'not_sent', status:409});
+  assert.equal(opened.length,0);
+});
+
 test('legacy handover is fenced by preparation, after authorization and before opening the local CLI', async () => {
   const { registry, opened } = setup();
   const calls = [], input = { sessionId:'existing-thread', prompt:'resume' };

@@ -858,7 +858,9 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
         recoverCard(sent.messageId, saved, ownsCard);
         return;
       }
-      view.phase = '失败'; view.text = errorText(e); view.done = true; saveTask(progress());
+      view.phase = '失败';
+      view.text = e.delivery === 'not_sent' ? '消息未投递。' + errorText(e) : errorText(e);
+      view.done = true; saveTask(progress());
       if (await updateTaskCard(transport, sent.messageId, saved.card, true).then(() => true, () => false) && ownsCard()) {
         delete state.taskCards[sent.messageId]; persist(); e.reported = true;
       }

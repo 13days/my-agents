@@ -35,6 +35,32 @@ test('an unknown draft with no native transcript remains a fresh session', async
   assert.equal(await createSessionResolver(f.options)(id), null);
 });
 
+test('a null owner from a remote draft still checks recorded and native ownership', async () => {
+  const f = fixture();
+  const resolve = createSessionResolver({ ...f.options, owns: async () => false });
+  assert.equal(await resolve(id, null), null);
+  assert.equal((await f.resolve(id, null)).machineId, 'mac');
+  assert.equal((await fixture({ machineId: 'dev' }).resolve(id, null)).machineId, 'dev');
+});
+
+test('an IM draft with a preallocated ID omits the absent owner for older executors', async () => {
+  const { createDirectExecution } = require('../core/direct-execution');
+  let route;
+  const peer = { async call(method, payload) {
+    assert.equal(method, 'execution.start');
+    route = JSON.parse(JSON.stringify(payload.execution));
+    return {meta:{sessionId:id, jobId:'first-job'}};
+  } };
+  const direct = createDirectExecution({
+    self: () => 'receiver', members: () => [{id:'dev'}], manager: {current: () => null},
+    node: () => ({info:{directExecution:true},peer}), peer: () => peer,
+    locate: () => null, ownerOf: async () => null, resolve: () => ({machineId:'dev'}), plan: () => ({}),
+  });
+  await direct.start({sessionId:id, machineId:'dev', engine:'claude'}, 'im');
+  assert.equal(route.target, 'dev');
+  assert.equal(Object.hasOwn(route, 'owner'), false);
+});
+
 test('recovered ownership is persisted so a later offline owner still supports handoff', async () => {
   const f = fixture(); let saved;
   f.options.remember = async owner => { saved = owner; };

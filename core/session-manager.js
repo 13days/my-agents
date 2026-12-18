@@ -145,7 +145,17 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const { execution } = preparation;
     // This internal option is supplied only by the authenticated direct peer,
     // never copied from the public input. Re-resolve on the destination.
-    const owner = requested ? await history.ownerOf(requested, execution?.owner) : null;
+    let owner = null;
+    if (requested) {
+      try { owner = await history.ownerOf(requested, execution?.owner); }
+      catch (error) {
+        // This read precedes any engine write. Give RPC an explicit rejection
+        // without reclassifying a lost acknowledgement after submission.
+        error.status ??= 409;
+        error.delivery ??= 'not_sent';
+        throw error;
+      }
+    }
     const engineId = input.switchMachine === true ? input.engine || owner?.engine || registry.defaultId() : owner?.engine || input.engine || registry.defaultId();
     let effort = require('./reasoning-effort').sessionEffort(engineId, input.effort);
     const location = resolveLocation ? await resolveLocation(input, owner, execution) : null;

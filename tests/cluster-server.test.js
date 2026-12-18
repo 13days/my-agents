@@ -364,4 +364,14 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
  await replacement.reader.cancel();
  assert.deepEqual(fs.readFileSync(inputs,'utf8').trim().split('\n').map(line=>line.split(':')[1]),['direct-first','direct-second','direct-third']);
 
+ // IM allocates an ID before the first turn, even when no native transcript exists.
+ const provisional = require('node:crypto').randomUUID();
+ const fresh = await open(await post(2,'chat',{sessionId:provisional,engine:'claude',cwd:project,machineId:ids[1],prompt:'hello',messageId:'im-draft-first'}));
+ assert.equal(fresh.meta.sessionId,provisional);
+ assert.equal(fresh.meta.machineId,ids[1]);
+ for(let i=0;i<100 && !fs.readFileSync(inputs,'utf8').includes('im-draft-first');i++) await sleep(30);
+ assert.equal(fs.readFileSync(inputs,'utf8').split(':im-draft-first\n').length,2);
+ await post(2,'chat/'+provisional+'/stop',{jobId:fresh.meta.jobId});
+ await fresh.reader.cancel();
+
 });

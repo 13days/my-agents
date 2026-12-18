@@ -86,8 +86,11 @@ function createDirectExecution({ self, members, node, peer, manager, store, loca
     if (!node(target) || !peer(target)) throw fail(503,'执行机未连接');
     if (!capable(target)) return null; // Older, directly connected session.* executor.
     const engineId = (input.switchMachine && input.engine) || owner?.engine || input.engine || defaultEngine();
-    const source = owner && { id, engine:owner.engine, machineId:owner.machineId, project:owner.project, workspaceId:owner.workspaceId };
-    return { target, location, engineId, owner:source, plan:plan(engineId,input) };
+    // A new IM topic already has an ID. Omit the hint for peers that only
+    // default a missing argument, and let the executor check its own records.
+    const execution = { target, location, engineId, plan:plan(engineId,input) };
+    if (owner) execution.owner = { id, engine:owner.engine, machineId:owner.machineId, project:owner.project, workspaceId:owner.workspaceId };
+    return execution;
   }
   async function start(input, channel, grantId = '') {
     const execution = await route(input);

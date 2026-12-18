@@ -39,6 +39,26 @@ async function fixture(t) {
   return { gateway, panel, calls, sent, updated, rows, dir, msg, pair, options, channel, handlers, policies, reactions, advance: value => { clock += value; } };
 }
 
+test('a rejected preflight updates the original Feishu card without polling or resending', async t => {
+  const f = await fixture(t); await f.pair();
+  let polls = 0;
+  f.panel.recoverTurn = async () => { polls++; };
+  f.panel.submit = async input => {
+    f.calls.push(input);
+    throw Object.assign(Error('无法核对会话归属'), {status:409, delivery:'not_sent'});
+  };
+  const msg = f.msg('hello');
+  await f.gateway.receive(msg);
+  await f.gateway.receive(msg);
+  assert.equal(f.calls.length, 1);
+  assert.equal(polls, 0);
+  assert.equal(f.updated.at(-1).id, f.sent.at(-1).messageId);
+  const card = JSON.stringify(f.updated.at(-1).card);
+  assert.match(card, /消息未投递/);
+  assert.match(card, /无法核对会话归属/);
+  assert.doesNotMatch(card, /进度同步已中断|continue_task/);
+});
+
 test('a shared conversation keeps its execution machine when the IM leader changes', async t => {
   const f = await fixture(t); await f.pair();
   f.panel.machineId = () => 'mac';
