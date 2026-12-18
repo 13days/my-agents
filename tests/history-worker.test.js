@@ -147,3 +147,22 @@ test('retiring a stalled worker cannot cancel reads on its replacement', async t
   assert.equal(await next, 1);
   assert.equal(worker.status().pending, 0);
 });
+
+test('Codex resume pages before cloning old image payloads under a bounded worker heap', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resume-heap-'));
+  const codex = path.join(dir, 'codex'), id = '11111111-1111-4111-8111-111111111111';
+  const worker = createHistoryWorker(path.join(__dirname, '../server.js'), { maxOldGenerationSizeMb: 96,
+    env: { ...process.env, CLAUDE_DIR: dir, CODEX_HOME: codex, MY_AGENTS_HOME: path.join(dir, 'panel'), MY_AGENTS_NO_PROXY_SETUP: '1' } });
+  t.after(async () => { await worker.close(); fs.rmSync(dir, { recursive:true, force:true }); });
+  fs.mkdirSync(path.join(codex, 'sessions'), { recursive:true });
+  const file = path.join(codex, 'sessions', `rollout-${id}.jsonl`);
+  const append = block => fs.appendFileSync(file, JSON.stringify({ type:'response_item', payload:{type:'message',role:'user',content:[block]} }) + '\n');
+  for (let i=0;i<58;i++) append({ type:'input_image', image_url:'data:image/png;base64,' + 'A'.repeat(1024*1024) });
+  for (let i=0;i<90;i++) append({ type:'input_text', text:`question ${i}` });
+  const read = page => worker.read('messages', { id, page }, { cache:false });
+  const page = await read({});
+  assert.equal(page.messages.length,80);
+  assert.equal(page.historyBefore,68);
+  assert.equal(page.messages.at(-1).text,'question 89');
+  assert.equal((await read({before:58,limit:1})).messages[0].images[0].data.length,1024*1024);
+});

@@ -11,7 +11,7 @@
 | `im/` | 飞书、企微、话题绑定、卡片和接收租约 | [面板已有回复，飞书停收或续租后进度同步中断](im/2026-12-18-feishu-task-card-recovery.md) |
 | `model/` | 模型代理、账号、路由、流式请求 | — |
 | `ui/` | Web、主题、交互、进度展示 | [HTTP 503 被当作发送失败、追加重复投递](ui/2026-12-18-chat-delivery.md) |
-| `data/` | 存储、历史、索引与迁移 | — |
+| `data/` | 存储、历史、索引与迁移 | [Codex 续接历史线程内存耗尽](data/2026-12-18-codex-history-heap.md) |
 | `access/` | 身份认证、授权与隔离 | [配对入口 502、ECONNREFUSED 只报最后一项](access/2026-12-18-paired-discovery-errors.md) |
 | `ops/` | 安装、配置、部署、升级与回滚 | — |
 | `self-heal/` | 故障识别、自愈代理、验证与审批 | [旧修复经验难检索](self-heal/2026-12-18-fix-history.md) |

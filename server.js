@@ -814,7 +814,8 @@ function pageSessionMessages(value, { before, limit = 80 } = {}) {
 // 会话对话内容，供面板里接续聊天时展示上文
 function sessionMessages(id, options = {}) {
   if (isCodexSession(id)) {
-    const value = codexSessions.messages(id, options);
+    // Apply the panel default before Codex clones the rollout, not afterwards.
+    const value = codexSessions.messages(id, { ...options, limit: options.limit ?? 80 });
     if (value) return typeof value.messageCount === 'number' ? value : pageSessionMessages(value, options);
   }
   const prompts = readHistory().filter(e => e.sessionId === id);
