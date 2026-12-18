@@ -1930,14 +1930,17 @@ test('the final Feishu card and its saved share result use the main answer after
 test('autonomous follow-up replies after a finished simple-group turn are forwarded to the same Feishu topic until a new turn starts', async t => {
   const f = await fixture(t); await f.pair();
   await f.gateway.configure({ allowAllGroups: true });
-  const watchers = new Set();
+  const job = createChatJob({ sessionId:'topic' });
   let id;
-  f.panel.submit = async input => { id = input.messageId; };
-  f.panel.watch = (_session, listener) => {
-    watchers.add(listener);
-    return () => watchers.delete(listener);
+  const emit = (event, data) => job.publish(event, data);
+  f.panel.submit = async input => {
+    id = input.messageId;
+    emit('turn', { id:'previous', messageId:'previous' });
+    emit('done', { messageId:'previous' });
+    emit('done', { autonomous:true, finalText:'old private answer' });
+    emit('turn', { id, messageId:id });
   };
-  const emit = (event, data) => { for (const fn of [...watchers]) fn(event, data); };
+  f.panel.watch = (_session, listener) => job.listen(listener);
   const base = f.sent.length;
   const topicMsg = f.msg('改代码并提 MR', { chatId: 'oc_topic_grp', chatType: 'group', threadId: 'omt_follow', mentionedBot: true });
   await f.gateway.receive(topicMsg);
@@ -1957,12 +1960,18 @@ test('autonomous follow-up replies after a finished simple-group turn are forwar
   assert.match(JSON.stringify(f.sent[base + 1]), /合并请求已创建：!13689/);
   assert.equal(f.sent[base + 1].options.replyInThread, true);
 
+  for (const finalText of ['building', 'deployed']) {
+    emit('done', { autonomous:true, finalText });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.match(JSON.stringify(f.sent.at(-1)), new RegExp(finalText));
+    assert.equal(f.sent.at(-1).options.replyTo, topicMsg.messageId);
+  }
   // Duplicate autonomous text is ignored, and a new non-Feishu turn detaches the follow-up watcher.
-  emit('done', { autonomous: true, finalText: '合并请求已创建：!13689' });
+  emit('done', { autonomous: true, finalText: 'deployed' });
   emit('turn', { id: 'web-turn-2' });
   emit('done', { autonomous: true, finalText: '不应再发到旧话题' });
   await new Promise(resolve => setTimeout(resolve, 25));
-  assert.equal(f.sent.length - base, 2);
+  assert.equal(f.sent.length - base, 4);
 });
 
 test('only successful first Feishu turns tag the real session, including group form callbacks and delayed names', async t => {

@@ -98,9 +98,9 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
   const topicMarks = new Map();
   const followUps = new Map(); // sessionId -> cleanup fn for autonomous post-done follow-up replies
   let followUpDeliveries = 0;
-  function attachFollowUp(sessionId, { transport, msg, footer, onDoneText = '' }) {
+  function attachFollowUp(sessionId, messageId, { transport, msg, footer, onDoneText = '' }) {
     followUps.get(sessionId)?.();
-    let closed = false, lastSent = onDoneText, unsub = null;
+    let anchored = false, closed = false, lastSent = onDoneText, unsub = null;
     const stop = () => {
       if (closed) return;
       closed = true;
@@ -110,8 +110,19 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     try {
       unsub = panel.watch(sessionId, (event, data = {}) => {
         if (closed) return;
-        if (event === 'turn' || event === 'end' || event === 'stopped') { stop(); return; }
-        if (event !== 'done' || !data.autonomous || data.isError || data.interrupted) return;
+        if (channel !== transport || !currentInput(msg) || !allowed(msg) || event === 'end') return stop();
+        // Both local listen and remote page watches replay from the beginning.
+        // Only the successful original Feishu turn can authorize a follow-up.
+        if (!anchored) {
+          if (event === 'done' && data.messageId === messageId && !data.autonomous) {
+            if (data.isError || data.interrupted) return stop();
+            anchored = true;
+          }
+          return;
+        }
+        if (['input', 'turn', 'stopped', 'error'].includes(event)) return stop();
+        if (event !== 'done') return;
+        if (!data.autonomous || data.messageId || data.isError || data.interrupted) return stop();
         const body = typeof data.finalText === 'string' ? data.finalText.trim() : '';
         if (!body || body === lastSent) return;
         lastSent = body;
@@ -775,7 +786,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       const transport = channel;
       const reply = createSimpleReply({
         channel, msg: { ...msg, threadId: threadOf(msg) }, messageId: id, footer: simpleFooter, onError: rememberError, delivered: () => !!turn.delivered,
-        onFinish: ({ failed, text }) => { if (!failed) attachFollowUp(binding.id, { transport, msg, footer: simpleFooter, onDoneText: String(text || '').trim() }); },
+        onFinish: ({ failed, text }) => { if (!failed) attachFollowUp(binding.id, id, { transport, msg, footer: simpleFooter, onDoneText: String(text || '').trim() }); },
         onClose: () => { turn.until ??= now(); monitors.delete(reply.close); },
       });
       monitors.add(reply.close);
@@ -883,7 +894,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
           delete state.taskCards[sent.messageId]; persist();
           if (view.phase === '已完成') {
             const cardFooter = () => `执行机器：${nodeLabel(nodeOf(binding))} · ${catalog().label(engineOf(binding))} · 模型：${modelLabel(binding)}`;
-            attachFollowUp(saved.sessionId, { transport, msg, footer: cardFooter, onDoneText: String(view.text || '').trim() });
+            attachFollowUp(saved.sessionId, id, { transport, msg, footer: cardFooter, onDoneText: String(view.text || '').trim() });
           }
         }
       }
