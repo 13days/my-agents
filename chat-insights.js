@@ -156,10 +156,12 @@
     const group = section('reply-tasks',rows[0].task.key,title+' '+rows.length);
     // Only the current subscription can vouch for live progress. History
     // and launch receipts alone cannot distinguish a slow task from a lost result.
-    const live = view.run && !view.run.subscriptionClosed && !view.run.stopped && !view.run.ended && !view.run.reconnecting
-      && view.run.turns?.get(message.messageId)?.answer === message;
+    const run = view.run, live = run && !run.subscriptionClosed && !run.stopped && !run.ended && !run.reconnecting;
+    const original = run?.turns?.get(message.messageId)?.answer === message;
     const states = rows.map(({task}) => {
-      if (task.state === 'running' && live) return 'running';
+      const linked = original || run?.taskBodies?.has(task);
+      if (linked) run.taskBodies?.set(task,body);
+      if (task.state === 'running' && live && linked) return 'running';
       return ['started','receipt','running'].includes(task.state) ? 'unconfirmed' : task.state;
     });
     const active = states.lastIndexOf('running');

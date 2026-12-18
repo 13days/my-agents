@@ -37,6 +37,7 @@ function browser(respond, { draft = false, lang = 'zh' } = {}) {
     createChatTurn(view,text,images,id = mid) {
       const turn = { id, user:{text}, answer:{text:'',tools:[]}, label:{}, get phase(){return ctx.rt(...this.phaseCopy);}, phaseCopy:['waiting'],
         article:{querySelector:()=>null,classList:{add:noop},remove:noop}, node:{}, paint:noop,
+        appendFollowUp(text){ this.answer.text += "\n\n"+text; },
         finish(reason){ if (!this.finished) { this.finished = true; this.reason = reason; } } };
       turns.push(turn); v.historyPendingTurn = turn; return turn;
     },
@@ -254,4 +255,36 @@ test('unknown input: a matching SSE event before the HTTP error wins without eve
   assert.equal(b.turns[0].reason,'');
   assert.equal(b.turns[0].answer.text,'late answer');
   assert.equal(b.prompt.value,'');
+});
+
+test('Claude reopen paints the finished reply and autonomous follow-up together without replaying input',async()=>{
+  const m=meta;
+  const frames = [
+    ['meta',m],['input',{id:mid,prompt:'inspect'}],['turn',{id:mid}],
+    ['tool',{id:'a',messageId:mid,name:'Bash'}],['tool_result',{messageId:mid,id:'a'}],
+    ['text',{messageId:mid,text:'first'}],['done',{messageId:mid,durationMs:1000,timestamp:'2026-12-18T01:00:01Z'}],
+    ['idle',{}],['tool',{id:'b',name:'Read'}],['tool_result',{id:'b'}],
+    ['text',{text:'later'}],['done',{autonomous:true,finalText:'later',timestamp:'2026-12-18T01:00:10Z'}],
+    ['idle',{}],['replay_end',{}],['end',{}],
+  ];
+  const b=browser(()=>new Response(frames.map(([type,data])=>frame(type,data)).join('')));
+  await b.ctx.streamChat(b.v,{reconnect:true,jobId:m.jobId,paintHistory:()=>{}});
+  assert.equal(b.writes().length,0);
+  assert.equal(b.turns.length,1);
+  assert.equal(b.turns[0].answer.text,'first\n\nlater');
+  assert.deepEqual(Array.from(b.turns[0].answer.tools,t=>t.id),['a','b']);
+});
+
+test('Claude replay never assigns orphan output across user boundaries or failed follow-ups',()=>{
+  const b=browser(()=>assert.fail('read only'));
+  for (const boundary of ['input','turn','error','end','stopped']) {
+    const packets=[{kind:'done',payload:{messageId:mid}},{kind:boundary,payload:{id:'other'}},
+      {kind:'tool',payload:{id:'unowned'}},{kind:'done',payload:{autonomous:true,finalText:'extra'}}];
+    b.ctx.associateClaudeFollowUps(packets);
+    assert.ok(packets.every(p=>!p.followUpOwner));
+  }
+  const packets=[{kind:'done',payload:{messageId:mid}},{kind:'tool',payload:{id:'unowned'}},
+    {kind:'done',payload:{autonomous:true,isError:true}}];
+  b.ctx.associateClaudeFollowUps(packets);
+  assert.ok(packets.every(p=>!p.followUpOwner));
 });

@@ -5873,7 +5873,7 @@ async function openSessionChat(id, { fresh=false } = {}) {
     const first = d.messages.find(m => m.role === 'user');
     chatChrome(listedConversation(id)?.name || (first ? ConversationState.preferredTitle(first.text).slice(0, 60) || rt('图片对话','Image conversation', '画像を含む会話') : id.slice(0, 8)), (d.project || '').replace(/^\/Users\/[^/]+/, '~'));
     renderChat();
-    if (d.liveReplay) streamChat(chatView, { reconnect: true, jobId:d.jobId });
+    if (d.liveReplay) streamChat(chatView, { reconnect: true, jobId:d.jobId, paintHistory: opened.engine === 'claude' ? () => null : undefined });
     else paintQueuedInputs(opened, d.queuedInputs);
   } catch (e) {
     if (e?.name === 'AbortError') return;
@@ -6370,6 +6370,18 @@ function appendChatHistory(parent, messages, previous = 0) {
   for (const m of messages) appendChatMessage(parent, m.role, m.text, m, undefined, mode);
 }
 function mergeFollowedMessages(current, incoming) {
+  // The native transcript may omit background receipts emitted only on SSE.
+  // Match exact calls within this session, never a prompt, name or row offset.
+  const receipts = new Map();
+  for (const message of current) for (const tool of message.tools || []) {
+    if (tool.id && tool.task) receipts.set(tool.id,tool);
+  }
+  for (const message of incoming) for (const tool of message.tools || []) {
+    const prior = receipts.get(tool.id);
+    if (!prior || prior.name !== tool.name || (tool.task?.id && tool.task.id !== prior.task.id)) continue;
+    if (!tool.task || (['started','receipt','unknown'].includes(tool.task.state) &&
+        ['running','completed','failed','cancelled','timed_out'].includes(prior.task.state))) tool.task = prior.task;
+  }
   // Keep explicitly loaded older history. Prefer a user boundary: an assistant
   // message can grow or acquire tools while its CLI turn is still running.
   const anchor = incoming.findIndex(message => message.role === 'user');
@@ -6769,6 +6781,17 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   v.historyPendingTurn = turn;
   let paintFrame = 0;
   const paintNow = () => { paintFrame = 0; if (node.isConnected) updateChatContent(box, () => { node.innerHTML = md(answer.text, turn.finished ? v.sessionId : '', undefined, v.sessionId); article.classList.toggle('is-waiting', !answer.text && !turn.finished); }); };
+  turn.appendFollowUp = (text, timestamp) => {
+    if (text && !answer.text.endsWith(text)) answer.text = [answer.text,text].filter(Boolean).join('\n\n');
+    turn.transcriptText = answer.text;
+    const end = Date.parse(timestamp);
+    if (end >= turn.startedAt) {
+      answer.timestamp = timestamp;
+      answer.durationMs = end - turn.startedAt;
+    }
+    paintChatTiming(node,answer);
+    paintNow();
+  };
   turn.paint = () => { if (!paintFrame) paintFrame = requestAnimationFrame(paintNow); };
   turn.finish = (reason = '', timing = {}) => {
     answer.timestamp = timing.timestamp || answer.timestamp || new Date().toISOString();
@@ -7049,6 +7072,32 @@ async function checkChatReceipt({ machineId, sessionId, jobId }, turn) {
   }
   chatDeliveryPhase(turn, chatDeliveryPending);
 }
+// Claude can wake after idle without another user input. Only associate a
+// closed, explicitly autonomous suffix with the preceding successful turn.
+// Keep the delivery events and the original journal cursor untouched.
+function associateClaudeFollowUps(packets) {
+  let owner, pending = [];
+  for (const packet of packets) {
+    const {kind,payload} = packet;
+    if (['input','turn','error','stopped','end'].includes(kind)) {
+      owner = null; pending = [];
+    } else if (kind === 'done') {
+      const success = !payload.isError && !payload.error && !payload.interrupted && !payload.continued;
+      if (owner && success && payload.autonomous && !payload.messageId) {
+        let text = '';
+        for (const entry of pending) {
+          if (entry.kind === 'text') text += entry.payload.text || '';
+          else entry.followUpOwner = owner;
+        }
+        packet.followUpOwner = owner;
+        packet.followUpText = payload.finalText || text;
+      } else owner = success && !payload.autonomous && payload.messageId;
+      pending = [];
+    } else if (owner && !payload.messageId && ['tool','tool_input','tool_result','text'].includes(kind)) {
+      pending.push(packet);
+    }
+  }
+}
 async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), effort = v.effort || '', reconnect = false, paintHistory, jobId, machineId = v.machineId }) {
   const abort = new AbortController();
   let resolveReady, rejectReady;
@@ -7057,13 +7106,27 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   const finished = new Promise(resolve => { resolveFinished = resolve; });
   const run = v.run = { abort, model, effort, reconnect, finished, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', ready, inputChain: Promise.resolve(), statusCopy: [''], get lastStatus() { return rt(...this.statusCopy); }, permissions: new Map(), metaSeen: false, ended: false };
   let status = $('#chat-status');
+  // The history follower may replace a finished article while its tasks
+  // still receive events. Route those updates to the currently mounted body.
+  run.taskBodies = new WeakMap();
+  function taskBodies(owner) {
+    if (owner.node?.isConnected) return [owner.node];
+    const nodes = new Set();
+    for (const tool of owner.answer?.tools || []) {
+      const body = run.taskBodies.get(tool.task);
+      if (body?.isConnected) nodes.add(body);
+    }
+    return nodes;
+  }
   const replyTasks = ConversationState.replyTasks?.stream(run, owner => {
-    if (owner.node.isConnected) updateChatContent(owner.box, () => globalThis.ChatInsights?.replyTasks(owner.node,owner.answer,v,rt));
+    for (const body of taskBodies(owner)) {
+      updateChatContent(owner.box, () => globalThis.ChatInsights?.replyTasks(body, body === owner.node ? owner.answer : body.timing, v, rt));
+    }
   });
   function refreshLiveTasks() {
     for (const owner of run.turns.values()) {
-      if (owner.node?.isConnected && owner.article.querySelector('.reply-tasks')) {
-        globalThis.ChatInsights?.replyTasks(owner.node,owner.answer,v,rt);
+      for (const body of taskBodies(owner)) {
+        if (body.parentElement.querySelector('.reply-tasks')) globalThis.ChatInsights?.replyTasks(body,body === owner.node ? owner.answer : body.timing,v,rt);
       }
     }
   }
@@ -7108,7 +7171,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   };
   const timer = setInterval(updateStatus, 1000); updateChatSendState(v); updateStatus();
   // State events always apply, even while another view is open; only DOM work is skipped when the chat isn't on screen.
-  const receive = ({kind, payload, sequence}) => {
+  const receive = ({kind, payload, sequence, followUpOwner, followUpText}) => {
     if (sequence && sequence <= (run.lastSeq || 0)) return;
     if (sequence) run.lastSeq = sequence;
     const messageId = kind === 'input' || kind === 'turn' ? payload.id : payload.messageId;
@@ -7291,7 +7354,11 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (card) { card.remove(); run.permissions.delete(payload.id); updateStatus(); }
       return;
     }
-    const current = run.turns.get(payload.messageId || run.activeId);
+    const current = run.turns.get(followUpOwner || payload.messageId || run.activeId);
+    if (followUpOwner && kind === 'done' && current?.finished) {
+      current.appendFollowUp(followUpText, payload.timestamp);
+      return;
+    }
     if (kind === 'done' || kind === 'error') {
       if (shown && run.replayed) $('#chat-messages')?.refreshLinks?.(true);
       if (run.nativeAttached) v.followRevision = '';
@@ -7383,6 +7450,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     paintHistory = null;
     status = $('#chat-status');
     run.restoring = false;
+    if (v.engine === 'claude' && !replay[0]?.payload?.nativeAttached) associateClaudeFollowUps(replay);
     for (const entry of replay) receive(entry);
     replay = null;
     restoreChatPosition($('#chat-messages'), position);

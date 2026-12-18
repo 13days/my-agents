@@ -154,3 +154,16 @@ test('remote checkpoint fallback cannot roll a live transcript back, later chang
   assert.equal(s.view.messages.at(-1).text,'latest reply');
   assert.equal(s.view.partialHistory,false);
 });
+
+test('native history keeps task receipts by matching tool id without reverting a newer terminal result', async()=>{
+  const task={key:'a',state:'completed',id:'worker'};
+  const s=setup([user('q'),{...answer('first'),tools:[{id:'a',name:'Bash',task},{id:'b',name:'Bash',task:{state:'started'}}]}]);
+  s.incoming({messages:[user('q'),{...answer('first\n\nlater'),tools:[
+    {id:'a',name:'Bash'},{id:'b',name:'Bash',task:{state:'failed'}},{id:'c',name:'Bash'}
+  ]}],revision:'later'});
+  await s.next();
+  const tools=s.view.messages.at(-1).tools;
+  assert.equal(tools[0].task,task);
+  assert.equal(tools[1].task.state,'failed');
+  assert.equal(tools[2].task,undefined);
+});
