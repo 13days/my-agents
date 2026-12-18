@@ -2,6 +2,7 @@
   'use strict';
   const labels = {
     deadline_passed: ['已过预计期限','Past expected end','予定期限超過'],
+    unconfirmed: ['待确认','Unconfirmed','未確認'],
     started: ['已启动','Started','起動済み'], timed_out: ['已超时','Timed out','タイムアウト'],
     running: ['执行中','Running','実行中'], completed: ['已完成','Completed','完了'],
     failed: ['失败','Failed','失敗'], cancelled: ['已停止','Stopped','停止済み'],
@@ -153,7 +154,28 @@
     if (!rows.length) return;
     const title = tr('子任务','Subtasks','サブタスク');
     const group = section('reply-tasks',rows[0].task.key,title+' '+rows.length);
-    const states = rows.map(row=>row.task.state);
+    // Only the current subscription can vouch for live progress. History
+    // and launch receipts alone cannot distinguish a slow task from a lost result.
+    const live = view.run && !view.run.subscriptionClosed && !view.run.stopped && !view.run.ended && !view.run.reconnecting
+      && view.run.turns?.get(message.messageId)?.answer === message;
+    const states = rows.map(({task}) => {
+      if (task.state === 'running' && live) return 'running';
+      return ['started','receipt','running'].includes(task.state) ? 'unconfirmed' : task.state;
+    });
+    const active = states.lastIndexOf('running');
+    const summary = group.firstElementChild;
+    let preview = summary.querySelector('.reply-task-preview');
+    if (active >= 0) {
+      // Raw task.name may contain a full command or prompt. Only expose a
+      // display name outside the disclosure.
+      const names = rows.filter((_,i)=>states[i]==='running').reverse().map(({task,tool}) =>
+        text(tool?.input?.description || tool?.input?.task_name || tool?.input?.name || (!tool && task.name)) || tool?.name || title);
+      if (!preview) {
+        preview = el('span'); preview.className = 'reply-task-preview';
+        summary.insertBefore(preview,summary.lastElementChild);
+      }
+      preview.textContent = names.join(' · ');
+    } else preview?.remove();
     summarize(group,states,label);
     const list = group.lastElementChild;
     const draw = () => {
@@ -172,7 +194,8 @@
         row.dataset.state = states[i];
         const heading = row.firstElementChild;
         heading.firstElementChild.textContent = task.name || title;
-        heading.lastElementChild.textContent = label(states[i]);
+        heading.lastElementChild.textContent = states[i] === 'unconfirmed'
+          ? tr('已启动，状态待确认','Started, status unconfirmed','起動済み・状態未確認') : label(states[i]);
         const info = row.lastElementChild;
         const kind = task.kind === 'agent' ? tr('子 Agent','Agent','子エージェント')
           : tr('后台任务','Background task','バックグラウンドタスク');
@@ -198,9 +221,15 @@
   function summarize(group,states,label) {
     const counts = new Map();
     for (const state of states) counts.set(state,(counts.get(state) || 0)+1);
-    group.firstElementChild.lastElementChild.replaceChildren(...[...counts].map(([state,n]) =>
-      el('span',(counts.size > 1 ? n + ' ' : '') + label(state))));
-    group.dataset.state = ['failed','running','started','deadline_passed'].find(s=>counts.has(s)) || states[0];
+    const live = group.classList.contains('reply-tasks') && counts.has('running');
+    const entries = [...counts];
+    if (live) entries.sort(([a],[b])=>Number(b==='running')-Number(a==='running'));
+    group.firstElementChild.lastElementChild.replaceChildren(...entries.map(([state,n]) => {
+      const badge = el('span',(counts.size > 1 || live ? n + ' ' : '') + label(state));
+      badge.dataset.state = state;
+      return badge;
+    }));
+    group.dataset.state = live ? 'running' : ['failed','running','started','deadline_passed'].find(s=>counts.has(s)) || states[0];
   }
   function refresh(view, box) {
     if (!box || !view.monitorRows?.length) return;

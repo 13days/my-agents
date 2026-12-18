@@ -71,9 +71,24 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
   assert.match(await row.innerText(),/18 tokens/);
   await send('warning',{kind:'upstream_retry',httpStatus:503,warning:'retry'});
   assert.match(await row.innerText(),/等待模型响应/);
+  for (const [id,description] of [['c','检查部署'],['d','运行测试'],['e','核对日志']]) {
+    await send('tool',{id,name:'Bash',input:{description,command:'private',run_in_background:true}});
+    await send('status',{kind:'background_task',id:'task-'+id,toolId:id,state:'running'});
+    await send('tool_result',{id,taskReceipt:{backgroundTaskId:'task-'+id}});
+  }
+  const taskStatus=(id,state)=>send('status',{kind:'background_task',id:'task-'+id,state});
+  await taskStatus('e','failed');
   await send('done',{finalText:'最终答复'});
   await row.waitFor({state:'detached'});
   assert.equal(await page.locator('.assistant .chat-message-body').innerText(),'最终答复');
+  const summary = page.locator('.reply-tasks > summary');
+  assert.match(await summary.innerText(),/2 执行中/);
+  assert.match(await summary.innerText(),/1 失败/);
+  assert.doesNotMatch(await summary.innerText(),/private/);
+  await taskStatus('d','completed');
+  assert.match(await summary.innerText(),/检查部署/);
+  await taskStatus('c','completed');
+  assert.doesNotMatch(await summary.innerText(),/执行中/);
   await page.evaluate(()=>appendChatMessage(document.querySelector('#chat-messages').firstElementChild,'assistant','',
     {tools:[{id:'z',name:'Read',state:'interrupted'}]},'claude',true));
   const saved=page.locator('article.chat-message.assistant').last();

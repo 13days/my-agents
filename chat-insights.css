@@ -51,3 +51,30 @@
 .reply-plan small { flex:none; }
 .session-input-usage { flex-basis:100%; color:var(--muted); font-size:.82rem; white-space:pre-line; overflow-wrap:anywhere; }
 .session-input-usage:empty { display:none; }
+
+/* Show live work even when earlier siblings failed. */
+.reply-tasks > summary > .reply-task-preview { flex:1 1 4rem; font-weight:400; color:var(--muted); }
+.reply-tasks > summary [data-state=running] { color:var(--text); font-weight:550; }
+.reply-tasks > summary [data-state=failed] { color:var(--danger); }
+.reply-tasks[data-state=running] > summary::before,
+.reply-tasks details[data-state=running] > summary::before {
+  animation:reply-task-pulse 1.8s ease-out infinite;
+}
+@keyframes reply-task-pulse {
+  from { box-shadow:0 0 0 0 color-mix(in srgb,var(--green) 45%,transparent); }
+  75%,to { box-shadow:0 0 0 5px transparent; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .reply-tasks[data-state=running] > summary::before,
+  .reply-tasks details[data-state=running] > summary::before { animation:none; }
+}
+.reply-tasks[data-state=running] { container-type:inline-size; }
+@container (max-width: 30rem) {
+  .reply-tasks[data-state=running] > summary {
+    display:grid; grid-template-columns:auto auto minmax(0,1fr) auto; row-gap:0;
+  }
+  .reply-tasks > summary > .reply-task-preview {
+    grid-area:2 / 2 / 3 / -1; font-size:.72rem; padding-bottom:.25rem;
+  }
+  .reply-tasks[data-state=running] > summary > small { max-width:100%; }
+}

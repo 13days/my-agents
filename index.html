@@ -7060,6 +7060,13 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   const replyTasks = ConversationState.replyTasks?.stream(run, owner => {
     if (owner.node.isConnected) updateChatContent(owner.box, () => globalThis.ChatInsights?.replyTasks(owner.node,owner.answer,v,rt));
   });
+  function refreshLiveTasks() {
+    for (const owner of run.turns.values()) {
+      if (owner.node?.isConnected && owner.article.querySelector('.reply-tasks')) {
+        globalThis.ChatInsights?.replyTasks(owner.node,owner.answer,v,rt);
+      }
+    }
+  }
   let sessionId = v.sessionId, resume = reconnect, attempt = 0, failure = null;
   // A resumed POST normally skips the existing journal. An exact GET starts at zero instead.
   let waitForInput = reconnect && turn?.id;
@@ -7399,7 +7406,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
             machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, ...(v.draftId ? { draftId: v.draftId } : { sessionId: v.sessionId }), messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
         });
         if (!response.ok) throw await responseError(response);
-        run.reconnecting = false;
+        if (run.reconnecting) { run.reconnecting = false; refreshLiveTasks(); }
         const reader = response.body.getReader(), decoder = new TextDecoder(); let buffer = '';
         while (true) {
           const { value, done } = await reader.read(); if (done) break;
@@ -7431,7 +7438,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (run.lastSeq !== before) attempt = 0;
       if (!run.lastSeq && turn && !turn.finished) waitForInput = turn.id;
       const delay = Math.min(30000, 1000 * 2 ** attempt++);
-      run.reconnecting = true;
+      run.reconnecting = true; refreshLiveTasks();
       run.statusCopy = [`连接中断，${Math.round(delay / 1000)} 秒后重连…`, `Connection lost; reconnecting in ${Math.round(delay / 1000)}s…`, `接続が切れました。${Math.round(delay / 1000)} 秒後に再接続します…`];
       if (visible()) status.textContent = run.lastStatus;
       await sleep(delay);
@@ -7443,6 +7450,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     else if (!run.stopped) run.statusCopy = ['任务仍在后台运行', 'Task continues in the background', 'タスクはバックグラウンドで続行中です'];
   } finally {
     clearInterval(timer);
+    run.subscriptionClosed = true; refreshLiveTasks();
     if (turn && failure && !resume && !run.metaSeen && turn.delivery !== 'unknown') turn.restoreDraft?.();
     if (turn) delete turn.restoreDraft;
     resolveFinished();

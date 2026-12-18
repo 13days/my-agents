@@ -41,6 +41,7 @@ test('live tasks and progress remain on the original reply across a follow-up an
   run.activeId = 'b';
   tool.state = 'done';
   live.tool(a,tool,{taskReceipt:{isAsync:true,agentId:'worker'}});
+  assert.equal(tool.task.state,'running','a launch receipt cannot erase a running event');
   live.event('status',{kind:'background_task',id:'worker',state:'running',detail:'Running checks'});
   assert.equal(tool.task.detail,'Running checks');
   live.event('status',{kind:'background_task',id:'worker',state:'failed'});
@@ -107,10 +108,13 @@ test('mobile, split and desktop: inspect only this reply and preserve disclosure
   await page.addStyleTag({content:'body{display:block;padding:12px} #render{width:100%;display:block;padding:0} .chat-message{width:100%;max-width:100%}'});
   await page.evaluate(()=>{
     document.documentElement.dataset.skin='paper';
-    const view={}, body=document.querySelector('.chat-message-body');
+    const view={run:{turns:new Map()}}, body=document.querySelector('.chat-message-body');
     const message={role:'assistant',tools:[{name:'Agent',input:{description:'检查执行机直连',prompt:'部署前验证连接'},task:{key:'a',state:'running',kind:'agent',name:'检查执行机直连'}},
       {name:'Bash',input:{command:'npm test'},task:{key:'b',state:'completed',kind:'background',name:'运行回归测试'}}]};
-    window.drawTasks=state=>{
+    message.messageId='turn';
+    view.run.turns.set('turn',{answer:message});
+    window.drawTasks=(state, reconnecting=false)=>{
+      view.run.reconnecting=reconnecting;
       message.tools[0].task.state=state;
       if(state==='failed') message.tools[0].task.detail='<img src=x onerror=alert(1)>网络错误';
       ChatInsights.replyTasks(body,message,view,zh=>zh);
@@ -118,7 +122,22 @@ test('mobile, split and desktop: inspect only this reply and preserve disclosure
     window.drawTasks('running');
   });
   const group=page.locator('.reply-tasks');
-  await group.locator(':scope > summary').tap();
+  const summary=group.locator(':scope > summary');
+  assert.match(await summary.innerText(),/检查执行机直连/);
+  assert.match(await summary.innerText(),/执行中/);
+  const animation=()=>summary.evaluate(e=>getComputedStyle(e,'::before').animationName);
+  assert.notEqual(await animation(),'none');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.equal(await animation(),'none');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(()=>drawTasks('started'));
+  assert.equal(await animation(),'none');
+  assert.match(await summary.innerText(),/待确认/);
+  await page.evaluate(()=>drawTasks('running',true));
+  assert.equal(await animation(),'none');
+  assert.match(await summary.innerText(),/待确认/);
+  await page.evaluate(()=>drawTasks('running'));
+  await summary.tap();
   await group.locator('details summary').first().tap();
   await page.waitForFunction(()=>document.querySelector('.reply-tasks details[open]'));
   await group.evaluate(g=>{g.style.width='224px';document.documentElement.style.fontSize='24px';});
@@ -126,6 +145,7 @@ test('mobile, split and desktop: inspect only this reply and preserve disclosure
   await group.evaluate(g=>{g.style.width='';document.documentElement.style.fontSize='';});
   await page.evaluate(()=>drawTasks('failed'));
   assert.equal(await group.locator('details[open]').count(),1);
+  assert.equal(await animation(),'none');
   assert.match(await group.innerText(),/网络错误/);
   assert.equal(await group.locator('img').count(),0);
   for(const [width,theme] of [[320,'paper'],[380,'obsidian'],[900,'light']]) {

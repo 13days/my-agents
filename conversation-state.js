@@ -604,6 +604,8 @@
     }
     function create(changed = () => {}) {
       const ids = new Map(), calls = new Map();
+      // A tool in flight is weaker evidence than a background task status.
+      const confirmed = new WeakMap();
       function update(id, status, detail, at, toolId) {
         if (id && toolId && calls.has(toolId)) {
           const task = calls.get(toolId);
@@ -612,6 +614,7 @@
         }
         const task = ids.get(id), state = outcome(status);
         if (!task || !state || terminal.has(task.state)) return;
+        if (state === 'running') confirmed.set(task, id);
         if (task.state !== state) delete task.detail;
         task.state = state;
         if (at) task.updatedAt = at;
@@ -649,7 +652,9 @@
         else if (data?.status && terminal.has(outcome(data.status))) task.state = outcome(data.status);
         else if (tool.state === 'running') task.state = 'running';
         else if (tool.state === 'interrupted') task.state = 'unknown';
-        else if (spawn || background || monitor || data?.isAsync || resumed) task.state = id ? 'started' : 'receipt';
+        else if (spawn || background || monitor || data?.isAsync || resumed) {
+          task.state = !id ? 'receipt' : !monitor && confirmed.get(task) === id ? 'running' : 'started';
+        }
         else task.state = 'completed';
         changed(task);
       }
