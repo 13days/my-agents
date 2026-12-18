@@ -21,3 +21,7 @@
 - [真实环回测试](../../../tests/cluster-peer.test.js)：修前迟回、期间有新 RPC 回包两例均失败；修后还覆盖单个回包仅使用一次、已过期写回包不生效、单向通信和旧回包不保活，以及原有假在线重拨与只读白名单。
 - `node --test --test-concurrency=2 tests/{cluster-peer,rpc-chunks,cluster,coordination-process,im-receivers,remote-node,relay-registration,remote-im-turn}.test.js`：8 组共 95 项通过。扩展联跑时并行新增的 [三节点 SSE 游标](../../../tests/cluster-server.test.js) `Last-Event-ID` 断言曾失败，负责人另行修复并反馈联合验证通过，本次未改服务器接线。
 - 后续获准上线后按两端直连实例比对 `connectedAt`、`lastFailureAt`、`latencyMs`、`lastProgressAt`、`lastResetAt`，观察多个探测周期，并独立核对任务读取与渠道授权。若无新匹配回包仍重置，应继续查实际链路和进程阻塞，不能靠延长授权、单向来包保活或写中转掩盖。
+
+## 后续处置
+
+- 2026-12-18 · 另查到[重连补传导致相同会话检查点重复落盘](2026-12-18-checkpoint-mirror-amplification.md)。修正探测计数不能消除处理积压，两种问题需分别验证。

@@ -179,6 +179,30 @@ async function controlLink(t) {
   return { a, b, replies, direct: a.peer('b'), control: a.status()[0].control };
 }
 
+test('checkpoint catch-up leaves the direct link available for control while the first batch is pending', async t => {
+  const { createCheckpointMirror } = require('../core/conversations');
+  const { a, b, direct } = await controlLink(t);
+  b.handle('cluster.controlPing', () => true);
+  const records = Array.from({length:157}, (_, i) => ({ id:`session-${i}`, machineId:'a', messages:[{text:'x'.repeat(12000)}] }));
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const arrived = [];
+  b.handle('conversations.put', async (from, row) => {
+    arrived.push([from, row.id]);
+    await gate;
+    return {ok:true};
+  });
+  const mirror = createCheckpointMirror({self:'a', read:()=>records, target:()=>({peer:a.peer('b'),term:1})});
+  const work = mirror();
+  try {
+    await until(() => arrived.length >= 4);
+    assert.equal(await direct.call('cluster.controlPing', {}, {timeout:2000}), true);
+    assert.equal(arrived.length, 4);
+  } finally { release(); await work; }
+  assert.equal(a.peer('b'), direct);
+  assert.deepEqual(arrived, records.map(row => ['a', row.id]));
+});
+
 test('late control replies on a slow direct link prevent repeated resets without replaying an in-flight write', async t => {
   const { a, b, replies, direct, control } = await controlLink(t);
   let writes = 0, finish;

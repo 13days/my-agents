@@ -1,22 +1,44 @@
 const fs = require('fs'), path = require('path');
 const { atomicWriteJson } = require('./safe-fs');
+const { isDeepStrictEqual } = require('node:util');
 // Bounded, portable checkpoints. Native CLI files and worktrees stay on their machines.
 function createConversations({ dir, publish = () => {} }) {
   const file = path.join(dir, 'panel-conversations.json');
   let timer;
   let cached = {}, revision = '';
   const pending = new Map();
-  const read = () => { try { const st=fs.statSync(file), next=st.mtimeMs+':'+st.size; if(next!==revision){cached=JSON.parse(fs.readFileSync(file,'utf8'));revision=next;} return {...cached}; } catch (e) { if (e.code === 'ENOENT') return {}; throw e; } };
-  const get = id => pending.get(id) || read()[id];
+  function snapshot() {
+    try {
+      const st = fs.statSync(file), next = `${st.ino}:${st.mtimeMs}:${st.size}`;
+      if (next !== revision) {
+        cached = JSON.parse(fs.readFileSync(file, 'utf8'));
+        revision = next;
+      }
+      return cached;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      revision = '';
+      return {};
+    }
+  }
+  const read = () => ({...snapshot()});
+  const get = id => pending.get(id) || snapshot()[id];
   function merge(record) {
     if (!record || typeof record.id !== 'string' || !/^[\w-]{8,100}$/.test(record.id)) throw Error('会话检查点无效');
-    const all = read(), old = all[record.id];
-    if (old && old.updatedAt > record.updatedAt) return;
-    all[record.id] = record;
-    const sorted = Object.values(all).sort((a,b) => b.updatedAt - a.updatedAt).slice(0,1000);
+    const all = snapshot(), old = all[record.id];
+    // A reconnect replays complete records, not just changes. Equal timestamps
+    // alone are insufficient: several partial replies can arrive in one ms.
+    if (old && (old.updatedAt > record.updatedAt || isDeepStrictEqual(old, record))) return;
+    const sorted = Object.values({...all, [record.id]:record}).sort((a,b) => b.updatedAt - a.updatedAt).slice(0,1000);
+    if (!sorted.includes(record)) return;
     let budget = 0;
-    for (const row of sorted) { budget += Buffer.byteLength(JSON.stringify(row)); if (budget > 2 * 1024 * 1024) row.messages = []; }
-    atomicWriteJson(file, Object.fromEntries(sorted.map(row => [row.id, row])), { mode: 0o600, dirMode: 0o700 });
+    const retained = sorted.map(row => {
+      budget += Buffer.byteLength(JSON.stringify(row));
+      return budget > 2 * 1024 * 1024 ? {...row, messages:[]} : row;
+    });
+    const next = Object.fromEntries(retained.map(row => [row.id, row]));
+    if (old && isDeepStrictEqual(old, next[record.id])) return;
+    atomicWriteJson(file, next, { mode: 0o600, dirMode: 0o700 });
     revision = '';
   }
   function flush() {
@@ -81,4 +103,29 @@ function createConversations({ dir, publish = () => {} }) {
   }
   return { get, put, merge, read, record, flush };
 }
-module.exports={createConversations};
+// Bound catch-up traffic even when the coordinator is an older panel that
+// rewrites its entire checkpoint file for each record. Live puts stay separate.
+function createCheckpointMirror({ self, read, target }) {
+  let running = false, synced;
+  return async function mirror() {
+    if (running) return;
+    const {peer, term} = target();
+    if (!peer || (synced?.peer === peer && synced.term === term)) return;
+    const current = () => {
+      const next = target();
+      return next.peer === peer && next.term === term;
+    };
+    running = true;
+    try {
+      const rows = Object.values(read()).filter(row => row.machineId === self);
+      for (let i = 0; i < rows.length; i += 4) {
+        if (!current()) return;
+        const batch = await Promise.allSettled(rows.slice(i, i+4).map(row =>
+          peer.call('conversations.put', row, {timeout:5000})));
+        if (batch.some(result => result.status !== 'fulfilled' || result.value?.ok !== true)) return;
+      }
+      if (current()) synced = {peer, term};
+    } finally { running = false; }
+  };
+}
+module.exports={createConversations,createCheckpointMirror};

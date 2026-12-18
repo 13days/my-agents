@@ -1086,6 +1086,66 @@ test('card recovery tolerates a receipt still in flight across stop and ignores 
   assert.equal(f.calls.length, 1); assert.equal(f.sent.length, sent);
 });
 
+test('renewing the receive lease on a connected SDK recovers only the detached turn, including a lost receipt', async t => {
+  for (const during of ['watch', 'submit']) {
+    const f = await recoveryFixture(t, true);
+    await f.gateway.stop();
+    let permitted = true;
+    const leadership = { canStart: () => permitted, changed() {} };
+    const gateway = createFeishuGateway({ ...f.options, leadership });
+    try {
+      await gateway.start();
+      const { messageId, jobId, sessionId } = f.target;
+      const submit = f.panel.submit;
+      f.panel.submit = async input => {
+        const receipt = await submit(input);
+        if (during === 'submit') permitted = false;
+        return receipt;
+      };
+      await gateway.receive(f.msg);
+      const card = f.sent.at(-1).messageId, sent = f.sent.length;
+      if (during === 'watch') {
+        await gateway.start();
+        assert.equal(f.reads.length, 0, 'a valid observer must not be replaced');
+        permitted = false;
+        f.emit('text', { messageId, text: 'stale update' });
+        assert.equal(f.detached(), 1);
+      }
+      assert.equal(f.updated.length, 0);
+      await assert.rejects(gateway.start(), {status:409});
+      assert.equal(f.reads.length, 0);
+      // The first turn has its own done, then a long streamed follow-up without finalText.
+      const job = createChatJob(f.target);
+      job.publish('input', {id:'previous'});
+      job.publish('done', {messageId:'previous', finalText:'previous answer'});
+      job.publish('input', {id:messageId});
+      job.publish('status', {messageId, kind:'response_model', model:'verified-model'});
+      for (let i = 0; i < 937; i++) job.publish('text', {messageId, text:i ? 'x' : 'matching answer '});
+      job.publish('done', {messageId});
+      job.publish('done', {messageId:'later', finalText:'later answer'});
+      job.close();
+      f.panel.recoverTurn = async request => {
+        f.reads.push(request);
+        return { ...await job.page(request.after), jobId, sessionId };
+      };
+      permitted = true;
+      await gateway.start(); await gateway.start();
+      assert.equal(f.reads.length, 1, 'renewal must reclaim the orphan exactly once');
+      await f.until(() => !gateway.busy());
+      assert.deepEqual(f.reads.map(r => r.after), Array.from({length:8}, (_,i) => i * 128));
+      const executor = during === 'watch' ? f.target.machineId : f.calls[0].machineId;
+      assert.ok(f.reads.every(r => r.messageId === messageId && r.machineId === executor));
+      assert.ok(f.reads.slice(1).every(r => r.jobId === jobId && r.sessionId === sessionId));
+      assert.equal(f.updated.length, 1); assert.equal(f.updated[0].id, card);
+      assert.match(f.updated[0].card.config.summary.content, /^已完成 · matching answer/);
+      assert.match(JSON.stringify(f.updated), /verified-model/);
+      assert.doesNotMatch(JSON.stringify(f.updated), /previous answer|later answer|stale update|进度同步已中断|停止当前任务/);
+      assert.equal(f.sent.length, sent); assert.equal(f.calls.length, 1);
+      assert.deepEqual(f.state().taskCards, {});
+    } finally { await gateway.stop(); }
+  }
+});
+
 test('card recovery on SDK reconnection repairs only orphaned final edits, never duplicates a live observer', async t => {
   const f = await recoveryFixture(t), update = f.channel.updateCard;
   const timeout = global.setTimeout;

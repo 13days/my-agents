@@ -86,6 +86,12 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
   // never goes into the replicated JSON or a card under the user's control.
   const sourceEpoch = Symbol('channelEpoch');
   const observing = new WeakMap(); // checkpoint -> connection epoch, never replicated
+  const leaseInterrupted = new WeakSet();
+  function releaseObserver(saved, epoch) {
+    if (observing.get(saved) !== epoch) return;
+    observing.delete(saved);
+    if (epoch === channelEpoch && leadership && !leadership.canStart()) leaseInterrupted.add(saved);
+  }
   const currentInput = msg => msg[sourceEpoch] === channelEpoch && (!leadership || leadership.canStart());
   const replyTargets = new Map();
   const contacts = require('./feishu-contacts').createContactDirectory({ inbox, getChannel: () => channel, getAppId: () => config.appId, now });
@@ -831,10 +837,10 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
         Object.assign(saved, target, { cwd: binding.cwd, engine: binding.engine });
         saveTask(progress());
       });
-      if (!ownsCard()) return;
+      if (!ownsCard()) return releaseObserver(saved, msg[sourceEpoch]);
       markTopic();
     } catch (e) {
-      if (!ownsCard()) return;
+      if (!ownsCard()) return releaseObserver(saved, msg[sourceEpoch]);
       report(e, { sessionId: binding.id, detail: '飞书消息提交失败' }); turn.until ??= now();
       if (e.delivery === 'unknown' && saved.awaitingReceipt) {
         observing.delete(saved);
@@ -845,7 +851,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       if (await updateTaskCard(transport, sent.messageId, saved.card, true).then(() => true, () => false) && ownsCard()) {
         delete state.taskCards[sent.messageId]; persist(); e.reported = true;
       }
-      if (ownsCard()) observing.delete(saved);
+      releaseObserver(saved, msg[sourceEpoch]);
       throw e;
     }
     view.accepted = true;
@@ -853,7 +859,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     const finish = () => {
       if (closed) return;
       closed = true;
-      if (observing.get(saved) === msg[sourceEpoch]) observing.delete(saved);
+      releaseObserver(saved, msg[sourceEpoch]);
       if (waiting.get(saved.sessionId)?.taskMessageId === id) waiting.delete(saved.sessionId);
       clearTimeout(timer); clearInterval(heartbeat); unsub?.(); monitors.delete(shutdownMonitor);
     };
@@ -1409,7 +1415,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     }
     const stopReading = () => {
       closed = true; clearTimeout(timer); monitors.delete(stopReading);
-      if (observing.get(saved) === epoch) observing.delete(saved);
+      releaseObserver(saved, epoch);
       // Never wait for an unavailable executor on lease handover. An edit
       // already submitted to Feishu must drain before the new observer starts.
       return updating?.catch(() => {});
@@ -1486,6 +1492,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       if (saved.done) { delete state.taskCards[cardId]; persist(); return stopReading(); }
       editFailures = 0; pendingEdit = null; schedule(retrying ? 1000 : 2000);
     }
+    leaseInterrupted.delete(saved);
     observing.set(saved, epoch);
     monitors.add(stopReading);
     const first = poll().catch(failed);
@@ -1513,7 +1520,17 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     if (!config.enabled) { phase = 'disabled'; return; }
     // Lease renewals also call start(). A worker or SDK reconnect must not
     // tear down the business monitors or replay pending inputs on each grant.
-    if (channel?.recovering || (phase === 'connected' && (!channel?.getConnectionStatus || channel.getConnectionStatus()?.state === 'connected'))) return;
+    if (channel?.recovering) return;
+    if (phase === 'connected' && (!channel?.getConnectionStatus || channel.getConnectionStatus()?.state === 'connected')) {
+      // A brief lease gap can detach a monitor without closing the SDK. Do not
+      // restart exhausted edit retries or replay pending input on every heartbeat.
+      const transport = channel, epoch = channelEpoch;
+      const ownsConnection = () => channel === transport && channelEpoch === epoch && (!leadership || leadership.canStart());
+      for (const [cardId, saved] of Object.entries(state.taskCards)) {
+        if (leaseInterrupted.has(saved)) recoverCard(cardId, saved, ownsConnection)?.catch(rememberError);
+      }
+      return;
+    }
     connecting = (async () => {
       const before = channelEpoch;
       await inbox.ready;

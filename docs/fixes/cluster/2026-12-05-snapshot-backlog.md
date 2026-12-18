@@ -1,7 +1,7 @@
 # 慢线路上快照积压，心跳超时、协调者反复切换
 
 - 历史修复：2026-12-05 `d962c52`、`4a168d6`。检索词：VPN、`pushSnapshot`、`snapshotCodec`。
-- 区分：[换网后地址过期](2026-12-05-stale-address.md)、[控制通道假在线](2026-12-17-stalled-rpc.md)。
+- 区分：[换网后地址过期](2026-12-05-stale-address.md)、[控制通道假在线](2026-12-17-stalled-rpc.md)、[反向补传会话检查点重复落盘](2026-12-18-checkpoint-mirror-amplification.md)。
 
 ## 现象与根因
 

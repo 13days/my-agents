@@ -1,7 +1,7 @@
 # 控制通道假在线、跨机投递回执丢失
 
 - 历史修复：2026-12-17 `546c90d`。检索词：`cluster.controlPing`、`NODE_DISCONNECTED`、节点连接已断开、`unknown`。
-- 相似症状：[换网后旧地址](2026-12-05-stale-address.md)、[慢线路快照积压](2026-12-05-snapshot-backlog.md)、[迟回仍被误断](2026-12-18-control-timeout-streak.md)。
+- 相似症状：[换网后旧地址](2026-12-05-stale-address.md)、[慢线路快照积压](2026-12-05-snapshot-backlog.md)、[迟回仍被误断](2026-12-18-control-timeout-streak.md)、[重连补传检查点阻塞 RPC](2026-12-18-checkpoint-mirror-amplification.md)。
 - 新协议按[执行机消息回执](../execution/2026-12-18-message-receipt.md)核对，区分 [Web 投递提示](../ui/2026-12-18-chat-delivery.md)和[飞书卡片中断](../im/2026-12-18-feishu-task-card-recovery.md)。[外部 CLI 发现入口](../access/2026-12-18-paired-discovery-errors.md)走另一条连接。
 
 ## 现象与根因
