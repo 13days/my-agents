@@ -190,9 +190,10 @@ test('images sent to the original terminal arrive as private local files the win
  const f=await fixture(t),events=[];
  const session=f.native.open({record:f.row,sessionId:f.row.sessionId,emit:(event,data)=>events.push({event,data}),onIdle(){},onClosed(){}});t.after(()=>session.close());
  const png=Buffer.from('89504e470d0a1a0a','hex');
- session.submit('with-image',{prompt:'what is in this screenshot',images:[{mimeType:'image/png',data:png.toString('base64')}]});
+ session.submit('with-image',{prompt:'what is in this screenshot',images:Array(20).fill({mimeType:'image/png',data:png.toString('base64')})});
  await until(()=>events.some(x=>x.event==='done'));
  const content=f.frames.find(x=>x.type==='user').message.content,file=content.match(/1\. (\S+\.png)/)?.[1];
+ assert.match(content,/20\. \S+\.png/);
  assert.match(content,/what is in this screenshot/);assert.match(content,/Read 工具/);
  assert.ok(file&&file.startsWith(path.join(f.home,'my-agents-images')),'saved under the Claude home');
  assert.deepEqual(fs.readFileSync(file),png);

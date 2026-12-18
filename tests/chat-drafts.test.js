@@ -52,3 +52,10 @@ test('cached selection and late failure cannot replace a split composer or reviv
   field.value = 'newer'; split.capture(); failed();
   assert.equal(input.value,''); assert.equal(reload().read('a').text,'newer');
 });
+
+test('restoring a draft keeps all twenty images',()=>{
+  const {draft,view,reload}=setup();
+  view.attachments=Array(20).fill(image);
+  draft.capture();
+  assert.deepEqual(reload().read('a').images,view.attachments);
+});

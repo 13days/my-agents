@@ -1,7 +1,13 @@
+const { imageLimits, imageBytes } = require('../conversation-state');
 function imageContent(images = []) {
-  if (!Array.isArray(images) || images.length > 4) throw new Error('最多附带 4 张图片');
+  if (!Array.isArray(images) || images.length > imageLimits.count) throw new Error(`最多附带 ${imageLimits.count} 张图片`);
+  let total = 0;
   return images.map(image => {
-    if (!image || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(image.mimeType) || typeof image.data !== 'string' || !image.data.length || image.data.length > Math.ceil(5 * 1024 * 1024 / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) throw new Error('图片格式无效或超过 5 MB');
+    if (!image || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(image.mimeType) || typeof image.data !== 'string') throw new Error('图片格式不受支持');
+    const bytes = imageBytes(image.data);
+    if (bytes <= 0 || bytes > imageLimits.single || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) throw new Error('图片格式无效或超过 5 MB');
+    total += bytes;
+    if (total > imageLimits.total) throw new Error('图片合计超过 20 MB，请分批发送');
     return { type: 'image', source: { type: 'base64', media_type: image.mimeType, data: image.data } };
   });
 }

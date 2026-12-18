@@ -1,12 +1,13 @@
 // Browser only. No timers that dispatch messages, including on reload/reconnect.
 (function (root) {
   'use strict';
+  const { imageLimits, imageBytes, attachmentBytes } = root.ConversationState || require('./conversation-state');
   const prefix = 'panel.autodraft.v1:';
   const lifetime = 24 * 3600 * 1000;
   const limit = 30;
   const empty = () => ({ text: '', images: [], start: 0, end: 0, direction: 'none' });
-  const valid = d => d && typeof d.text === 'string' && Array.isArray(d.images) && d.images.length <= 4 &&
-    d.images.every(i => i && /^image\/(png|jpeg|webp|gif)$/.test(i.mimeType) && typeof i.data === 'string' && i.data.length <= 6990508 && /^[A-Za-z0-9+/]+=*$/.test(i.data));
+  const valid = d => d && typeof d.text === 'string' && Array.isArray(d.images) && d.images.length <= imageLimits.count &&
+    d.images.every(i => i && /^image\/(png|jpeg|webp|gif)$/.test(i.mimeType) && typeof i.data === 'string' && imageBytes(i.data) <= imageLimits.single && /^[A-Za-z0-9+/]+=*$/.test(i.data)) && attachmentBytes(d.images) <= imageLimits.total;
   const content = d => d.text.length || d.images.length;
 
 

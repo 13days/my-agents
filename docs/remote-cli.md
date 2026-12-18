@@ -260,6 +260,8 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 `sessions.fork`（`POST /api/sessions/:id/fork`）限具备原文权限的 owner，普通配对角色不可调用。请求示例：`{"forkAt":{"index":7},"title":"验证另一种方案"}`。索引从 0 开始，按该阶段全量消息计算；可加回复 `timestamp` 和正文 UTF-8 的 SHA-256 `digest`。只接受可精确定位的已完成 Claude/Codex 回复，成功返回新 `sessionId` 和 `started:false`，不发送问题。超时先检查会话列表，不自动重试。
 
+`chat.start` 和 `chat.send` 在支持图片的引擎上都能传入 `images` 数组。每项包含 `mimeType` 和纯 Base64 字符串 `data`，支持 PNG、JPEG、WebP、GIF。每条消息最多 20 张，解码后每张最多 5 MB，合计最多 20 MB。远程调用前请自行压缩或分批发送。
+
 完整面板 `chat.start` 用 `switchMachine:true` 和 `machineId` 显式换机。受限远程任务与 IM 不获得原生记录迁移能力。网页对话直接提交消息，未发送的文字和图片仅在当前浏览器标签页按会话自动保存，CLI 不读取或发送草稿。路径建议、图片标注和引用不会通过 CLI 自动同步。
 
 用 `sessions messages SESSION_ID --source transcript` 读取回复下的子任务。启动工具的 `messages[].tools[].task` 包含类型 `kind`、名称 `name`、状态 `state`，引擎提供时还包含任务 ID、最近回报 `detail` 和更新时间。晚到的结果按任务 ID 回填到原工具，分页时请读取启动任务的那一页。`started` 只表示收到启动回执，`unknown` 表示缺少结果。仅通过实时事件上报的子任务可能不在原生历史里。

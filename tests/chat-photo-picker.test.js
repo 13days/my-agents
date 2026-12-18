@@ -63,17 +63,19 @@ test('browser: chat uploads a large mobile photo and keeps valid clipboard and d
         dt.items.add(new File(['GIF89a',new Uint8Array(5242880)],'big.gif',{type:'image/gif'}));
         dt.items.add(new File(['bad'],'invalid.png',{type:'image/png'}));
       }
-      dt.items.add(new File([jpeg],'photo.jpg',{type:mode==='drop'?'':'image/jpg'}));
+      for(let i=0;i<10;i++) dt.items.add(new File([jpeg],'photo.jpg',{type:mode==='drop'?'':'image/jpg'}));
       if(mode==='drop') document.querySelector('#chat-form').dispatchEvent(new DragEvent('drop',{dataTransfer:dt}));
       else document.querySelector('#chat-prompt').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt}));
     },mode);
     await page.waitForFunction(()=>!chatView.readingImages);
   }
-  assert.equal(await previews.count(),3);
+  assert.equal(await previews.count(),20);
+  assert.equal(await page.locator('#chat-attachment-count').innerText(),'20 / 20');
+  assert.ok(await page.locator('#chat-attachments').evaluate(el=>el.scrollHeight>el.clientHeight && el.clientHeight<innerHeight/3));
   await previews.evaluateAll(nodes=>Promise.all(nodes.map(n=>n.decode())));
   await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/chat')),page.locator('#chat-send').click()]);
   const images=sent[0].images;
-  assert.equal(require('../core/chat-input').imageContent(images).length,3);
-  assert.deepEqual(images.slice(1).map(i=>i.mimeType),['image/jpeg','image/jpeg']);
+  assert.equal(require('../core/chat-input').imageContent(images).length,20);
+  assert.deepEqual(images.slice(1).map(i=>i.mimeType),Array(19).fill('image/jpeg'));
   assert.ok(images.every(i=>Buffer.from(i.data,'base64').length<=5242880));
 });

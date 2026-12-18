@@ -528,6 +528,8 @@ body:has(.chat-shell) #toBottom { display: none !important; }
 .chat-compose-footer #chat-status { margin-right: auto; color: var(--muted); font-size: 0.625rem; }
 .chat-attach { padding: 5px 8px; font-size: 0.6875rem; }
 .chat-attachments, .chat-image-gallery { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+#chat-attachment-count:not([hidden]) { display:block; color:var(--muted); font-size:.72rem; font-variant-numeric:tabular-nums; }
+.chat-attachments { max-height:min(15rem,25dvh); overflow-y:auto; overscroll-behavior:contain; padding:6px; }
 .chat-image-preview { position: relative; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .chat-image-preview img { display: block; width: 80px; height: 58px; object-fit: cover; border-radius: 4px; }
 .chat-image-preview span, .chat-image-gallery figcaption { display: block; font-size: 0.625rem; color: var(--muted); }

@@ -178,13 +178,14 @@ group('jobs', [
   ['stop','POST','agent-jobs/:id/stop','按任务标识停止对应执行，远程运行中的会话需等待执行机关闭回执','','project'],
   ['list','GET','tasks','列出集群任务、准备中的执行及 Claude Code 会话监控（monitors），可在网页全局搜索的「任务」中查找。单条回复下可直接展开监控和子任务','?localOnly=1','read'],
 ]);
+const imageParams = 'images? (最多 20 张，每张最多 5 MB，合计最多 20 MB，含 mimeType 和 base64 data，支持 PNG/JPEG/WebP/GIF)';
 group('chat', [
-  ['start','POST','chat','启动会话并订阅 SSE。Codex 确认写入冲突且无法接入原终端时返回 409 CODEX_WRITER_BUSY，未发送。控制连接异常时区分未投递与投递未知，不自动重发。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话。手机网页回车换行，点发送按钮提交。网页自动压缩大图，API 调用方需自行控制大小','prompt, messageId, images? (最多 4 张，每张最多 5 MB，含 mimeType 和 base64 data，支持 PNG/JPEG/WebP/GIF), sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, model?, effort? (Codex / Claude Code: low|medium|high|xhigh), joinRunning? (运行中接续原任务), jobId? (限定接续任务), cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
+  ['start','POST','chat','启动会话并订阅 SSE。Codex 确认写入冲突且无法接入原终端时返回 409 CODEX_WRITER_BUSY，未发送。控制连接异常时区分未投递与投递未知，不自动重发。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话。手机网页回车换行，点发送按钮提交。网页自动压缩大图，API 调用方需自行控制大小','prompt, messageId, ' + imageParams + ', sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, model?, effort? (Codex / Claude Code: low|medium|high|xhigh), joinRunning? (运行中接续原任务), jobId? (限定接续任务), cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
   ['active','GET','chat/status','列出运行中会话 ID，面板主人可查询集群执行器、代理模式、控制连接和失联轮次 stopTarget','?cluster=1','read'],
   ['receipt','GET','chat/receipt','按原消息 ID 向执行机核实是否已接收；unknown 不表示未投递，不重发','?messageId=...&machineId=...&sessionId=...&jobId=...'],
   ['watch','GET','chat/:id/events','从执行机跟踪正文、工具和可用的输出 token 进度，指定 jobId 只读该代任务','?machineId=...&jobId=...&after=jobId:seq'],
   ['effort','POST','chat/:id/effort','变更当前代理任务后续模型请求的推理强度，applied=false 时保留原设置','jobId, effort (low|medium|high|xhigh，空字符串恢复默认)'],
-  ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息，投递未知时先核对记录','prompt, messageId, mode?, jobId?, resumeIfClosed?'],
+  ['send','POST','chat/:id/input','向运行中的会话插入或排队补充消息，投递未知时先核对记录','prompt, messageId, ' + imageParams + ', mode?, jobId?, resumeIfClosed?'],
   ['stop','POST','chat/:id/stop','停止会话任务。网页仅为可停止的托管任务显示停止按钮，接入原终端时自动同步。远程运行中的会话需等待关闭回执；可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次；失联执行器仅限面板主人且必须传三项','jobId?, messageId?, nativeAttached?'],
   ['permission','POST','chat/:id/permission','回答指定任务的待处理审批请求','id, behavior, jobId?'],
   ['clear-pending','POST','chat/:id/clear-pending','清理待接收输入；需断开远端会话时等待关闭回执','ids[]'],

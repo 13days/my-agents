@@ -1,5 +1,6 @@
 const { queuedPromptText } = require('./claude-relay-message');
 const { toolModel } = require('./tool-model');
+const { imageContent } = require('./chat-input');
 const { replyTasks, links: { deliveryMetadata } } = require('../conversation-state');
 const fs = require('fs');
 const path = require('path');
@@ -74,16 +75,14 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
   const IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
   function saveImages(sessionId, turnId, images = []) {
     if (!Array.isArray(images) || !images.length) return [];
-    if (images.length > 4) throw new Error('最多附带 4 张图片');
+    imageContent(images); // Validate the entire batch before writing the first file.
     const root = path.join(home, 'my-agents-images'), dir = path.join(root, sessionId.replace(/[^\w.-]/g, '_'));
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     for (const target of [root, dir]) { const stat = fs.lstatSync(target); if (stat.isSymbolicLink() || !stat.isDirectory() || stat.uid !== process.getuid?.()) throw new Error('图片暂存目录不安全，未发送'); fs.chmodSync(target, 0o700); }
     try { for (const name of fs.readdirSync(dir)) { const file = path.join(dir, name); if (now() - fs.statSync(file).mtimeMs > 7 * 24 * 3600 * 1000) fs.rmSync(file, { force: true }); } } catch {}
     return images.map((image, i) => {
       const ext = IMAGE_TYPES[image?.mimeType];
-      if (!ext || typeof image.data !== 'string' || !image.data) throw new Error('图片格式不受支持');
       const data = Buffer.from(image.data, 'base64');
-      if (!data.length || data.length > 5 * 1024 * 1024) throw new Error('图片超过 5 MB，请缩小后重试');
       const file = path.join(dir, `${String(turnId).replace(/[^\w.-]/g, '_')}-${i + 1}.${ext}`);
       fs.writeFileSync(file, data, { mode: 0o600, flag: 'w' });
       return file;

@@ -46,7 +46,7 @@ test('annotation replaces one pending attachment before direct submission', () =
   const original = {mimeType:'image/jpeg',data:'AA=='}, next = {mimeType:'image/png',data:'AQ=='};
   const callbacks = [];
   const v = {attachments:[original,original]};
-  const ctx = {v,chatView:v,$:()=>gallery,rt:s=>s,updateChatSendState(){},
+  const ctx = {v,chatView:v,ConversationState:require('../conversation-state'),$:()=>gallery,rt:s=>s,updateChatSendState(){},
     document:{createElement:()=>({isConnected:true,append(){},setAttribute(){}})},
     ChatInsights:{annotate:(p,i,t,fn)=>callbacks.push(fn)}};
   vm.runInNewContext(paint + '\npaintChatAttachments(v)',ctx);

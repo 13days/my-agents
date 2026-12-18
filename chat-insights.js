@@ -278,7 +278,7 @@
       const save = button(tr('应用到待发送图片','Apply to attachment','添付画像に適用'), () => {
         try {
           const url = canvas.toDataURL('image/png'), data = url.split(',')[1];
-          if (!data || data.length > 4 * Math.ceil(5 * 1024 * 1024 / 3)) throw new Error();
+          if (!data || ConversationState.imageBytes(data) > ConversationState.imageLimits.single) throw new Error();
           apply({ mimeType:'image/png', data }); dialog.close();
         } catch { status.textContent = tr('导出失败或超过 5 MB，原图未更改','Export failed or exceeds 5 MB; original kept','書き出し失敗または 5 MB 超。元画像を保持します'); }
       });

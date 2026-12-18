@@ -3,6 +3,15 @@
   if (typeof module === 'object' && module.exports) module.exports = value;
   else root.ConversationState = value;
 })(typeof globalThis === 'object' ? globalThis : this, function () {
+  // Base64 adds a third to the upload. Leave room for the prompt and RPC
+  // envelope within the current 30 MiB HTTP / 32 MiB transport limits.
+  const imageLimits = Object.freeze({ count:20, single:5 * 1024 * 1024, total:20 * 1024 * 1024 });
+  function imageBytes(data) {
+    return Math.floor(data.length * 3 / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+  }
+  function attachmentBytes(images) {
+    return images.reduce((sum,image) => sum + imageBytes(image.data),0);
+  }
   // LAN HTTP and some embedded browsers expose getRandomValues but not randomUUID.
   function createChatId(crypto = globalThis.crypto) {
     if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -766,5 +775,5 @@
     return { create, notification, stream, fromTool };
   })();
 
-  return { replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { imageLimits, imageBytes, attachmentBytes, replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

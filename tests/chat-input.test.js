@@ -15,7 +15,17 @@ test('images become real CLI image blocks with numbered references', () => {
   assert.equal(message.message.content[1].source.data, 'aGVsbG8=');
   assert.equal(message.message.content[2].text, 'Explain this');
   assert.throws(() => imageContent([{ mimeType: 'image/svg+xml', data: 'aGVsbG8=' }]));
-  assert.throws(() => imageContent(new Array(5).fill({ mimeType: 'image/png', data: 'eA==' })));
+  const batch = Array(20).fill({ mimeType: 'image/png', data: 'eA==' });
+  assert.equal(imageMessage('Explain',imageContent(batch)).message.content.at(-3).text,'[Image #20]');
+  assert.throws(() => imageContent([...batch,batch[0]]),/20/);
+});
+
+test('image limits cover decoded bytes including padding and the combined request', () => {
+  const large = bytes => ({mimeType:'image/jpeg',data:Buffer.alloc(bytes).toString('base64')});
+  const size = 5 * 1024 * 1024, batch = Array(4).fill(large(size));
+  assert.equal(imageContent(batch).length,4);
+  assert.throws(()=>imageContent([...batch,large(1)]),/20 MB/);
+  assert.throws(()=>imageContent([large(size+1)]),/5 MB/);
 });
 
 test('native folder picker uses a fixed command and cancel leaves the path empty', async () => {
