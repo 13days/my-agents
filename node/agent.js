@@ -21,7 +21,11 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   const sessions = retained?.sessions || new Map();
   const stopping = retained ? (retained.stopping ||= new WeakSet()) : new WeakSet();
   const engineOf = name => { const engine = byId.get(name); if (!engine) throw Object.assign(new Error(`节点上没有引擎：${name}`), { status: 400 }); return engine; };
-  const sessionOf = sid => { const session = sessions.get(sid); if (!session) throw Object.assign(new Error('节点上的会话已结束'), { status: 409 }); return session; };
+  const writable = sid => {
+    const record = runtime?.record(ownerId, sid);
+    if (record?.closing || (retained && retained.peer !== peer)) throw Object.assign(Error('原执行连接正在释放或已被替换'), {status:409, delivery:'not_sent'});
+    return record;
+  };
   const relay = retained?.relay || createRelayClient(peer);
   const state = session => ({ currentId: session?.currentId || '', pendingCount: session?.pendingCount || 0, busy: !!session?.busy });
   const handlePreparation = (method, handler) => peer.handle(method, async input => {
@@ -82,13 +86,18 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
 
   handlePreparation('session.open', async ({ sid, engine: name, sessionId, resume, cwd, model, effort: requestedEffort, useAccountModel, routeEnv, proxyPlan, nativeOnly = false }) => {
     const effort = require('../core/reasoning-effort').sessionEffort(name, requestedEffort);
-    if (nativeOnly && !await engineOf(name).nativeSessionAvailable?.(sessionId)) throw new Error('原终端会话已退出或切换，未另起执行进程');
-    if (sessions.has(sid) && !runtime?.record(ownerId, sid)?.closed) return { proxyMode: sessions.get(sid).proxyMode, routed: !!sessions.get(sid).routed, nativeAttached: !!sessions.get(sid).nativeAttached };
-    const directory = await host.resolveDir(cwd);
-    if (runtime && resume && directory !== cwd) throw Object.assign(Error('原会话工作目录已变化，请重新核对路径'), {status:400});
-    await beforeOpen(sessionId, { engine: name });
-    runtime?.claim(ownerId, sid, { engine: name, sessionId, cwd, model, effort });
     const engine = engineOf(name);
+    if (sessions.has(sid) && !writable(sid)?.closed) return { proxyMode: sessions.get(sid).proxyMode, routed: !!sessions.get(sid).routed, nativeAttached: !!sessions.get(sid).nativeAttached };
+    let directory;
+    const prepare = async () => {
+      if (nativeOnly && !await engine.nativeSessionAvailable?.(sessionId)) throw new Error('原终端会话已退出或切换，未另起执行进程');
+      directory = await host.resolveDir(cwd);
+      if (runtime && resume && directory !== cwd) throw Object.assign(Error('原会话工作目录已变化，请重新核对路径'), {status:400});
+      await beforeOpen(sessionId, { engine: name });
+      writable(sid);
+    };
+    if (runtime) await runtime.prepareOpen(ownerId, sid, { engine:name, sessionId, cwd, model, effort }, prepare);
+    else await prepare();
     let session = null;
     const notify = (method, extra = {}) => { const data = { sid, ...extra, state: state(session) }; if (runtime) runtime.emit(ownerId, sid, method, data); else peer.notify(method, data); };
     try {
@@ -105,6 +114,8 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
         if (routeEnv.ANTHROPIC_BASE_URL) routeEnv.ANTHROPIC_BASE_URL = url;
         if (codexPath) routeEnv.MY_AGENTS_CODEX_BASE = url + codexPath;
       } else routeEnv = null;
+      // A slow handover or relay setup can outlive the requesting peer.
+      writable(sid);
       session = await engine.open({
         host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: directory, effort, model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
         emit: (event, data) => notify('session.event', { event, data }),
@@ -122,7 +133,9 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     const session = sessions.get(sid);
     if (!session) throw Object.assign(new Error('节点上的会话已结束'), { status: 404 });
     if (stopping.has(session)) throw Object.assign(Error('原执行正在停止'), { status:409 });
-    if (runtime?.record(ownerId, sid)?.closed) throw Object.assign(Error('原执行已结束'), { status:410 });
+    const record = writable(sid);
+    if (record?.closed) throw Object.assign(Error('原执行已结束'), { status:410 });
+    if (record) record.idle = false;
     session.submit(turnId, input, !!steer, accept ? () => {
       // Acceptance can precede the queue updating currentId. The reply or
       // reattach snapshot carries the authoritative post-submit state.
@@ -132,7 +145,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     return state(session);
   });
   if (runtime) peer.handle('session.effort', ({ sid, effort }) => {
-    const record = runtime.record(ownerId, sid), session = sessions.get(sid);
+    const record = writable(sid), session = sessions.get(sid);
     if (!record || record.closed || !session?.routed || session.nativeAttached || session.proxyMode !== 'executor') {
       throw Object.assign(new Error('原代理会话已结束或不支持切换推理强度'), { status:409 });
     }
@@ -143,21 +156,34 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   if (runtime) peer.handle('session.find', ({ engine, sessionId }) => {
     const record = [...retained.records.values()].find(row => row.engine === engine && row.sessionId === sessionId && !row.closed && sessions.has(row.sid));
     if (!record) return null;
+    writable(record.sid); // Reject new writers, but allow session.attach to replay the actual exit.
     const snapshot = state(sessions.get(record.sid));
     return { sid: record.sid, model: record.model, effort: record.effort, busy: !!(snapshot.busy || snapshot.currentId || snapshot.pendingCount) };
   });
   if (runtime) peer.handle('session.attach', ({ sid, after }) => runtime.attach(ownerId, sid, peer, after));
   peer.handle('session.stop', ({ sid, currentId }) => {
     const session = sessions.get(sid);
-    if (!session || runtime?.record(ownerId, sid)?.closed) return false;
+    const record = runtime?.record(ownerId, sid);
+    if (!session || record?.closed || record?.closing) return false;
     if (stopping.has(session)) return true;
     if (currentId !== undefined && currentId !== (session.currentId || '')) return false;
     stopping.add(session);
     try { session.stop(); } catch (error) { stopping.delete(session); throw error; }
     return true;
   });
-  peer.handle('session.close', ({ sid }) => { sessions.get(sid)?.close(); return true; });
-  peer.handle('session.permission', ({ sid, requestId, behavior }) => { sessionOf(sid).respondPermission(requestId, behavior); return true; });
+  peer.handle('session.close', ({ sid }) => {
+    const session = sessions.get(sid), record = runtime?.record(ownerId, sid);
+    if (session && !record?.closed && !record?.closing && !stopping.has(session)) {
+      if (record) record.closing = true;
+      session.close();
+    }
+    return true;
+  });
+  peer.handle('session.permission', ({ sid, requestId, behavior }) => {
+    const session = sessions.get(sid);
+    if (!session || writable(sid)?.closed) throw Object.assign(new Error('节点上的会话已结束'), { status:409 });
+    session.respondPermission(requestId, behavior); return true;
+  });
 
   // A lost hub cannot receive events any more: stop everything this node started.
   if (!runtime) peer.onClose(() => { for (const session of sessions.values()) { try { session.stop(); } catch {} } sessions.clear(); });

@@ -37,4 +37,6 @@ QA 在飞书话题里贴了截图，说「375 px 宽时底栏挡住了结算按�
 
 ![面板的授权记录显示飞书 AI 同事仅获准协作 design-kit 项目，可从此处撤销授权](entry-points/grant-zh.webp)
 
+已配对但遇到 `502` 或 `ECONNREFUSED` 时，先在 AI 同事所在的原环境运行 `my-agents remote whoami`，按[入口故障说明](remote-cli.md#配对地址离线时)排查。面板之间能互通，不代表沙箱能访问内网地址。不要仅凭这些错误重新授权或重发任务。
+
 AI 同事也可以主动发起配对，把授权链接发给你。配对成功后，它用 `my-agents remote catalog` 查看可用操作，并记住同一集群的备用面板地址。[远程 CLI 与无人值守配对](remote-cli.md#第一次连接) · [Skill 原文](../skills/my-agents/SKILL.md) · [ClawHub](https://clawhub.ai/13days/skills/my-agents)

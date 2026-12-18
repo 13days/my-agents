@@ -5,6 +5,8 @@ const disconnected = () => Object.assign(new Error('节点连接已断开'), { c
 function createPeer(transport, { timeoutMs = 30000 } = {}) {
   const pending = new Map(), handlers = new Map(), listeners = new Map(), closeListeners = [];
   let nextId = 1, closed = false, chunked = false;
+  // Per-connection progress only, not a receipt for any other request.
+  let lastReplyId = 0;
   const fragments = new Map();
   let bufferedBytes = 0, queuedBytes = 0, queuedCount = 0, sending = Promise.resolve();
   const CHUNK = 128 * 1024, MAX_BYTES = 64 * 1024 * 1024;
@@ -125,6 +127,9 @@ function createPeer(transport, { timeoutMs = 30000 } = {}) {
       for (const listener of listeners.get(message.method) || []) { try { listener(message.params || {}); } catch {} }
     } else if (pending.has(message.id)) {
       const request = pending.get(message.id);
+      if (request.started && (Object.hasOwn(message, 'result') || message.error?.message)) {
+        lastReplyId = Math.max(lastReplyId, message.id);
+      }
       pending.delete(message.id); cleanup(request);
       const { resolve, reject } = request;
       if (message.error) {
@@ -147,6 +152,8 @@ function createPeer(transport, { timeoutMs = 30000 } = {}) {
 
   queueMicrotask(() => { if (!closed) write({ method: '$capabilities', params: { chunks: true } }); });
   return {
+    get lastRequestId() { return nextId - 1; },
+    get lastReplyId() { return lastReplyId; },
     call(method, params = {}, { timeout = timeoutMs, signal } = {}) {
       if (closed) return Promise.reject(Object.assign(disconnected(), { delivery:'not_sent' }));
       const id = nextId++;

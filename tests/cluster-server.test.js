@@ -316,7 +316,22 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
  const lines = fs.readFileSync(inputs,'utf8').trim().split('\n');
  assert.deepEqual(lines.map(line=>line.split(':')[1]),['direct-first','direct-second']);
  assert.equal(new Set(lines.map(line=>line.split(':')[0])).size,1);
- const resumed = await open(await post(2,chat+'events?after='+jobId+':1'));
+ // Simulate a lost HTTP response: C can check both inputs on B, not just the first one.
+ const receipt = 'chat/receipt?machineId='+ids[1]+'&sessionId='+sessionId+'&messageId=';
+ for (const i of [1,2]) {
+   for (const messageId of ['direct-first','direct-second']) {
+     const verified = await post(i,receipt+messageId+'&jobId='+jobId);
+     assert.equal(verified.headers.get('cache-control'),'no-store');
+     assert.deepEqual(await verified.json(),{delivery:'accepted',sessionId,messageId,jobId,machineId:ids[1]});
+   }
+   assert.deepEqual(await (await post(i,receipt+'direct-second&jobId=stale-id')).json(),{delivery:'unknown'});
+   assert.deepEqual(await (await post(i,receipt+'direct-missing')).json(),{delivery:'unknown'});
+   assert.equal((await request(i,receipt+'direct-first',null,token)).status,403);
+   assert.equal((await request(i,chat+'events?machineId='+ids[1]+'&jobId=stale-id')).status,409);
+   assert.equal((await request(i,chat+'events?jobId='+jobId+'&after=other:2')).status,409);
+ }
+ assert.deepEqual(await (await post(2,receipt.replace(ids[1],ids[2])+'direct-first')).json(),{delivery:'unknown'});
+ const resumed = await open(await post(2,chat+'events?machineId='+ids[1]+'&jobId='+jobId+'&after='+jobId+':1'));
  assert.doesNotMatch(resumed.text,/id: [^\n]+:1\n/); assert.match(resumed.text,/direct-second/);
  await resumed.reader.cancel();
  assert.equal((await (await post(2,chat+'stop',{jobId:'old-job'})).json()).stopped,false);
@@ -325,5 +340,28 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
    let text = ''; for(;;) { const packet = await reader.read(); if(packet.done) break; text+=Buffer.from(packet.value); }
    assert.match(text,/direct-second/); assert.match(text,/event: stopped/);
  }
+ // Replacing a stopped job must not redirect old cursors, approvals or inputs.
+ const replacement = await open(await post(1,'chat',{sessionId,engine:'claude',cwd:project,prompt:'fresh',messageId:'direct-third'}));
+ assert.equal(replacement.meta.sessionId,sessionId);
+ assert.notEqual(replacement.meta.jobId,jobId);
+ // The adapter can acknowledge before the child process consumes stdin.
+ for(let i=0;i<100 && !fs.readFileSync(inputs,'utf8').includes('direct-third');i++) await sleep(30);
+ for (const i of [1,2]) {
+   const selector = i === 1 ? '' : `?jobId=${jobId}&machineId=${ids[1]}`;
+   const replay = await fetch(`http://127.0.0.1:${ports[i]}/api/${chat}events${selector}`,{
+     headers:{'last-event-id':jobId+':1'},signal:AbortSignal.timeout(5000)});
+   assert.equal(replay.status,200);
+   const initial = await open(replay);
+   assert.equal(initial.meta.jobId,jobId,'Last-Event-ID must select the original job');
+   let text = initial.text;
+   for (;;) { const packet = await initial.reader.read(); if (packet.done) break; text += Buffer.from(packet.value); }
+   assert.doesNotMatch(text,/id: [^\n]+:1\n|direct-third/);
+   assert.match(text,/direct-second/); assert.match(text,/event: stopped/);
+   assert.equal((await (await post(i,receipt+'direct-second')).json()).jobId,jobId);
+ }
+ assert.equal((await (await post(2,chat+'stop',{jobId})).json()).stopped,false);
+ assert.equal((await (await post(2,chat+'stop',{jobId:replacement.meta.jobId})).json()).stopped,true);
+ await replacement.reader.cancel();
+ assert.deepEqual(fs.readFileSync(inputs,'utf8').trim().split('\n').map(line=>line.split(':')[1]),['direct-first','direct-second','direct-third']);
 
 });

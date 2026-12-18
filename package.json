@@ -64,6 +64,7 @@
     "model-defaults.js",
     "conversation-state.js",
     "feishu-gateway.js",
+    "feishu-task-recovery.js",
     "feishu-bots.js",
     "feishu-simple-reply.js",
     "feishu-ui.js",

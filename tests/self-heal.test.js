@@ -196,6 +196,8 @@ test('the boot guard rolls back a version that keeps crashing before it confirms
 test('the fixer drafts a fix in a worktree, re-runs the tests itself, and waits for approval before rolling out', async () => {
   const root = repo(), dir = tmp('fixer');
   fs.mkdirSync(path.join(root, 'tests'));
+  fs.mkdirSync(path.join(root, 'docs'));
+  fs.writeFileSync(path.join(root, 'docs/self-heal-runbook.md'), '工作区内的修复指南');
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node --test tests/*.test.js' } }));
   fs.writeFileSync(path.join(root, 'tests', 'a.test.js'), "require('node:test')('a', () => require('node:assert').equal(require('../a.js'), 1));\n");
   sh(root, 'add', '.'); sh(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'tests');
@@ -210,6 +212,12 @@ test('the fixer drafts a fix in a worktree, re-runs the tests itself, and waits 
     rollout: { start: input => rollouts.push(input) }, log: { warn() {} } });
   const fix = await fixer.fix(item.id);
   assert.match(prompt, /原会话正在执行或启动/); assert.match(prompt, /不要 push/);
+  assert.match(prompt, /工作区内的修复指南/);
+  assert.ok(prompt.includes(item.id));
+  assert.match(prompt, /检索.*docs\/fixes\//);
+  assert.match(prompt, /docs\/fixes\/TEMPLATE\.md/);
+  assert.match(prompt, /复发.*回归/);
+  assert.doesNotMatch(prompt, /self-heal-runbook\.md 末尾追加/);
   assert.equal(fix.status, 'proposed', fix.error);
   assert.equal(fix.tests.fail, 0); assert.ok(fix.tests.pass >= 1);
   assert.equal(ledger.get(item.id).status, 'proposed');

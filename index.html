@@ -1571,10 +1571,10 @@ async function responseError(res) {
     return Object.assign(new Error(ui('原 Codex 会话被占用。请在原终端继续，或等它释放会话后重试。',
       'Codex is using this chat. Continue in the original terminal or retry after it releases the chat.',
       '元の Codex 端末で続けるか、会話が解放されてから再試行してください。')), {
-      friendly:true, status:409, code:'CODEX_WRITER_BUSY', retryable:false
+      friendly:true, status:409, code:'CODEX_WRITER_BUSY', retryable:false, delivery:'not_sent'
     });
   }
-  return friendlyError(error, res.status);
+  return Object.assign(friendlyError(error, res.status), { delivery:data.delivery });
 }
 
 function viewDescription(type) {
@@ -5449,13 +5449,13 @@ async function refreshSessionList() {
 }
 async function refreshOpenChat() {
   const v = chatView;
-  if (state.type !== 'sessions' || !v.sessionId || v.run || openChatRefreshes.has(v) || !$('#chat-messages')) return;
+  if (state.type !== 'sessions' || !v.sessionId || v.run || v.deliveryRun || v.historyPendingTurn?.unverified || openChatRefreshes.has(v) || !$('#chat-messages')) return;
   openChatRefreshes.add(v);
   refreshOpenChat.abort?.abort();
   const controller = refreshOpenChat.abort = typeof AbortController === 'function' ? new AbortController() : null;
   try {
     const d = await api('GET', `sessions/${encodeURIComponent(v.sessionId)}/messages?pending=1&limit=${Math.max(30, v.messages.length)}${v.revision ? '&since=' + encodeURIComponent(v.revision) : ''}`, null, controller ? { signal: controller.signal } : undefined);
-    if (chatView !== v || state.type !== 'sessions' || v.run || !$('#chat-messages')) return;
+    if (chatView !== v || state.type !== 'sessions' || v.run || v.deliveryRun || v.historyPendingTurn?.unverified || !$('#chat-messages')) return;
     if (skipPartialHistory(v, d)) return;
     if (!d.unchanged && !d.liveReplay) updateChatMonitors(v, d);
     if (!d.liveReplay && d.queuedInputs) paintQueuedInputs(v, d.queuedInputs);
@@ -5483,7 +5483,7 @@ async function refreshOpenChat() {
       if (view.focus && document.hasFocus()) document.getElementById(view.focus)?.focus({ preventScroll: true });
       return position;
     };
-    if (d.liveReplay) streamChat(v, { reconnect: true, paintHistory });
+    if (d.liveReplay) streamChat(v, { reconnect: true, paintHistory, jobId:d.jobId, machineId:d.machineId });
     else { paintHistory(); if (d.queuedInputs) paintQueuedInputs(v, d.queuedInputs); }
   } catch(error) { if(error?.name==='AbortError') return; if(chatView===v&&state.type==='sessions'&&$('#chat-status'))$('#chat-status').textContent=rt('同步暂时失败，将自动重试：','Sync failed; retrying: ', '同期に失敗しました。自動で再試行します：')+error.message; } finally { if(refreshOpenChat.abort===controller) refreshOpenChat.abort=null; openChatRefreshes.delete(v); }
 }
@@ -5873,7 +5873,7 @@ async function openSessionChat(id, { fresh=false } = {}) {
     const first = d.messages.find(m => m.role === 'user');
     chatChrome(listedConversation(id)?.name || (first ? ConversationState.preferredTitle(first.text).slice(0, 60) || rt('图片对话','Image conversation', '画像を含む会話') : id.slice(0, 8)), (d.project || '').replace(/^\/Users\/[^/]+/, '~'));
     renderChat();
-    if (d.liveReplay) streamChat(chatView, { reconnect: true });
+    if (d.liveReplay) streamChat(chatView, { reconnect: true, jobId:d.jobId });
     else paintQueuedInputs(opened, d.queuedInputs);
   } catch (e) {
     if (e?.name === 'AbortError') return;
@@ -6477,6 +6477,8 @@ function paintQueuedInputs(v, inputs) {
 function chatHistoryCaughtUp(v, messages) {
   const pending = v.historyPendingTurn;
   if (!pending) return true;
+  // Identical text, newer turns and directory activity are not proof of delivery.
+  if (pending.unverified || pending.delivery === 'unknown') return false;
   const at = messages.findLastIndex(message => message.role === 'user' && String(message.text).trim().endsWith(pending.user.text.trim()));
   const newerTurn = pending.finished && messages.some((message, index) => message.role === 'user' && (at >= 0 ? index > at : Date.parse(message.timestamp) > Date.parse(pending.user.timestamp)));
   const expected = pending.transcriptText ?? pending.answer.text;
@@ -6496,7 +6498,8 @@ function startChatHistoryFollow(v) {
   const controller = new AbortController();
   stopChatHistoryFollow = () => { stopped = true; clearTimeout(timer); controller.abort(); };
   const native = () => v.run?.nativeAttached && v.run.engine === 'claude';
-  const busy = () => v.loadingOlder || v.changingModel || v.run?.restoring || (native() ? !v.run.replayed : Array.from(v.run?.turns.values() || []).some(turn => !turn.finished));
+  const busy = () => v.loadingOlder || v.changingModel || v.deliveryRun || v.historyPendingTurn?.unverified || v.run?.restoring ||
+    (native() ? !v.run.replayed || [...v.run.turns.values()].some(turn => turn.delivery === 'unknown') : Array.from(v.run?.turns.values() || []).some(turn => !turn.finished));
   const visible = () => chatView === v && state.type === 'sessions' && !!$('#chat-messages');
   async function tick() {
     if (stopped || !visible()) return;
@@ -6929,34 +6932,99 @@ async function sendChat(mode = 'auto') {
       turn.phaseCopy = mode === 'steer' ? ['等待中断', 'Waiting to interrupt', '中断待ち'] : supportsLiveInput(v) ? ['等待 Claude 接收补充', 'Waiting for Claude to receive input', 'Claude による追加入力の受信待ち'] : ['已排队', 'Queued', '送信待ち'];
       turn.label.textContent = turn.phase;
     }
+    turn.awaitingReceipt = true;
     const deliveryRequest = run.inputChain = run.inputChain.then(async () => {
       await run.ready;
       if (run.stopped) throw new Error(rt('本轮已停止，消息尚未投递', 'Turn stopped before delivery', 'このターンは停止しました。メッセージは未送信です'));
       const delivery = mode === 'auto' ? (supportsLiveInput(v) ? 'insert' : 'queue') : mode;
-      const postInput = m => api('POST', `chat/${encodeURIComponent(v.sessionId)}/input`, { prompt, images, cwd: v.cwd, messageId: turn.id, mode: m, jobId: run.jobId, resumeIfClosed: true });
+      const target = { sessionId:v.sessionId, machineId:run.machineId || v.machineId, jobId:run.jobId };
+      const postInput = m => api('POST', `chat/${encodeURIComponent(target.sessionId)}/input`, { prompt, images, cwd: v.cwd, messageId: turn.id, mode: m, jobId: target.jobId, resumeIfClosed: true });
       let receipt;
-      try { receipt = await postInput(delivery); }
-      catch (err) {
-        if (delivery === 'insert' && run.nativeAttached && err.status === 409 && /暂不支持运行中插入消息/.test(err.message)) receipt = await postInput('queue');
-        else throw err;
-      }
+      try {
+        receipt = await postInput(delivery).catch(err => {
+          if (delivery === 'insert' && run.nativeAttached && err.status === 409 && err.delivery === 'not_sent' && /暂不支持运行中插入消息/.test(err.message)) return postInput('queue');
+          throw err;
+        });
+        if (receipt?.messageId !== turn.id || receipt.delivery === 'unknown' || (receipt.reconnected && !receipt.jobId) ||
+            (receipt.jobId && receipt.jobId !== target.jobId && !receipt.reconnected)) throw new Error('Invalid input receipt');
+      } catch (err) {
+        if (turn.delivery === 'accepted') return; // The input event beat the HTTP response.
+        if (!chatDeliveryUnknown(err)) throw err;
+        receipt = await checkChatReceipt(target, turn);
+        if (!receipt) {
+          if (turn.delivery !== 'accepted' && (v.run !== run || run.ended)) finishChatPending(v,turn,chatDeliveryPending);
+          return;
+        }
+      } finally { delete turn.awaitingReceipt; }
       delete turn.restoreDraft;
-      if (receipt?.reconnected) {
+      turn.delivery = 'accepted';
+      // Same-job 202 responses carry only messageId. The observer may have closed meanwhile.
+      const acceptedJob = receipt.jobId || target.jobId;
+      if (!turn.finished && acceptedJob && (acceptedJob !== run.jobId || v.run !== run || run.ended)) {
+        // A closed job can accept this input in a successor. Never ask for the session's latest job instead.
         v.revision = ''; v.needsReconcile = true;
-        // Read the new job's journal. Its first input already contains this message.
+        run.turns.delete(turn.id);
         if (v.run === run) { run.abort.abort(); await run.finished; }
-        if (chatView === v && !v.run && state.type === 'sessions') await refreshOpenChat();
+        if (chatView === v && !v.run && v.sessionId === target.sessionId && state.type === 'sessions') {
+          streamChat(v, { reconnect:true, turn, jobId:acceptedJob, machineId:receipt.machineId || target.machineId });
+        }
       }
     }).catch(err => {
       turn.restoreDraft?.(); delete turn.restoreDraft;
-      turn.finish('⚠ ' + err.message); updateChatSendState(v);
+      turn.finish('⚠ ' + chatRefusal(err)); updateChatSendState(v);
+      const status = run.ended && !v.run && chatView === v && $('#chat-status');
+      if (status) { status.finalCopy = [chatRefusal(err)]; status.textContent = status.finalCopy[0]; }
     });
     deliveryRequest.finally(() => { if (v.deliveryRun === run && run.inputChain === deliveryRequest) v.deliveryRun = null; });
     updateChatSendState(v); return;
   }
   return streamChat(v, { turn, prompt, images, model, effort });
 }
-async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), effort = v.effort || '', reconnect = false, paintHistory }) {
+// A disconnected write is not a refusal. A 2xx with a truncated receipt is ambiguous too.
+function chatDeliveryUnknown(error) {
+  if (error.delivery) return error.delivery === 'unknown';
+  return !error.status || error.status < 400 || error.status === 408 || error.status >= 500;
+}
+function chatRefusal(error) {
+  return error.delivery === 'not_sent' && error.code !== 'CODEX_WRITER_BUSY'
+    ? rt('消息未投递：','Message not sent: ','メッセージは未送信です：') + error.message : error.message;
+}
+const chatDeliveryPending = ['投递待核对，请勿重复发送', 'Delivery unconfirmed. Do not resend.', '送信結果は未確認です。再送しないでください'];
+const chatOutcomePending = ['执行结果待核对；未自动重跑', 'Execution outcome needs review; not replayed automatically', '実行結果の確認が必要です。自動再実行はしていません'];
+function chatDeliveryPhase(turn, copy) {
+  turn.phaseCopy = copy;
+  turn.label.textContent = turn.phase;
+}
+function finishChatPending(v, turn, copy) {
+  turn.unverified = true;
+  v.historyPendingTurn = turn;
+  turn.finish(rt(...copy));
+}
+async function checkChatReceipt({ machineId, sessionId, jobId }, turn) {
+  delete turn.restoreDraft;
+  turn.delivery = 'unknown';
+  chatDeliveryPhase(turn, ['正在核对投递，请勿重复发送', 'Checking delivery. Do not resend.', '送信結果を確認中です。再送しないでください']);
+  const query = new URLSearchParams({ messageId:turn.id });
+  if (machineId) query.set('machineId',machineId);
+  if (sessionId) query.set('sessionId',sessionId);
+  if (jobId) query.set('jobId',jobId);
+  for (const delay of [0, 1000, 2000, 4000, 8000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (turn.delivery === 'accepted' || turn.finished) return;
+    let result;
+    try { result = await api('GET', 'chat/receipt?' + query, null, { signal:AbortSignal.timeout(6000) }); }
+    catch (err) { if ([401,403,404,405].includes(err.status)) break; continue; }
+    if (turn.delivery === 'accepted' || turn.finished) return;
+    if (result?.delivery !== 'accepted' || result.messageId !== turn.id || !result.jobId || !result.sessionId ||
+        (machineId && machineId !== 'local' && result.machineId !== machineId) || (sessionId && result.sessionId !== sessionId) ||
+        (jobId && result.jobId !== jobId && result.resumedFrom !== jobId)) continue;
+    turn.delivery = 'accepted';
+    chatDeliveryPhase(turn, ['已投递，正在同步', 'Delivered. Syncing…', '送信済み・同期中']);
+    return result;
+  }
+  chatDeliveryPhase(turn, chatDeliveryPending);
+}
+async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), effort = v.effort || '', reconnect = false, paintHistory, jobId, machineId = v.machineId }) {
   const abort = new AbortController();
   let resolveReady, rejectReady;
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; }); ready.catch(() => {});
@@ -6964,10 +7032,12 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   const finished = new Promise(resolve => { resolveFinished = resolve; });
   const run = v.run = { abort, model, effort, reconnect, finished, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', ready, inputChain: Promise.resolve(), statusCopy: [''], get lastStatus() { return rt(...this.statusCopy); }, permissions: new Map(), metaSeen: false, ended: false };
   let status = $('#chat-status');
-  const taskStream = () => ConversationState.replyTasks?.stream(run, owner => {
+  const replyTasks = ConversationState.replyTasks?.stream(run, owner => {
     if (owner.node.isConnected) updateChatContent(owner.box, () => globalThis.ChatInsights?.replyTasks(owner.node,owner.answer,v,rt));
   });
-  let replyTasks = taskStream();
+  let sessionId = v.sessionId, resume = reconnect, attempt = 0, failure = null;
+  // A resumed POST normally skips the existing journal. An exact GET starts at zero instead.
+  let waitForInput = reconnect && turn?.id;
   let replay = paintHistory ? [] : null;
   run.restoring = !!paintHistory;
   const visible = () => state.type === 'sessions' && chatView === v && !!$('#chat-messages');
@@ -7001,15 +7071,30 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   };
   const timer = setInterval(updateStatus, 1000); updateChatSendState(v); updateStatus();
   // State events always apply, even while another view is open; only DOM work is skipped when the chat isn't on screen.
-  const receive = raw => {
-    let kind = '', data = '', sequence = 0;
-    for (const line of raw.split('\n')) { if (line.startsWith('id: ')) sequence = Number(line.slice(4).split(':').at(-1)) || 0; else if (line.startsWith('event: ')) kind = line.slice(7); else if (line.startsWith('data: ')) data += line.slice(6); }
-    if (!kind) return;
-    let payload; try { payload = JSON.parse(data || '{}'); } catch { return; }
-    if (kind === 'meta' && run.metaSeen && payload.jobId && payload.jobId !== v.lastReplayJobId) { resetRun(); run.lastSeq = 0; run.taskState = ConversationState.create(); }
+  const receive = ({kind, payload, sequence}) => {
     if (sequence && sequence <= (run.lastSeq || 0)) return;
-    if (v.engine === 'codex' && (kind === 'error' || kind === 'done') && payload.error) payload.error = ConversationState.codexLoginHint(payload.error, run.codexLogin);
     if (sequence) run.lastSeq = sequence;
+    const messageId = kind === 'input' || kind === 'turn' ? payload.id : payload.messageId;
+    if (waitForInput && kind !== 'meta') {
+      if (messageId === waitForInput) waitForInput = null;
+      else if (kind !== 'end' && kind !== 'replay_end') return;
+    }
+    const submitted = run.turns.get(messageId);
+    if (kind === 'error' && payload.delivery === 'unknown') {
+      if (submitted && !submitted.finished) {
+        delete submitted.restoreDraft;
+        submitted.delivery = 'unknown';
+        chatDeliveryPhase(submitted, chatDeliveryPending);
+        updateStatus();
+      }
+      return; // The executor may still publish input/turn/done for this exact message.
+    }
+    if (submitted && ['input','turn','done'].includes(kind)) {
+      if (submitted.delivery === 'unknown') chatDeliveryPhase(submitted, ['已投递', 'Delivered', '送信済み']);
+      submitted.delivery = 'accepted';
+      delete submitted.restoreDraft;
+    }
+    if (v.engine === 'codex' && (kind === 'error' || kind === 'done') && payload.error) payload.error = ConversationState.codexLoginHint(payload.error, run.codexLogin);
     run.taskState ||= ConversationState.create(); ConversationState.apply(run.taskState, kind, payload);
     replyTasks?.event(kind, payload);
     const target = run.turns.get(payload.messageId || (kind === 'turn' ? payload.id : run.activeId));
@@ -7023,7 +7108,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       target.upstreamWait = wait;
     }
     const shown = visible();
-    if (kind === 'end') { run.ended = true; if (run.taskState.phase === '结果待核对') { run.statusCopy = ['执行结果待核对；未自动重跑', 'Execution outcome needs review; not replayed automatically', '実行結果の確認が必要です']; run.turns.forEach(item => { if (!item.finished) item.finish(run.lastStatus); }); } return; }
+    if (kind === 'end') { run.ended = true;
+      if (payload.state === 'unknown' || run.taskState.phase === '结果待核对' || waitForInput) run.statusCopy = chatOutcomePending;
+      return;
+    }
     if (kind === 'input') {
       if (!run.turns.has(payload.id) && shown) run.turns.set(payload.id, createChatTurn(v, payload.prompt || '', payload.images || [], payload.id, true));
       const current = run.turns.get(payload.id);
@@ -7038,7 +7126,9 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (kind === 'stopped') { run.markStopped(payload); return; }
     if (kind === 'meta') {
       if (turn) delete turn.restoreDraft;
-      run.jobId = payload.jobId; run.engine = payload.engine; run.metaSeen = true;
+      jobId = run.jobId = payload.jobId; run.engine = payload.engine; run.metaSeen = true;
+      sessionId = payload.sessionId || sessionId;
+      machineId = run.machineId = payload.machineId || machineId;
       run.codexLogin = payload.codexLogin || { machineLabel: payload.machineId || payload.node, routed: !!payload.routed };
       run.nativeAttached = !!payload.nativeAttached;
       if (run.jobId !== v.lastReplayJobId) v.effortStatus = '';
@@ -7216,10 +7306,30 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   };
   // Keep a cached conversation readable while its initial replay crosses the network.
   // Swap in the rebuilt transcript and restore the current reading position in one paint.
+  let streamMeta;
   const receivePacket = raw => {
-    if (!replay) return receive(raw);
-    replay.push(raw);
-    if (!/^event: replay_end$/m.test(raw) || abort.signal.aborted || !visible()) return;
+    let kind = '', data = '', id = '';
+    for (const line of raw.split('\n')) {
+      if (line.startsWith('id: ')) id = line.slice(4);
+      else if (line.startsWith('event: ')) kind = line.slice(7);
+      else if (line.startsWith('data: ')) data += line.slice(6);
+    }
+    if (!kind || abort.signal.aborted) return;
+    const payload = JSON.parse(data || '{}');
+    if (kind === 'meta') {
+      if (resume && ((jobId && payload.jobId !== jobId) || payload.sessionId !== sessionId ||
+          (machineId && machineId !== 'local' && payload.machineId && payload.machineId !== machineId))) {
+        throw Object.assign(new Error(rt(...chatOutcomePending)), {status:409});
+      }
+      streamMeta = true;
+      if (run.metaSeen) return; // Reconnect must not reset model controls, permissions or optimistic turns.
+      jobId = payload.jobId; // Pin even a cached replay interrupted before replay_end.
+    }
+    if (!streamMeta || (id.includes(':') && id.split(':')[0] !== jobId)) throw Object.assign(new Error(rt(...chatOutcomePending)), {status:409});
+    const packet = {kind, payload, sequence:Number(id.split(':').at(-1)) || 0};
+    if (!replay) return receive(packet);
+    replay.push(packet);
+    if (kind !== 'replay_end' || abort.signal.aborted || !visible()) return;
     const position = paintHistory();
     paintHistory = null;
     status = $('#chat-status');
@@ -7228,25 +7338,20 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     replay = null;
     restoreChatPosition($('#chat-messages'), position);
   };
-  // The server replays the whole run on every subscribe, so drop what was drawn for it before reconnecting.
-  const resetRun = () => {
-    for (const item of run.turns.values()) {
-      item.finished = true;
-      item.userNode?.parentElement?.remove(); item.article?.remove();
-      for (const message of [item.user, item.answer]) { const at = v.messages.indexOf(message); if (at >= 0) v.messages.splice(at, 1); }
-    }
-    replyTasks = taskStream();
-    run.turns.clear(); run.permissions.forEach(card => card.remove()); run.permissions.clear(); run.activeId = '';
-  };
-  const sleep = ms => new Promise(resolve => { const id = setTimeout(resolve, ms); abort.signal.addEventListener('abort', () => { clearTimeout(id); resolve(); }, { once: true }); });
-  let resume = reconnect, attempt = 0, failure = null;
+  const sleep = ms => new Promise(resolve => {
+    const done = () => { clearTimeout(id); abort.signal.removeEventListener('abort',done); resolve(); };
+    const id = setTimeout(done, ms); abort.signal.addEventListener('abort',done,{once:true});
+  });
   try {
     while (true) {
       let lost;
+      const before = run.lastSeq;
       try {
-        if (resume && attempt && !run.lastSeq) resetRun();
-        const response = await fetch(resume ? `/api/chat/${encodeURIComponent(v.sessionId)}/events` : '/api/chat', {
-          method: resume ? 'GET' : 'POST', headers: resume ? (run.lastSeq ? { 'Last-Event-ID': `${v.lastReplayJobId}:${run.lastSeq}` } : undefined) : { 'Content-Type': 'application/json' },
+        streamMeta = false;
+        if (replay) replay.length = 0;
+        const params = jobId ? `?jobId=${encodeURIComponent(jobId)}` + (machineId ? `&machineId=${encodeURIComponent(machineId)}` : '') : '';
+        const response = await fetch(resume ? `/api/chat/${encodeURIComponent(sessionId)}/events${params}` : '/api/chat', {
+          method: resume ? 'GET' : 'POST', headers: resume ? (run.lastSeq && jobId ? { 'Last-Event-ID': `${jobId}:${run.lastSeq}` } : undefined) : { 'Content-Type': 'application/json' },
           body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, effort: run.effort,
             ...(v.sessionId && !v.draftId && !v.switchMachine ? { joinRunning:true, jobId:v.modelState?.jobId } : {}),
             machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, ...(v.draftId ? { draftId: v.draftId } : { sessionId: v.sessionId }), messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
@@ -7258,50 +7363,63 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
           const { value, done } = await reader.read(); if (done) break;
           buffer += decoder.decode(value, { stream: true }); let at;
           while ((at = buffer.indexOf('\n\n')) >= 0) { receivePacket(buffer.slice(0, at)); buffer = buffer.slice(at + 2); }
-          if (run.metaSeen) attempt = 0;
           await new Promise(resolve => setTimeout(resolve, 0));
         }
-        if (buffer.trim()) receivePacket(buffer);
-        if (run.ended) break;
-        // The stream closed without the job's `end` event: the panel restarted or the connection dropped.
+        // An unterminated frame at EOF isn't a committed cursor.
         lost = friendlyError(new TypeError('network error'));
       } catch (err) {
-        if (err.name === 'AbortError') throw err;
+        if (abort.signal.aborted) throw abort.signal.reason;
         lost = friendlyError(err);
       }
-      if (abort.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-      if (lost.status === 404 && resume && attempt) {
-        // The run finished while we were away: show the saved transcript instead of a half-replayed stream.
-        run.ended = true; run.statusCopy = ['任务已结束', 'Task finished', 'タスクは終了しました'];
-        if (visible() && state.type === 'sessions' && state.current === v.sessionId) setTimeout(() => openSessionChat(v.sessionId,{fresh:true}));
-        break;
+      if (run.ended) break;
+      abort.signal.throwIfAborted();
+      if (!resume && !run.metaSeen) {
+        if (!chatDeliveryUnknown(lost)) { failure = lost; break; }
+        const receipt = await checkChatReceipt({machineId, sessionId:v.draftId || v.switchMachine ? undefined : sessionId},turn);
+        if (!receipt) { failure = new Error(rt(...chatDeliveryPending)); run.statusCopy = chatDeliveryPending; break; }
+        ({jobId, sessionId, machineId} = receipt);
+        waitForInput = turn.id;
+        resume = true;
+        continue;
       }
-      // Only resume once the server has acknowledged the run; retrying a POST that never landed could send the prompt twice.
-      if (!run.metaSeen || !lost.retryable) { failure = lost; break; }
+      // A GET failure says nothing about the write. Never replace a vanished job with the current one.
+      if (!lost.retryable || (!run.metaSeen && attempt >= 5)) {
+        run.statusCopy = chatOutcomePending; failure = new Error(run.lastStatus); break;
+      }
+      if (run.lastSeq !== before) attempt = 0;
+      if (!run.lastSeq && turn && !turn.finished) waitForInput = turn.id;
       const delay = Math.min(30000, 1000 * 2 ** attempt++);
       run.reconnecting = true;
       run.statusCopy = [`连接中断，${Math.round(delay / 1000)} 秒后重连…`, `Connection lost; reconnecting in ${Math.round(delay / 1000)}s…`, `接続が切れました。${Math.round(delay / 1000)} 秒後に再接続します…`];
       if (visible()) status.textContent = run.lastStatus;
       await sleep(delay);
-      if (abort.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      abort.signal.throwIfAborted();
       resume = true;
     }
   } catch (err) {
     if (err.name !== 'AbortError') failure = friendlyError(err);
-    else if (!run.stopped) { run.statusCopy = ['任务仍在后台运行', 'Task continues in the background', 'タスクはバックグラウンドで続行中です']; run.turns.forEach(item => { if (!item.finished) item.finish(''); }); }
+    else if (!run.stopped) run.statusCopy = ['任务仍在后台运行', 'Task continues in the background', 'タスクはバックグラウンドで続行中です'];
   } finally {
     clearInterval(timer);
-    if (turn && failure && !run.metaSeen) turn.restoreDraft?.();
+    if (turn && failure && !resume && !run.metaSeen && turn.delivery !== 'unknown') turn.restoreDraft?.();
     if (turn) delete turn.restoreDraft;
     resolveFinished();
-    if (failure) {
-      rejectReady(failure);
+    if (failure && run.statusCopy !== chatDeliveryPending && run.statusCopy !== chatOutcomePending) {
       run.statusCopy = failure.code === 'CODEX_WRITER_BUSY'
-        ? ['会话占用中', 'Chat in use', '会話は使用中です'] : [failure.message];
-      run.turns.forEach(item => { if (!item.finished) item.finish('⚠ ' + failure.message); });
+        ? ['会话占用中', 'Chat in use', '会話は使用中です'] : [chatRefusal(failure)];
     }
-    rejectReady(new Error(rt('会话连接已结束', 'Session connection ended', 'セッション接続が終了しました')));
-    run.turns.forEach(item => { if (!item.finished) item.finish(rt('会话连接已结束', 'Session connection ended', 'セッション接続が終了しました')); });
+    rejectReady(failure || new Error(rt('会话连接已结束', 'Session connection ended', 'セッション接続が終了しました')));
+    for (const item of run.turns.values()) {
+      if (item.finished) continue;
+      if (item.awaitingReceipt && item.delivery !== 'accepted') {
+        if (run.metaSeen && !abort.signal.aborted) run.statusCopy = chatDeliveryPending;
+        continue; // The input response, not this stream's end, decides its delivery.
+      }
+      if (item.delivery === 'unknown') { run.statusCopy = chatDeliveryPending; finishChatPending(v,item,run.statusCopy); }
+      else if (abort.signal.aborted) item.finish('');
+      else if (failure && run.statusCopy !== chatOutcomePending) item.finish('⚠ ' + chatRefusal(failure));
+      else { run.statusCopy = chatOutcomePending; finishChatPending(v,item,run.statusCopy); }
+    }
     if (!run.metaSeen && !reconnect && v.optimisticItem?.running) {
       v.optimisticItem.running = false;
       if (state.type === 'sessions') renderList();

@@ -29,6 +29,15 @@ test('catalog covers panel route families and statically addressed web actions',
   assert.match(match('GET','schedules').summary, /localOnly、canRun/);
   assert.equal(match('POST','schedules/example/run').access, 'manage');
   assert.match(match('POST','chat/example/stop').summary, /关闭回执/);
+  const { allowed, validateInput } = require('../remote/catalog');
+  const receipt = match('GET','chat/receipt'), watch = match('GET','chat/example/events');
+  assert.equal(receipt.name,'chat.receipt');
+  assert.equal(validateInput(receipt,{},new URLSearchParams()).valid,false);
+  for (const op of [receipt,watch]) {
+    assert.equal(allowed(op,'manage'),true);
+    for (const role of ['read','project','projects']) assert.equal(allowed(op,role),false);
+    for (const grant of [{operationGroups:['jobs']},{canReadTranscript:false},{canReadToolOutput:false}]) assert.equal(allowed(op,'manage',grant),false);
+  }
   assert.match(match('GET','selfheal').summary, /runningCommit.*diskCommit/);
   const families=new Set(operations.map(op=>op.path.split('/')[0]));
   for(const [,family] of handler.matchAll(/(?:type|parts\[1\]) === '([\w-]+)'/g))assert.ok(families.has(family),'missing family '+family);
@@ -187,6 +196,16 @@ test('remote catalog defaults to compact group summary, sessions.find includes u
   assert.equal(done.progress.phase, '已完成');
   assert.equal(done.progress.textPreview, 'final summary reply');
   assert.ok(done.progress.lastEventSeq >= 1);
+  const receipt = await cli('chat','receipt','--machine-id','local','--message-id','ok-000001','--job-id',done.jobId,'--session-id',done.sessionId);
+  assert.deepEqual(receipt,{delivery:'accepted',messageId:'ok-000001',jobId:done.jobId,sessionId:done.sessionId,machineId:'local'});
+  const lookup = 'chat/receipt?messageId=ok-000001';
+  assert.equal((await call('GET',lookup,null,token)).status,403);
+  for (const limits of [{allowedEngines:['codex']},{allowedMachines:['another-worker']}]) {
+    const issued = await call('POST','agent-access/pair',{name:'limited',role:'manage',...limits});
+    const {data} = await call('POST','agent-access/redeem',{code:issued.data.code});
+    assert.equal((await call('GET',lookup,null,data.token)).status,403);
+    assert.equal((await call('GET','chat/'+done.sessionId+'/events?jobId='+done.jobId,null,data.token)).status,403);
+  }
   // Persist a native transcript file for fake-claude so standalone session ownership resolves deterministically.
   const projDir = path.join(dir, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
   fs.mkdirSync(projDir, { recursive: true });

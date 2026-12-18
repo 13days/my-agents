@@ -4,7 +4,7 @@ const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const fail = (status, message) => Object.assign(Error(message), { status, delivery:'not_sent' });
-const reads = new Set(['locate','describe','page','history','modelState','lookupJob','observe']);
+const reads = new Set(['locate','describe','page','history','modelState','lookupJob','observe','receipt','recoverTurn']);
 
 // The route cache contains hints, never session objects or write authority.
 // Only an authenticated, current, non-witness peer can serve execution.*.
@@ -38,7 +38,9 @@ function createDirectExecution({ self, members, node, peer, manager, store, loca
     }
     const meta = method === 'jobs' ? reply?.data : reply?.meta;
     if (meta?.jobId) {
-      remember(jobs,meta.jobId,target); remember(sessions,meta.sessionId,target);
+      remember(jobs,meta.jobId,target);
+      // Replaying an older generation must not change the route of future writes.
+      if (method !== 'describe' || !input.jobId) remember(sessions,meta.sessionId,target);
       if (method === 'start') remember(generations,meta.sessionId,meta.jobId);
     }
     return reply;
@@ -115,9 +117,17 @@ async function subscribeExecution(call, target, {meta, after, grantId, op}, req,
   res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no'});
   try {
     await write(format === 'standard' ? eventFrame(meta,'raw','init',makeInitEvent(meta)) : eventFrame(meta,'raw','meta',meta));
-    let end, replayed = false;
+    let end, replayed = false, failures = 0;
     while (!res.destroyed && !res.writableEnded) {
-      const page = await call(target,'page',{sessionId,jobId,after:cursor,wait:replayed,grantId,op});
+      let page;
+      try {
+        page = await call(target,'page',{sessionId,jobId,after:cursor,wait:replayed,grantId,op});
+        failures = 0;
+      } catch (error) {
+        if (![502,503,504].includes(error.status) || ++failures > 4) throw error;
+        await delay(250 * 2 ** (failures - 1), undefined, {signal:abort.signal});
+        continue;
+      }
       end ??= page.sequence;
       for (const row of page.rows) {
         if (res.destroyed) return;
@@ -129,7 +139,12 @@ async function subscribeExecution(call, target, {meta, after, grantId, op}, req,
         replayed = true;
         if (format === 'raw') await write(eventFrame(meta,'raw','replay_end',{}));
       } else if (!page.rows.length) await write(': keep-alive\n\n');
-      if (page.closed && cursor >= page.sequence) return res.end();
+      if (page.closed && cursor >= page.sequence) {
+        // Match local replay: EOF alone looks like a disconnect to the browser.
+        // This closes the subscription, not the turn; don't invent a journal ID.
+        if (format === 'raw' && page.rows.at(-1)?.event !== 'end') await write(eventFrame(meta,format,'end',{}));
+        return res.end();
+      }
     }
   } catch { res.destroy(); } // Only reconnect the read cursor. Never retry input.
 }

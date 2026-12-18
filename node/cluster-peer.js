@@ -77,36 +77,58 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
     }
   }
   const checks = new WeakMap(), controls = new Map(), links = new WeakMap();
-  function checkControl(id, peer) {
-    if (checks.has(peer)) return checks.get(peer);
+  function checkControl(id, peer, recovering = false) {
+    const previous = checks.get(peer);
+    if (previous?.pending) {
+      if (recovering) previous.recovering = true;
+      return previous.pending;
+    }
     const state = controls.get(id), start = Date.now();
-    const pending = peer.call('cluster.controlPing', {}, { timeout: controlTimeout }).then(() => {
-      if (peers.get(id) !== peer) return;
+    const check = { recovering };
+    checks.set(peer, check);
+    const current = () => peers.get(id) === peer && !stopped && checks.get(peer) === check;
+    // Keep only this read-only probe observable until the next decision. The
+    // short deadline still counts a miss and never delays recovery of a dead link.
+    const reply = peer.call('cluster.controlPing', {}, { timeout: controlInterval + controlTimeout }).then(() => {
+      if (!current()) return;
       Object.assign(state, { lastAckAt: Date.now(), latencyMs: Date.now() - start, failures: 0 });
     }, error => {
-      if (peers.get(id) !== peer || stopped) return;
       // Older peers answer with a method error. That's still a live RPC path.
-      if (error.code !== 'NODE_TIMEOUT') {
-        if (error.code !== 'NODE_DISCONNECTED') state.failures = 0;
-        return;
-      }
+      if (current() && error.code !== 'NODE_TIMEOUT' && error.code !== 'NODE_DISCONNECTED') state.failures = 0;
+    });
+    check.floor = peer.lastRequestId;
+    let timer;
+    const deadline = new Promise(resolve => {
+      timer = setTimeout(() => resolve(true), controlTimeout);
+      timer.unref?.();
+    });
+    check.pending = Promise.race([reply, deadline]).then(missed => {
+      if (!missed || !current()) return;
       state.lastFailureAt = Date.now();
+      // Only a matched reply to a call issued since the preceding probe can
+      // break the streak. Inbound heartbeats, pongs and old work don't count.
+      // A failed read + its explicit check are independent evidence of a stall.
+      if (state.failures && !check.recovering && previous && peer.lastReplyId >= previous.floor) {
+        // A reply during this check must not also excuse the next failure.
+        check.floor = Math.max(check.floor, peer.lastReplyId + 1);
+        state.lastProgressAt = Date.now();
+        state.failures = 0;
+      }
       if (++state.failures >= 2) {
         state.lastResetAt = Date.now();
         const socket = links.get(peer);
         // Wait for close so callers cannot race the redial on a dying link.
         return new Promise(resolve => { peer.onClose(resolve); socket.terminate(); });
       }
-    }).finally(() => checks.delete(peer));
-    checks.set(peer, pending);
-    return pending;
+    }).finally(() => { clearTimeout(timer); check.pending = null; });
+    return check.pending;
   }
   async function recoverRead(id, peer, method, params) {
     if (!worker(selfId) || !worker(id) || peers.get(id) !== peer) return;
     const state = controls.get(id);
     state.lastProbe = method; state.lastProbeAt = Date.now();
     state.failures = Math.max(1, state.failures);
-    const check = checkControl(id, peer);
+    const check = checkControl(id, peer, true);
     const clean = readParams(method, params);
     const via = clean && [...peers.keys()].find(key => key !== id && worker(key) && !controls.get(key)?.failures);
     if (!via) return check;
@@ -159,7 +181,7 @@ function createClusterNetwork({ token, selfId, members = [], WebSocket = require
     initiators.set(id, initiator);
     if (old && old !== peer) old.close();
     reports.set(id, { ...reports.get(id), connectedAt: Date.now(), error: '' });
-    controls.set(id, { ...controls.get(id), failures:0, lastAckAt:0, latencyMs:null });
+    controls.set(id, { ...controls.get(id), failures:0, lastAckAt:0, lastProgressAt:0, latencyMs:null });
     const heartbeat = setInterval(() => {
       if (peers.get(id) === peer && !stopped) checkControl(id, peer);
     }, controlInterval);

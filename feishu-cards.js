@@ -305,7 +305,7 @@ function fitTaskAnswer(card, reply, answer, done, sessionUrl) {
 
 function task({ binding, title, view, elapsed, nodeLabel = '', defaultNodeLabel = '', ...context }) {
   context.session = sessionReference(binding);
-  const tools = [...view.tools.values()], requests = view.done ? [] : [...view.permissions.values()];
+  const tools = [...view.tools.values()], requests = view.done || context.readOnly ? [] : [...view.permissions.values()];
   const detailed = context.detailed !== false;
   const complete = view.done && view.phase === '已完成';
   const failed = view.phase === '失败';
@@ -330,11 +330,13 @@ function task({ binding, title, view, elapsed, nodeLabel = '', defaultNodeLabel 
     const actions = [button('查看最近对话', action(context, { action: 'history', id: binding.id })), button('会话设置', action(context, { action: 'view', id: binding.id }))];
     if (complete && answer.trim()) actions.unshift(button('生成分享卡', action(context, { action: 'share_result' }), 'primary'));
     if (view.done) actions.push(context.replyFormat === 'wide' ? button('改用 Markdown 回复', action(context, { action: 'reply_format', format: 'markdown' })) : button('改用宽屏卡片', action(context, { action: 'reply_format', format: 'wide' })));
-    if (view.done && failed && view.accepted) actions.push(button('继续未完成任务', action(context, { action: 'continue_task', id: binding.id }), 'primary'));
-    if (!view.done && view.canFork) actions.push(button('另起会话立即处理', action(context, { action: 'fork_now', id: binding.id }), 'primary'));
-    if (!view.done) actions.push(button(view.nativeAttached ? '断开飞书同步' : '停止当前任务', action(context, { action: 'stop', id: binding.id, ...(context.taskMessageId ? { taskMessageId: context.taskMessageId } : {}) }), 'danger'));
+    if (!context.readOnly) {
+      if (view.done && failed && view.accepted) actions.push(button('继续未完成任务', action(context, { action: 'continue_task', id: binding.id }), 'primary'));
+      if (!view.done && view.canFork) actions.push(button('另起会话立即处理', action(context, { action: 'fork_now', id: binding.id }), 'primary'));
+      if (!view.done) actions.push(button(view.nativeAttached ? '断开飞书同步' : '停止当前任务', action(context, { action: 'stop', id: binding.id, ...(context.taskMessageId ? { taskMessageId: context.taskMessageId } : {}) }), 'danger'));
+      if (view.nativeAttached && !view.done) details.push(muted('断开飞书同步后，原终端的任务仍会运行。'));
+    }
     details.unshift(buttons(actions));
-    if (view.nativeAttached && !view.done) details.push(muted('断开飞书同步后，原终端的任务仍会运行。'));
     if (title) details.push(markdown('**本轮问题**\n' + escape(clip(title, 250)), true));
     const route = view.modelRoute;
     const observedModel = route?.responseModel || route?.model || view.reportedModel;
@@ -369,7 +371,7 @@ function task({ binding, title, view, elapsed, nodeLabel = '', defaultNodeLabel 
 
 // Stored progress cards may predate the compact layout. Keep the reply and
 // historical details, but only restore controls that still work after restart.
-function interruptedTask(original, engineLabel) {
+function interruptedTask(original, engineLabel, retrying = false) {
   const output = JSON.parse(JSON.stringify(original));
   const previous = output.body.elements;
   const title = previous.find(item => item.element_id === TASK_DETAILS)?.header?.title;
@@ -396,7 +398,8 @@ function interruptedTask(original, engineLabel) {
   };
   const details = [];
   if (output.header?.subtitle?.content) details.push(muted(escape(output.header.subtitle.content)));
-  const elements = [markdown('网关已重启，执行结果尚未确认。请先查看最近对话，再决定是否继续。')];
+  const notice = retrying ? '暂时无法连接原执行机，正在重试同步。无需重新发送。' : '执行结果尚未确认。请先查看最近对话，再决定是否继续。';
+  const elements = [markdown(notice)];
   for (const item of clean(previous)) {
     if (item.element_id === TASK_DETAILS) details.push(...item.elements);
     else if (item.tag === 'markdown' && item.text_size !== 'notation') elements.push(item);
@@ -406,8 +409,8 @@ function interruptedTask(original, engineLabel) {
   const reference = controls.find(c => c.action === 'history') || controls.find(c => c.action === 'view');
   if (reference) details.unshift(buttons([button('查看最近对话', { ...reference, action: 'history' }), button('会话设置', { ...reference, action: 'view' })]));
   if (details.length) elements.push(taskDetails(details, reference ? '详情与操作' : '执行详情'));
-  output.header = { title: plain('进度同步已中断'), template: 'orange' };
-  output.config.summary = { content: '网关已重启，执行结果尚未确认，请先查看最近对话' };
+  output.header = { title: plain(retrying ? '等待执行机重连' : '进度同步已中断'), template: 'orange' };
+  output.config.summary = { content: notice };
   output.body.elements = elements;
   return withReplySignature(output, signature, engineLabel);
 }

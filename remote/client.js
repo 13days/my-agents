@@ -30,6 +30,19 @@ async function request(base, token, endpoint, method='GET', data, timeoutMs) {
   return response;
 }
 
+// An unverified gateway's body may contain private URLs or misleading instructions.
+// Only report candidate order, protocol stage and known transport/HTTP codes.
+function discoveryFailure(failures) {
+  const summary = failures.map(({ index, stage, error }) => {
+    const code = Number.isInteger(error.status) ? `HTTP ${error.status}` : connectionFailure(error) ? error.networkCode : '';
+    return `${index === 0 ? '首选' : '备选'+index} ${stage}${code ? ' '+code : '失败'}`;
+  });
+  const transportOnly = failures.every(({ error }) => connectionFailure(error) || gatewayFailure(error));
+  const hint = transportOnly ? '请从调用方检查入口地址、网络和网关，不能据此判断授权失效。' : '请核对入口身份、地址和访问权限。';
+  const { status, networkCode } = failures.at(-1).error;
+  return Object.assign(Error(`无法连接已配对面板：${summary.join('；')}。${hint}`), { status, networkCode });
+}
+
 function routeCacheFile(file, base, token) {
   // Grant-specific cache writes can never change a concurrently re-paired profile or revive a logged-out token.
   return file+'.'+hash(JSON.stringify([base,token])).slice(0,32)+'.endpoints.json';
@@ -69,13 +82,14 @@ function createClient({file,primary,token,initial,transport=request}) {
 
   async function select(excluded=new Set()) {
     const candidates = [{base:primary,id:routes?.preferredId},...backups(primary,routes)];
-    let lastError;
-    for (const candidate of candidates) {
+    const failures = [];
+    for (const [index, candidate] of candidates.entries()) {
       if(excluded.has(candidate.base))continue;
       if(candidate.id) {
         try { await verify(candidate); } catch(error) {
-          if(candidate.base===primary && [401,403].includes(error.status))throw error;
-          lastError=error;continue;
+          failures.push({index,stage:'入口验证',error});
+          if(candidate.base===primary && [401,403].includes(error.status))break;
+          continue;
         }
       }
       try {
@@ -93,10 +107,11 @@ function createClient({file,primary,token,initial,transport=request}) {
         return manifest;
       } catch(error) {
         if(!connectionFailure(error) && !gatewayFailure(error))throw error;
-        lastError=error;
+        failures.push({index,stage:'能力查询',error});
       }
     }
-    throw lastError || Error('没有可达的已配对面板入口');
+    if (!failures.length) throw Error('没有可达的已配对面板入口');
+    throw paired ? discoveryFailure(failures) : failures[0].error;
   }
 
   async function call(endpoint,method='GET',data,operation) {

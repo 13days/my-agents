@@ -8,25 +8,27 @@ Use this skill from any shell-enabled agent (Feishu AI Employee, OpenClaw, Codex
 
 Install the CLI on the caller if missing: `npm install --global --ignore-scripts @13days/my-agents` (or `github:13days/my-agents#main` when tracking `main`, or `node /path/to/my-agents/server.js remote` from a checkout).
 
-## Quick Decision Map
+## Quick reference
 
-| Goal | First command(s) |
+Prefix these commands with `my-agents remote`:
+
+| Goal | Commands |
 |---|---|
-| Check connection & grant | `my-agents remote whoami` → `my-agents remote catalog` |
-| List active/recent tasks across cluster | `my-agents remote jobs list` (check `unavailable`; `?localOnly=1` for one panel) |
-| Find conversations / search history | `my-agents remote sessions find` / `my-agents remote search messages --q <words>` |
-| Dispatch new or resumed job | `my-agents remote jobs submit` (always pass explicit `--message-id`, `--machine-id`, `--engine`) |
-| Track live progress / follow stream | `my-agents remote jobs show <jobId>` / `my-agents remote jobs follow <jobId>` |
-| Append follow-up & read its answer | `my-agents remote jobs input <jobId>` → `my-agents remote jobs result <jobId> --message-id <id>` |
-| Handle pending tool approval | Confirm with user → `my-agents remote chat permission <sessionId> --id <permId> --behavior allow\|deny` |
-| Organize folders & tags | `my-agents remote folders list` / `folders edit` / `tags list` / `sessions favorite` |
-| Inspect per-machine tools & reports | `my-agents remote toolbox machines` / `my-agents remote reports machines` |
-| Tool policy & cron schedules | `my-agents remote policy get` / `my-agents remote schedules list` |
-| Validate skill or run ACP stdio | `my-agents skill validate --strict --json` / `my-agents acp --url <panel>` |
+| Check access | `whoami` → `catalog` |
+| Cluster tasks | `jobs list` (check `unavailable`; `?localOnly=1` for one panel) |
+| History | `sessions find` / `search messages --q <words>` |
+| Start/resume | `jobs submit` (always set `--message-id`, `--machine-id`, `--engine`) |
+| Track | `jobs show <jobId>` / `jobs follow <jobId>` |
+| Follow-up | `jobs input <jobId>` → `jobs result <jobId> --message-id <id>` |
+| Tool approval | Confirm with user → `chat permission <sessionId> --id <permId> --behavior allow\|deny` |
+| Organize | `folders list` / `folders edit` / `tags list` / `sessions favorite` |
+| Inspect | `toolbox machines` / `reports machines` / `policy get` / `schedules list` |
 
 ## Setup: Choose Mode A or Mode B
 
-If `whoami` fails—or returns `http://127.0.0.1:4321` with empty `sessions` / `workspaces` inside a cloud sandbox, container, or ephemeral environment (no local repos, no `~/.claude` / `~/.codex` logins)—**stop and ask the user which mode they want** before deploying anything locally.
+For a paired profile, 502/503/504 or ECONNREFUSED do not prove expiry. Check address reachability and gateway access from the **same caller**, then retry `whoami` only. Report stage and error codes without private URLs. Do not log out, re-pair or replay work based on network errors.
+
+If `whoami` fails or finds an empty loopback panel in a sandbox, **stop and ask the user which mode they want** before deploying anything locally.
 
 ### Mode A — Connect to an existing panel or cluster (default for remote/sandbox callers)
 1. **Do NOT ask the user to copy pairing commands from the panel.** Install CLI (`npm i -g @13days/my-agents` or `npx -y @13days/my-agents`), then proactively run `my-agents remote login <panel-url> --name <agent> --no-wait` (ask only for `<panel-url>` — `/panel` in Feishu Timi — or use `--relay <url>` for cold-start `up --pair`).
@@ -82,7 +84,8 @@ Grants may limit `operationGroups`, `allowedMachines`, `allowedEngines`, `maxCon
 ## Unknown Outcomes, Recovery & Retries
 
 - Check per-machine 4-level recovery (`controlReconnect`, `executorReattach`, `executorRestart`, `machineRestart`) in `capabilities.machines[].recovery`. Panel/machine restarts do not auto-replay tasks; unfinished runs become `state: "unknown"`.
-- If a write disconnects after sending, **do not blindly re-submit with a new `messageId`**. First retry with the **exact same `--message-id` and identical fields** (any field change returns `409`), or inspect `jobs show <jobId>` → `jobs events <jobId> --after 0` → `sessions messages <sessionId> --source transcript --limit 10` to verify side effects before deciding with the user.
+- Lost write receipt? **Never auto-resubmit, switch machines or change `messageId`.** Check `jobs show`, `jobs events` and `sessions messages` with the user. Only identical `jobs submit` requests with the original `--message-id` have submission deduplication.
+- For uncertain `chat start`/`chat send`, use `my-agents remote chat receipt --machine-id WORKER --message-id ORIGINAL_ID` (add `--session-id` and prior `--job-id` if known). `unknown` does not mean unsent. `accepted` confirms receipt only. Replay events with returned IDs: `my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID [--after JOB_ID:SEQ]`.
 
 ## Folders, Toolbox, Reports, Policy, Schedules & ACP
 

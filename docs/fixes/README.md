@@ -1,0 +1,19 @@
+# 修复记录索引
+
+[修复手册](../self-heal-runbook.md) · [新记录模板](TEMPLATE.md) · [当前架构与可靠性边界](../architecture-current.md)
+
+从仓库根目录检索 `rg -n '故障ID|报错片段|模块名' docs/fixes/`。按**根因**选一个目录，首次使用时创建。文件名用首修日期和稳定的英文短名 `YYYY-MM-DD-<slug>.md`；复发沿用原路径。在下表补上可检索的症状和相对链接，不把结论堆进索引。确实没有合适类别时先补充分类。
+
+| 目录 | 负责范围 | 症状 / 案例 |
+| --- | --- | --- |
+| `cluster/` | 节点发现、RPC、选举与复制 | [换网后仍连旧地址](cluster/2026-12-05-stale-address.md) · [慢线路快照积压](cluster/2026-12-05-snapshot-backlog.md) · [连接假在线、跨机回执丢失](cluster/2026-12-17-stalled-rpc.md) · [controlPing 迟回、直连反复重置](cluster/2026-12-18-control-timeout-streak.md) |
+| `execution/` | 执行权、会话、队列、审批、进程与恢复 | [跨面板追问报会话占用 409](execution/2026-12-05-session-owner.md) · [旧版执行器空闲仍占用](execution/2026-12-18-legacy-executor-handoff.md) · [503 后核实原消息、SSE 读错任务](execution/2026-12-18-message-receipt.md) |
+| `im/` | 飞书、企微、话题绑定、卡片和接收租约 | [飞书网关重启，进度同步已中断](im/2026-12-18-feishu-task-card-recovery.md) |
+| `model/` | 模型代理、账号、路由、流式请求 | — |
+| `ui/` | Web、主题、交互、进度展示 | [HTTP 503 被当作发送失败、追加重复投递](ui/2026-12-18-chat-delivery.md) |
+| `data/` | 存储、历史、索引与迁移 | — |
+| `access/` | 身份认证、授权与隔离 | [配对入口 502、ECONNREFUSED 只报最后一项](access/2026-12-18-paired-discovery-errors.md) |
+| `ops/` | 安装、配置、部署、升级与回滚 | — |
+| `self-heal/` | 故障识别、自愈代理、验证与审批 | [旧修复经验难检索](self-heal/2026-12-18-fix-history.md) |
+
+自愈代理修复的业务问题也按业务根因分类；只有自愈机制本身的问题才归 `self-heal/`。历史案例记录当时的方案，以当前代码和测试为准。

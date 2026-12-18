@@ -285,6 +285,16 @@ function createRunStore({ dir, now = Date.now }) {
     eventRows,
     byId: id => records.get(id),
     byDelivery: id => records.get(messageIndex.get(id)),
+    // Only used when restoring an IM checkpoint that predates the job receipt.
+    // Missing generation + conflicting historical records must never pick a winner.
+    uniqueDelivery(id) {
+      const row = records.get(messageIndex.get(id));
+      if (!row) return;
+      for (const other of records.values()) {
+        if (other !== row && (other.messageId === id || other.messageIds?.includes(id) || other.uncertainIds?.includes(id))) return;
+      }
+      return row;
+    },
     byMessage: id => {
       const runId = messageIndex.get(id);
       if (runId) {

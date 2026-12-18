@@ -1,0 +1,257 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const vm = require('node:vm');
+const html = readFileSync(require.resolve('../index.html'), 'utf8');
+const slice = (start, end) => html.slice(html.indexOf(start), html.indexOf(end));
+const source = slice('function ui(', '// ---------- engine registry') +
+  slice('function friendlyError(', 'function viewDescription(') + slice('async function api(', 'function toast(') +
+  slice('function pendingChatTurn(', 'function upstreamWaitLabel(') + slice('async function sendChat(', 'function updateChatContent(') +
+  slice('function chatHistoryCaughtUp(', 'function startChatHistoryFollow(') + slice('async function refreshOpenChat()', 'async function refreshRoutes()');
+const meta = { jobId:'job-first', sessionId:'session-real', machineId:'worker' };
+const mid = 'message-original';
+const accepted = (overrides = {}) => Response.json({ ...meta, messageId:mid, delivery:'accepted', ...overrides });
+const failed = (delivery, status = 503, error = '节点连接已断开') => Response.json({ error, delivery }, { status });
+const frame = (event, data, seq, job = meta.jobId) => (seq ? `id: ${job}:${seq}\n` : '') + `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+function reply(job = meta, id = mid, prefix = '') {
+  return new Response(frame('meta',job) + prefix + frame('input',{id},3,job.jobId) + frame('turn',{id},4,job.jobId) +
+    frame('text',{messageId:id,text:'answer'},5,job.jobId) + frame('done',{messageId:id},6,job.jobId) + frame('end',{},7,job.jobId) + frame('replay_end',{}));
+}
+
+// Run the actual send, JSON error and stream loops. All requests and delays stay in this VM.
+function browser(respond, { draft = false, lang = 'zh' } = {}) {
+  const requests = [], turns = [], status = {dataset:{}}, prompt = {value:'question'};
+  const v = { messages:[], engine:'claude', machineId:'worker', sessionId:draft ? '' : meta.sessionId,
+    autoDraft:{sync(){}, rekey(){}, take:() => () => { prompt.value = 'restored'; }} };
+  const noop = () => {};
+  const ctx = vm.createContext({
+    chatView:v, state:{type:'sessions',current:v.sessionId}, lang, URLSearchParams, AbortController, AbortSignal, TextDecoder, TypeError,
+    ConversationState:require('../conversation-state'), isResourceType:()=>false, pendingApiReads:new Map(), openChatRefreshes:new WeakSet(),
+    setInterval:noop, clearInterval:noop, setTimeout:fn=>setImmediate(fn), clearTimeout:clearImmediate,
+    $: selector => ({'#chat-messages':{},'#chat-status':status,'#chat-detail':{},'#chat-prompt':prompt}[selector]),
+    can:()=>false, chatModelMode:()=> 'terminal', chatModelChoice:()=>'', supportsLiveInput:()=>true, chatPageCache:new Map(),
+    saveChatModel:noop, renderChat:noop, registerChatInSidebar(){v.sessionId ||= 'draft-local';},
+    adoptChatSessionId(view,payload){ view.sessionId = payload.sessionId; }, localStorage:{getItem:()=>null}, effortKey:()=>'',
+    refreshRoutes:noop, updateChatSendState:noop, paintChatAttachments:noop, syncChatDraftButtons:noop, resetChatModelPicker:noop,
+    refreshChatModelState:noop, paintChatModel:noop, orderStartedTurn:noop, refreshSessionList:noop, restoreChatPosition:noop,
+    createChatTurn(view,text,images,id = mid) {
+      const turn = { id, user:{text}, answer:{text:'',tools:[]}, label:{}, get phase(){return ctx.rt(...this.phaseCopy);}, phaseCopy:['waiting'],
+        article:{querySelector:()=>null,classList:{add:noop},remove:noop}, node:{}, paint:noop,
+        finish(reason){ if (!this.finished) { this.finished = true; this.reason = reason; } } };
+      turns.push(turn); v.historyPendingTurn = turn; return turn;
+    },
+    async fetch(path, options) {
+      const url = new URL(path,'http://fixture.test');
+      const request = {path:url.pathname, query:Object.fromEntries(url.searchParams), ...options, body:options.body && JSON.parse(options.body)};
+      requests.push(request);
+      if (requests.length > 12) return failed('not_sent',403,'unexpected request');
+      return respond(request,requests.length);
+    },
+  });
+  vm.runInContext(source,ctx);
+  return {ctx,v,requests,turns,status,prompt, writes:()=>requests.filter(r=>r.method==='POST')};
+}
+
+for (const draft of [true,false]) test(`lost ${draft ? 'launch' : 'resume'} receipt checks the exact message, then reads only that generation`, async () => {
+  const b = browser((req,n) => {
+    if (n === 1) return draft ? failed('unknown') : new Response('');
+    if (n === 2) return Response.json({delivery:'unknown'});
+    if (n === 3) return accepted();
+    return reply(meta,mid,frame('input',{id:'old'},1) + frame('done',{messageId:'old'},2));
+  },{draft});
+  await b.ctx.sendChat();
+  assert.equal(b.writes().length,1);
+  assert.equal(b.requests[1]?.path,'/api/chat/receipt');
+  assert.equal(b.requests[1].query.messageId,b.writes()[0].body.messageId);
+  assert.equal(b.requests[1].query.sessionId,draft ? undefined : meta.sessionId);
+  assert.equal(b.requests[1].query.jobId,undefined);
+  assert.equal(b.requests[1].query.machineId,meta.machineId);
+  assert.equal(b.requests[3].path,`/api/chat/${meta.sessionId}/events`);
+  assert.equal(b.requests[3].query.jobId,meta.jobId);
+  assert.equal(b.requests[3].query.machineId,meta.machineId);
+  assert.equal(b.v.sessionId,meta.sessionId);
+  assert.equal(b.turns.length,1);
+  assert.equal(b.turns[0].answer.text,'answer');
+  assert.equal(b.turns[0].reason,'');
+  assert.equal(b.prompt.value,'');
+});
+
+test('not_sent preserves explicit failure and restores an untouched draft without looking up a receipt', async () => {
+  const b = browser(()=>failed('not_sent'));
+  assert.equal((await b.ctx.responseError(failed('not_sent'))).delivery,'not_sent');
+  await b.ctx.sendChat();
+  assert.equal(b.requests.length,1);
+  assert.equal(b.prompt.value,'restored');
+  assert.match(b.turns[0].reason,/未投递|未发送/);
+});
+
+for (const [lang,notice] of [['zh',/待核对|待确认/],['en',/unconfirmed|unknown/i],['ja',/未確認|確認が必要/]]) {
+  test(`ambiguous write in ${lang}: another message, session or machine is not confirmation`,async()=>{
+    const b = browser((req,n)=>{
+      if (n === 1) throw new TypeError('Failed to fetch');
+      return accepted([{messageId:'other'},{machineId:'other'},{sessionId:'other'}][n%3]);
+    },{lang});
+    await b.ctx.sendChat();
+    assert.equal(b.writes().length,1);
+    assert.ok(b.requests.length>1 && b.requests.length<12);
+    assert.ok(b.requests.slice(1).every(req=>req.path==='/api/chat/receipt' && req.query.messageId===mid));
+    assert.equal(b.prompt.value,'');
+    assert.match(b.turns[0].reason,notice);
+    assert.doesNotMatch(b.turns[0].reason,/503|重试|retry|再試行/i);
+    assert.match(b.status.textContent,notice);
+  });
+}
+
+test('after meta, transient SSE errors only resume GET with the original generation and contiguous cursor',async()=>{
+  const b = browser((req,n)=>{
+    if (n===1) return new Response(frame('meta',meta)+frame('input',{id:mid},1)+frame('text',{messageId:mid,text:'first'},2));
+    if (n===2) return failed('not_sent');
+    return new Response(frame('meta',meta)+frame('text',{messageId:mid,text:'first'},2)+frame('text',{messageId:mid,text:' next'},3)+frame('done',{messageId:mid},4)+frame('end',{},5));
+  });
+  await b.ctx.sendChat();
+  assert.equal(b.writes().length,1);
+  assert.equal(b.requests.length,3);
+  for (const r of b.requests.slice(1)) {
+    assert.equal(r.query.jobId,meta.jobId);
+    assert.equal(r.headers['Last-Event-ID'],meta.jobId+':2');
+  }
+  assert.equal(b.turns[0].answer.text,'first next');
+});
+
+test('a restored GET retries even before meta; incomplete cached replay is discarded',async()=>{
+  const b = browser((req,n)=>n===1 ? failed('unknown') : n===2 ? new Response(frame('meta',meta)+frame('input',{id:'partial'},1)) : reply());
+  let painted = 0;
+  await b.ctx.streamChat(b.v,{reconnect:true,jobId:meta.jobId,paintHistory:()=>{painted++;}});
+  assert.equal(b.writes().length,0);
+  assert.equal(painted,1);
+  assert.deepEqual(b.turns.map(turn=>turn.id),[mid]);
+  assert.ok(b.requests.every(r=>r.query.jobId===meta.jobId));
+});
+
+test('a different live task cannot replace the pinned stream on an older panel',async()=>{
+  const b = browser((req,n)=>n===1 ? new Response(frame('meta',meta)+frame('input',{id:mid},1)) : reply({...meta,jobId:'other'},'other-message'));
+  await b.ctx.sendChat();
+  assert.equal(b.writes().length,1);
+  assert.deepEqual(b.turns.map(turn=>turn.id),[mid]);
+  assert.doesNotMatch(b.status.textContent,/完成/);
+  assert.equal(b.prompt.value,'');
+});
+
+function following(b) {
+  return b.v.run = {jobId:meta.jobId, model:'', turns:new Map(), ready:Promise.resolve(),inputChain:Promise.resolve(),
+    metaSeen:true, abort:{abort:()=>{b.v.run=null;}}, finished:Promise.resolve()};
+}
+test('an unknown input is checked by its own message and old job, never retried as queue or inferred from a busy job',async()=>{
+  const b = browser((req,n)=>n===1 ? failed('unknown',409,'暂不支持运行中插入消息') : accepted({jobId:'unrelated'}));
+  const run = following(b); run.nativeAttached = true;
+  await b.ctx.sendChat(); await run.inputChain;
+  assert.equal(b.writes().length,1);
+  assert.equal(b.requests[1].query.jobId,meta.jobId);
+  assert.equal(b.requests[1].query.messageId,mid);
+  assert.ok(b.requests.slice(1).every(req=>req.path==='/api/chat/receipt'));
+  assert.match(b.turns[0].reason || b.turns[0].label.textContent,/待确认|待核对/);
+  assert.equal(b.prompt.value,'');
+});
+
+test('input accepted by a replacement job follows that exact successor without another write',async()=>{
+  const next = {...meta,jobId:'job-next',resumedFrom:meta.jobId};
+  const b = browser((req,n)=>n===1 ? failed('unknown') : n===2 ? accepted(next) : reply(next));
+  const run = following(b);
+  await b.ctx.sendChat(); await run.inputChain; await b.v.run?.finished;
+  assert.equal(b.writes().length,1);
+  assert.equal(b.requests[2]?.query.jobId,next.jobId);
+  assert.equal(b.turns[0].answer.text,'answer');
+  assert.equal(b.prompt.value,'');
+});
+
+test('receipt checks exhausted: neither an identical prompt in history nor a live directory row replaces the notice',async()=>{
+  const b = browser((req,n)=>n===1 ? failed(undefined) : Response.json({delivery:'unknown',messages:[],liveReplay:true,jobId:'unrelated'}));
+  await b.ctx.sendChat();
+  const count = b.requests.length;
+  assert.equal(b.ctx.chatHistoryCaughtUp(b.v,[{role:'user',text:'question',messageId:'other'}]),false);
+  await b.ctx.refreshOpenChat();
+  assert.equal(b.requests.length,count);
+  assert.match(b.status.textContent,/待核对/);
+});
+
+test('only explicit non-delivery can fall back from native insert to queue',async()=>{
+  for (const delivery of ['not_sent',undefined]) {
+    const b = browser((req,n)=>n===1 ? failed(delivery,409,'暂不支持运行中插入消息') : accepted());
+    const run = following(b); run.nativeAttached = true;
+    await b.ctx.sendChat(); await run.inputChain;
+    assert.deepEqual(b.writes().map(r=>r.body.mode),delivery ? ['insert','queue'] : ['insert']);
+    assert.ok(b.writes().every(r=>r.body.messageId===mid));
+  }
+});
+
+test('an unrelated 202 receipt cannot move the current subscription, even with a matching session',async()=>{
+  const b = browser((req,n)=>n===1 ? Response.json({messageId:'other',reconnected:true,jobId:'other-job'},{status:202}) : accepted());
+  const run = following(b);
+  await b.ctx.sendChat(); await run.inputChain;
+  assert.equal(b.requests[1]?.path,'/api/chat/receipt');
+  assert.equal(b.v.run,run);
+  assert.equal(b.writes().length,1);
+  assert.equal(b.turns[0].delivery,'accepted');
+});
+
+test('SSE unknown does not finalize a turn before its late acknowledgement and answer', async()=>{
+  const b = browser(()=>reply(meta,mid,frame('error',{messageId:mid,delivery:'unknown',error:'节点连接已断开'},1)));
+  await b.ctx.sendChat();
+  assert.equal(b.turns[0].reason,'');
+  assert.equal(b.turns[0].answer.text,'answer');
+  assert.equal(b.writes().length,1);
+});
+
+test('SSE 404 after meta is not a completion or permission to look up another generation',async()=>{
+  const b = browser((req,n)=>n===1 ? new Response(frame('meta',meta)) : failed('not_sent',404));
+  await b.ctx.sendChat();
+  assert.equal(b.requests.length,2);
+  assert.match(b.status.textContent,/结果待核对/);
+  assert.equal(b.turns[0].finished,true);
+  assert.equal(b.prompt.value,'');
+});
+
+test('a late 202 with only messageId recovers the original job after its observer disconnected',async()=>{
+  let accept;
+  const b = browser((req,n)=>n===1 ? new Promise(resolve=>{accept=()=>resolve(Response.json({messageId:mid},{status:202}));}) : reply());
+  const run = following(b);
+  await b.ctx.sendChat(); await new Promise(setImmediate);
+  run.abort.abort(); accept(); await run.inputChain; await b.v.run?.finished;
+  assert.equal(b.writes().length,1);
+  assert.equal(b.requests[1]?.path,`/api/chat/${meta.sessionId}/events`);
+  assert.equal(b.requests[1].query.jobId,meta.jobId);
+  assert.equal(b.requests[1].query.machineId,meta.machineId);
+  assert.equal(b.turns[0].answer.text,'answer');
+});
+
+test('the old stream ending during an unknown input cannot mark it done',async()=>{
+  let end, reject;
+  const b = browser((req,n)=>n===1 ? new Response(new ReadableStream({start(c){
+    const push=s=>c.enqueue(new TextEncoder().encode(s));
+    push(frame('meta',meta)); end=()=>{push(frame('end',{},1)); c.close();};
+  }})) : n===2 ? new Promise(resolve=>{reject=()=>resolve(failed('unknown'));}) : Response.json({delivery:'unknown'}));
+  const finished = b.ctx.streamChat(b.v,{reconnect:true,jobId:meta.jobId});
+  const run = b.v.run; await run.ready;
+  await b.ctx.sendChat(); await new Promise(setImmediate);
+  end(); await finished; reject(); await run.inputChain;
+  assert.equal(b.writes().length,1);
+  assert.match(b.turns[0].reason,/待核对/);
+  assert.match(b.status.textContent,/待核对/);
+  assert.equal(b.prompt.value,'');
+});
+
+test('unknown input: a matching SSE event before the HTTP error wins without even querying another job',async()=>{
+  let push, reject, close;
+  const b = browser((req,n)=>n===1 ? new Response(new ReadableStream({start(c){close=()=>c.close(); push=s=>c.enqueue(new TextEncoder().encode(s)); push(frame('meta',meta));}}))
+    : new Promise(resolve=>{reject=()=>resolve(failed('unknown'));}));
+  const finished = b.ctx.streamChat(b.v,{reconnect:true,jobId:meta.jobId});
+  const run = b.v.run; await run.ready;
+  await b.ctx.sendChat(); await new Promise(setImmediate);
+  push(frame('input',{id:mid},1)+frame('turn',{id:mid},2)+frame('text',{messageId:mid,text:'late answer'},3)+frame('done',{messageId:mid},4));
+  await new Promise(setImmediate); reject(); await run.inputChain;
+  push(frame('end',{},5)); close(); await finished;
+  assert.equal(b.requests.length,2);
+  assert.equal(b.turns[0].reason,'');
+  assert.equal(b.turns[0].answer.text,'late answer');
+  assert.equal(b.prompt.value,'');
+});

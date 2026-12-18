@@ -161,6 +161,94 @@ test('the side that accepted a connection redials after it drops instead of wait
 });
 
 
+// Only a dials. Keep b's own watchdog out of these tests so we know which
+// side closed the shared WebSocket, and hold each ping until explicitly ACKed.
+async function controlLink(t) {
+  const server = http.createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const members = [{ id: 'a' }, { id: 'b', url: `http://127.0.0.1:${server.address().port}` }];
+  const options = { token: 'control-link-test', members };
+  const a = createClusterNetwork({ ...options, selfId: 'a', controlInterval: 240, controlTimeout: 80 });
+  const b = createClusterNetwork({ ...options, selfId: 'b' });
+  t.after(() => { a.stop(); b.stop(); server.close(); });
+  server.on('upgrade', (...args) => b.upgrade(...args));
+  const replies = [];
+  b.handle('cluster.controlPing', () => new Promise(resolve => replies.push(() => resolve(true))));
+  a.start();
+  await until(() => a.peer('b'));
+  return { a, b, replies, direct: a.peer('b'), control: a.status()[0].control };
+}
+
+test('late control replies on a slow direct link prevent repeated resets without replaying an in-flight write', async t => {
+  const { a, b, replies, direct, control } = await controlLink(t);
+  let writes = 0, finish;
+  b.handle('session.submit', () => new Promise(resolve => { writes++; finish = resolve; }));
+  const submission = direct.call('session.submit', { sid: 'active' }).catch(error => error.code);
+  for (let i = 0; i < 3; i++) {
+    await until(() => direct.closed || (replies.length > i && control.failures === 1));
+    assert.equal(direct.closed, false, 'the previous ping was answered before the next probe');
+    replies[i]();
+    await until(() => direct.closed || control.failures === 0);
+  }
+  assert.equal(a.peer('b'), direct);
+  assert.ok(control.lastAckAt && control.lastFailureAt && !control.lastResetAt);
+  finish('accepted');
+  assert.equal(await submission, 'accepted');
+  assert.equal(writes, 1);
+});
+
+test('a fresh direct RPC reply breaks the timeout streak, but cannot mask a later stall', async t => {
+  const { a, b, replies, direct, control } = await controlLink(t);
+  b.handle('panel.tasks', () => ({ items: [] }));
+  await until(() => control.failures === 1);
+  assert.deepEqual(await a.call('b', 'panel.tasks'), { items: [] });
+  await until(() => direct.closed || replies.length === 3);
+  assert.equal(direct.closed, false, 'the same direct peer completed a new call between two ping timeouts');
+  assert.ok(control.lastProgressAt && !control.lastAckAt, 'ordinary RPC progress is not a ping ACK');
+  await until(() => direct.closed);
+  assert.equal(replies.length, 3, 'one reply is not evidence for another pair of probes');
+  assert.ok(control.lastResetAt);
+});
+
+test('one reply during the second probe cannot forgive a third timeout as well', async t => {
+  const { a, b, replies, direct } = await controlLink(t);
+  b.handle('panel.tasks', () => true);
+  await until(() => replies.length === 2);
+  assert.equal(await a.call('b', 'panel.tasks'), true);
+  await until(() => direct.closed);
+  assert.equal(replies.length, 3);
+});
+
+test('an expired write reply cannot heal the link or convert an unknown delivery into success', async t => {
+  const { b, direct, control, replies } = await controlLink(t);
+  let finish, writes = 0;
+  b.handle('session.submit', () => new Promise(resolve => { writes++; finish = resolve; }));
+  await until(() => control.failures === 1);
+  await assert.rejects(direct.call('session.submit', { sid: 'active' }, { timeout: 30 }),
+    error => error.code === 'NODE_TIMEOUT' && error.delivery !== 'not_sent');
+  finish(true);
+  await until(() => direct.closed);
+  assert.equal(writes, 1);
+  assert.equal(replies.length, 2);
+  assert.ok(control.lastResetAt && !control.lastProgressAt);
+});
+
+test('inbound calls, notifications and a reply to a pre-probe request do not mask a dead return path', async t => {
+  const { a, b, replies, direct, control } = await controlLink(t);
+  let finish;
+  b.handle('old', () => new Promise(resolve => { finish = resolve; }));
+  a.handle('reverse', () => true);
+  const old = direct.call('old');
+  await until(() => control.failures === 1);
+  finish('old');
+  assert.equal(await old, 'old');
+  b.peer('a').notify('session.event', { sid: 'old' });
+  assert.equal(await b.call('a', 'reverse'), true);
+  await until(() => direct.closed);
+  assert.equal(replies.length, 2);
+  assert.ok(control.lastResetAt);
+});
+
 test('a stalled RPC link with a live socket uses one trusted read hop and redials without replaying writes', async t => {
   const members = [{id:'a'},{id:'b'},{id:'c'},{id:'w',witness:true}], servers=[], networks=[];
   t.after(()=>{ networks.forEach(n=>n.stop()); servers.forEach(s=>s.close()); });

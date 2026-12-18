@@ -113,9 +113,9 @@ test('responseError keeps the server message and status', async () => {
 
 test('the chat stream applies state events even when the chat is not on screen', () => {
   const body = script.slice(script.indexOf('async function streamChat('), script.indexOf('function updateChatContent('));
-  const receive = body.slice(body.indexOf('const receive = raw =>'), body.indexOf('const resetRun ='));
-  assert.doesNotMatch(receive.split('\n').slice(0, 3).join('\n'), /return;/, 'receive must not bail out before handling the event');
-  assert.match(receive, /kind === 'end'\) \{ run\.ended = true/);
+  const receive = body.slice(body.indexOf('const receive = '), body.indexOf('const receivePacket ='));
+  assert.doesNotMatch(receive.split('const shown = visible()')[0], /!visible\(\)/, 'receive must not bail out for a hidden chat');
+  assert.match(receive, /kind === 'end'\) \{\s*run\.ended = true/);
   assert.match(body, /Math\.min\(30000, 1000 \* 2 \*\* attempt\+\+\)/);
-  assert.match(body, /lost\.status === 404/);
+  assert.doesNotMatch(body, /openSessionChat\(/, 'a missing subscription cannot fall back to a different generation');
 });

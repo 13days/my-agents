@@ -2585,9 +2585,7 @@ async function resolveExecutionLocation(input, owner, route) {
   if (!route && target && target !== 'local' && target !== machineId() && executionMachines().find(item => item.id === target)?.panelOnline) await waitForMachine(target, 60000).catch(() => {});
   // Re-resolve project mappings at the destination. Never fail over a write
   // because a peer disappeared between selection and submission.
-  const location = workspaceStore.resolve({ ...input, allowFailover:false }, owner);
-  if (location.node === 'local' && executionRuntime?.holder(input.sessionId)) throw Object.assign(Error('旧版执行器仍持有此会话，请等它退出后再续接'), {status:409,delivery:'not_sent'});
-  return location;
+  return workspaceStore.resolve({ ...input, allowFailover:false }, owner);
 }
 const manager = createSessionManager({
   admitWork,
@@ -2596,6 +2594,7 @@ const manager = createSessionManager({
   remoteOwner: id => { const owner = cluster?.ownerOf?.(id); if (!owner || owner === clusterConfig?.nodeId) return null; const member = clusterConfig.members.find(m => m.id === owner); return member ? { id: member.id, label: member.label || member.id } : null; },
   ensureNode: id => waitForMachine(id, 90 * 1000),
   resolveLocation: resolveExecutionLocation,
+  releaseLegacy: id => executionRuntime?.releaseIdle(id),
   confirmLocalStop: true,
   async executionEnv(engine, options, plan) {
     const env = await executorProxy(engine, options, plan);
@@ -2711,22 +2710,30 @@ function liveHistory(id, running, reqLimit, pending) {
   return { ...running.baseHistory, id: running.id, engine: running.engine, project: running.job.meta.cwd, worktree: running.job.meta.worktree, workspaceId: running.job.meta.workspaceId, messages: pagedMessages, truncated: historyBefore > 0, historyBefore, messageCount: baseTotal, detachedInputs: runStore.detachedInputs(id), queuedInputs: pending ? running.job.queuedInputs() : undefined, liveReplay: true, machineId: running.job.meta.machineId || running.node, effort: previousEffort(id, running.job.meta), modelChoice: previousModelChoice(id, running.job.meta), jobId: running.job.meta.jobId };
 }
 const observeDelivery = require('./core/heartflow').createDeliveryObserver(runStore);
+function authorizeExecution({grantId}, opName, engine) {
+  if (!grantId) return;
+  const {allowed,operations} = require('./remote/catalog');
+  const grant = agentPanel.access.pairedGrant(grantId);
+  const operation = operations.find(op => op.name === opName);
+  if (!operation || !allowed(operation,grant.role,grant) ||
+      (grant.allowedMachines?.length && !grant.allowedMachines.includes(machineId())) ||
+      (grant.allowedEngines?.length && !grant.allowedEngines.includes(engine))) {
+    throw Object.assign(Error('超出执行授权'), {status:403,delivery:'not_sent'});
+  }
+  return grant;
+}
+function authorizeRead(request, op, meta) {
+  const grant = authorizeExecution(request,op,meta.engine);
+  if (grant) agentPanel.checkSessionScope(grant,meta);
+}
+const executionRead = require('./core/execution-read').createExecutionRead({store:runStore,manager,self:machineId,authorize:authorizeRead});
 function executionHandlers() {
+  const authorize = authorizeExecution;
   const reject = (status, message) => { throw Object.assign(Error(message), {status, delivery:'not_sent'}); };
   function local(id, historical = false) {
     const run = historical ? manager.get(id) : manager.current(id);
     if (run && (run.node !== 'local' || run.job.meta.machineId !== machineId())) reject(409,'非本机任务，禁止中转');
     return run;
-  }
-  function authorize({grantId}, opName, engine) {
-    if (!grantId) return;
-    const {allowed,operations} = require('./remote/catalog');
-    const grant = agentPanel.access.pairedGrant(grantId);
-    const operation = operations.find(op => op.name === opName);
-    if (!operation || !allowed(operation,grant.role,grant) ||
-        (grant.allowedMachines?.length && !grant.allowedMachines.includes(machineId())) ||
-        (grant.allowedEngines?.length && !grant.allowedEngines.includes(engine))) reject(403,'超出执行授权');
-    return grant;
   }
   function control(opName, action) {
     return request => {
@@ -2756,20 +2763,22 @@ function executionHandlers() {
       if (grant) agentPanel.checkSessionScope(grant,run.job.meta);
       return liveHistory(request.sessionId,run,request.limit,request.pending);
     },
+    receipt:executionRead.receipt,
+    recoverTurn:executionRead.recoverTurn,
     describe:request => {
-      const run = local(request.sessionId,true);
+      const run = request.jobId ? executionRead.exact(request.sessionId,request.jobId) : local(request.sessionId,true);
       if (!run) return null;
-      authorize(request,'chat.watch',run.engine);
       const meta = run.job.meta;
-      return {meta:meta.engine === 'codex' ? {...meta,codexLogin:codexLoginSource(run)} : meta,
-        active:!run.job.closed && !run.stopped, busy:manager.busy(run.id), currentId:run.session?.currentId || '', permissions:manager.pendingPermissions(run.id)};
+      authorizeRead(request,'chat.watch',meta);
+      const display = meta.engine === 'codex' ? {...meta,codexLogin:codexLoginSource(run)} : meta;
+      if (request.jobId) return {meta:display,sequence:run.job.sequence};
+      return {meta:display,active:!run.job.closed && !run.stopped, busy:manager.busy(run.id), currentId:run.session?.currentId || '', permissions:manager.pendingPermissions(run.id)};
     },
     page:request => {
       const {sessionId,jobId,after,wait} = request;
-      const run = local(sessionId,true);
-      if (!run || run.job.meta.jobId !== jobId) reject(409,'原执行任务已被替换');
+      const run = executionRead.exact(sessionId,jobId);
       if (request.op !== undefined && !['chat.start','chat.watch'].includes(request.op)) reject(403,'无效的订阅操作');
-      authorize(request,request.op || 'chat.watch',run.engine);
+      authorizeRead(request,request.op || 'chat.watch',run.job.meta);
       return run.job.page(after,wait);
     },
     stop:control('chat.stop',(id,input) => manager.stop(id,input)),
@@ -2855,7 +2864,7 @@ function imWatch(id, listener) {
   if (!manager.current(id) || manager.current(id).job.closed) {
     const target = execution.cached(id);
     if (target) return watchExecution(execution.call,target,id,listener,execution.generation(id));
-    if (remoteIMTurns.owner(id)) return remoteIMTurns.watch(id,listener);
+    if (remoteIMTurns.owner(id)) return remoteIMTurns.watch(id,listener,{onEnd:() => listener('warning',{kind:'execution_disconnected'})});
   }
   return manager.watch(id,listener);
 }
@@ -2918,7 +2927,12 @@ async function submitIMTurn({ gatewayContext, ...input }) {
   if (!live && input.engine !== 'claude' && accountRouter.sessions().items.some(item => item.id === input.sessionId && item.running)) throw new Error('此会话正在外部 CLI 中运行，请等本轮结束后续接；可先用 /history 查看记录');
   if (live && executionMachines().find(item => item.id === run.job.meta.machineId)?.online !== false && (run.job.meta.requestedModel ?? run.job.meta.model ?? '') === (input.model || '')) return sendLocalIMTurn(input, gatewayContext);
   const { sessionId, run: started } = await manager.start({ ...input, context: gatewayContext });
-  return { sessionId, engine: started.job.meta.engine, cwd: started.job.meta.cwd, machineId: started.job.meta.machineId, handoff: started.job.meta.handoff, workspaceId: started.job.meta.workspaceId, worktree: started.job.meta.worktree };
+  return { sessionId, jobId:started.job.meta.jobId, messageId:input.messageId, engine: started.job.meta.engine, cwd: started.job.meta.cwd, machineId: started.job.meta.machineId, handoff: started.job.meta.handoff, workspaceId: started.job.meta.workspaceId, worktree: started.job.meta.worktree };
+}
+async function recoverIMTurn(request) {
+  const target = request.machineId;
+  if (!target || (target === 'local' && machineId() !== 'local')) return null;
+  return target === machineId() ? executionRead.recoverTurn(request) : execution.call(target,'recoverTurn',request);
 }
 function imModels({ engine, sessionId, refresh, node = 'local' }) {
   if (node === 'local' || node === machineId()) return engine === 'codex' ? codexPoolModels({sessionId, refresh}) : accountRouter.models({sessionId, refresh});
@@ -2973,6 +2987,7 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
     cluster: { status: () => cluster?.status() || { enabled: false, nodeId: 'local', role: 'leader', leader: 'local' }, transfer: target => cluster?.transfer(target) || Promise.reject(new Error('未配置集群')) },
     running: id => manager.busy(id) || !!cluster?.ownerOf(id) || !!accountRouter.sessions().items.find(item => item.id === id)?.running,
     submit: submitIMTurn,
+    recoverTurn: recoverIMTurn,
     async tagFeishuSession(input) {
       if (cluster.canStart()) return sessionTags.attachFeishu(input);
       const leader = cluster.status().leader;
@@ -4175,15 +4190,45 @@ const server = http.createServer(async (req, res) => {
         activityRead ||= clusterActivity().finally(() => { activityRead = null; });
         return sendJSON(res, 200, await activityRead);
       }
-      if (req.method === 'GET' && parts.length === 4 && parts[3] === 'events') {
-        const target = await execution.control(id);
-        if (target) {
-          const reply = await execution.call(target,'describe',{sessionId:id,grantId:grant?.id});
-          if (reply) return subscribeExecution(execution.call,target,{...reply,grantId:grant?.id},req,res,url);
+      if (req.method === 'GET' && ((parts.length === 3 && id === 'receipt') || (parts.length === 4 && parts[3] === 'events'))) {
+        const query = url.searchParams, receipt = parts.length === 3;
+        const sessionId = receipt ? query.get('sessionId') : id;
+        const messageId = query.get('messageId'), machine = query.get('machineId');
+        // EventSource reconnects with only Last-Event-ID. Select that generation
+        // before resolving the session, even when it has since been replaced.
+        const raw = receipt ? null : req.headers['last-event-id'] || query.get('after');
+        const jobId = query.get('jobId') ?? (raw?.includes(':') ? raw.slice(0,raw.indexOf(':')) : null);
+        const request = {sessionId,jobId,grantId:grant?.id};
+        res.setHeader('Cache-Control','no-store');
+        if (receipt && !/^[\w-]{8,100}$/.test(messageId || '')) return sendJSON(res,400,{error:'请指定原消息 ID'});
+        if (jobId !== null && !/^[\w-]{1,100}$/.test(jobId)) return sendJSON(res,400,{error:'无效的任务 ID'});
+        const after = raw ? require('./core/chat-job').parseCursor(raw,jobId) : 0;
+        if (!Number.isSafeInteger(after) || after < 0) return sendJSON(res,409,{error:'事件游标与任务不匹配'});
+        // A receipt is never broadcast. An explicit worker is authoritative even
+        // if this ingress now owns a different generation of the same session.
+        const target = machine || (receipt ? await execution.control(sessionId,jobId,false)
+          : jobId ? await execution.findJob(jobId) : await execution.control(id)) || machineId();
+        const worker = target === 'local' ? machineId() : target;
+        if (grant?.allowedMachines?.length && !grant.allowedMachines.includes(worker)) return sendJSON(res,403,{error:'执行机器超出授权范围'});
+        if (receipt) {
+          const lookup = {...request,messageId,machineId:worker};
+          const result = worker === machineId() ? executionRead.receipt(lookup) : await execution.call(worker,'receipt',lookup);
+          return sendJSON(res,200,result);
         }
-        const run = manager.get(id);
+        if (worker !== machineId()) {
+          const reply = await execution.call(worker,'describe',request);
+          if (jobId && (reply?.meta?.jobId !== jobId || reply.meta.sessionId !== id || reply.meta.machineId !== worker || after > reply.sequence)) {
+            return sendJSON(res,409,{error:'原执行任务或事件游标不匹配'});
+          }
+          if (reply) return subscribeExecution(execution.call,worker,{...reply,after,grantId:grant?.id},req,res,url);
+          if (machine) return sendJSON(res,404,{error:'指定执行机上未找到此任务'});
+        }
+        const run = jobId ? executionRead.exact(id,jobId) : manager.get(id);
         if (!run) return sendJSON(res, 404, { error: '此任务已结束，请重新打开会话查看结果' });
-        return subscribeChat(run, req, res, url);
+        if (jobId && after > run.job.sequence) return sendJSON(res,409,{error:'事件游标无效'});
+        authorizeRead(request,'chat.watch',run.job.meta);
+        // No cursor: keep the local job's compact in-memory snapshot fast path.
+        return subscribeChat(run, req, res, url, raw ? after : null);
       }
       if (req.method !== 'POST') return sendJSON(res, 405, { error: 'method not allowed' });
       if (parts.length === 4 && parts[3] === 'stop') {
@@ -5038,7 +5083,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
     execution.bind(id,peer,executionHandlers());
     require('./node/agent').serveNode({ peer, directExecution:true, admitWork, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, executorProxy, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, media:localMedia, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async id => {
-      if (id && (manager.current(id)?.job.closed === false || manager.preparing().some(item => item.requestedId === id))) throw Error('此会话已经由本机托管，请等待原连接结束');
+      if (id && (manager.current(id)?.job.closed === false || manager.preparing().some(item => item.requestedId && manager.resolveId(item.requestedId) === manager.resolveId(id)))) throw Error('此会话已经由本机托管，请等待原连接结束');
     } });
     setImmediate(() => attachClusterRuntime(id, peer).catch(error => console.warn('集群执行连接：' + error.message)));
   } });

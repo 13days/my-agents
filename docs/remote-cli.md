@@ -52,7 +52,9 @@ my-agents remote catalog
 | `panel` | 本次实际提供服务的入口 |
 | `endpoints` | 本配置可尝试的面板地址，首选在前 |
 
-首选入口连接失败或入口网关暂不可用时，CLI 尝试同一集群的其他面板。原地址恢复后，下次调用自动优先使用。见证节点不提供面板接口。HTTPS 配对仅尝试 HTTPS 备选入口。只有已配对的 Agent 凭证支持跨节点切换；本机面板所有者凭证保留在原入口。更新前一直离线且没有缓存的客户端，需要先连接一个已知可达的面板。
+发现入口时，首选入口连接失败或入口网关暂不可用，CLI 会尝试同一集群的其他面板。原地址恢复后，下次调用自动优先使用。见证节点不提供面板接口。HTTPS 配对仅尝试 HTTPS 备选入口。只有已配对的 Agent 凭证支持跨节点切换；本机面板所有者凭证保留在原入口。更新前一直离线且没有缓存的客户端，需要先连接一个已知可达的面板。
+
+已配对却连不上时，在**原调用环境**用同一配置运行 `my-agents remote whoami`。候选入口用尽后，按首选和备选序号查看错误发生在入口验证（不发令牌）还是能力查询。只需反馈阶段和错误码，不粘贴地址、凭证或完整输出。`ECONNREFUSED` 表示建立连接被拒，HTTP 502/503/504 可能来自中间网关；都不能证明配对失效。集群内互通不保证云沙箱能访问内网地址。先核对入口是否变化及调用方网络是否允许访问，不要注销、重新配对或重放任务。若明确收到 401/403，再根据失败阶段核对入口身份、凭证状态或权限范围。业务接口返回 502 不等同于发现入口失败。
 
 写请求在已经发出、结果未知时会返回核对提示。入口切换不会迁移运行中的任务或各机独有的记录。查询指定电脑的数据时继续传入 `--machine-id`。
 
@@ -281,7 +283,17 @@ my-agents remote im-receivers save --data '{"feishu":"","wecom":""}'
 
 支持直连的集群面板把 `jobs submit` 发到执行机，入口保留轻量回执，执行机保存任务和日志。原入口退出后，可从另一个具备相同授权且直连执行机的入口用 `jobs show JOB_ID`、`jobs follow JOB_ID` 核对进度。回执不确定时查原任务，不换机器补发。入口与执行机都校验授权，已撤销、过期或范围不符时拒绝操作。
 
-托管对话的 `chat watch` 可用 `--after JOB_ID:SEQ` 续读。回答 `chat.permission` 时，在请求体里同时提交当前 `jobId`、审批请求 `id` 和 `behavior`（`allow` 或 `deny`）。切换入口不改变执行代次。执行机本身重启仍须等空闲。
+`chat start` 或 `chat send` 丢失回执时，保留发送时指定的 `messageId`，从原执行机只读核实。不要拿相同文本、同会话中另一个任务的进度或 HTTP 503 当作投递证据。
+
+```sh
+my-agents remote chat receipt --machine-id WORKER --message-id MESSAGE_ID
+my-agents remote chat receipt --machine-id WORKER --message-id MESSAGE_ID --session-id SESSION_ID --job-id ORIGINAL_JOB_ID
+my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID --after JOB_ID:SEQ
+```
+
+`GET /api/chat/receipt` 只要求 `messageId`，建议指定 `machineId`，省略时只按已知归属或本机查询，不广播。已知会话可传 `sessionId`，追加输入可带原 `jobId`，只匹配该代或直接续接代。`accepted` 表示执行机已接收，不表示完成；以返回的实际 `sessionId`、`jobId` 恢复，换代时从头读。`unknown`、服务未升级、断线都不能当成未投递。查询与 `chat watch` 一样需要可读完整会话和工具事件的管理权限；仍受机器、引擎及操作分组限制。
+
+`GET /api/chat/:id/events` 指定 `jobId` 可读已结束的任务，不会跟随同会话的新任务。首次读取省略游标；重连用 `after=JOB_ID:SEQ` 或 `Last-Event-ID: JOB_ID:SEQ`（请求头优先）。完整游标能独立指定任务，与显式 `jobId` 冲突返回 409。旧式纯数字游标不能独立区分代次。只重试读取，不重发 POST。回答 `chat.permission` 时，在请求体里同时提交当前 `jobId`、审批请求 `id` 和 `behavior`（`allow` 或 `deny`）。切换入口不改变执行代次。执行机本身重启仍须等空闲。
 
 ### 旧协议执行器
 
@@ -293,13 +305,15 @@ my-agents remote im-receivers save --data '{"feishu":"","wecom":""}'
 
 ### 节点在线但操作超时
 
-`my-agents remote cluster status`（`GET /api/cluster`）的 `diagnostics[].control` 提供最近 RPC 确认时间 `lastAckAt`、耗时 `latencyMs`、连续失败次数 `failures`、最近超时的方法及时间 `lastProbe`、`lastProbeAt`、主动断开时间 `lastResetAt` 和最近一次成功只读中转 `lastVia`、`lastViaAt`。时间戳为毫秒；首次确认前 `lastAckAt` 为 0。WebSocket 在线不等于业务请求能及时返回。
+`my-agents remote cluster status`（`GET /api/cluster`）的 `diagnostics[].control` 提供最近控制探测确认时间 `lastAckAt`、耗时 `latencyMs`、连续失败次数 `failures`、匹配应答打断失败累计的时间 `lastProgressAt`、最近超时的方法及时间 `lastProbe`、`lastProbeAt`、主动断开时间 `lastResetAt` 和最近一次成功只读中转 `lastVia`、`lastViaAt`。时间戳为毫秒；连接重建后 `lastAckAt` 和 `lastProgressAt` 从 0 开始。它们都不是业务消息回执。
 
-新版集群每 10 秒检查一次控制请求，连续两次超时会断开并重拨。启动前的读取或 `panel login-link` 签发超时会立即检查连接。登录链接仍只由目标面板签发，不经第三台机器中转，也不自动重发；恢复后重新点击「复制登录链接」。
+默认每 10 秒检查一次控制通道，2 秒未收到应答记一次超时；连续两次超时且期间无有效进展才主动重拨。仍在等待的探测迟回，或同一连接上自上次探测起新发 RPC 收到的匹配应答，可打断累计。单向来包和已过期请求不算。启动前的读取或 `panel login-link` 签发超时仍会立即单独复核连接。登录链接只由目标面板签发，不经第三台机器中转，也不自动重发；恢复后重新点击「复制登录链接」。
 
 `workspaces check` 和启动准备中的目录、会话存在性和终端状态查询可经受信的非见证成员转发一跳。执行机不变；任务查找、启动、输入、工作区创建和审批不经第三方重放。同机同目录续聊可复用上次启动记录，新进程启动前仍在执行机核验路径。
 
-`chat start` 返回 `delivery:not_sent` 表示准备探测未通过，恢复后可用新 `messageId` 提交原输入。`delivery:unknown` 表示启动、接续或提交未获确认；先用 `jobs list`、会话历史和运行状态核对，不能仅因超时再次发送。已进入事件流时，查看对应 `error` 事件；`chat send` 补充输入也可能收到投递状态。后台任务用 `jobs show` 查看异常投递标记，或用 `jobs result` 指定 `--message-id` 核对该轮。网页沿用自动草稿恢复规则，不会后台重发。
+`chat start` 或 `chat send` 返回 `delivery:not_sent` 表示明确未投递，排除原因后再决定是否重试。网页仅在明确拒绝时恢复未被改写的草稿；仅当原生连接明确不支持运行中插入且返回 `409/not_sent` 时，才以原 `messageId` 改为排队。
+
+`delivery:unknown` 表示启动、接续或提交未获确认。手动切机后已提交但目标标识不符，即使返回 409 也属于此类。网页只查原消息回执，不回填草稿、不补发。CLI 先用 `chat receipt` 查原消息，必要时核对会话历史和运行状态。已进入事件流时查看对应 `error` 事件；后台任务用 `jobs show` 查看异常投递标记，或用 `jobs result` 指定 `--message-id` 核对该轮。
 
 ## Codex 写入冲突
 

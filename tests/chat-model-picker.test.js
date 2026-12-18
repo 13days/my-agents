@@ -86,7 +86,7 @@ test('Enter inserts a Claude follow-up (including attached native terminals) and
   ctx.$ = selector => controls[selector] || { value: 'new-model' };
   ctx.createChatTurn = () => ({ id: prompt.value, label: {} });
   ctx.updateChatSendState = () => {};
-  ctx.api = async (method, url, input) => modes.push([input.prompt, input.mode]);
+  ctx.api = async (method, url, input) => { modes.push([input.prompt, input.mode]); return { messageId:input.messageId }; };
   controls['#chat-form'].requestSubmit = () => controls['#chat-form'].onsubmit({ preventDefault() {} });
   const handlers = html.slice(html.indexOf('  const submitChat = mode =>'), html.indexOf("  v.attachments ||= [];"));
   ctx.touchKeyboard = true;
@@ -285,7 +285,7 @@ test('live effort is acknowledged before inserting the next message, with no det
   ctx.localStorage.removeItem = key => ctx.localStorage.setItem(key,null);
   ctx.api = async (method,url,input)=>{
     calls.push([url,input.jobId,input.effort || input.mode]);
-    return {applied:true,jobId:input.jobId,effort:input.effort};
+    return {applied:true,jobId:input.jobId,effort:input.effort,messageId:input.messageId};
   };
   ctx.applyLiveEffort(v,'xhigh');
   await ctx.sendChat();

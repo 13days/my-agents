@@ -8,10 +8,10 @@ async function send(ready, fail) {
   const errors = [], calls = [], input = { value: 'hello' };
   const run = { turns: new Map(), ready, inputChain: Promise.resolve(), model: '' };
   const view = { sessionId: 'existing', attachments: [image], run };
-  const context = { chatView: view, $: () => input, chatModelMode: () => 'terminal',
+  const context = { chatView: view, $: () => input, chatModelMode: () => 'terminal', rt:zh=>zh,
     supportsLiveInput: () => false, registerChatInSidebar() {}, paintChatAttachments() {},
     syncChatDraftButtons() {}, updateChatSendState() {}, createChatTurn: () => ({ id: 'm', finish(message) { errors.push(message); } }),
-    api: async (...args) => { calls.push(args); if (fail) throw Error('network'); return {}; } };
+    api: async (...args) => { calls.push(args); if (fail) throw Object.assign(Error('network'), {status:503, delivery:'not_sent'}); return {messageId:args[2].messageId}; } };
   await vm.runInNewContext(html.slice(html.indexOf('async function sendChat('), html.indexOf('async function streamChat(')) + '\nsendChat()', context);
   await run.inputChain;
   return { errors, calls, input };

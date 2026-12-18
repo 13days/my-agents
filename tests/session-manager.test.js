@@ -45,6 +45,29 @@ function setup() {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('legacy handover is fenced by preparation, after authorization and before opening the local CLI', async () => {
+  const { registry, opened } = setup();
+  const calls = [], input = { sessionId:'existing-thread', prompt:'resume' };
+  let release;
+  const manager = createSessionManager({ registry, history:{ ownerOf:() => null, messages:() => ({messages:[]}), touch() {} },
+    releaseLegacy: async id => {
+      calls.push(id);
+      assert.equal(manager.preparing()[0].requestedId, id);
+      await new Promise(resolve => { release = resolve; });
+    } });
+  await assert.rejects(manager.start(input,{authorizeLocation:() => { throw Error('denied'); }}), /denied/);
+  assert.deepEqual(calls, []);
+  const start = manager.start(input, { authorizeLocation:() => calls.push('authorized') });
+  await settle();
+  assert.deepEqual(calls, ['authorized', input.sessionId]);
+  assert.equal(opened.length, 0);
+  await assert.rejects(manager.start(input), /启动/);
+  release();
+  const { run } = await start;
+  assert.equal(opened.length, 1);
+  run.session.close();
+});
+
 test('new web drafts skip cross-machine lookup and remain cancellable by draft and message until ready', async t => {
   const { registry, opened } = setup();
   let release;
@@ -101,6 +124,20 @@ test('discovered engines start unknown ids fresh and alias the requested id', as
   assert.equal(sessionId, 'thread-from-cli');
   assert.equal(manager.resolveId('panel-temp-id'), 'thread-from-cli');
   assert.equal(manager.get('panel-temp-id').id, 'thread-from-cli');
+});
+
+test('insert refused before submit is explicitly not sent; stale jobs do not authorize queue fallback', async () => {
+  const {manager} = setup();
+  const {run} = await manager.start({prompt:'first'});
+  const input = {mode:'insert',messageId:'second-message',prompt:'second'};
+  const submitted = [];
+  run.session.submit = (id,turn) => submitted.push([id,turn.mode]);
+  assert.throws(() => manager.send(run.id,input,true), {status:409,delivery:'not_sent'});
+  assert.throws(() => manager.send(run.id,{...input,jobId:'other'},true), error => error.status === 409 && !error.delivery);
+  assert.deepEqual(submitted,[]);
+  await manager.send(run.id,{...input,mode:'queue'},true);
+  assert.deepEqual(submitted,[[input.messageId,'queue']]);
+  run.session.close();
 });
 
 test('input validation, unknown engines and bad directories are user errors', async () => {
@@ -204,6 +241,30 @@ test('a machine handoff creates a fresh native session and carries checkpoints w
   assert.notEqual(result.sessionId,'existing-thread');assert.equal(opened[0].resume,false);assert.equal(result.run.job.meta.handoff.context,'checkpoint');
   await settle();assert.equal(result.run.job.events.filter(e=>e.event==='input').length,1);
   manager.shutdown();
+});
+
+test('handoff identity mismatch after submit stays unknown without adopting or retrying the session', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-delivery-'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const runStore = require('../core/run-store').createRunStore({dir});
+  const {registry} = setup();
+  const calls = [], sessionId = 'existing-thread', messageId = 'handoff-input';
+  registry.adapter('discovered', 'local').open = async ({onClosed}) => ({
+    ready:Promise.resolve(sessionId),
+    submit(id) { calls.push(id); },
+    stop() { calls.push('stop'); onClosed(); },
+  });
+  const manager = createSessionManager({ registry, runStore,
+    resolveLocation:() => ({machineId:'target', node:'local', cwd:os.tmpdir(), handoff:{from:'source',to:'target',reason:'manual'}}),
+    history:{ ownerOf:() => ({engine:'discovered',machineId:'source'}), messages:() => ({messages:[]}), touch:() => assert.fail('invalid handoff') },
+  });
+  await assert.rejects(manager.start({sessionId, messageId, prompt:'continue', switchMachine:true}), {status:409, delivery:'unknown'});
+  assert.deepEqual(calls, [messageId, 'stop']);
+  assert.ok(!manager.current(sessionId));
+  const saved = runStore.byDelivery(messageId);
+  assert.equal(saved.state, 'unknown');
+  assert.equal(saved.delivery, 'unknown');
+  assert.equal(runStore.acceptedByJob(saved.id, messageId), false);
 });
 
 test('model resolution pins a supported default at launch while preserving an explicit user model', async () => {

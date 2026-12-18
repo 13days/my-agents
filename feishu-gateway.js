@@ -4,6 +4,7 @@ const os = require('os');
 const crypto = require('crypto');
 const cards = require('./feishu-cards');
 const conversationState = require('./conversation-state');
+const { recoverable, createTaskReplay } = require('./feishu-task-recovery');
 const { createSimpleReply } = require('./feishu-simple-reply');
 const { sendMarkdown } = require('./feishu-markdown');
 const { createFeishuInbox } = require('./feishu-inbox');
@@ -84,6 +85,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
   // Local-only provenance follows message copies (form/merge/continue), but
   // never goes into the replicated JSON or a card under the user's control.
   const sourceEpoch = Symbol('channelEpoch');
+  const observing = new WeakMap(); // checkpoint -> connection epoch, never replicated
   const currentInput = msg => msg[sourceEpoch] === channelEpoch && (!leadership || leadership.canStart());
   const replyTargets = new Map();
   const contacts = require('./feishu-contacts').createContactDirectory({ inbox, getChannel: () => channel, getAppId: () => config.appId, now });
@@ -414,7 +416,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     const node = nodeOf(binding), where = node === 'local' ? '' : ` · ${nodeLabel(node)}`;
     if (!detailed(msg)) return send(msg, { text: `${contextLabel(msg)} · ${catalog().label(engineOf(binding))}${where} · 模型：${modelLabel(binding)} 已就绪。直接发送消息继续。\n${catalog().switchHint(engineOf(binding))} 切换；各自保留上下文。/node 切换运行位置。/model 查看或切换模型。` });
     const result = await send(msg, { card: cards.currentSession({ replyFormat: replyFormat(msg), forms: !!panel.workspaces, engines: catalog(), owner: msg.senderId, key: contextKey(msg), location: contextLabel(msg), nodeLabel: nodeLabel(node), model: modelLabel(binding), binding, switched, isCurrent: referenceId(state.bindings[contextKey(msg)]?.id) === referenceId(binding.id), exists: !!session(binding.id) || !!binding.started, item: session(binding.id) || resolvedItem, running: panel.running(binding.id), requests: await panel.pendingPermissions?.(binding.id) || [] }) });
-    rememberCard(result, msg, binding);
+    rememberCard(result, msg, binding, { [sourceEpoch]: msg[sourceEpoch] });
   }
   async function historyReply(msg, binding) {
     try {
@@ -571,7 +573,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     await send(msg, { text: '配对完成。发送 /sessions 查看会话，/new 选择项目，/help 查看命令。' });
   }
   // 有的引擎（如 Codex）由 CLI 生成会话 ID：提交后改绑到 Panel 返回的真实 ID
-  async function submit(binding, input, msg) {
+  async function submit(binding, input, msg, checkpoint) {
     const sourceApp = config.appId;
     if (panel.resolveSession && !binding.sourceSessionId && (binding.started || !binding.machineId)) {
       const resolved = await panel.resolveSession(binding.id, binding);
@@ -582,10 +584,19 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     if (binding.engine !== engine) { binding.engine = engine; persist(); }
     if (panel.machineId?.() && panel.machineId() !== 'local' && !binding.machineId) throw new Error('此旧会话尚未记录执行机器，请发送 /node 选择机器和项目，再继续。系统不会把旧目录默认用于当前主节点');
     const previousId = binding.id;
-    for (const [id, entry] of Object.entries(state.pending)) if ((entry.msg?.turnId || messageUUID(id)) === input.messageId) delete state.pending[id];
-    rememberSession(binding);persist();
-    const node = nodeOf(binding);
-    const result = await panel.submit({ sessionId: binding.sourceSessionId || binding.id, switchMachine: !!binding.sourceSessionId, cwd: binding.cwd, workspaceId: binding.workspaceId, worktree: (binding.worktreeEnabled ?? config.worktree) && !session(binding.id), model: selectedModel(binding), machineId: binding.machineId, engine, ...(node !== 'local' ? { node } : {}), ...input });
+    for (const [id, entry] of Object.entries(state.pending)) if ((entry.msg?.turnId || messageUUID(id)) === input.messageId) {
+      delete state.pending[id];
+      if (!state.receipts.includes(id)) state.receipts.push(id);
+    }
+    rememberSession(binding);
+    const node = nodeOf(binding), sessionId = binding.sourceSessionId || binding.id;
+    // Retire pending input and record the exact destination in one checkpoint,
+    // before a possibly ambiguous write. Never persist the delivery envelope.
+    if (checkpoint) checkpoint({ sessionId, machineId: binding.machineId, awaitingReceipt: true });
+    else persist();
+    const result = await panel.submit({ sessionId, switchMachine: !!binding.sourceSessionId, cwd: binding.cwd, workspaceId: binding.workspaceId, worktree: (binding.worktreeEnabled ?? config.worktree) && !session(binding.id), model: selectedModel(binding), machineId: binding.machineId, engine, ...(node !== 'local' ? { node } : {}), ...input });
+    if (!currentInput(msg) || !allowed(msg)) return;
+    if (result?.messageId && result.messageId !== input.messageId) throw Object.assign(Error('飞书消息回执不匹配'), { delivery: 'unknown' });
     if (result?.sessionId && result.sessionId !== binding.id) {
       binding.id = result.sessionId;
       state.sessionRefs[previousId] = {...state.sessionRefs[previousId],alias:binding.id};
@@ -603,6 +614,9 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       if (!list.includes(result.cwd)) list.push(result.cwd);
     }
     if (result?.worktree) binding.worktree = result.worktree;
+    // The native session and execution machine may differ from the draft. Do
+    // not wait for tagging, the first event or the first heartbeat to pin them.
+    checkpoint?.({ sessionId: binding.id, machineId: binding.machineId, jobId: result?.jobId || result?.meta?.jobId, awaitingReceipt: false });
     if (binding.pendingSourceTag && panel.tagFeishuSession) {
       try {
         const { chatId, chatType } = msg;
@@ -621,6 +635,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
         }
       } catch (error) { rememberError(error); }
     }
+    if (!currentInput(msg) || !allowed(msg)) return;
     rememberSession(binding);
     for (const [key, saved] of Object.entries(state.engineBindings)) if (saved[engine]?.id === previousId || state.bindings[key] === binding) rememberEngine(key, binding);
     persist();
@@ -777,7 +792,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       }
     } catch {} // An optional panel link must not block the Feishu reply.
     const sessionUrl = () => panelOrigin && binding.id ? panelOrigin + '/sessions/' + encodeURIComponent(binding.id) : '';
-    const progress = () => {
+    const progress = (readOnly = false) => {
       const node = nodeOf(binding);
       const preferredNode = defaultNode();
       const elapsed = now() - startedAt;
@@ -789,27 +804,59 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
         defaultNodeLabel: preferredNode !== node ? nodeLabel(preferredNode) : '',
         engines: catalog(), owner: msg.senderId, key, location: contextLabel(msg), detailed: detailed(msg), binding,
         title: prompt || '图片对话', view: { ...view, canFork, modelRoute: turn.route, reportedModel: turn.reportedModel },
-        taskMessageId: id, elapsed,
+        taskMessageId: id, elapsed, readOnly,
       });
       return widen(msg, { card }).card;
     };
-    const sent = await send(msg, { card: progress() }); rememberCard(sent, msg, binding);
-    const transport = channel;
+    const transport = channel, appId = config.appId;
+    const ownsCard = () => currentInput(msg) && channel === transport && config.appId === appId && allowed(msg) && detailed(msg);
+    const sent = await send(msg, { card: progress() });
+    if (!ownsCard()) return;
+    rememberCard(sent, msg, binding, { [sourceEpoch]: channelEpoch, taskMessageId: id });
+    const saved = { appId, messageId: id, startedAt, title: clip(prompt || '图片对话', 250), owner: msg.senderId,
+      chatId: msg.chatId, chatType: msg.chatType, threadId: threadOf(msg), engine: turn.engine };
+    observing.set(saved, channelEpoch);
     const saveTask = card => {
       const origin = state.cards[sent.messageId];
       if (origin) {
         origin.canContinue = view.accepted && view.done && view.phase === '失败';
         if (view.done && view.phase === '已完成' && view.text.trim()) origin.result = cards.resultSnapshot(view.text, signatureFor(msg, turn));
       }
-      state.taskCards[sent.messageId] = { appId: config.appId, sessionId: binding.id, done: view.done, card, updatedAt: now(), owner: msg.senderId, chatId: msg.chatId, chatType: msg.chatType };
+      state.taskCards[sent.messageId] = Object.assign(saved, { done: view.done, card, updatedAt: now() });
       persist();
     };
-    saveTask(progress());
-    try { followUps.get(binding.id)?.(); await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) }, msg); markTopic(); }
-    catch (e) { report(e, { sessionId: binding.id, detail: '飞书消息提交失败' }); turn.until ??= now(); view.phase = '失败'; view.text = errorText(e); view.done = true; saveTask(progress()); if (await updateTaskCard(transport, sent.messageId, progress(), true).then(() => true, () => false)) { delete state.taskCards[sent.messageId]; persist(); e.reported = true; } throw e; }
+    try {
+      followUps.get(binding.id)?.();
+      await submit(binding, { prompt, images, messageId: id, mode, gatewayContext: context(turn), ...(proposed ? { allowFailover: false } : {}) }, msg, target => {
+        Object.assign(saved, target, { cwd: binding.cwd, engine: binding.engine });
+        saveTask(progress());
+      });
+      if (!ownsCard()) return;
+      markTopic();
+    } catch (e) {
+      if (!ownsCard()) return;
+      report(e, { sessionId: binding.id, detail: '飞书消息提交失败' }); turn.until ??= now();
+      if (e.delivery === 'unknown' && saved.awaitingReceipt) {
+        observing.delete(saved);
+        recoverCard(sent.messageId, saved, ownsCard);
+        return;
+      }
+      view.phase = '失败'; view.text = errorText(e); view.done = true; saveTask(progress());
+      if (await updateTaskCard(transport, sent.messageId, saved.card, true).then(() => true, () => false) && ownsCard()) {
+        delete state.taskCards[sent.messageId]; persist(); e.reported = true;
+      }
+      if (ownsCard()) observing.delete(saved);
+      throw e;
+    }
     view.accepted = true;
     let timer, heartbeat, unsub, updating, shuttingDown = false, dirty = false, busy = false, closed = false, updateFailures = 0;
-    const finish = () => { if (closed) return; closed = true; if (waiting.get(binding.id)?.taskMessageId === id) waiting.delete(binding.id); clearTimeout(timer); clearInterval(heartbeat); unsub?.(); monitors.delete(shutdownMonitor); };
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      if (observing.get(saved) === msg[sourceEpoch]) observing.delete(saved);
+      if (waiting.get(saved.sessionId)?.taskMessageId === id) waiting.delete(saved.sessionId);
+      clearTimeout(timer); clearInterval(heartbeat); unsub?.(); monitors.delete(shutdownMonitor);
+    };
     const flush = async () => {
       if (closed || busy) { dirty = true; return; }
       busy = true; dirty = false;
@@ -817,23 +864,27 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       try {
         const observation = await observedRoute(turn);
         if (shuttingDown) return;
+        if (!ownsCard()) return finish();
         terminal = view.done;
         dirty = false;
         if (observation) turn.route = observation;
         const card = progress(); saveTask(card);
         updating = updateTaskCard(transport, sent.messageId, card, terminal);
         await updating; updateFailures = 0;
-        if (terminal && !shuttingDown) {
+        if (shuttingDown) return;
+        if (!ownsCard()) return finish();
+        if (terminal) {
           delete state.taskCards[sent.messageId]; persist();
           if (view.phase === '已完成') {
             const cardFooter = () => `执行机器：${nodeLabel(nodeOf(binding))} · ${catalog().label(engineOf(binding))} · 模型：${modelLabel(binding)}`;
-            attachFollowUp(binding.id, { transport, msg, footer: cardFooter, onDoneText: String(view.text || '').trim() });
+            attachFollowUp(saved.sessionId, { transport, msg, footer: cardFooter, onDoneText: String(view.text || '').trim() });
           }
         }
       }
       catch (e) {
-        rememberError(e);
         if (shuttingDown) return;
+        if (!ownsCard()) return finish();
+        rememberError(e);
         // A failed in-flight progress edit says nothing about the pending final card.
         updateFailures = view.done && !terminal ? 0 : updateFailures + 1;
         if (updateFailures <= 3) { timer = setTimeout(flush, 1000 * updateFailures); return; }
@@ -857,32 +908,52 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       timer = setTimeout(flush, immediate ? 0 : 1200);
     };
     const shutdownMonitor = async () => {
-      if (closed) return;
-      turn.until ??= now();
-      shuttingDown = true; clearTimeout(timer); clearInterval(heartbeat); unsub?.();
-      if (!view.done) {
-        view.done = true; view.phase = '进度同步已中断';
-        for (const tool of view.tools.values()) if (tool.state === '执行中') tool.state = '结果未同步';
-      }
-      const card = progress(); saveTask(card);
+      if (closed || shuttingDown) return updating?.catch(() => {});
+      shuttingDown = true; clearTimeout(timer); clearInterval(heartbeat);
+      const canDrain = () => channelEpoch === msg[sourceEpoch] + 1 && !channel && (!leadership || leadership.canStart()) &&
+        config.appId === appId && state.taskCards[sent.messageId] === saved && allowed(msg) && detailed(msg);
       try {
-        // A previously sent thinking update must finish before the terminal update.
-        await updating?.catch(rememberError);
+        if (canDrain() && !view.done && recoverable(panel, saved)) {
+          // Closing an observer does not end the run. Leave a read-only
+          // checkpoint even when there has not yet been a single progress edit.
+          saveTask(progress(true));
+          await updating?.catch(() => {});
+          return;
+        }
+        await updating?.catch(() => {});
+        if (!canDrain()) return;
+        turn.until ??= now();
+        if (!view.done) {
+          view.done = true; view.phase = '进度同步已中断';
+          for (const tool of view.tools.values()) if (tool.state === '执行中') tool.state = '结果未同步';
+        }
+        const card = progress(); saveTask(card);
         await updateTaskCard(transport, sent.messageId, card, true);
-        delete state.taskCards[sent.messageId]; persist();
-      } catch (error) { rememberError(error); }
+        if (canDrain()) { delete state.taskCards[sent.messageId]; persist(); }
+      } catch (error) { if (canDrain()) rememberError(error); }
       finally { finish(); }
     };
-    waiting.set(binding.id, { msg, taskMessageId: id });
+    const reconnect = async () => {
+      shuttingDown = true; clearTimeout(timer); clearInterval(heartbeat);
+      saveTask(progress(true));
+      await updating?.catch(() => {});
+      finish();
+      if (ownsCard()) recoverCard(sent.messageId, saved, ownsCard);
+    };
+    waiting.set(saved.sessionId, { msg, taskMessageId: id, cardId: sent.messageId });
     heartbeat = setInterval(() => {
       if (!view.done && !closed) schedule(true);
     }, 15000);
     heartbeat.unref?.();
     monitors.add(shutdownMonitor);
-    unsub = watchTurn((event, data = {}) => {
+    const onEvent = (event, data = {}) => {
       if (closed || shuttingDown || view.done) return;
+      if (!ownsCard()) return finish();
+      if (data.messageId && data.messageId !== id) return;
+      if (event === 'end' || data.kind === 'execution_disconnected' || (event === 'error' && data.delivery === 'unknown')) {
+        reconnect().catch(rememberError); return;
+      }
       if (event === 'stopped') { view.phase = '已停止'; view.done = true; schedule(true); return; }
-      if (event === 'end' && !view.done) { view.phase = data.state === 'unknown' || view.phase === '结果待核对' ? '结果待核对' : '连接已结束'; view.done = true; if (!view.text) view.text = '本轮未完成，可用 /history 查看已保存内容后继续发送。'; schedule(true); return; }
       if (data.messageId !== id) return;
       // Never ran: deliver it again once, in order, after the interrupted turn instead of failing it.
       if (event === 'error' && data.notStarted && !msg.redelivered) {
@@ -897,7 +968,12 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
         saveTask(progress());
       }
       schedule(view.done || ['native_handoff','native_attachment','native_approval','native_delivery_pending'].includes(data.kind));
-    });
+    };
+    try { unsub = watchTurn(onEvent); }
+    catch (error) {
+      rememberError(error);
+      if (!closed && !shuttingDown && !view.done && ownsCard()) await reconnect();
+    }
   }
   async function processMessage(msg) {
     if (!currentInput(msg) || config.disabledUserIds.includes(msg.senderId)) return;
@@ -1117,9 +1193,12 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       try {
         if (!writable() || epoch !== channelEpoch) return;
         if (recovered && access === 'allowed') await send(msg, { text: recovered === 'restart' ? '服务刚刚重启，继续处理你的这条消息。' : '这条消息是在机器人重新连接期间发出的，现在补上处理。' }).catch(rememberError);
-        await processMessage(msg); state.receipts.push(msg.messageId); settle(msg.messageId);
+        await processMessage(msg);
+        if (!currentInput(msg)) return;
+        if (!state.receipts.includes(msg.messageId)) state.receipts.push(msg.messageId);
+        settle(msg.messageId);
       }
-      catch (e) { rememberError(e); settle(msg.messageId); if (!e?.reported) try { await send(msg, { text: '未能完成：' + errorText(e) }); } catch {} }
+      catch (e) { if (!currentInput(msg)) return; rememberError(e); settle(msg.messageId); if (!e?.reported) try { await send(msg, { text: '未能完成：' + errorText(e) }); } catch {} }
     });
     locks.set(key, work);
     try { await work; } finally { inFlight.delete(msg.messageId); if (locks.get(key) === work) locks.delete(key); }
@@ -1173,6 +1252,12 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     try {
       if (value.node === panel.machineId?.()) value = { ...value, node: 'local' };
       const origin = state.cards[msg.messageId];
+      // A delayed click can arrive even after the original card has been
+      // replaced. Only this connection's live controls can mutate a turn.
+      const liveControl = () => origin?.[sourceEpoch] === channelEpoch && origin.owner === msg.senderId && origin.key === key &&
+        (!origin.taskMessageId || (origin.taskMessageId === value.taskMessageId && state.taskCards[msg.messageId]?.done === false));
+      if (['stop','permission'].includes(value.action) && !liveControl()) return;
+      if (value.action === 'fork_now' && waiting.get(value.id)?.cardId !== msg.messageId) return;
       if (value.action === 'share_result') {
         if (!origin?.result || origin.owner !== msg.senderId || origin.chatId !== msg.chatId || origin.key !== key) throw new Error('请在原任务卡片上生成分享卡');
         if (origin.shareMessageId) return;
@@ -1241,6 +1326,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       if (!item) return recoverSessionCard(msg,key,targetId);
       if (['stop','permission'].includes(value.action) && value.taskMessageId && panel.activeMessageId && await panel.activeMessageId(item.id) !== value.taskMessageId) throw new Error('这张卡片对应的任务已结束，请发送 /current 查看当前任务');
       if (!currentInput(msg) || !allowed(msg)) return;
+      if (['stop','permission'].includes(value.action) && (!liveControl() || !detailed(msg))) return;
       if (value.action === 'continue_task') {
         if (!origin?.canContinue || referenceId(origin.sessionId) !== targetId) throw new Error('此任务已续接或不需要继续，请查看当前会话');
         if (panel.running?.(item.id)) throw new Error('该会话仍有任务运行，请等待结束后继续');
@@ -1305,18 +1391,111 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       }
     }
   }
-  async function recoverTaskCards(ownsConnection) {
-    const pending = Object.entries(state.taskCards);
-    for (const [messageId, saved] of pending) {
-      if (!ownsConnection()) return;
-      if (saved.appId !== config.appId) continue;
-      let card = saved.card;
-      if (!saved.done) {
-        card = cards.interruptedTask(card, catalog().label(state.cards[messageId]?.engine));
-        if (state.cards[messageId]) state.cards[messageId].canContinue = false;
+  function recoverCard(cardId, saved, ownsConnection) {
+    const origin = state.cards[cardId], transport = channel, epoch = channelEpoch;
+    if (!saved?.card || saved.appId !== config.appId || !ownsConnection() || observing.get(saved) === epoch) return;
+    const msg = { senderId: saved.owner, chatId: saved.chatId, chatType: saved.chatType, threadId: saved.threadId || origin?.threadId };
+    const legacy = !saved.messageId && !saved.done && !saved.owner && !saved.chatId && !origin;
+    const key = contextKey(msg);
+    const authorized = () => legacy || (msg.senderId && msg.chatId && allowed(msg) && detailed(msg) &&
+      (!origin || (origin.owner === msg.senderId && origin.chatId === msg.chatId && origin.chatType === msg.chatType && origin.key === key)));
+    let closed = false, timer, updating;
+    const current = () => !closed && ownsConnection() && channel === transport && state.taskCards[cardId] === saved &&
+      state.cards[cardId] === origin && authorized();
+    if (!current()) return;
+    if (origin) {
+      delete origin[sourceEpoch];
+      if (!saved.done) origin.canContinue = false;
+    }
+    const stopReading = () => {
+      closed = true; clearTimeout(timer); monitors.delete(stopReading);
+      if (observing.get(saved) === epoch) observing.delete(saved);
+      // Never wait for an unavailable executor on lease handover. An edit
+      // already submitted to Feishu must drain before the new observer starts.
+      return updating?.catch(() => {});
+    };
+    const replay = !saved.done && recoverable(panel, saved) ? createTaskReplay(saved) : null;
+    const engine = saved.engine || origin?.engine, engineLabel = catalog().label(engine);
+    let failures = 0, editFailures = 0, retrying = false, pendingEdit = saved.done ? saved.card : null;
+    function schedule(ms) {
+      if (!current()) return stopReading();
+      timer = setTimeout(() => poll().catch(failed), ms); timer.unref?.();
+    }
+    function failed(error) {
+      if (current()) rememberError(error);
+      stopReading();
+    }
+    function render() {
+      const { target, view } = replay;
+      const binding = { id: target.sessionId, machineId: target.machineId, engine, cwd: saved.cwd || origin?.cwd || '' };
+      const signature = signatureFor(msg, { engine, reportedModel: view.reportedModel, until: view.done ? now() : null });
+      if (origin && view.done && view.phase === '已完成' && view.text.trim()) origin.result = cards.resultSnapshot(view.text, signature);
+      return widen(msg, { card: cards.task({ binding, signature, view, readOnly: true, engines: catalog(), owner: msg.senderId, key,
+        title: saved.title, location: contextLabel(msg), nodeLabel: nodeLabel(nodeOf(binding)), replyFormat: replyFormat(msg),
+        elapsed: now() - (saved.startedAt || saved.updatedAt || now()) }) }).card;
+    }
+    async function poll() {
+      if (!current()) return stopReading();
+      let outcome = 'unknown';
+      if (!pendingEdit && replay) {
+        let page;
+        try {
+          page = await panel.recoverTurn(replay.request());
+          // A receiver may restart while the original start is still preparing.
+          if (page == null && saved.awaitingReceipt && ++failures <= 6) outcome = 'retry';
+        } catch (error) {
+          if (!current()) return stopReading();
+          if ((!error?.status || error.status >= 500) && ++failures <= 20) outcome = 'retry';
+        }
+        if (!current()) return stopReading();
+        if (page) outcome = replay.apply(page);
+        if (outcome === 'retry') {
+          if (retrying) return schedule(Math.min(30000, 1000 * 2 ** (failures - 1)));
+          retrying = true;
+          pendingEdit = cards.interruptedTask(saved.card, engineLabel, true);
+        } else if (outcome !== 'unknown') {
+          failures = 0;
+          if (saved.awaitingReceipt || !saved.jobId) {
+            Object.assign(saved, replay.target, { awaitingReceipt: false });
+            if (origin) origin.sessionId = saved.sessionId;
+            persist();
+          }
+          if (outcome === 'more') return schedule(0);
+          if (outcome === 'idle' && !retrying) return schedule(2000);
+          retrying = false;
+          pendingEdit = render();
+          Object.assign(saved, { card: pendingEdit, done: replay.view.done, updatedAt: now() });
+          persist();
+        }
       }
-      try { await updateTaskCard(channel, messageId, card, true); if (ownsConnection()) { delete state.taskCards[messageId]; persist(); } }
-      catch (error) { rememberError(error); }
+      if (!pendingEdit) {
+        pendingEdit = cards.interruptedTask(saved.card, engineLabel);
+        Object.assign(saved, { card: pendingEdit, done: true }); persist();
+      }
+      if (!current()) return stopReading();
+      try {
+        updating = updateTaskCard(transport, cardId, pendingEdit, saved.done);
+        await updating;
+      } catch (error) {
+        if (!current()) return stopReading();
+        rememberError(error);
+        if (++editFailures <= 3) return schedule(editFailures * 1000);
+        if (saved.done) return stopReading();
+      } finally { updating = null; }
+      if (!current()) return stopReading();
+      if (saved.done) { delete state.taskCards[cardId]; persist(); return stopReading(); }
+      editFailures = 0; pendingEdit = null; schedule(retrying ? 1000 : 2000);
+    }
+    observing.set(saved, epoch);
+    monitors.add(stopReading);
+    const first = poll().catch(failed);
+    // Executor lookups are independent of startup and of other cards.
+    if (!replay) return first;
+  }
+  async function recoverTaskCards(ownsConnection) {
+    for (const [cardId, saved] of Object.entries(state.taskCards)) {
+      if (!ownsConnection()) return;
+      await recoverCard(cardId, saved, ownsConnection);
     }
   }
   async function stop() {
@@ -1347,7 +1526,14 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       const candidate = channel, epoch = channelEpoch;
       const ownsConnection = () => channel === candidate && epoch === channelEpoch && (!leadership || leadership.canStart());
       channel.on('message', msg => { if (ownsConnection()) receive(msg).catch(rememberError); }); channel.on('cardAction', evt => { if (ownsConnection()) action(evt).catch(rememberError); });
-      channel.on('error', error => { if (ownsConnection()) rememberError(error); }); channel.on('reconnecting', () => { if (ownsConnection()) phase = 'reconnecting'; }); channel.on('reconnected', () => { if (!ownsConnection()) return; phase = 'connected'; if (/\[ws\]|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|WebSocket/i.test(lastError)) lastError = ''; });
+      channel.on('error', error => { if (ownsConnection()) rememberError(error); });
+      channel.on('reconnecting', () => { if (ownsConnection()) phase = 'reconnecting'; });
+      channel.on('reconnected', () => {
+        if (!ownsConnection()) return;
+        phase = 'connected';
+        if (/\[ws\]|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|WebSocket/i.test(lastError)) lastError = '';
+        recoverTaskCards(ownsConnection).catch(rememberError);
+      });
       try { await candidate.connect(); }
       catch (error) {
         if (candidate !== channel || epoch !== channelEpoch) return; // stop cancelled the handshake

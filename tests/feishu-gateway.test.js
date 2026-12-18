@@ -936,6 +936,219 @@ test('session accordions enrich only the current page and browsing user messages
   assert.equal(f.calls.length, 0); assert.equal(binding(), original);
 });
 
+async function recoveryFixture(t, group = false) {
+  const f = await fixture(t); await f.pair();
+  f.panel.machineId = () => 'receiver';
+  if (group) await f.gateway.configure({ allowedChatIds: ['oc_group'] });
+  const msg = f.msg('Tracked question', group ? { chatType: 'group', chatId: 'oc_group', mentionedBot: true, threadId: 'original-topic' } : {});
+  const target = { sessionId: f.rows[0].id, machineId: 'executor', messageId: messageUUID(msg.messageId), jobId: 'original-job' };
+  const job = createChatJob(target), reads = [];
+  job.publish('input', { id: target.messageId, prompt: 'private input envelope' });
+  f.panel.submit = async input => { f.calls.push(input); return target; };
+  let emit, watches = 0, detached = 0;
+  f.panel.watch = (_, listener) => { emit = listener; watches++; return () => { detached++; }; };
+  f.panel.recoverTurn = async request => {
+    reads.push(request);
+    return { ...await job.page(request.after), jobId: target.jobId };
+  };
+  const state = () => JSON.parse(fs.readFileSync(path.join(f.dir, 'panel-feishu-state.json')));
+  const submit = async () => { await f.gateway.receive(msg); return f.sent.at(-1).messageId; };
+  const until = async predicate => {
+    for (let i = 0; i < 400; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
+    assert.fail('expected Feishu card recovery did not arrive');
+  };
+  return { ...f, job, target, msg, submit, reads, state, until, emit: (...args) => emit(...args), watches: () => watches, detached: () => detached };
+}
+
+test('card recovery checkpoints the actual receipt before progress and finishes only the original message on another receiver', async t => {
+  const f = await recoveryFixture(t);
+  const id = await f.submit(), sent = f.sent.length;
+  const saved = f.state().taskCards[id];
+  for (const [key, value] of Object.entries(f.target)) assert.equal(saved[key], value, key);
+  assert.notEqual(f.calls[0].sessionId, f.target.sessionId);
+  assert.deepEqual(f.state().pending, {});
+  await f.gateway.stop();
+  assert.equal(f.detached(), 1);
+  assert.equal(f.state().taskCards[id].done, false);
+  assert.equal(f.updated.length, 0, 'stopping a receiver is not a terminal event');
+  const { messageId } = f.target;
+  for (let i = 0; i < 130; i++) f.job.publish('reasoning', { id: String(i), messageId: 'other', text: 'unrelated' });
+  f.job.publish('done', { messageId, finalText: 'original answer' });
+  f.job.publish('done', { messageId: 'later', finalText: 'unrelated answer' });
+  f.panel.machineId = () => 'next-receiver';
+  const next = createFeishuGateway(f.options);
+  try {
+    await next.start(); await f.until(() => f.updated.length);
+    assert.deepEqual(f.reads, [{ ...f.target, after: 0 }, { ...f.target, after: 128 }]);
+    assert.equal(f.updated.length, 1); assert.equal(f.updated[0].id, id);
+    assert.match(f.updated[0].card.config.summary.content, /^已完成 · original answer/);
+    assert.doesNotMatch(JSON.stringify(f.updated), /unrelated|private input|进度同步已中断/);
+    assert.deepEqual(f.state().taskCards, {});
+    assert.match(JSON.stringify(f.state().cards[id].result), /original answer/);
+    assert.equal(f.calls.length, 1); assert.equal(f.sent.length, sent); assert.equal(f.watches(), 1);
+    assert.equal(next.busy(), false);
+  } finally { await next.stop(); }
+});
+
+test('card recovery follows a running turn by cursor without reviving old approval or control callbacks', async t => {
+  const f = await recoveryFixture(t);
+  const id = await f.submit(), { sessionId, messageId } = f.target;
+  const request = { id: 'old-permission', messageId, tool: 'Bash', input: { command: 'sensitive-argument' } };
+  f.emit('permission', request);
+  await f.until(() => f.updated.length);
+  const old = f.updated.at(-1).card;
+  assert.match(JSON.stringify(old), /允许本次调用/);
+  await f.gateway.stop(); f.updated.length = 0;
+  f.job.publish('text', { messageId, text: 'first part' });
+  f.job.publish('permission', request);
+  f.panel.activeMessageId = async () => messageId;
+  f.panel.permission = async () => f.calls.push('stale approval');
+  await f.gateway.start(); await f.gateway.start();
+  await f.until(() => f.updated.length);
+  assert.match(JSON.stringify(f.updated), /first part/);
+  assert.doesNotMatch(JSON.stringify(f.updated), /old-permission|sensitive-argument|停止当前任务|允许本次调用|进度同步已中断/);
+  assert.equal(f.gateway.busy(), true);
+  for (const action of ['permission', 'stop']) {
+    const value = { owner: f.msg.senderId, key: contextKey(f.msg), id: sessionId, action, taskMessageId: messageId, behavior: 'allow', requestId: request.id };
+    await f.gateway.action({ messageId: id, chatId: f.msg.chatId, operator: { openId: f.msg.senderId }, action: { value } });
+  }
+  assert.equal(f.calls.length, 1);
+  f.job.publish('text', { messageId: 'later', text: 'wrong turn' });
+  f.job.publish('text', { messageId, text: ' second part' });
+  f.job.publish('done', { messageId });
+  await f.until(() => !f.gateway.busy());
+  assert.match(f.updated.at(-1).card.config.summary.content, /^已完成 · first part second part/);
+  assert.deepEqual(f.reads.map(r => r.after), [0, 3]);
+  assert.ok(f.updated.every(edit => edit.id === id));
+  assert.equal(f.watches(), 1);
+});
+
+test('card recovery after a disconnected watch retries reads, ignores the old listener and never resubmits', async t => {
+  const f = await recoveryFixture(t), read = f.panel.recoverTurn;
+  let attempts = 0;
+  f.panel.recoverTurn = request => { if (!attempts++) throw Error('offline'); return read(request); };
+  const id = await f.submit(), { messageId } = f.target, sent = f.sent.length;
+  f.emit('warning', { kind: 'execution_disconnected' });
+  f.emit('done', { messageId, finalText: 'stale callback' });
+  f.job.publish('done', { messageId, finalText: 'reconnected' });
+  await f.until(() => !f.gateway.busy());
+  assert.equal(attempts, 2); assert.equal(f.detached(), 1);
+  assert.equal(f.updated.at(-1).id, id);
+  assert.match(f.updated.at(-1).card.config.summary.content, /^已完成 · reconnected/);
+  assert.doesNotMatch(JSON.stringify(f.updated), /stale callback/);
+  assert.equal(f.calls.length, 1); assert.equal(f.sent.length, sent);
+});
+
+test('card recovery pins the executor receipt after an ambiguous submit and never replays pending input', async t => {
+  const f = await recoveryFixture(t), sent = f.sent.length;
+  let receipt;
+  f.panel.submit = async input => {
+    f.calls.push(input);
+    receipt = f.state();
+    throw Object.assign(Error('connection lost'), { delivery: 'unknown' });
+  };
+  f.panel.recoverTurn = async request => {
+    f.reads.push(request);
+    const data = { messageId: f.target.messageId, finalText: 'confirmed original' };
+    return { jobId: 'verified-job', sessionId: f.target.sessionId, rows: [{ seq: 1, event: 'done', data }], sequence: 1, closed: true };
+  };
+  const id = await f.submit(); await f.until(() => f.updated.length);
+  const { sessionId, messageId, machineId } = f.calls[0];
+  assert.deepEqual(receipt.pending, {});
+  assert.equal(receipt.taskCards[id].messageId, messageId);
+  assert.equal(receipt.taskCards[id].machineId, machineId);
+  assert.equal(f.reads[0].sessionId, sessionId); assert.equal(f.reads[0].machineId, machineId);
+  assert.equal(f.updated.at(-1).id, id);
+  assert.match(f.updated.at(-1).card.config.summary.content, /^已完成 · confirmed original/);
+  assert.equal(f.state().cards[id].sessionId, f.target.sessionId);
+  assert.equal(f.calls.length, 1); assert.equal(f.sent.length, sent + 1); assert.equal(f.watches(), 0);
+});
+
+test('card recovery tolerates a receipt still in flight across stop and ignores the old submit callback', async t => {
+  const f = await recoveryFixture(t);
+  let release;
+  f.panel.submit = input => { f.calls.push(input); return new Promise(resolve => { release = resolve; }); };
+  const work = f.submit(); await f.until(() => release);
+  const id = f.sent.at(-1).messageId, sent = f.sent.length;
+  await f.gateway.stop();
+  f.panel.recoverTurn = async request => {
+    f.reads.push(request);
+    if (f.reads.length === 1) return null;
+    return { jobId: 'exact', sequence: 1, closed: true, rows: [{ seq: 1, event: 'done', data: { messageId: request.messageId, finalText: 'late acceptance' } }] };
+  };
+  await f.gateway.start();
+  release({ ...f.target, sessionId: 'stale-session' }); await work;
+  await f.until(() => !f.gateway.busy());
+  assert.equal(f.reads.length, 2); assert.equal(f.watches(), 0);
+  assert.equal(f.updated.at(-1).id, id);
+  assert.match(f.updated.at(-1).card.config.summary.content, /^已完成 · late acceptance/);
+  assert.doesNotMatch(JSON.stringify(f.state()), /stale-session/);
+  assert.equal(f.calls.length, 1); assert.equal(f.sent.length, sent);
+});
+
+test('card recovery on SDK reconnection repairs only orphaned final edits, never duplicates a live observer', async t => {
+  const f = await recoveryFixture(t), update = f.channel.updateCard;
+  const timeout = global.setTimeout;
+  t.mock.method(global, 'setTimeout', (fn, ms, ...args) => timeout(fn, ms >= 1000 ? 5 : ms, ...args));
+  f.channel.updateCard = async () => { throw Error('no channel'); };
+  const id = await f.submit();
+  f.emit('done', { messageId: f.target.messageId, finalText: 'saved answer' });
+  await f.gateway.stop();
+  const next = createFeishuGateway(f.options);
+  try {
+    await next.start();
+    await f.until(() => !next.busy());
+    assert.equal(f.state().taskCards[id].done, true);
+    f.channel.updateCard = update;
+    f.handlers.reconnected(); f.handlers.reconnected();
+    await f.until(() => f.updated.length);
+    assert.equal(f.updated.length, 1); assert.equal(f.updated[0].id, id);
+    assert.match(f.updated[0].card.config.summary.content, /^已完成 · saved answer/);
+    assert.equal(f.reads.length, 0); assert.equal(f.calls.length, 1);
+  } finally { await next.stop(); }
+});
+
+test('card recovery rejects an unverifiable generation, wrong message or missing journal page', async t => {
+  for (const reason of ['generation', 'message', 'gap', 'unknown']) {
+    const f = await recoveryFixture(t), id = await f.submit();
+    await f.gateway.stop(); f.updated.length = 0;
+    f.panel.recoverTurn = async request => {
+      f.reads.push(request);
+      if (reason === 'unknown') return null;
+      const data = { messageId: reason === 'message' ? 'new-input' : f.target.messageId, finalText: 'must not leak' };
+      return { rows: [{ seq: reason === 'gap' ? 2 : 1, event: 'done', data }], sequence: reason === 'gap' ? 2 : 1, closed: true,
+        jobId: reason === 'generation' ? 'other-job' : f.target.jobId };
+    };
+    await f.gateway.start(); await f.until(() => f.updated.length);
+    assert.equal(f.reads.length, 1); assert.equal(f.updated.at(-1).id, id);
+    assert.match(JSON.stringify(f.updated), /尚未确认/);
+    assert.doesNotMatch(JSON.stringify(f.updated), /must not leak|允许本次调用|停止当前任务/);
+    assert.equal(f.gateway.busy(), false); assert.equal(f.calls.length, 1);
+  }
+});
+
+test('card recovery discards delayed lookups after lease loss, gateway stop or group access downgrade', async t => {
+  for (const reason of ['lease', 'stop', 'group']) {
+    const f = await recoveryFixture(t, reason === 'group'), id = await f.submit();
+    await f.gateway.stop(); f.updated.length = 0;
+    let release, permitted = true;
+    f.panel.recoverTurn = () => new Promise(resolve => { release = resolve; });
+    const next = createFeishuGateway({ ...f.options, leadership: { canStart: () => permitted } });
+    try {
+      const starting = next.start();
+      await f.until(() => release || f.updated.length);
+      assert.equal(typeof release, 'function');
+      if (reason === 'lease') permitted = false;
+      if (reason === 'stop') await next.stop();
+      if (reason === 'group') await next.configure({ allowedChatIds: [], allowAllGroups: true });
+      release({ jobId: f.target.jobId, closed: true, sequence: 1, rows: [{ seq: 1, event: 'done', data: { messageId: f.target.messageId, finalText: 'secret' } }] });
+      await starting; await new Promise(resolve => setImmediate(resolve));
+      assert.equal(f.updated.length, 0); assert.equal(f.state().taskCards[id].done, false);
+      assert.equal(next.busy(), false);
+    } finally { await next.stop(); }
+  }
+});
+
 test('stopping immediately after completion drains the final card instead of leaving thinking status', async t => {
   const f = await fixture(t); await f.pair();
   await f.gateway.receive(f.msg('Finish before restart'));

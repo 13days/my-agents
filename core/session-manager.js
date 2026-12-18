@@ -12,7 +12,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 //
 // Every run publishes the same event vocabulary (see core/events.js) into a
 // replayable job so a reconnecting client resumes where it left off.
-function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, resolveModel = null, resolveToolModel = null, runStore = null, remoteOwner = null, executionEnv = null, confirmLocalStop = false, admitWork = () => {}, log = console }) {
+function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs = 3 * 60 * 1000, retentionMs = 5 * 60 * 1000, readyTimeoutMs = 90000, ensureNode = async () => {}, resolveLocation = null, releaseLegacy = null, resolveModel = null, resolveToolModel = null, runStore = null, remoteOwner = null, executionEnv = null, confirmLocalStop = false, admitWork = () => {}, log = console }) {
   const runs = new Map(), resumingInputs = new Map();
   const aliases = new Map(), handoffAliases = new Set(), preparations = new Map();
   // Only successful opens establish canonical directories. Never reuse a hint
@@ -201,6 +201,12 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       if (confirmLocalStop && previous.node === 'local') await waitClosed(previous);
       cancelled();
     }
+    // The preparation fences legacy opens. Routing probes must not close a CLI;
+    // wait for its actual exit only after validating the destination and grant.
+    if (releaseLegacy && requested && nodeId === 'local') {
+      await releaseLegacy(requested);
+      cancelled();
+    }
     // Engines that discover their own ids treat unknown ids as new sessions.
     let known = !location?.handoff && !!requested && await engine.owns(requested);
     cancelled();
@@ -329,7 +335,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       cancelled();
       if (handoff && (realId === requested || (transfer.sessionId && realId !== transfer.sessionId))) {
         session.stop();
-        throw httpError(409, '目标会话标识不符，投递结果未知，请核对后再继续，未自动重发');
+        throw Object.assign(httpError(409, '目标会话标识不符，投递结果未知，请核对后再继续，未自动重发'), { delivery:'unknown' });
       }
       if (requested && realId !== requested) { aliases.set(requested, realId); if (location?.handoff) handoffAliases.add(requested); }
       history.touch(realId, { engine: engineId, node: host.id, ...(location?.machineId ? { machineId: location.machineId } : {}), cwd, worktree, workspaceId: location?.workspaceId, handoff: location?.handoff, prompt: turn.prompt, priorMessages: baseHistory?.messages, created: !known });
@@ -405,7 +411,9 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       return { messageId: turn.messageId };
     }
     const insert = input.mode === 'insert';
-    if (insert && !registry.get(run.engine)?.capabilities.liveInput) throw httpError(409, '此连接暂不支持运行中插入消息');
+    if (insert && !registry.get(run.engine)?.capabilities.liveInput) {
+      throw Object.assign(httpError(409, '此连接暂不支持运行中插入消息'), { delivery:'not_sent' });
+    }
     const submitted = input.mode ? { ...turn, mode: input.mode } : turn;
     const delivery = run.session.submit(turn.messageId, submitted, !insert && input.mode !== 'queue', () => { const data = { id: turn.messageId, prompt: turn.prompt, images: turn.images, mode: input.mode, timestamp: new Date().toISOString() }; run.job.publish('input', data); history.record?.(run.id, 'input', data); }, waitForDelivery);
     const receipt = () => {
