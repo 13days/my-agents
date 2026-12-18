@@ -505,15 +505,15 @@ body:has(.chat-shell) #toBottom { display: none !important; }
 #render .chat-tool pre { margin: 6px 12px 12px; padding: 10px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border-radius: 5px; font-size: 0.75rem; }
 @keyframes chat-tool-pulse { 50% { opacity: .5; } }
 .chat-activity { display: none; align-items: center; gap: 8px; padding: 6px 0; color: var(--muted); font-size: 0.75rem; }
-.chat-message.is-waiting .chat-activity { display: flex; }
+.chat-message[aria-busy="true"] .chat-activity { display: flex; flex-wrap: wrap; row-gap: 2px; }
+.chat-progress-label { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.chat-progress-metrics { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; font-size: .6875rem; }
 .chat-activity-dots { display: inline-flex; gap: 4px; }
 .chat-activity-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent2); animation: chat-dot 1.2s ease-in-out infinite; }
 .chat-activity-dots i:nth-child(2) { animation-delay: .15s; }
 .chat-activity-dots i:nth-child(3) { animation-delay: .3s; }
-.chat-message.is-streaming:not(.is-waiting) .chat-message-body::after { content: ''; display: inline-block; width: 6px; height: 1em; margin-left: 3px; vertical-align: text-bottom; background: var(--accent2); animation: chat-cursor 1s steps(2, start) infinite; }
 @keyframes chat-dot { 0%, 60%, 100% { opacity: .35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-4px); } }
-@keyframes chat-cursor { to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .chat-activity-dots i, .chat-message.is-streaming .chat-message-body::after, .chat-tool[data-state="running"] summary { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-activity-dots i, .chat-tool[data-state="running"] summary { animation: none; } }
 .chat-compose { flex: none; padding: 14px 24px 16px; border-top: 1px solid var(--border); background: #16181b; }
 .chat-native-queue { margin-bottom:6px; font-size:.8rem; color:var(--muted); }
 .queue-confirm { margin-block:6px; padding:8px 10px; border-inline-start:3px solid var(--danger); border-radius:4px; color:var(--text); background:var(--panel); }

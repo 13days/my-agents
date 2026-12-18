@@ -38,7 +38,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
   // Only agents launched by this foreground turn can delay its result.
   const agentTools = new Map(), activeAgents = new Set(), finishedAgents = new Set();
   const launches = new Map();
-  let responseModel = '';
+  let responseModel = '', reportedTokens = 0;
   let waitingForSummary = false, modelMessage = '', interimResult = null;
   function clearAgents() {
     agentTools.clear(); activeAgents.clear(); finishedAgents.clear(); launches.clear();
@@ -229,7 +229,13 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
       if (ev?.type === 'message_start') {
         if (activeAgents.size) syncToolResults();
         waitingForSummary = false; modelMessage = ev.message?.id || ''; responseModel = ev.message?.model || '';
-        responseText = ''; streamingTools.clear();
+        responseText = ''; streamingTools.clear(); reportedTokens = 0;
+      }
+      // Anthropic reports a cumulative counter for one response, not a delta.
+      const tokens = ev?.usage?.output_tokens;
+      if (ev?.type === 'message_delta' && modelMessage && Number.isSafeInteger(tokens) && tokens > reportedTokens) {
+        reportedTokens = tokens;
+        send('status', { kind:'output_usage', responseId:modelMessage, outputTokens:tokens });
       }
       if (ev?.type === 'content_block_start') {
         const block = ev.content_block;

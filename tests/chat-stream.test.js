@@ -353,3 +353,18 @@ test('tool snapshots retain the emitting response model across retries, nested s
   }
   assert.deepEqual(h.events().filter(e=>e.type==='tool').map(e=>e.data.model),['first','first','second','second',undefined,undefined]);
 });
+
+test('Claude reports cumulative output usage for each main response only', () => {
+  const h = streamHarness();
+  h.session.submit('first', {prompt:'hi'});
+  h.partial({type:'message_start',message:{id:'a'}});
+  const delta = output_tokens => ({type:'message_delta',usage:{output_tokens}});
+  h.partial(delta(12));
+  h.send({type:'stream_event',parent_tool_use_id:'child',event:delta(999)});
+  h.partial(delta(12));
+  h.partial(delta(-1));
+  h.partial({type:'message_start',message:{id:'b'}});
+  h.partial(delta(5));
+  assert.deepEqual(h.events().filter(e=>e.data.kind==='output_usage')
+    .map(({data:d})=>[d.messageId,d.responseId,d.outputTokens]), [['first','a',12],['first','b',5]]);
+});

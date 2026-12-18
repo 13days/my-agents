@@ -291,6 +291,8 @@ my-agents remote chat receipt --machine-id WORKER --message-id MESSAGE_ID --sess
 my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID --after JOB_ID:SEQ
 ```
 
+`chat watch` 中，`tool` 与 `tool_result` 按工具 ID 配对，`text` 为正文增量。Claude Code 提供用量时，`status` 的 `kind=output_usage` 携带 `responseId` 与累计的 `outputTokens`。按消息和响应 ID 取最大值，再跨响应求和。此数据只供进度展示，可能延迟或缺失，不能与 `done.usage` 重复计费。
+
 `GET /api/chat/receipt` 只要求 `messageId`，建议指定 `machineId`，省略时只按已知归属或本机查询，不广播。已知会话可传 `sessionId`，追加输入可带原 `jobId`，只匹配该代或直接续接代。`accepted` 表示执行机已接收，不表示完成；以返回的实际 `sessionId`、`jobId` 恢复，换代时从头读。`unknown`、服务未升级、断线都不能当成未投递。查询与 `chat watch` 一样需要可读完整会话和工具事件的管理权限；仍受机器、引擎及操作分组限制。
 
 `GET /api/chat/:id/events` 指定 `jobId` 可读已结束的任务，不会跟随同会话的新任务。首次读取省略游标；重连用 `after=JOB_ID:SEQ` 或 `Last-Event-ID: JOB_ID:SEQ`（请求头优先）。完整游标能独立指定任务，与显式 `jobId` 冲突返回 409。旧式纯数字游标不能独立区分代次。只重试读取，不重发 POST。回答 `chat.permission` 时，在请求体里同时提交当前 `jobId`、审批请求 `id` 和 `behavior`（`allow` 或 `deny`）。切换入口不改变执行代次。执行机本身重启仍须等空闲。

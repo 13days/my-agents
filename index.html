@@ -6737,11 +6737,35 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   const node = appendChatMessage(box.firstElementChild, 'assistant', '', answer), article = node.parentElement;
   article.classList.add('is-waiting'); article.setAttribute('aria-busy', 'true');
   const activity = document.createElement('div'); activity.className = 'chat-activity'; activity.setAttribute('role', 'status');
-  const label = document.createElement('span'); label.textContent = rt('等待处理', 'Waiting', '処理待ち');
+  const label = document.createElement('span'); label.className = 'chat-progress-label'; label.textContent = rt('等待处理', 'Waiting', '処理待ち');
   const dots = document.createElement('span'); dots.className = 'chat-activity-dots'; dots.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < 3; i++) dots.append(document.createElement('i'));
-  activity.append(label, dots); article.append(activity); settleChatScroll(box, follow);
+  const metrics = document.createElement('span'); metrics.className = 'chat-progress-metrics'; metrics.setAttribute('aria-hidden','true');
+  activity.append(dots, label, metrics); article.append(activity); settleChatScroll(box, follow);
   const turn = { id, user, userNode: userBody, answer, node, article, activity, label, box, finished: false, phaseCopy: ['等待处理', 'Waiting', '処理待ち'], get phase() { return rt(...this.phaseCopy); }, startedAt: Date.now() };
+  // Keep progress out of transcript text, copy/search and artifact extraction.
+  const usage = new Map();
+  let characters = 0, tokens = 0;
+  turn.progress = (kind, data) => {
+    if (kind === 'text' && data.text) {
+      characters += Array.from(data.text).length;
+      turn.lastTextAt = Date.parse(data.timestamp) || Date.now();
+    }
+    if (kind === 'status' && data.kind === 'output_usage' && data.responseId && Number.isSafeInteger(data.outputTokens)) {
+      const previous = usage.get(data.responseId) || 0;
+      if (data.outputTokens > previous) {
+        tokens += data.outputTokens - previous;
+        usage.set(data.responseId, data.outputTokens);
+      }
+    }
+  };
+  turn.showProgress = phase => {
+    if (label.textContent !== phase) label.textContent = phase;
+    const count = [characters && characters + rt(' 字符',' chars',' 文字'), tokens && tokens + ' tokens'].filter(Boolean).join(' · ');
+    const seconds = Math.max(0, Math.floor((Date.now() - turn.startedAt) / 1000));
+    const value = [count, seconds + 's'].filter(Boolean).join(' · ');
+    if (metrics.textContent !== value) metrics.textContent = value;
+  };
   v.historyPendingTurn = turn;
   let paintFrame = 0;
   const paintNow = () => { paintFrame = 0; if (node.isConnected) updateChatContent(box, () => { node.innerHTML = md(answer.text, turn.finished ? v.sessionId : '', undefined, v.sessionId); article.classList.toggle('is-waiting', !answer.text && !turn.finished); }); };
@@ -6749,9 +6773,9 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   turn.finish = (reason = '', timing = {}) => {
     answer.timestamp = timing.timestamp || answer.timestamp || new Date().toISOString();
     answer.durationMs = Number.isFinite(timing.durationMs) ? timing.durationMs : Math.max(0, Date.now() - turn.startedAt);
+    if (turn.finished) { paintChatTiming(node, answer); return; }
+    if (!reason && !timing.isError && !timing.error && !timing.interrupted && typeof timing.finalText === 'string' && timing.finalText.trim()) answer.text = timing.finalText;
     if (timing.noResponse && !answer.text) answer.noResponse = true;
-    paintChatTiming(node, answer);
-    if (turn.finished) return;
     if (paintFrame) { cancelAnimationFrame(paintFrame); paintFrame = 0; }
     article.querySelector('.chat-upstream-retry')?.remove();
     if (timing.isError || timing.error) article.querySelector('.chat-warning')?.remove();
@@ -6767,6 +6791,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     globalThis.ChatInsights?.replyTasks(node,answer,v,rt);
     if (reason) answer.text += (answer.text ? '\n\n' : '') + reason;
     else if (!answer.text && !answer.tools.length && !answer.noResponse) answer.text = rt('本轮已结束', 'Turn ended', 'ターンが終了しました');
+    paintChatTiming(node, answer);
     if (!node.isConnected && reason) node.innerHTML = md(answer.text, v.sessionId);
     else paintNow();
   };
@@ -7045,11 +7070,16 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     const active = pendingChatTurn(run);
     if (active && !run.reconnecting && !run.terminalContinued) status.dataset.activity = active.upstreamWait ? 'waiting' : 'running';
     else delete status.dataset.activity;
+    let phase = active?.phase;
+    if (active?.upstreamWait) phase = upstreamWaitLabel(active.upstreamWait);
+    else if (active && run.permissions.size && active.article.querySelector('.chat-permission')) phase = rt('等待授权','Waiting for approval','承認待ち');
+    else if (active?.lastTextAt && active.phaseCopy[0] === '正在输出' && Date.now() - active.lastTextAt > 10000) phase = rt('等待后续输出','Waiting for more output','続きの応答待ち');
+    if (active?.nativeConfirmed) active.showProgress?.(run.reconnecting ? run.lastStatus : phase);
     if (run.reconnecting) status.textContent = run.lastStatus;
     else if (run.terminalContinued && !run.ended) status.textContent = rt('已同步原终端的新对话', 'Synced the latest terminal conversation', '元の端末の最新の会話を同期しました');
     else if (active) {
-      const phase = active.upstreamWait ? upstreamWaitLabel(active.upstreamWait) : active.phase;
-      status.textContent = `${phase} · ${Math.floor((Date.now() - active.startedAt) / 1000)}s`;
+      const value = `${phase} · ${Math.max(0,Math.floor((Date.now() - active.startedAt) / 1000))}s`;
+      if (status.textContent !== value) status.textContent = value;
     } else if (run.lastStatus) status.textContent = run.lastStatus;
   };
   run.updateStatus = updateStatus;
@@ -7245,13 +7275,13 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       }
       card.append(title, info, pre, actions);
       const turn = run.turns.get(payload.messageId || run.activeId);
-      if (turn) { turn.article.append(card); turn.phaseCopy = ['等待授权', 'Waiting for approval', '承認待ち']; turn.label.textContent = turn.phase; }
+      if (turn) turn.article.append(card);
       else $('#chat-messages').append(card);
       run.permissions.set(payload.id, card); updateStatus(); return;
     }
     if (kind === 'permission_resolved') {
       const card = run.permissions.get(payload.id);
-      if (card) { card.remove(); run.permissions.delete(payload.id); }
+      if (card) { card.remove(); run.permissions.delete(payload.id); updateStatus(); }
       return;
     }
     const current = run.turns.get(payload.messageId || run.activeId);
@@ -7265,6 +7295,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (kind === 'done' && payload.terminalTakeover) run.statusCopy = ['已由原终端接手', 'Continued in the original terminal', '元の端末で続行中'];
     if (kind === 'done' && payload.terminalInterrupted) run.statusCopy = ['已在原终端中断', ...ConversationState.labels('已在原终端中断')];
     if (!current) { if (kind === 'done') { updateChatSendState(v); refreshSessionList(); } updateStatus(); return; }
+    if (!current.finished) current.progress?.(kind, payload);
     const answer = current.answer;
     if (['text', 'reasoning', 'tool', 'tool_input', 'tool_result'].includes(kind)) current.article.querySelector('.chat-upstream-retry')?.remove();
     // Reasoning is engine-neutral: any engine that streams it gets the same collapsible summary.
@@ -7286,7 +7317,18 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (kind === 'tool_result') {
         tool.output = payload.output; tool.state = payload.isError ? 'error' : 'done';
       }
-      current.phaseCopy = ['正在执行工具', 'Running tools', 'ツールを実行中']; current.label.textContent = current.phase;
+      if (kind !== 'tool_input' || current.lastToolId !== tool.id) {
+        current.lastToolId = tool.id;
+        const running = answer.tools.filter(item => item.state === 'running');
+        const latest = running.at(-1) || tool;
+        const name = latest.name || 'Tool', n = running.length;
+        if (n) current.phaseCopy = [`正在执行 ${name}`, `Running ${name}`, `${name} を実行中`]
+          .map((phase,i) => n > 1 ? phase + ' · ' + [`${n} 个并行`, `${n} parallel`, `${n} 件並行`][i] : phase);
+        else {
+          const failed = latest.state === 'error';
+          current.phaseCopy = [`${name} ${failed ? '失败' : '已完成'} · 等待回复`, `${name} ${failed ? 'failed' : 'done'} · Awaiting reply`, `${name} ${failed ? '失敗' : '完了'} · 応答待ち`];
+        }
+      }
       if (kind !== 'tool_input') replyTasks?.tool(current, tool, payload);
       if (kind === 'tool_result' && (tool.name === 'Monitor' || tool.name === 'TaskStop')) {
         updateChatMonitors(v, { messages:[{ role:'assistant', tools:[tool], timestamp:payload.timestamp }] });
@@ -7536,6 +7578,12 @@ function paintChatTiming(body, message) {
     const duration = document.createElement('span'); const seconds = message.durationMs / 1000;
     duration.textContent = rt('耗时 ', 'Took ', '所要時間 ') + (seconds >= 60 ? `${Math.floor(seconds / 60)}${rt('分', 'm ', '分')}${Math.floor(seconds % 60)}${rt('秒', 's', '秒')}` : `${seconds.toFixed(1)}${rt('秒', 's', '秒')}`);
     meta.append(duration);
+  }
+  if (message.role === 'assistant' && !message.text?.trim() && message.tools?.length && !message.interrupted && !body.parentElement.hasAttribute('aria-busy')) {
+    const tool = message.tools.at(-1), note = document.createElement('span');
+    const state = tool.state === 'done' ? rt('已完成','done','完了') : tool.state === 'error' ? rt('失败','failed','失敗') : rt('未收到结果','no result received','結果未受信');
+    note.textContent = (tool.name || 'Tool') + ' ' + state + (message.noResponse ? '' : ' · ' + rt('未收到文字回复','No written reply received','テキスト応答未受信'));
+    meta.append(note);
   }
   if (message.noResponse && !message.text) {
     const note = document.createElement('span'); note.textContent = rt('未生成文字回复', 'No written reply', 'テキストの応答なし'); meta.append(note);
