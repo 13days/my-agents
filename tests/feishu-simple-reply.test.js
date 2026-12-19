@@ -126,3 +126,28 @@ test('a turn that already replied through the send endpoint does not add a redun
   assert.equal(sent.length, 0);
   assert.equal(reply.closed, true);
 });
+
+test('simple Feishu reply never replaces partial text with a blank or unconfirmed answer',async()=>{
+  for (const extra of [{finalText:'  '},{terminalTakeover:true},{terminalInterrupted:true},{delivery:'unknown'},{error:'failed'}]) {
+    const f=fixture();await f.reply.start();f.attach();
+    f.emit('text',{text:'progress'});
+    f.emit('done',{finalText:'invalid',...extra});
+    await tick();
+    const sent=f.events.filter(e=>e[0]==='send');
+    assert.equal(sent.length,1);
+    assert.doesNotMatch(JSON.stringify(sent),/invalid/);
+    if(extra.finalText) assert.match(JSON.stringify(sent),/progress/);
+  }
+});
+
+test('a lost receipt asks to verify the original task without instructing the user to resend',async()=>{
+  for (const event of ['error','done','end']) {
+    const f=fixture();await f.reply.start();f.attach();
+    f.emit(event,{delivery:'unknown',error:'timeout'});
+    await tick();
+    const sent=f.events.filter(e=>e[0]==='send');
+    assert.equal(sent.length,1);
+    assert.match(JSON.stringify(sent),/核对/);
+    assert.doesNotMatch(JSON.stringify(sent),/重新发送|未能完成|已完成/);
+  }
+});

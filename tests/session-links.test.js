@@ -68,6 +68,8 @@ test('journal-only turns require confirmed final artifacts and persist across a 
   write('tool_result',{replyArtifacts:items});
   write('done',{interrupted:true,replyArtifacts:items});
   write('done',{isError:true,replyArtifacts:items});
+  write('done',{terminalTakeover:true,replyArtifacts:items});
+  write('done',{delivery:'unknown',replyArtifacts:items});
   const api=f.archive(), read=()=>api.sync({id,jobs:[job]});
   assert.deepEqual(await read(),[]);
   const final=JSON.stringify({event:'done',data:{replyArtifacts:items}});

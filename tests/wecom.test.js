@@ -97,7 +97,9 @@ test('WeCom long connection authenticates, fences membership and resumes only th
   assert.equal(one.engine,'claude'); assert.equal(one.workspaceId,'design');
   assert.equal(two.sessionId,one.sessionId); assert.equal(two.mode,'queue');
   sessions.get(one.sessionId).publish('permission',{messageId:one.messageId,id:'approval'});
-  finish(one,'first result'); finish(two,'second result');
+  sessions.get(one.sessionId).publish('text',{messageId:one.messageId,text:'progress'});
+  sessions.get(one.sessionId).publish('done',{messageId:two.messageId,finalText:'second result'});
+  sessions.get(one.sessionId).publish('done',{messageId:one.messageId,finalText:'first result'});
   assert.equal(gateway.busy(),true);
   assert.equal((await final('a')).body.stream.content,'first result');
   assert.equal((await final('b')).body.stream.content,'second result\n\n执行机器：devbox · codex');

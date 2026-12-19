@@ -1,4 +1,5 @@
 const fs = require('fs'), path = require('path');
+const { turnOutcome } = require('../conversation-state');
 const { atomicWriteJson } = require('./safe-fs');
 const { isDeepStrictEqual } = require('node:util');
 // Bounded, portable checkpoints. Native CLI files and worktrees stay on their machines.
@@ -66,14 +67,16 @@ function createConversations({ dir, publish = () => {} }) {
     const input = messages.findLast(m => m.role === 'user' && m.id === key);
     if (input && ['turn','text','done'].includes(event) && input.delivery === 'pending') input.delivery = 'delivered';
     if (input && (data.notStarted || data.notDelivered || data.interrupted)) input.delivery = 'interrupted';
-    if (event === 'text' || event === 'tool') {
+    const outcome = event === 'done' ? turnOutcome(data) : null;
+    if (event === 'text' || event === 'tool' || outcome?.finalText) {
       let reply = messages.findLast(m => m.role === 'assistant' && m.id === key);
       if (!reply) {
         reply = { role:'assistant', id:key, text:'', timestamp:data.timestamp };
         messages.push(reply);
       }
-      if (event === 'text') {
-        const text = reply.text + (data.text || '');
+      if (event === 'text' || outcome?.finalText) {
+        const text = outcome?.finalText ?? (reply.text + (data.text || ''));
+        if (outcome?.finalText && !reply.toolsTruncated) delete reply.truncated;
         if (text.length > 6000) reply.truncated = true;
         reply.text = text.length > 6000 ? text.slice(0,2000) + '…[中间省略]…' + text.slice(-3992) : text;
       } else {
@@ -82,19 +85,21 @@ function createConversations({ dir, publish = () => {} }) {
         if (typeof id !== 'string' || id.length > 160 || !/^[\w.-]{1,80}$/.test(data.name)) return;
         const tools = reply.tools || [];
         if (!tools.some(t => t.id === id)) {
-          if (tools.length >= 8) reply.truncated = true;
+          if (tools.length >= 8) reply.toolsTruncated = reply.truncated = true;
           reply.tools = [...tools.slice(-7), { id, name:data.name, state:'unknown' }];
         }
       }
     }
     if (event === 'tool_result') {
       const id = data.callId || data.id;
-      const reply = messages.findLast(m => m.tools?.some(t => t.id === id));
+      const matches = messages.filter(m => (!data.messageId || m.id === data.messageId) && m.tools?.some(t => t.id === id));
+      const reply = matches.length === 1 && matches[0];
       if (!reply) return;
       reply.tools = reply.tools.map(t => t.id === id ? { ...t, state:data.isError ? 'error' : 'done' } : t);
     }
     if (['input','turn','tool','tool_result','text','done','error','stopped','end'].includes(event)) {
-      const state = event === 'done' ? (data.isError || data.interrupted ? 'interrupted' : 'completed')
+      const state = outcome ? (outcome.state === 'completed' ? 'completed' : 'interrupted')
+        : event === 'tool_result' ? row.state || 'running'
         : event === 'end' && row.state === 'completed' ? 'completed'
         : ['error','stopped','end'].includes(event) ? 'interrupted' : 'running';
       put(id, { messages:messages.slice(-24), state });

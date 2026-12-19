@@ -6823,7 +6823,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     answer.timestamp = timing.timestamp || answer.timestamp || new Date().toISOString();
     answer.durationMs = Number.isFinite(timing.durationMs) ? timing.durationMs : Math.max(0, Date.now() - turn.startedAt);
     if (turn.finished) { paintChatTiming(node, answer); return; }
-    if (!reason && !timing.isError && !timing.error && !timing.interrupted && typeof timing.finalText === 'string' && timing.finalText.trim()) answer.text = timing.finalText;
+    if (!reason) answer.text = ConversationState.turnOutcome(timing).finalText ?? answer.text;
     if (timing.noResponse && !answer.text) answer.noResponse = true;
     if (paintFrame) { cancelAnimationFrame(paintFrame); paintFrame = 0; }
     article.querySelector('.chat-upstream-retry')?.remove();
@@ -7108,7 +7108,8 @@ function associateClaudeFollowUps(packets) {
     if (['input','turn','error','stopped','end'].includes(kind)) {
       owner = null; pending = [];
     } else if (kind === 'done') {
-      const success = !payload.isError && !payload.error && !payload.interrupted && !payload.continued;
+      const outcome = ConversationState.turnOutcome(payload);
+      const success = outcome.state === 'completed' && !payload.continued;
       if (owner && success && payload.autonomous && !payload.messageId) {
         let text = '';
         for (const entry of pending) {
@@ -7116,7 +7117,7 @@ function associateClaudeFollowUps(packets) {
           else entry.followUpOwner = owner;
         }
         packet.followUpOwner = owner;
-        packet.followUpText = payload.finalText || text;
+        packet.followUpText = outcome.finalText ?? text;
       } else owner = success && !payload.autonomous && payload.messageId;
       pending = [];
     } else if (owner && !payload.messageId && ['tool','tool_input','tool_result','text'].includes(kind)) {

@@ -115,15 +115,17 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
         // Only the successful original Feishu turn can authorize a follow-up.
         if (!anchored) {
           if (event === 'done' && data.messageId === messageId && !data.autonomous) {
-            if (data.isError || data.interrupted) return stop();
+            if (conversationState.turnOutcome(data).state !== 'completed') return stop();
             anchored = true;
           }
           return;
         }
         if (['input', 'turn', 'stopped', 'error'].includes(event)) return stop();
         if (event !== 'done') return;
-        if (!data.autonomous || data.messageId || data.isError || data.interrupted) return stop();
-        const body = typeof data.finalText === 'string' ? data.finalText.trim() : '';
+        if (!data.autonomous || data.messageId) return stop();
+        const outcome = conversationState.turnOutcome(data);
+        if (outcome.state !== 'completed') return stop();
+        const body = outcome.finalText?.trim();
         if (!body || body === lastSent) return;
         lastSent = body;
         const note = typeof footer === 'function' ? footer() : footer;

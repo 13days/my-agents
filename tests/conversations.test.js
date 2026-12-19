@@ -101,3 +101,45 @@ test('a failed mirror or leadership change cannot mark the new peer or term as s
   await mirror();
   assert.equal(calls,2*rows.length);
 });
+
+test('an authoritative final answer retains tool truncation and survives duplicate completion',t=>{
+  const {store,dir}=fixture(t);
+  const id='test-session', messageId='question';
+  store.put(id,{engine:'claude'});
+  store.record(id,'input',{id:messageId,prompt:'check'});
+  for(let i=0;i<12;i++) store.record(id,'tool',{id:'t'+i,messageId,name:'Read'});
+  for(let i=0;i<2;i++) store.record(id,'done',{messageId,finalText:'answer'});
+  const messages=createConversations({dir}).get(id).messages;
+  assert.equal(messages.length,2);
+  assert.equal(messages[1].truncated,true);
+  assert.equal(messages[1].tools.length,8);
+  assert.equal(messages[1].text,'answer');
+});
+
+test('tool identifiers reused by another turn cannot steal a late result',t=>{
+  const {store}=fixture(t);
+  const id='test-session';
+  store.put(id,{engine:'codex'});
+  for (const messageId of ['earlier','later']) {
+    store.record(id,'input',{id:messageId,prompt:'check'});
+    store.record(id,'tool',{id:'call-0',messageId,name:'Read'});
+  }
+  store.record(id,'tool_result',{id:'call-0',output:'ambiguous'});
+  store.record(id,'tool_result',{id:'call-0',messageId:'earlier',output:'ok'});
+  const replies=store.get(id).messages.filter(m=>m.tools);
+  assert.deepEqual(replies.map(m=>m.tools[0].state),['done','unknown']);
+  store.flush();
+});
+
+test('late tool evidence does not reopen a completed checkpoint',t=>{
+  const {store}=fixture(t);
+  const id='test-session', messageId='first';
+  store.put(id,{engine:'claude'});
+  store.record(id,'input',{id:messageId,prompt:'check'});
+  store.record(id,'tool',{id:'t',messageId,name:'Read'});
+  store.record(id,'done',{messageId,finalText:'done'});
+  store.record(id,'tool_result',{id:'t',messageId});
+  assert.equal(store.get(id).state,'completed');
+  assert.equal(store.get(id).messages.at(-1).tools[0].state,'done');
+  store.flush();
+});

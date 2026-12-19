@@ -54,7 +54,7 @@ const { noResponseMarker } = require('./engines/claude/result');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
 const { chooseFolder } = require('./folder-picker');
-const { manualTitleOf, visiblePromptText } = require('./conversation-state');
+const { turnOutcome, manualTitleOf, visiblePromptText } = require('./conversation-state');
 const { createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch, originalTask, taskTitle } = require('./session-store');
 const { createCaptureStore } = require('./capture-store');
 const { TRACE_HEADER, createProxyObservation, findTurnObservation, streamOutcome } = require('./core/proxy-observation');
@@ -5244,7 +5244,11 @@ if (!HISTORY_WORKER) {
         unsub = manager.watch(sessionId, (event, data = {}) => {
           if (data.messageId && data.messageId !== messageId) return;
           if (event === 'text') text += data.text || '';
-          else if (event === 'done' || event === 'error') done({ ok: event === 'done' && !data.isError, text: data.finalText || text, error: data.error || '' });
+          else if (event === 'done' || event === 'error') {
+            const outcome = turnOutcome(data);
+            done({ ok: event === 'done' && outcome.state === 'completed' && !data.continued,
+              text: event === 'done' ? outcome.finalText ?? text : text, error: data.error || '' });
+          }
           else if (event === 'end' || event === 'stopped') done({ ok: false, text, error: '修复任务已结束' });
         });
         if (finished) unsub();

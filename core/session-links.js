@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const readline = require('node:readline');
 
 const validId = id => typeof id === 'string' && /^[\w-]{8,100}$/.test(id);
-const { scope, isReplyArchive, mergeLink } = require('../conversation-state').links;
+const { turnOutcome, links: { scope, isReplyArchive, mergeLink } } = require('../conversation-state');
 
 // Only successful completed turns carry links explicitly attributed to a final reply.
 async function scanJournal(file, cursor, map) {
@@ -22,7 +22,7 @@ async function scanJournal(file, cursor, map) {
     if (!line.includes('"replyArtifacts"')) continue;
     let row;
     try { row = JSON.parse(line); } catch { continue; }
-    if (row.event !== 'done' || row.data?.isError || row.data?.interrupted || !Array.isArray(row.data?.replyArtifacts)) continue;
+    if (row.event !== 'done' || !row.data || !turnOutcome(row.data).artifacts.length) continue;
     for (const link of row.data.replyArtifacts) mergeLink(map, link);
   }
   return { revision, size: stat.size, inode: stat.ino, offset: complete };

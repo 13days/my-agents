@@ -166,6 +166,7 @@ test('installed client pairs, submits once, resumes a journal and loses access a
     assert.equal(reply.result.response,'fixture reply');
     assert.equal(reply.result.finished,true);
     assert.equal(reply.result.status,'SUCCESS');
+    assert.equal(reply.result.turnStatus,'SUCCESS');
     assert.ok(frames.some(f=>f.method==='session/update'));
     assert.equal((await project.getSession(sessionId)).id,sessionId);
     assert.equal((await call('GET','agent-jobs/'+jobId,null,token)).data.messageId,messageId);

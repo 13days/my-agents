@@ -188,6 +188,22 @@
     return previous;
   }
   const warningPhases = { upstream_retry: '等待模型响应', storage_error: '存储异常', native_handoff: '等待原会话接续', native_attachment: '已连接原终端', native_background: '等待后台任务', native_summary: '等待原会话汇总', native_approval: '等待原窗口确认', native_delivery_pending: '投递待确认', node_reconnecting: '等待节点重连', recovery_unknown: '结果待核对', recovery: '结果待核对', waiting_children: '等待后台任务' };
+  // A done frame may carry a corrected final answer, or just a status.
+  // Keep partial text at the caller's own size limit. Never promote an
+  // unconfirmed answer or its artifacts to a successful result.
+  function turnOutcome(data = {}) {
+    const state = data.delivery === 'unknown' ? 'unknown'
+      : data.isError || data.error ? 'failed'
+      : data.terminalInterrupted ? 'cancelled'
+      : data.terminalTakeover ? 'unknown'
+      : data.interrupted ? 'cancelled' : 'completed';
+    const confirmed = state === 'completed' && !data.continued;
+    return {
+      state,
+      finalText: confirmed && typeof data.finalText === 'string' && data.finalText.trim() ? data.finalText : undefined,
+      artifacts: confirmed && Array.isArray(data.replyArtifacts) ? data.replyArtifacts : [],
+    };
+  }
   function create() { return { text: '', tools: new Map(), reasoning: new Map(), permissions: new Map(), subtasks: new Map(), phase: '正在处理', done: false, nativeAttached: false }; }
   function apply(view, event, data = {}) {
     if (!view.subtasks) view.subtasks = new Map();
@@ -228,12 +244,14 @@
     if (event === 'reasoning') { view.reasoning.set(data.id, data.text); view.phase = '正在思考'; }
     if (event === 'tool') view.tools.set(data.id, { name: data.name, state: '执行中', input: JSON.stringify(data.input || {}, null, 2) });
     if (event === 'tool_result') { const tool = view.tools.get(data.id); if (tool) { tool.state = data.isError ? '失败' : '已完成'; tool.output = typeof data.output === 'string' ? data.output : JSON.stringify(data.output); } }
-    if (event === 'error') { view.text += '\n⚠ ' + data.error; view.phase = '失败'; view.subtasks.clear(); delete view.pendingDone; view.done = true; }
+    if (event === 'error') { view.text += '\n⚠ ' + data.error; view.phase = data.delivery === 'unknown' ? '结果待核对' : '失败'; view.subtasks.clear(); delete view.pendingDone; view.done = true; }
     if (event === 'done') {
-      if (data.finalText && !data.isError && !data.interrupted) view.text = data.finalText;
-      if (data.isError && !view.text) view.text = data.error || '引擎报告执行失败，请检查模型与账号配置';
-      const nextPhase = data.isError ? '失败' : data.terminalInterrupted ? '已在原终端中断' : data.terminalTakeover ? '已由原终端接手' : data.interrupted ? '已按补充消息继续' : '已完成';
-      if (!data.isError && !data.terminalInterrupted && !data.terminalTakeover && view.subtasks.size > 0) {
+      const outcome = turnOutcome(data);
+      view.text = outcome.finalText ?? view.text;
+      if (outcome.state === 'failed' && !view.text) view.text = data.error || '引擎报告执行失败，请检查模型与账号配置';
+      const nextPhase = outcome.state === 'failed' ? '失败' : data.terminalInterrupted ? '已在原终端中断' :
+        data.terminalTakeover ? '已由原终端接手' : outcome.state === 'unknown' ? '结果待核对' : data.interrupted ? '已按补充消息继续' : '已完成';
+      if (outcome.state === 'completed' && view.subtasks.size > 0) {
         view.pendingDone = { phase: nextPhase };
         view.phase = '等待后台任务';
       } else {
@@ -775,5 +793,5 @@
     return { create, notification, stream, fromTool };
   })();
 
-  return { imageLimits, imageBytes, attachmentBytes, replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { turnOutcome, imageLimits, imageBytes, attachmentBytes, replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

@@ -172,7 +172,7 @@ group('search', [['messages','GET','search','跨项目搜索历史问答','?q (�
 group('jobs', [
   ['submit','POST','agent-jobs','后台启动或接续并返回持久任务标识。新任务默认使用原目录','prompt, messageId (重试键), sessionId?, engine?, machineId?, workspaceId?, cwd?, model?, worktree? (默认 false)','project'],
   ['show','GET','agent-jobs/:id','读取整个任务的状态、异常投递标记及会话链接；有待执行消息时保持运行中','','project'],
-  ['result','GET','agent-jobs/:id/result','按消息读取指定一轮的答复、错误和产物','?messageId (默认首轮)','project'],
+  ['result','GET','agent-jobs/:id/result','按消息读取答复、错误和产物。status 是整个任务状态，turnStatus 是指定消息的结果状态（有终态事件时返回）','?messageId (默认首轮)','project'],
   ['events','GET','agent-jobs/:id/events','分页读取指定任务持久事件','?after (数字游标), limit','project'],
   ['input','POST','agent-jobs/:id/input','向同一运行中的任务补充消息，等待投递回执，结果未知时先核对任务','prompt, messageId, mode? (insert/queue/steer)','project'],
   ['stop','POST','agent-jobs/:id/stop','按任务标识停止对应执行，远程运行中的会话需等待执行机关闭回执','','project'],

@@ -1,3 +1,4 @@
+const { turnOutcome } = require('./conversation-state');
 const { sendMarkdown } = require('./feishu-markdown');
 const { createSubtaskTracker } = require('./core/standard-events');
 
@@ -12,6 +13,7 @@ function createSimpleReply({
   now = Date.now, milestoneDelayMs = 20000, milestoneIntervalMs = 30000, keyMilestoneIntervalMs = 8000,
 }) {
   const startedAt = now();
+  const verifyOriginal = '结果待核对，请在面板查看原任务。';
   const subtasks = createSubtaskTracker();
   let reactionId, unsubscribe, timer, closed = false, closing, text = '', done = false, fallback = '已完成。', permissionPending = false, failed = false, handoverNotice = false;
   let hadToolSinceText = false, lastMilestoneAt = startedAt, lastMilestoneText = '', sentMilestones = 0;
@@ -103,19 +105,25 @@ function createSimpleReply({
           sendText('任务需要工具授权，请在当前任务所在面板中确认后继续。');
         }
         if (event === 'permission_resolved') permissionPending = false;
-        if (event === 'error') { failed = true; text += (text ? '\n' : '') + '未能完成：' + (errorText(data.error) || '执行失败'); done = true; subtasks.apply(event, data); }
+        if (event === 'error') {
+          failed = done = true;
+          text += (text ? '\n' : '') + (data.delivery === 'unknown' ? verifyOriginal : '未能完成：' + (errorText(data.error) || '执行失败'));
+          subtasks.apply(event, data);
+        }
         if (event === 'done') {
-          if (data.finalText && !data.isError && !data.interrupted) text = data.finalText;
-          if (data.isError) failed = true;
+          const outcome = turnOutcome(data);
+          if (!failed) text = outcome.finalText ?? text;
+          if (outcome.state === 'failed') failed = true;
           done = true;
           if (data.terminalInterrupted) fallback = '已在原终端中断。';
           else if (data.terminalTakeover) fallback = '已由原终端接手。';
+          else if (outcome.state === 'unknown') fallback = verifyOriginal;
           else if (data.interrupted) fallback = '';
-          else if (data.isError) fallback = errorText(data.error) || '执行失败，请查看 Panel 中的任务记录。';
-          if (data.isError || data.terminalInterrupted || data.terminalTakeover) subtasks.apply(event, data);
+          else if (failed) fallback = errorText(data.error) || '执行失败，请查看 Panel 中的任务记录。';
+          if (outcome.state !== 'completed') subtasks.apply(event, data);
         }
         if (event === 'stopped') { done = true; fallback = '已停止。'; subtasks.apply(event, data); }
-        if (event === 'end' && !done) { done = true; fallback = '任务连接已结束，请重新发送消息继续。'; subtasks.apply(event, data); }
+        if (event === 'end' && !done) { done = true; fallback = verifyOriginal; subtasks.apply(event, data); }
         if (done && !subtasks.hasBlocking) { clearTimeout(timer); timer = setTimeout(finish, 0); }
       });
       if (closed) unsubscribe?.();

@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { turnOutcome } = require('../conversation-state');
 const { searchSessions } = require('../core/session-directory');
 
 function read(file, defaults) {
@@ -186,9 +187,11 @@ function createWecom({ dir, panel, canStart, changed, imProcess, connect = imPro
         if (event === 'permission') send('任务正在等待工具授权，请打开面板「对话」处理。', false);
         if (!['done', 'error', 'stopped', 'end'].includes(event)) return;
         cancel();
-        let result = content || '任务已完成。';
-        if (event === 'error' || data.isError) result = '执行失败。' + (data.error || '请打开面板查看详情。');
-        else if (event === 'stopped' || data.interrupted) result = '本轮已停止。';
+        const outcome = turnOutcome(data);
+        let result = (event === 'done' && outcome.finalText) || content || '任务已完成。';
+        if (data.delivery === 'unknown') result = '结果待核对，请在面板查看原任务。';
+        else if (event === 'error' || outcome.state === 'failed') result = '执行失败。' + (data.error || '请打开面板查看详情。');
+        else if (event === 'stopped' || outcome.state === 'cancelled') result = '本轮已停止。';
         else if (data.terminalTakeover) result = content || '已由原终端接手。';
         else if (event === 'end') result = '会话连接已结束，请打开面板核对结果。';
         send(result, true);

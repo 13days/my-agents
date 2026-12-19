@@ -281,7 +281,7 @@ function createHttpAcpBackend({ base, token }) {
         if (result.jobId !== jobId || result.messageId !== messageId) throw Error('Mismatched job result');
         bind(result.sessionId);
         return {
-          jobId, messageId, sessionId:bound || null, status:result.status || 'UNKNOWN',
+          jobId, messageId, sessionId:bound || null, status:result.status || 'UNKNOWN', turnStatus:result.turnStatus,
           response:result.text || '', artifacts:result.artifacts || [], finished:result.finished,
           delivery:result.delivery, truncated:result.truncated, error:result.error,
         };

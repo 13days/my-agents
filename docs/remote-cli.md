@@ -127,7 +127,9 @@ my-agents remote jobs result JOB_ID
 my-agents remote sessions artifacts SESSION_ID
 ```
 
-可在另一台电脑使用同一签发面板和同一项目授权查询该项目的远程任务。等待或流式跟踪超时退出码为 2，服务端继续运行。完成退出码为 0，失败、已取消或结果未知为 1。指定 `jobs events JOB_ID --after 0 --limit 100 --format standard` 可按标准事件格式分页读取日志，下一页传上次返回的 `next`。结果文本超过 256 Ki 字符会标记 `truncated`，完整记录可分批读。向运行中的任务追加消息使用 `jobs input JOB_ID --prompt ... --message-id FOLLOWUP_ID [--mode insert|queue|steer]`，读取该后续轮次的答复须传 `jobs result JOB_ID --message-id FOLLOWUP_ID`，需要停止时用 `jobs stop JOB_ID`。
+可在另一台电脑使用同一签发面板和同一项目授权查询该项目的远程任务。等待或流式跟踪超时退出码为 2，服务端继续运行。完成退出码为 0，失败、已取消或结果未知为 1。用 `jobs result JOB_ID --message-id MESSAGE_ID` 读取某一轮。返回的 `status` 表示整个任务，`turnStatus` 表示这条消息的结果。一个任务中可能同时有已完成和排队中的消息。收到结束或错误事件后，`finished` 为 true，成功须确认 `turnStatus` 为 SUCCESS。ERROR、INTERRUPTED、CANCELED 和 UNKNOWN 分别表示失败、被后续指令打断、已取消和结果未知。未收到终态或旧版面板可能没有这个字段，检查原事件和 delivery，避免重复执行。
+
+指定 `jobs events JOB_ID --after 0 --limit 100 --format standard` 可按标准事件格式分页读取日志，下一页传上次返回的 `next`。结果文本超过 256 Ki 字符会标记 `truncated`，完整记录可分批读。向运行中的任务追加消息使用 `jobs input JOB_ID --prompt ... --message-id FOLLOWUP_ID [--mode insert|queue|steer]`，读取该后续轮次的答复须传 `jobs result JOB_ID --message-id FOLLOWUP_ID`，需要停止时用 `jobs stop JOB_ID`。
 
 ### 查看会话里的文件
 
@@ -330,7 +332,7 @@ my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID --aft
 - `session/list` 支持 q、offset、limit。`session/load` 与 `session/resume` 在授权目录按完整 ID 定位，不会启动任务。继续会话时在 `session/prompt` 带上原 sessionId。多项目授权可以显式传 workspaceId，项目凭证不要传 cwd。
 - `session/set_mode` 只支持 default。plan 和 accept-edits 无法由执行端保证，返回 -32602。模式字段与任务的排队、插入策略相互独立。模型 ID 按引擎校验格式，可用性仍由执行端和账号决定。
 - `session/fork` 需要 Owner 权限和已结束助手回复的零基位置，例如 `{"sessionId":"…","forkAt":{"index":3},"title":"备选方案"}`。可传 timestamp 和 digest 核对原文，成功时创建原生分支，等待下一条输入。分叉响应丢失时先检查会话目录。
-- 每轮传入稳定的 messageId。收到 jobId 后用 `jobs show`、`jobs events` 和 `jobs result` 核对结果。连接中断或 delivery 为 unknown 时保留原标识，不要换 ID 重新提交。任务结束与指定消息得到答复由 status 和 finished 分别表示。
+- 每轮传入稳定的 messageId。收到 jobId 后用 `jobs show`、`jobs events` 和 `jobs result` 核对结果。连接中断或 delivery 为 unknown 时保留原标识，不要换 ID 重新提交。status 表示任务整体状态，finished 表示收到该消息的结束或错误事件。通过 turnStatus 判断本轮结果。
 - `session/cancel` 只停止本进程正在观察且取得回执的任务。可同时传 jobId 防止延迟取消命中新一轮。无匹配返回 cancelled=false。观察断开后使用原 jobId 查询或显式执行 `jobs stop`。
 
 适配层的回放范围见[引擎兼容性检查](engine-compatibility.md)。

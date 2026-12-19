@@ -20,3 +20,5 @@
 - 修前真实三进程查询返回 405，完整游标读到新任务；直接后继代非首条漏确认，远程历史流缺 `end`；插入拒绝和切机标识错误均缺少正确的 `delivery`。先复现上述失败，再分别修正。
 - `node --test tests/{execution-read,chat-job,session-manager,cluster-server,remote-cli,chat-delivery}.test.js`。重点检查[回执与分页](../../../tests/execution-read.test.js)、[提交时序](../../../tests/session-manager.test.js)及[多入口回归](../../../tests/cluster-server.test.js)：发起面板退出后另一个入口可查，重复消息只执行一次，拒绝越权、错代及错游标，停止旧任务不影响新代。相关用例均通过，含浏览器的整套回归当次 1128/1128 通过。
 - 测试不能确定历史某条 503 的结果。日志已丢、证据冲突或混合版本缺能力时继续按未知处理。
+
+- 2026-12-19 · 已收到事件但不同入口展示的正文或状态不同，另见[同一轮的最终结果](2026-12-19-turn-outcome.md)。原有断线后按消息核实的规则继续适用。

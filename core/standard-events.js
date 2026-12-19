@@ -2,6 +2,7 @@
 // losslessly from my-agents internal run/job events so Web, Feishu, Remote CLI,
 // external agents and ACP share one consistent progress and terminal contract.
 
+const { turnOutcome } = require('../conversation-state');
 const STANDARD_PROTOCOL_VERSION = 1;
 
 const TERMINAL_STATUS = Object.freeze({
@@ -16,7 +17,8 @@ const TERMINAL_STATUS = Object.freeze({
 const BLOCKING_WARNING_KINDS = new Set(['native_background', 'native_summary', 'waiting_children']);
 
 function mapRunStateToStatus(state, data = {}) {
-  if (data.isError) return TERMINAL_STATUS.ERROR;
+  if (data.delivery === 'unknown') return TERMINAL_STATUS.UNKNOWN;
+  if (data.isError || data.error) return TERMINAL_STATUS.ERROR;
   if (data.terminalInterrupted) return TERMINAL_STATUS.CANCELED;
   if (data.terminalTakeover) return TERMINAL_STATUS.UNKNOWN;
   if (data.interrupted) return TERMINAL_STATUS.INTERRUPTED;
@@ -232,23 +234,16 @@ function projectStandardEvent(raw, ctx = {}) {
     };
   }
   if (event === 'done') {
-    const status = data.isError
-      ? TERMINAL_STATUS.ERROR
-      : data.terminalInterrupted
-        ? TERMINAL_STATUS.CANCELED
-        : data.terminalTakeover
-          ? TERMINAL_STATUS.UNKNOWN
-          : data.interrupted
-            ? TERMINAL_STATUS.INTERRUPTED
-            : TERMINAL_STATUS.SUCCESS;
+    const outcome = turnOutcome(data);
+    const status = mapRunStateToStatus(outcome.state,data);
     return {
       event: 'result',
       runId,
       turnId,
       seq,
       status,
-      response: typeof data.finalText === 'string' ? data.finalText : undefined,
-      artifacts: Array.isArray(data.replyArtifacts) ? data.replyArtifacts : [],
+      response: outcome.finalText,
+      artifacts: outcome.artifacts,
       ...(data.error ? { error: data.error } : {}),
       ...(data.usage ? { usage: data.usage } : {}),
       ...(data.durationMs !== undefined ? { durationMs: data.durationMs } : {}),
@@ -262,7 +257,7 @@ function projectStandardEvent(raw, ctx = {}) {
       runId,
       turnId,
       seq,
-      status: TERMINAL_STATUS.ERROR,
+      status: data.delivery === 'unknown' ? TERMINAL_STATUS.UNKNOWN : TERMINAL_STATUS.ERROR,
       error: data.error || '执行失败',
       artifacts: [],
       timestamp,

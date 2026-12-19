@@ -1,4 +1,5 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { turnOutcome } = require('../conversation-state');
 const { atomicWriteJson } = require('./safe-fs');
 const MAX_TOOL_OUTPUT_BYTES = 32 * 1024;
 function stripMetaImages(input) {
@@ -216,7 +217,7 @@ function createRunStore({ dir, now = Date.now }) {
       else if (kind === 'done' || kind === 'error') {
         if (index.pending) state = 'running';
         else if (kind === 'error') state = payload.delivery === 'unknown' ? 'unknown' : 'failed';
-        else state = payload.isError ? 'failed' : payload.terminalInterrupted ? 'cancelled' : payload.terminalTakeover ? 'unknown' : 'completed';
+        else state = turnOutcome(payload).state;
       } else if (kind === 'stopped') state = 'cancelled';
       else if (kind === 'end' && !TERMINAL.has(state)) state = 'unknown';
       else if (event.startsWith('session.') && state === 'preparing') state = 'running';

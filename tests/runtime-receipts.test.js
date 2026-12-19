@@ -141,3 +141,89 @@ test('jobs.stop returns the asynchronous acknowledgement, not the promise', asyn
   } });
   assert.deepEqual(await call('stop'), { stopped:false, jobId:id });
 });
+
+const viewState = require('../conversation-state');
+const {createConversations} = require('../core/conversations');
+const {projectStandardEvent} = require('../core/standard-events');
+
+for (const [name, partial, extra, state, status, expected] of [
+  ['authoritative answer','progress',{finalText:'answer'},'completed','SUCCESS','answer'],
+  ['done only','',{finalText:'only'},'completed','SUCCESS','only'],
+  ['blank result','draft',{finalText:'  \n'},'completed','SUCCESS','draft'],
+  ['non-string','draft',{finalText:{value:'no'}},'completed','SUCCESS','draft'],
+  ['engine error','partial',{isError:true,finalText:'wrong'},'failed','ERROR','partial'],
+  ['error string','partial',{error:'failed',finalText:'wrong'},'failed','ERROR','partial'],
+  ['steer','partial',{interrupted:true,finalText:'wrong'},'cancelled','INTERRUPTED','partial'],
+  ['native interrupt','partial',{terminalInterrupted:true,finalText:'wrong'},'cancelled','CANCELED','partial'],
+  ['native takeover','partial',{terminalTakeover:true,finalText:'wrong'},'unknown','UNKNOWN','partial'],
+  ['lost receipt','partial',{delivery:'unknown',finalText:'wrong'},'unknown','UNKNOWN','partial'],
+]) test('turn result: '+name+' agrees across views, jobs, events, artifacts and restored checkpoints',async t=>{
+  const dir=fixture(t), runs=createRunStore({dir}), store=createConversations({dir});
+  const messageId='first-input', session='test-session', row=runs.begin({sessionId:session},{messageId});
+  const view=viewState.create(), journal=runs.journal(row.id);
+  store.put(session,{engine:'claude'});
+  const send=(kind,data)=>{
+    const payload={messageId,...data};
+    store.record(session,kind,payload);
+    journal.append(kind,payload);
+    viewState.apply(view,kind,payload);
+  };
+  send('input',{id:messageId,prompt:'check'});
+  send('turn',{id:messageId});
+  if(partial) send('text',{text:partial});
+  const data={messageId,replyArtifacts:['fixture'],...extra};
+  send('done',data);
+  const result=await request(dir,runs,row.id)('result',messageId);
+  const event=projectStandardEvent({event:'done',seq:4,data},{runId:row.id});
+  const saved=createConversations({dir}).get(session);
+  assert.equal(saved.messages.at(-1).role,'assistant');
+  assert.equal(saved.messages.at(-1).text,expected);
+  assert.equal(saved.state,state==='completed'?'completed':'interrupted');
+  assert.equal(view.text,expected);
+  assert.equal(view.phase==='已完成',state==='completed');
+  assert.equal(result.state,state);
+  assert.equal(result.text,expected);
+  assert.equal(result.turnStatus,status);
+  assert.equal(event.status,status);
+  assert.equal(event.response || partial,expected);
+  assert.deepEqual(result.artifacts,state==='completed'?['fixture']:[]);
+  assert.deepEqual(event.artifacts,result.artifacts);
+});
+
+test('turn result: interleaved messages preserve separate answers, caps and tool evidence on restart',async t=>{
+  const dir=fixture(t), runs=createRunStore({dir}), store=createConversations({dir});
+  const a='turn-001',b='turn-002',session='test-session',row=runs.begin({},{messageId:a});
+  const journal=runs.journal(row.id);
+  store.put(session,{engine:'claude'});
+  const send=(messageId,event,data={})=>{
+    const frame={messageId,...data};
+    store.record(session,event,frame);
+    journal.append(event,frame);
+  };
+  for(const id of [a,b]) send(id,'input',{id,prompt:'question'});
+  send(a,'text',{text:'x'.repeat(270000)});
+  for(let i=0;i<9;i++) send(b,'tool',{id:'t'+i,name:'Read',input:{private:true}});
+  send(b,'tool_result',{id:'t8',output:'private'});
+  send(a,'done',{finalText:'short'});
+  const get=request(dir,runs,row.id);
+  const first=await get('result',a);
+  assert.equal(first.text,'short'); assert.equal(first.truncated,false);
+  assert.equal(first.state,'running'); assert.equal(first.turnStatus,'SUCCESS');
+  const text='start'+'z'.repeat(280000)+'end';
+  send(b,'done',{finalText:text});
+  const second=await get('result',b);
+  assert.equal(second.text,text.slice(0,256*1024));assert.equal(second.truncated,true);
+  const messages=createConversations({dir}).get(session).messages.filter(m=>m.role==='assistant');
+  const one=messages.find(m=>m.id===a),two=messages.find(m=>m.id===b);
+  assert.equal(one.text,'short');assert.ok(!one.truncated);
+  assert.ok(two.truncated && two.text.length<=6000 && two.text.startsWith('start') && two.text.endsWith('end'));
+  assert.equal(two.tools.length,8);assert.equal(two.tools.at(-1).state,'done');
+  assert.ok(!JSON.stringify(two).includes('private'));
+});
+
+test('a lost delivery receipt remains unknown until the executor responds',()=>{
+  const view=viewState.create(),data={messageId:'input',error:'timeout',delivery:'unknown'};
+  viewState.apply(view,'error',data);
+  assert.equal(view.phase,'结果待核对');
+  assert.equal(projectStandardEvent({event:'error',data}).status,'UNKNOWN');
+});

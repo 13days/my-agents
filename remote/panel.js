@@ -4,7 +4,7 @@ const path = require('node:path');
 const { atomicWriteJson } = require('../core/safe-fs');
 const { PROTOCOL, operations, allowed, match } = require('./catalog');
 const { createAgentAccess, prepareRedemption, fail } = require('./access');
-const { sessionGroups, create: createView, apply: applyView } = require('../conversation-state');
+const { turnOutcome, sessionGroups, create: createView, apply: applyView } = require('../conversation-state');
 const { mapRunStateToStatus, projectStandardEvent, makeInitEvent } = require('../core/standard-events');
 
 const views = ['sessions','heartflow','im','proxy','commands','skills','agents','plugins','workflows','stats','connections','toolbox','capabilities','inspector','config','settings','guide'];
@@ -453,7 +453,7 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
       const id=query.messageId || row.messageId;
       if (id!==row.messageId && !row.messageIds?.includes(id) && !row.uncertainIds?.includes(id)) throw fail(404,'此任务没有该轮消息');
       let text='', artifacts=[], error=id===row.messageId ? row.error : undefined, truncated=false, finished=false;
-      let provisional = false;
+      let provisional = false, turnStatus;
       const max=256*1024;
       for await (const event of runs.eventRows(row.id)) {
         const data=event.data;
@@ -461,23 +461,25 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
         // A lost RPC reply is not a turn failure once the executor confirms it.
         // Keep the raw error in jobs.events but withdraw it from this result.
         if (provisional && ['input','turn','done'].includes(event.event)) {
-          provisional=false; finished=false; error=undefined; artifacts=[];
+          provisional=false; finished=false; turnStatus=undefined; error=undefined; artifacts=[];
         }
         if (event.event==='text' && typeof data.text==='string') {
           if (text.length+data.text.length>max) truncated=true;
           text+=data.text.slice(0,Math.max(0,max-text.length));
         }
         if (event.event==='done'||event.event==='error') {
-          if (event.event==='done' && typeof data.finalText==='string' && data.finalText && !data.isError && !data.interrupted) {
-            truncated = data.finalText.length > max;
-            text = data.finalText.slice(0, max);
+          const outcome = event.event==='done' ? turnOutcome(data) : null;
+          if (outcome?.finalText) {
+            truncated = outcome.finalText.length > max;
+            text = outcome.finalText.slice(0, max);
           }
           provisional=event.event==='error' && data.delivery==='unknown';
-          finished=true;error=data.error||error;artifacts=data.replyArtifacts||[];
+          turnStatus=mapRunStateToStatus(outcome?.state || 'failed',data);
+          finished=true;error=data.error||error;artifacts=outcome?.artifacts || [];
         }
       }
       const delivery = row.uncertainIds?.includes(id) ? 'unknown' : id === row.messageId && !row.uncertainIds?.length ? row.delivery : undefined;
-      return reply(200,{...receipt(row),messageId:id,delivery,finished,text,artifacts,error,truncated});
+      return reply(200,{...receipt(row),messageId:id,delivery,finished,turnStatus,text,artifacts,error,truncated});
     }
     if (op.name==='jobs.input') {
       if (!row.sessionId || manager.current(row.sessionId)?.job.meta.jobId!==row.id) throw fail(409,'任务已结束或已被另一轮取代');
