@@ -167,3 +167,19 @@ test('native history keeps task receipts by matching tool id without reverting a
   assert.equal(tools[1].task.state,'failed');
   assert.equal(tools[2].task,undefined);
 });
+
+test('native refresh only fills absent timing for unambiguous, unchanged replies',async()=>{
+  const previous = (id,text) => ({...answer(text),tools:[{id,name:'Read'}],timestamp:'2020-01-01',durationMs:70});
+  const s=setup([user('q'),previous('a','one'),previous('b','two'),previous('c','three'),
+    previous('d','four'),previous('d','four')]);
+  const next = (id,text) => ({...answer(text),tools:[{id,name:'Read'}]});
+  s.incoming({messages:[user('q'),next('a','one'),next('b','edited'),{...next('c','three'),durationMs:0,timestamp:'2020-02-01'},next('d','four')],revision:'new'});
+  await s.next();
+  const [,one,two,three,four]=s.view.messages;
+  assert.equal(one.durationMs,70);
+  assert.equal(one.timestamp,'2020-01-01');
+  assert.equal(two.durationMs,undefined);
+  assert.equal(three.durationMs,0);
+  assert.equal(three.timestamp,'2020-02-01');
+  assert.equal(four.durationMs,undefined);
+});

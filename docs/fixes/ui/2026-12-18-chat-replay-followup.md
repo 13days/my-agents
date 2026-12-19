@@ -15,3 +15,7 @@
 ## 回归与防复发
 
 修复前[回放测试](../../../tests/chat-delivery.test.js)只得到首段，[历史测试](../../../tests/chat-history-follow.test.js)丢失回执。[浏览器测试](../../../tests/chat-progress.test.js)分两次送达事件，核对第一次绘制、耗时、工具数、历史替换后的任务完成通知。配置 Playwright 和 CHAT_WINDOW_CHROME 后运行 `node --test --test-concurrency=4 tests/chat*.test.js tests/{reply-tasks,session-history,claude-relay-message,session-history-recovery}.test.js`，165 项通过。未在用户原会话写入或重发测试消息。
+
+## 后续处置
+
+- 2026-12-19 · 本地验证通过。macOS CI 刷新过快时耗时消失。此前只在原生历史替换前断言 1 分 10 秒，未发现替换后记录没有耗时。将断言移至确认版本刷新后可稳定复现。仅对唯一工具 ID、同名工具、同一正文的助手回复补齐缺失的时间与耗时，原生明确的值优先。浏览器重开及历史回归通过，并检查同 ID 多次出现、正文变化、原生耗时为零。未按正文单独匹配无工具记录。

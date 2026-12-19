@@ -154,10 +154,9 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
   });
   await reply.waitFor();
   assert.match(await reply.innerText(),/^initial\s+extra$/);
-  await page.locator('.assistant .chat-message-meta').scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>chatView.followRevision==='latest');
   assert.match(await page.locator('.assistant .chat-message-meta').innerText(),/1分10秒/);
   assert.equal(await page.locator('.chat-tool').count(),2);
-  await page.waitForFunction(()=>chatView.followRevision==='latest');
   assert.match(await page.locator('.reply-tasks > summary').innerText(),/执行中/);
   await page.evaluate(()=>pushData('status',{kind:'background_task',id:'work',toolId:'a',state:'completed'}));
   await page.waitForFunction(()=>document.querySelector('.reply-tasks > summary')?.innerText.includes('已完成'));

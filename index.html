@@ -6381,15 +6381,21 @@ function appendChatHistory(parent, messages, previous = 0) {
 function mergeFollowedMessages(current, incoming) {
   // The native transcript may omit background receipts emitted only on SSE.
   // Match exact calls within this session, never a prompt, name or row offset.
-  const receipts = new Map();
+  const calls = new Map();
   for (const message of current) for (const tool of message.tools || []) {
-    if (tool.id && tool.task) receipts.set(tool.id,tool);
+    if (tool.id) calls.set(tool.id, calls.has(tool.id) ? null : {message,tool});
   }
   for (const message of incoming) for (const tool of message.tools || []) {
-    const prior = receipts.get(tool.id);
-    if (!prior || prior.name !== tool.name || (tool.task?.id && tool.task.id !== prior.task.id)) continue;
+    const prior = calls.get(tool.id);
+    if (!prior || prior.tool.name !== tool.name) continue;
+    if (message.role === 'assistant' && prior.message.role === 'assistant' && message.text === prior.message.text) {
+      message.durationMs ??= prior.message.durationMs;
+      message.timestamp ??= prior.message.timestamp;
+    }
+    const task = prior.tool.task;
+    if (!task || (tool.task?.id && tool.task.id !== task.id)) continue;
     if (!tool.task || (['started','receipt','unknown'].includes(tool.task.state) &&
-        ['running','completed','failed','cancelled','timed_out'].includes(prior.task.state))) tool.task = prior.task;
+        ['running','completed','failed','cancelled','timed_out'].includes(task.state))) tool.task = task;
   }
   // Keep explicitly loaded older history. Prefer a user boundary: an assistant
   // message can grow or acquire tools while its CLI turn is still running.

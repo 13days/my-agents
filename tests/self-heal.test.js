@@ -39,7 +39,7 @@ function cluster({ failOn = '' } = {}) {
     const root = tmp(id); fs.rmSync(root, { recursive: true }); sh(os.tmpdir(), 'clone', '-q', origin, root);
     const dir = tmp(id + '-data');
     const node = nodes[id] = { id, root, dir, restarts: 0 };
-    node.updater = createNodeUpdater({ dir, root, busy: () => [], connected: () => true, confirmMs: 30, pollMs: 5,
+    node.updater = createNodeUpdater({ dir, root, busy: () => [], connected: () => true, log:{}, confirmMs: 30, pollMs: 5,
       restart: async () => {
         node.restarts++;
         // Simulated restart: the boot guard runs, then the new process watches its own boot.

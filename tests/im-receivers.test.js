@@ -7,6 +7,7 @@ async function until(fn, timeout = 2500) {
   const end = Date.now() + timeout;
   while (!await fn()) { if (Date.now() > end) assert.fail('Timed out: ' + fn); await sleep(10); }
 }
+const testLeaseMs = 650;
 async function fixture(t, { legacy, witness, stable = 85 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'im-lease-'));
   const ids = ['a','b','c'], members = ids.map(id => ({ id, label: id.toUpperCase(), witness: id === witness }));
@@ -41,7 +42,7 @@ async function fixture(t, { legacy, witness, stable = 85 } = {}) {
     };
     const gateway = { stop() {}, start() {}, channels: legacy === id ? undefined : channels };
     nodes[id] = createCluster({ dir: dir(id), config: { members, nodeId: id }, gateway, network,
-      heartbeatMs: 25, electionMinMs: 60000, leaseMs: 250, receiverStableMs: stable,
+      heartbeatMs: 25, electionMinMs: 60000, leaseMs: testLeaseMs, receiverStableMs: stable,
       now: () => Date.now() + (id === 'b' ? 86400000 : 0), log: { warn() {} } });
     await nodes[id].start();
   };
@@ -72,7 +73,7 @@ test('partial updates on any panel; independent receivers, stability, drain, no 
   assert.deepEqual((await c.imReceivers()).active, { feishu:'b', wecom:'c' });
   gateways.b.feishu.held = true;
   await a.imReceivers({ feishu: 'a' });
-  await sleep(330);
+  await sleep(testLeaseMs + 80);
   assert.deepEqual(active('feishu'), ['b'], 'busy receiver renews instead of losing the response');
   gateways.b.feishu.held = false;
   await until(() => a.canReceive('feishu'));
@@ -145,7 +146,8 @@ test('lost grant ACK, delayed grant, quorum loss, and coordinator restart cannot
   isolate('b');
   await until(() => active('feishu').length === 0);
   await assert.rejects(handlers.b['cluster.imLease']('a',old));
-  await sleep(100); await nodes.c.campaign(); await until(() => nodes.c.canStart());
+  // A restarted voter may still hold a promise after the channel lease expires.
+  await until(async () => { await nodes.c.campaign(); return nodes.c.canStart(); });
   assert.deepEqual(active('feishu'), ['c']);
   isolate('c'); await until(() => active('feishu').length === 0 && active('wecom').length === 0);
   await assert.rejects(nodes.c.imReceivers({ feishu:'a' }));

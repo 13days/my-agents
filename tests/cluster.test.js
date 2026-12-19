@@ -4,6 +4,18 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const { createCluster } = require('../core/cluster');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(check, description) {
+  const deadline = Date.now() + 4000;
+  while (!check()) {
+    if (Date.now() >= deadline) assert.fail('Timed out: '+description);
+    await sleep(10);
+  }
+}
+async function startAndElect(f) {
+  const nodes = Object.values(f.clusters);
+  await Promise.all(nodes.map(c => c.start()));
+  await until(() => nodes.some(c => c.canStart()) && Object.values(f.gateways).some(g => g.active), 'majority election');
+}
 function mesh(ids) {
   const handlers = new Map(ids.map(id => [id, new Map()]));
   const blocked = new Set(), dropped = new Set();
@@ -120,7 +132,7 @@ test('explicit handoff releases a larger quorum only after fencing the old leade
 test('three voters elect exactly one Feishu gateway leader', async t => {
   const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(260);
+  await startAndElect(f);
   assert.equal(Object.values(f.gateways).filter(g => g.active).length, 1);
   assert.equal(Object.values(f.clusters).filter(c => c.status().role === 'leader').length, 1);
 });
@@ -128,10 +140,10 @@ test('three voters elect exactly one Feishu gateway leader', async t => {
 test('minority partition is fenced while majority keeps one leader', async t => {
   const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(220);
+  await startAndElect(f);
   const leader = Object.keys(f.clusters).find(id => f.clusters[id].status().role === 'leader');
   for (const other of Object.keys(f.clusters).filter(id => id !== leader)) f.networks[leader].block(other);
-  await sleep(260);
+  await until(() => !f.gateways[leader].active && Object.values(f.gateways).some(g=>g.active),'partition failover');
   assert.equal(f.gateways[leader].active, false, 'isolated old leader is fenced');
   assert.equal(Object.values(f.gateways).filter(g => g.active).length, 1, 'majority elects one replacement');
 });
@@ -139,7 +151,7 @@ test('minority partition is fenced while majority keeps one leader', async t => 
 test('two panels without a witness do not advertise automatic failover', async t => {
   const f = fixture([{ id: 'a' }, { id: 'b' }]);
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(180);
+  await startAndElect(f);
   assert.equal(f.clusters.a.status().automaticFailover.enabled, false);
   f.networks.a.block('b'); await sleep(220);
   assert.equal(Object.values(f.gateways).filter(g => g.active).length, 0);
@@ -148,7 +160,7 @@ test('two panels without a witness do not advertise automatic failover', async t
 test('two panels plus witness keep automatic failover and witness never starts gateway', async t => {
   const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'w', witness: true }]);
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(220);
+  await startAndElect(f);
   assert.equal(f.clusters.a.status().automaticFailover.enabled, true);
   assert.equal(f.gateways.w.starts, 0);
 });
@@ -158,14 +170,15 @@ test('the leader replicates versioned Feishu state and conversation tags', async
   const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
   for (const dir of Object.values(f.dirs)) { fs.writeFileSync(path.join(dir, 'panel-feishu.json'), '{"enabled":true}'); fs.writeFileSync(path.join(dir, 'panel-feishu-state.json'), '{"bindings":{}}'); }
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(220);
+  await startAndElect(f);
   const leader = Object.keys(f.clusters).find(id => f.clusters[id].status().role === 'leader');
   fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), '{"bindings":{"topic":{"id":"s"}}}');
   const labels = require('../core/session-tags').createSessionTags;
   const catalog = labels(f.dirs[leader]).apply({ action:'create', name:'产品需求', sessions:['test-session'] });
   const favorites = dir => require('../core/session-pins').createSessionPins(dir,'favorite');
   const folders = favorites(f.dirs[leader]).edit({action:'create',name:'开发',sessions:['test-session']});
-  await sleep(140);
+  await until(() => Object.keys(f.clusters).every(id => labels(f.dirs[id]).read().tags.length &&
+    fs.readFileSync(path.join(f.dirs[id], 'panel-feishu-state.json'), 'utf8').includes('topic')), 'replicated labels and bindings');
   for (const id of Object.keys(f.clusters).filter(id => id !== leader)) {
     assert.deepEqual(favorites(f.dirs[id]).snapshot(),folders);
     assert.match(fs.readFileSync(path.join(f.dirs[id], 'panel-feishu-state.json'), 'utf8'), /topic/);
@@ -175,10 +188,18 @@ test('the leader replicates versioned Feishu state and conversation tags', async
 
 
 test('a stale member with a high term rejoins without preventing the freshest majority from electing', async t => {
-  const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }], { a: { term: 100, votedFor: 'a', snapshotIndex: 0 }, b: { term: 3, snapshotIndex: 22 }, c: { term: 3, snapshotIndex: 22 } });
+  const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }], { a: { term: 100, votedFor: 'a', snapshotIndex: 0 }, b: { term: 3, snapshotIndex: 22 }, c: { term: 3, snapshotIndex: 22 } }, {}, {electionMinMs:60000,heartbeatMs:60000,leaseMs:10000});
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
   await Promise.all(Object.values(f.clusters).map(c => c.start()));
-  await sleep(700);
+  // Test the stale pre-vote before a snapshot can catch a up. After
+  // replication it is a legitimate candidate in any later election.
+  await f.clusters.a.campaign();
+  assert.equal(f.clusters.a.canStart(),false);
+  assert.equal(f.gateways.a.starts,0);
+  await f.clusters.b.campaign(); // observes the higher term
+  assert.equal(f.clusters.b.status().term,100);
+  await f.clusters.b.campaign();
+  assert.ok(f.clusters.b.canStart());
   const leaders = Object.values(f.clusters).filter(c => c.status().role === 'leader');
   assert.equal(leaders.length, 1);
   assert.notEqual(leaders[0].status().nodeId, 'a');
@@ -189,11 +210,11 @@ test('a stale member with a high term rejoins without preventing the freshest ma
 for (const jump of [-60000, 60000]) test(`wall clock jump ${jump}ms cannot keep an isolated gateway leader alive`, async t => {
   const clocks = {}, f = fixture([{id:'a'},{id:'b'},{id:'c'}], {}, clocks);
   t.after(async () => { await Promise.all(Object.values(f.clusters).map(c => c.stop())); for (const dir of Object.values(f.dirs)) fs.rmSync(dir,{recursive:true,force:true}); });
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(220);
+  await startAndElect(f);
   const leader = Object.keys(f.clusters).find(id => f.clusters[id].status().role === 'leader'); assert.ok(leader);
   clocks[leader] = jump;
   for (const other of Object.keys(f.clusters).filter(id => id !== leader)) f.networks[leader].block(other);
-  await sleep(300);
+  await until(() => !f.gateways[leader].active && Object.values(f.gateways).some(g=>g.active),'wall clock failover');
   assert.equal(f.gateways[leader].active, false);
   assert.equal(Object.values(f.gateways).filter(g => g.active).length, 1);
   assert.equal(f.clusters[leader].canStart(), false);
@@ -202,7 +223,7 @@ for (const jump of [-60000, 60000]) test(`wall clock jump ${jump}ms cannot keep 
 test('a leadership transfer makes the requested node the leader, not whoever wins a later election', async t => {
   const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(260);
+  await startAndElect(f);
   for (let round = 0; round < 6; round++) {
     const leader = Object.keys(f.clusters).find(id => f.clusters[id].status().role === 'leader');
     const target = Object.keys(f.clusters).filter(id => id !== leader)[round % 2];
@@ -210,11 +231,11 @@ test('a leadership transfer makes the requested node the leader, not whoever win
     // Routine snapshot pushes to the target are slow/lost, so it is a version behind the leader.
     f.networks[target].drop('cluster.snapshot');
     fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), JSON.stringify({ round, at: Date.now() }));
-    await sleep(70);
+    await until(()=>f.clusters[target].status().snapshotIndex < f.clusters[leader].status().snapshotIndex,'snapshot lag');
     assert.ok(f.clusters[target].status().snapshotIndex < f.clusters[leader].status().snapshotIndex, 'target lags');
     f.networks[target].drop('cluster.snapshot', false);
     await f.clusters[leader].transfer(target);
-    for (let i = 0; i < 40 && f.clusters[target].status().role !== 'leader'; i++) await sleep(10);
+    await until(()=>f.clusters[target].canStart() && f.gateways[target].active,'handoff to '+target);
     assert.equal(f.clusters[target].status().role, 'leader', `round ${round}: ${leader} -> ${target}`);
     await sleep(80);
     assert.equal(Object.values(f.gateways).filter(g => g.active).length, 1, 'exactly one gateway');
@@ -225,7 +246,7 @@ test('a leadership transfer makes the requested node the leader, not whoever win
 test('a leader on a slow link keeps its lease when one follower is down', async t => {
   const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }], {}, {}, { leaseMs: 600 });
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(600);
+  await startAndElect(f);
   const leader = Object.keys(f.clusters).find(id => f.clusters[id].status().role === 'leader');
   const [down, slow] = Object.keys(f.clusters).filter(id => id !== leader);
   f.networks[leader].block(down);
@@ -304,17 +325,18 @@ test('every member learns which panel holds a live session, and ownership follow
   const ids = spec.map(x => x.id), networks = mesh(ids), clusters = {};
   for (const member of spec) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), `cluster-own-${member.id}-`));
-    clusters[member.id] = createCluster({ dir, config: { clusterId: 'c', nodeId: member.id, members: spec }, network: networks[member.id], gateway: { async start() {}, async stop() {} }, ownedSessions: () => owned[member.id], heartbeatMs: 30, electionMinMs: 60, leaseMs: 100, random: () => ids.indexOf(member.id) / 10 });
+    clusters[member.id] = createCluster({ dir, config: { clusterId: 'c', nodeId: member.id, members: spec }, network: networks[member.id], gateway: { async start() {}, async stop() {} }, ownedSessions: () => owned[member.id], heartbeatMs: 30, electionMinMs: 60000, leaseMs: 3000, random: () => ids.indexOf(member.id) / 10 });
   }
   t.after(() => Promise.all(Object.values(clusters).map(c => c.stop())));
-  await Promise.all(Object.values(clusters).map(c => c.start())); await sleep(260);
+  await Promise.all(Object.values(clusters).map(c => c.start())); await clusters.a.campaign();
+  assert.ok(clusters.a.canStart());
   const leader = ids.find(id => clusters[id].status().role === 'leader');
   const follower = ids.find(id => id !== leader), other = ids.find(id => id !== leader && id !== follower);
   owned[follower] = ['s1']; owned[leader] = ['s2'];
-  await sleep(150);
+  await until(()=>ids.every(id => clusters[id].ownerOf('s1') === follower && clusters[id].ownerOf('s2') === leader),'initial session owners');
   for (const id of ids) { assert.equal(clusters[id].ownerOf('s1'), follower, id); assert.equal(clusters[id].ownerOf('s2'), leader, id); }
   assert.equal(clusters[other].ownerOf('nope'), '');
   owned[follower] = []; owned[other] = ['s1'];
-  await sleep(150);
+  await until(()=>ids.every(id => clusters[id].ownerOf('s1') === other),'new session owner');
   for (const id of ids) assert.equal(clusters[id].ownerOf('s1'), other, id);
 });
