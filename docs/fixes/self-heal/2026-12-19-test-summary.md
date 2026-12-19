@@ -15,3 +15,7 @@
 ## 回归与防复发
 
 [回归](../../../tests/self-heal.test.js)先复现 TAP 下 total 为零，再验证两种 reporter、ANSI、残缺摘要、全跳过、取消、失败和非零退出。运行 `node --test --test-concurrency=2 tests/{self-heal,cluster-peer,cluster,rpc-chunks,im-receivers}.test.js` 通过 56 项，`npm run test:package` 通过。跨系统结果以对应提交的 Actions 为准。回滚时须暂停依赖不可靠汇总的审批。
+
+## 后续处置
+
+- 2026-12-19 · 首轮 CI 在 ubuntu-latest 安装浏览器时报告 Playwright does not support chromium on ubuntu26.04-x64。更新到支持该平台的 1.66.1 并保留浏览器必跑条件。通过 `playwright install --dry-run chromium --no-shell` 检查安装参数，实际安装和执行由四组 CI 复核。

@@ -23,7 +23,7 @@ jobs:
       - name: Enable real browser tests
         run: |
           tools="$RUNNER_TEMP/browser"
-          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund playwright@1.58.2
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund playwright@1.66.1
           export NODE_PATH="$tools/node_modules"
           "$tools/node_modules/.bin/playwright" install chromium --no-shell
           chrome=$(node -p 'require("playwright").chromium.executablePath()')
