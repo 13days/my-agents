@@ -14,6 +14,6 @@
 | `data/` | 存储、历史、索引与迁移 | [Codex 续接历史线程内存耗尽](data/2026-12-18-codex-history-heap.md) |
 | `access/` | 身份认证、授权与隔离 | [配对入口 502、ECONNREFUSED 只报最后一项](access/2026-12-18-paired-discovery-errors.md) |
 | `ops/` | 安装、配置、部署、升级与回滚 | — |
-| `self-heal/` | 故障识别、自愈代理、验证与审批 | [旧修复经验难检索](self-heal/2026-12-18-fix-history.md) |
+| `self-heal/` | 故障识别、自愈代理、验证与审批 | [Node TAP 汇总误报 fix_failed](self-heal/2026-12-19-test-summary.md) · [旧修复经验难检索](self-heal/2026-12-18-fix-history.md) |
 
 自愈代理修复的业务问题也按业务根因分类；只有自愈机制本身的问题才归 `self-heal/`。历史案例记录当时的方案，以当前代码和测试为准。

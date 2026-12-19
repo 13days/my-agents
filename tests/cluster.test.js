@@ -259,7 +259,7 @@ test('a slow follower receives one snapshot transfer at a time instead of a new 
 });
 
 test('codec-2 followers receive compressed deltas and recover with a full snapshot after local drift', async t => {
-  const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+  const f = fixture([{ id: 'a' }, { id: 'b' }, { id: 'c' }], {}, {}, {electionMinMs:60000, leaseMs:5000});
   const pushes = [];
   for (const id of ['a', 'b', 'c']) {
     const original = f.networks[id].call.bind(f.networks[id]);
@@ -273,19 +273,28 @@ test('codec-2 followers receive compressed deltas and recover with a full snapsh
   }
   t.after(() => Promise.all(Object.values(f.clusters).map(c => c.stop())));
   for (const dir of Object.values(f.dirs)) { fs.writeFileSync(path.join(dir, 'panel-feishu.json'), '{"enabled":true}'); fs.writeFileSync(path.join(dir, 'panel-feishu-state.json'), '{"n":0}'); }
-  await Promise.all(Object.values(f.clusters).map(c => c.start())); await sleep(220);
+  await Promise.all(Object.values(f.clusters).map(c => c.start())); await f.clusters.a.campaign();
   const leader = Object.keys(f.clusters).find(id => f.clusters[id].status().role === 'leader');
   const follower = Object.keys(f.clusters).find(id => id !== leader);
-  fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), '{"n":1}'); await sleep(150);
+  const replicate = async n => {
+    const payload = JSON.stringify({n}), file = 'panel-feishu-state.json';
+    fs.writeFileSync(path.join(f.dirs[leader], file), payload);
+    const until = Date.now() + 3000;
+    while (fs.readFileSync(path.join(f.dirs[follower], file), 'utf8') !== payload) {
+      assert.ok(Date.now() < until, 'follower did not apply snapshot ' + n);
+      await sleep(10);
+    }
+  };
+  await replicate(1);
   pushes.length = 0;
-  fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), '{"n":2}'); await sleep(150);
+  await replicate(2);
   const later = pushes.filter(p => p.to === follower);
   assert.ok(later.length >= 1, 'a delta was pushed');
   assert.deepEqual(later[0].changed, ['panel-feishu-state.json']);
   assert.equal(fs.readFileSync(path.join(f.dirs[follower], 'panel-feishu-state.json'), 'utf8'), '{"n":2}');
   // A follower file that drifted locally cannot be reconstructed; the leader falls back to sending every file.
   fs.writeFileSync(path.join(f.dirs[follower], 'panel-feishu.json'), '{"enabled":false}');
-  fs.writeFileSync(path.join(f.dirs[leader], 'panel-feishu-state.json'), '{"n":3}'); await sleep(250);
+  await replicate(3);
   assert.equal(fs.readFileSync(path.join(f.dirs[follower], 'panel-feishu-state.json'), 'utf8'), '{"n":3}');
   assert.equal(fs.readFileSync(path.join(f.dirs[follower], 'panel-feishu.json'), 'utf8'), '{"enabled":true}');
 });

@@ -27,6 +27,18 @@ async function freePort() {
     execFileSync('npm', ['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd, stdio: 'pipe', timeout: 180000 });
     const port = await freePort(), proxy = await freePort();
     const isolated = path.join(temp, 'home'); fs.mkdirSync(isolated);
+    // Run the packed lifecycle script without installing IM binaries into the
+    // developer's home or exercising third-party package lifecycle scripts.
+    const bin = path.join(isolated, '.local', 'bin');
+    fs.mkdirSync(bin, { recursive:true });
+    const marker = path.join(isolated, 'probed');
+    for (const tool of ['lark-cli','wecom-cli']) {
+      fs.writeFileSync(path.join(bin,tool), '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\necho "'+tool+'" >> "$HOME/probed"\n', {mode:0o755});
+    }
+    execFileSync('npm', ['run','postinstall'], {cwd,timeout:20000,env:{
+      ...process.env, HOME:isolated, PATH:bin + path.delimiter + process.env.PATH, npm_config_offline:'true',
+    }});
+    assert.deepEqual(fs.readFileSync(marker,'utf8').trim().split('\n').sort(), ['lark-cli','wecom-cli']);
     child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env,
       HOME: isolated, MY_AGENTS_HOME: path.join(isolated, 'panel'), CLAUDE_DIR: path.join(isolated, 'claude'),
       CODEX_HOME: path.join(isolated, 'codex'), AGENTS_HOME: path.join(isolated, 'agents'),

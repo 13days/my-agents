@@ -14,8 +14,23 @@ const literal = content => ({ tag: 'div', text: { tag: 'plain_text', content: St
 const ACTIVE = ['preparing', 'fixing', 'testing'];
 
 function parseTests(output) {
-  const pick = re => Number((output.match(re) || [])[1] || 0);
-  return { total: pick(/ℹ tests (\d+)/), pass: pick(/ℹ pass (\d+)/), fail: pick(/ℹ fail (\d+)/) };
+  // Node 22 defaults to TAP off a TTY. Newer Node versions default to spec.
+  // Only consume the last top-level summary, never nested suite diagnostics.
+  let counts = {};
+  for (const line of require('node:util').stripVTControlCharacters(output).split(/\r?\n/)) {
+    const match = /^(?:#|ℹ) (tests|pass|fail|cancelled|skipped|todo) (\d+)\s*$/.exec(line);
+    if (!match) continue;
+    const [,key,value] = match;
+    if (key === 'tests') counts = { total:Number(value) };
+    else if (counts.total !== undefined && (Number(value) || key === 'pass' || key === 'fail')) counts[key] = Number(value);
+  }
+  return counts;
+}
+
+function testsPassed(counts, exitedCleanly) {
+  const { total, pass, fail, cancelled = 0, skipped = 0, todo = 0 } = counts;
+  return exitedCleanly && Number.isSafeInteger(total) && pass > 0 && fail === 0 &&
+    cancelled === 0 && pass + skipped + todo === total;
 }
 
 function fixPrompt(item, { branch, base, runbook }) {
@@ -45,7 +60,7 @@ function fixCard({ fix, item, owner, coordinator }) {
   const status = { proposed: '待你批准', analyzed: '判断为非代码问题', fix_failed: '修复未通过测试', conflict: '需要人工合并', deploying: '正在上线', deployed: '已上线', rejected: '已驳回', failed: '上线失败' }[fix.status] || fix.status;
   const elements = [literal(`故障：${item.message.slice(0, 300)}\n出现 ${item.count} 次 · 来源 ${item.source}`)];
   if (fix.summary) elements.push(literal(fix.summary.slice(0, 1800)));
-  if (fix.tests) elements.push(literal(`我重新跑了全部测试：${fix.tests.pass}/${fix.tests.total} 通过${fix.tests.fail ? `，${fix.tests.fail} 个失败` : ''}`));
+  if (fix.tests) elements.push(literal(`我重新跑了全部测试：${fix.tests.pass ?? 0}/${fix.tests.total ?? 0} 通过${fix.tests.fail ? `，${fix.tests.fail} 个失败` : ''}`));
   if (fix.diffstat) elements.push(collapse('改动的文件', [literal(fix.diffstat.slice(0, 2500))]));
   if (fix.error) elements.push(literal(fix.error.slice(0, 1500)));
   if (fix.progress?.length) elements.push(literal(fix.progress.slice(-6).join('\n')));
@@ -129,14 +144,14 @@ function createFixer({ dir, root, incidents, config, startTask, waitTask, notify
   }
 
   async function verify(record, item) {
-    let output = '';
-    try { output = await run(record.worktree, 'npm', ['test'], testTimeout); }
+    let output = '', exitedCleanly = false;
+    try { output = await run(record.worktree, 'npm', ['test'], testTimeout); exitedCleanly = true; }
     catch (error) { output = error.message; }
     const tests = parseTests(output);
     const head = await git(record.worktree, ['rev-parse', 'HEAD']);
     const diffstat = await git(record.worktree, ['diff', '--stat', `${record.base}..HEAD`]).catch(() => '');
-    if (!tests.total || tests.fail) {
-      set(record, { status: 'fix_failed', tests, head, diffstat, error: '测试未全部通过：\n' + output.split('\n').filter(l => /^✖|not ok|Error/.test(l)).slice(0, 15).join('\n') });
+    if (!testsPassed(tests, exitedCleanly)) {
+      set(record, { status: 'fix_failed', tests, head, diffstat, error: '测试未全部通过：\n' + (output.split('\n').filter(l => /^✖|not ok|Error/.test(l)).slice(0, 15).join('\n') || '测试进程异常或汇总缺失，请检查测试输出') });
       incidents.update(item.id, { status: 'open', attempts: [...(item.attempts || []), { at: now(), status: 'fix_failed', summary: record.summary }] });
     } else {
       set(record, { status: 'proposed', tests, head, diffstat, error: '' });
@@ -204,4 +219,4 @@ function createFixer({ dir, root, incidents, config, startTask, waitTask, notify
   return { consider, fix, review, onRollout, isFixerSession: id => sessions.has(id), list: () => Object.values(fixes).sort((a, b) => b.createdAt - a.createdAt), get: id => fixes[id] || null };
 }
 
-module.exports = { createFixer, fixPrompt, fixCard, parseTests };
+module.exports = { createFixer, fixPrompt, fixCard, parseTests, testsPassed };

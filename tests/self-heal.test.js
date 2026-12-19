@@ -244,3 +244,22 @@ test('an agent that decides the failure is external leaves no branch behind', as
   assert.equal(sh(root, 'branch', '--list', 'selfheal/*'), '');
   assert.deepEqual(parseTests('ℹ tests 5\nℹ pass 4\nℹ fail 1'), { total: 5, pass: 4, fail: 1 });
 });
+
+test('self-heal reads actual TAP and spec summaries and ignores nested and colored output', () => {
+  const { testsPassed } = require('../core/self-heal/fixer');
+  for (const reporter of ['tap','spec']) {
+    const output = execFileSync(process.execPath, ['--test','--test-reporter='+reporter,path.join(__dirname,'session-reference.test.js')], { encoding:'utf8',env:{...process.env,NODE_TEST_CONTEXT:undefined} });
+    const counts = parseTests('# pass 999\n'+output);
+    assert.ok(counts.total > 0);
+    assert.equal(counts.total,counts.pass);
+    assert.equal(testsPassed(counts, true), true);
+    assert.equal(testsPassed(counts, false), false, 'a nonzero exit must override any summary');
+  }
+  assert.deepEqual(parseTests('  # tests 9\n# tests 3\r\n# pass 2\r\n# fail 1\r\n'),{total:3,pass:2,fail:1});
+  assert.deepEqual(parseTests('\x1b[33mℹ tests 2\x1b[0m\nℹ pass 2\nℹ fail 0'),{total:2,pass:2,fail:0});
+  for(const s of ['# tests 1\n# pass 1','# tests 1\n# pass 0\n# fail 0\n# skipped 1',
+    '# tests 1\n# pass 1\n# fail 0\n# cancelled 1', '# tests 2\n# pass 1\n# fail 1','no summary']) {
+    assert.equal(testsPassed(parseTests(s), true),false,s);
+  }
+  assert.equal(testsPassed(parseTests('# tests 2\n# pass 1\n# fail 0\n# skipped 1'), true),true);
+});

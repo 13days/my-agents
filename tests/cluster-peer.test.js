@@ -304,8 +304,20 @@ test('a stalled RPC link with a live socket uses one trusted read hop and redial
   }
   assert.equal(writes,0);
   assert.equal(await a.recoverRead('b',direct,params.method,params.params),'c/project');
-  await until(()=>a.peer('b') && a.peer('b')!==direct);
-  assert.equal(await a.call('b','host.resolveDir',params.params),'a/project');
+  // Both peers dial after a reset. A provisional socket can be discarded
+  // during hello. Confirm the winning link with a read, never retry a write.
+  await until(async () => {
+    const current = a.peer('b');
+    if (!current || current === direct) return false;
+    try {
+      const result = await current.call('host.resolveDir',params.params,{timeout:300});
+      return current === a.peer('b') && result === 'a/project';
+    } catch (error) {
+      if (error.code !== 'NODE_DISCONNECTED') throw error;
+      return false;
+    }
+  });
+  assert.equal(writes,0);
   assert.equal(a.status().find(r=>r.id==='b').control.lastVia,'c');
 });
 

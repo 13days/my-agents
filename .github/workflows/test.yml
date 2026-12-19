@@ -7,16 +7,28 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [22, 24]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - run: npm install --ignore-scripts --package-lock=false
-      - run: npm test
+      - run: npm ci --ignore-scripts
+      - name: Enable real browser tests
+        run: |
+          tools="$RUNNER_TEMP/browser"
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund playwright@1.58.2
+          export NODE_PATH="$tools/node_modules"
+          "$tools/node_modules/.bin/playwright" install chromium --no-shell
+          chrome=$(node -p 'require("playwright").chromium.executablePath()')
+          test -x "$chrome"
+          echo "NODE_PATH=$NODE_PATH" >> "$GITHUB_ENV"
+          echo "CHAT_WINDOW_CHROME=$chrome" >> "$GITHUB_ENV"
+      - run: node --test --test-concurrency=2 tests/*.test.js
       - run: npm run test:package
