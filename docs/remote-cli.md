@@ -164,7 +164,7 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 例如 `my-agents remote catalog tags`，再运行 `my-agents remote describe tags.edit`。GET 命令把命名参数作为查询条件，其他命令作为 JSON 字段。复杂对象或数组可通过 `--data @request.json` 或 `--data -` 传入。写操作中的查询参数用 `--query engine=codex`。JSON 默认输出到 stdout，流式订阅使用原生 SSE。
 
-`remote panel views` 返回可打开的网页路径，包括远程接入下的 `im.feishu`、`im.wecom`、`im.agents` 和 `im.devices`。这些路径可与 `whoami` 的面板地址组合。运行 `my-agents remote panel themes` 可查看该面板实际安装的主题、各语言名称和明暗模式。`palette: true` 表示该主题使用公共配色规则。可选字段 `preview` 按顺序提供背景、侧栏、文字和强调色。网页「显示 → 主题」画廊中，点击缩略图即可切换，也可以用 Tab 聚焦当前主题后按方向键选择。选择「跟随系统」可恢复自动切换。
+`remote panel views` 返回可打开的网页路径，包括远程接入下的 `im.feishu`、`im.wecom`、`im.agents` 和 `im.devices`。这些路径可与 `whoami` 的面板地址组合。运行 `my-agents remote panel themes` 可查看该面板实际安装的主题、各语言名称和明暗模式。`palette: true` 表示该主题使用公共配色规则。可选字段 `preview` 按顺序提供背景、侧栏、文字和强调色。网页「外观 → 主题」画廊中，点击缩略图即可切换，也可以用 Tab 聚焦当前主题后按方向键选择。选择「跟随系统」可恢复自动切换。
 
 读取最新消息时可传 `pending=1`，通过 `queuedInputs` 查看尚未开始执行的托管输入。即使历史记录返回 `unchanged: true`，队列也可能变化。按消息 ID 区分重复提问，刷新时无需重新发送。
 
@@ -185,9 +185,9 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 网页输入区的圆形方块按钮直接停止当前托管任务及其排队消息。跨机器操作时，读取会话列表中 `stopTarget` 的 `jobId` 和 `messageId`，连同 `nativeAttached: false` 提交给 `POST /api/chat/:id/stop`。仅在返回 `stopped: true` 后确认已停止。若任务已切换，请刷新列表，避免误停下一轮。网页接入独立终端时隐藏停止按钮，切换页面后自动恢复同步。原终端继续运行。
 
-手机竖屏和窄分屏优先显示会话标题与搜索入口。点击右上角「…」可以查看详情、打开已有产物、分屏或调整显示设置。子分屏共用主窗口的搜索与显示设置。
+网页顶部的放大镜打开全局搜索，带气泡的放大镜搜索当前对话，T 恤图标打开「外观」。手机竖屏和窄分屏下，点右上角「…」可以搜索本次对话、查看详情、打开已有产物或分屏。请在主窗口的「… → 外观」调整主题、背景、字号与语言，各分屏共用这些设置。
 
-分屏布局、字号、所选主题和自选背景图属于各浏览器。用户可在网页的「显示 → 背景图」上传静态或动态图片、调整背景透明度或恢复默认，同一面板地址的标签页同步设置，各分屏共用整页背景。执行机器上的服务安装、节点接入和首次集群初始化使用已有的 `my-agents service`、`node`、`cluster` 等本机命令。
+分屏布局、字号、所选主题和自选背景图属于各浏览器。用户可在网页的「外观 → 背景图」上传静态或动态图片、调整背景透明度或恢复默认，同一面板地址的标签页同步设置，各分屏共用整页背景。执行机器上的服务安装、节点接入和首次集群初始化使用已有的 `my-agents service`、`node`、`cluster` 等本机命令。
 
 ### 对话文件夹与收藏
 

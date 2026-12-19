@@ -10,6 +10,68 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const embedded = page => page.match(/id="panelThemes">([^<]+)<\/script>/)[1];
 
+test('browser: appearance and chat search stay recognizable in the toolbar and overflow menu', {skip: !process.env.CHAT_WINDOW_CHROME}, async t => {
+  const browser = await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
+  t.after(() => browser.close());
+  const page = await browser.newPage({locale:'zh-CN', hasTouch:true, viewport:{width:1440,height:840}});
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const panel = loadPanelThemes(path.join(root,'themes')).render(html);
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url()).pathname;
+    if (url === '/sessions') return route.fulfill({contentType:'text/html', body:panel});
+    if (url === '/api/engines') return route.fulfill({json:{engines:[{id:'claude',label:'Claude Code',capabilities:{}}],default:'claude'}});
+    if (url === '/api/workspaces') return route.fulfill({json:{selfId:'local',machines:[{id:'local',online:true}],config:{projects:[]}}});
+    if (url.startsWith('/api/')) return route.fulfill({json:{items:[],routes:{},accounts:[],models:[]}});
+    if (url.endsWith('.js') || url.endsWith('.css')) return route.fulfill({path:path.join(root,url)});
+    return route.abort();
+  });
+  await page.goto('http://panel.test/sessions');
+  await page.evaluate(async () => { await initialEngineLoad; startChatDraft(); });
+  const trigger = page.locator('#displayToggle');
+  const menu = page.locator('#displayPanel:popover-open');
+  const glyph = button => button.locator('svg').evaluate(svg => [
+    svg.innerHTML, svg.getAttribute('aria-hidden'), getComputedStyle(svg).strokeWidth, svg.getBoundingClientRect().width,
+  ]);
+  assert.equal(await trigger.getAttribute('aria-label'), '外观');
+  assert.equal(await trigger.getAttribute('data-icon'), 'appearance');
+  assert.match(await trigger.getAttribute('title'), /主题.*背景.*字号.*语言/);
+  const appearance = await glyph(trigger);
+  assert.equal(appearance[1], 'true');
+  await trigger.press('Enter');
+  await menu.locator('#themeGallery').waitFor();
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  await page.evaluate(() => { chatView.sessionId='saved'; renderChat(); });
+  const find = await glyph(page.locator('#chat-find'));
+  assert.notEqual(find[0], (await glyph(page.locator('#workspace-search')))[0]);
+  for (const [lang,label,width,theme] of [['zh','外观',375,'paper'],['en','Appearance',320,'dark'],['ja','外観',600,'glass']]) {
+    await page.setViewportSize({width,height:820});
+    await page.evaluate(async language => { applyFontScale(150); await setLang(language); }, lang);
+    assert.ok(await trigger.isHidden());
+    await page.locator('#session-more').tap();
+    const actions = page.locator('#session-actions');
+    const entry = actions.getByRole('button',{name:label,exact:true});
+    assert.deepEqual(await glyph(entry), appearance);
+    const findLabel = await page.locator('#chat-find').getAttribute('aria-label');
+    assert.deepEqual(await glyph(actions.getByRole('button',{name:findLabel,exact:true})), find);
+    assert.ok((await entry.boundingBox()).height >= 44);
+    await entry.tap();
+    await menu.locator('input[value="' + theme + '"]').tap();
+    assert.equal(await page.locator('html').getAttribute('data-skin'), theme);
+    const rect = await menu.boundingBox();
+    assert.ok(rect.x >= 0 && rect.x + rect.width <= width);
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({width:1440,height:840});
+  await page.locator('.tab[data-type="settings"]').click();
+  await page.locator('.product-tile[popovertarget="displayPanel"]').press('Enter');
+  await menu.locator('#themeGallery').waitFor();
+  assert.equal(await menu.locator('input:checked').inputValue(), 'glass');
+  assert.deepEqual(errors, []);
+});
+
 test('appearance preferences restore the color scheme and load only the chosen skin', () => {
   const page = loadPanelThemes(path.join(root, 'themes')).render(html);
   const dataset = {}, media = { matches: true }, attributes = new Map();

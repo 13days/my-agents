@@ -1811,7 +1811,7 @@ body[data-section="sessions"] #conversation-search-open {
   font:500 .75rem/1.2 var(--font); white-space:nowrap; cursor:pointer;
 }
 #toolbar #libraryToggle svg { flex:none; }
-#toolbar .session-tool svg { width:17px; height:17px; stroke-width:1.75; flex:none; }
+#toolbar .session-tool svg, #session-actions button svg { width:18px; height:18px; stroke-width:1.8; flex:none; }
 #toolbar .session-tool:is(:hover,:focus-visible), #toolbar .chat-links[open] > summary,
 #toolbar:has(#displayPanel:popover-open) #displayToggle { color:var(--text); background:var(--hover); }
 #toolbar .session-tool:focus-visible { outline:2px solid var(--accent); outline-offset:0; }
@@ -1835,7 +1835,7 @@ body[data-section="sessions"] #toolbar { container:session-tools / inline-size; 
   display:flex; align-items:center; gap:12px; width:100%; min-height:44px; padding:7px 12px;
   color:inherit; background:transparent; border:0; border-radius:9px; font-size:.875rem;
 }
-#session-actions button svg { width:18px; height:18px; color:var(--muted); flex:none; }
+#session-actions button svg { color:var(--muted); }
 #session-actions .chat-links-count { margin-inline-start:auto; color:var(--muted); }
 #session-actions button:is(:hover,:focus-visible), #toolbar:has(#session-actions:popover-open) #session-more { background:var(--hover); }
 @container session-tools (max-width:34rem) {

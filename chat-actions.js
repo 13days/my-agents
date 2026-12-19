@@ -144,12 +144,12 @@ const ChatActions = (() => {
     });
     list.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); input.focus(); } };
   }
-  function mount(box, view, { api, rt, toast, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current }) {
+  function mount(box, view, { api, rt, icon, toast, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current }) {
     const transcript = box.firstElementChild;
     const active = () => box.isConnected && current() === view;
     references(document.querySelector('#chat-prompt'), view, active);
     const find = el('button', '', 'session-tool'); find.id = 'chat-find';
-    find.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span></span>';
+    find.innerHTML = icon('chatSearch') + '<span></span>';
     document.querySelector('#chat-toolbar .chat-top-actions')?.prepend(find);
     function refresh() {
       const copy = names(rt);
