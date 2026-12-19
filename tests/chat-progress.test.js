@@ -9,7 +9,7 @@ const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 async function launch(t) {
   const browser = await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
   t.after(() => browser.close());
-  const page = await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:375,height:812}});
+  const page = await browser.newPage({locale:'zh-CN',hasTouch:true,isMobile:true,viewport:{width:375,height:812}});
   page.setDefaultTimeout(5000);
   const html = require(root+'/http/panel-themes').loadPanelThemes(path.join(root,'themes')).render(read('index.html'));
   const engines = ['codex','claude','deepseek'].map(id => ({id,label:id,capabilities:{accounts:true,images:true}}));
@@ -97,6 +97,7 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
   await page.evaluate(()=>appendChatMessage(document.querySelector('#chat-messages').firstElementChild,'assistant','',
     {tools:[{id:'z',name:'Read',state:'interrupted'}]},'claude',true));
   const saved=page.locator('article.chat-message.assistant').last();
+  await saved.scrollIntoViewIfNeeded();
   for (const theme of ['dark','light','paper']) {
     await page.evaluate(theme=>applyTheme(theme),theme);
     assert.ok(await saved.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -153,6 +154,7 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
   });
   await reply.waitFor();
   assert.match(await reply.innerText(),/^initial\s+extra$/);
+  await page.locator('.assistant .chat-message-meta').scrollIntoViewIfNeeded();
   assert.match(await page.locator('.assistant .chat-message-meta').innerText(),/1分10秒/);
   assert.equal(await page.locator('.chat-tool').count(),2);
   await page.waitForFunction(()=>chatView.followRevision==='latest');

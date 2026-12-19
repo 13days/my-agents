@@ -10,7 +10,7 @@
 | `execution/` | 执行权、会话、队列、审批、进程与恢复 | [跨面板追问报会话占用 409](execution/2026-12-05-session-owner.md) · [旧版执行器空闲仍占用](execution/2026-12-18-legacy-executor-handoff.md) · [503 后核实原消息、SSE 读错任务](execution/2026-12-18-message-receipt.md) |
 | `im/` | 飞书、企微、话题绑定、卡片和接收租约 | [跨机新话题未启动却提示进度同步中断](execution/2026-12-18-im-draft-owner.md)、[面板已有回复，飞书停收或续租后进度同步中断](im/2026-12-18-feishu-task-card-recovery.md)、[首答后自主补充漏发](im/2026-12-18-feishu-follow-up.md) |
 | `model/` | 模型代理、账号、路由、流式请求 | — |
-| `ui/` | Web、主题、交互、进度展示 | [输入框只能添加 4 张图片](ui/2026-12-18-chat-image-limit.md) · [重开时旧回复闪现、子任务消失](ui/2026-12-18-chat-replay-followup.md) · [后台任务执行中被启动回执覆盖](ui/2026-12-18-subtask-progress.md) · [输出文字后工具进度消失、只剩工具计数](ui/2026-12-18-chat-progress.md) · [HTTP 503 被当作发送失败、追加重复投递](ui/2026-12-18-chat-delivery.md) |
+| `ui/` | Web、主题、交互、进度展示 | [接收节点窄屏触控不足 44px](ui/2026-12-19-receiver-touch.md) · [输入框只能添加 4 张图片](ui/2026-12-18-chat-image-limit.md) · [重开时旧回复闪现、子任务消失](ui/2026-12-18-chat-replay-followup.md) · [后台任务执行中被启动回执覆盖](ui/2026-12-18-subtask-progress.md) · [输出文字后工具进度消失、只剩工具计数](ui/2026-12-18-chat-progress.md) · [HTTP 503 被当作发送失败、追加重复投递](ui/2026-12-18-chat-delivery.md) |
 | `data/` | 存储、历史、索引与迁移 | [Codex 续接历史线程内存耗尽](data/2026-12-18-codex-history-heap.md) |
 | `access/` | 身份认证、授权与隔离 | [配对入口 502、ECONNREFUSED 只报最后一项](access/2026-12-18-paired-discovery-errors.md) |
 | `ops/` | 安装、配置、部署、升级与回滚 | — |

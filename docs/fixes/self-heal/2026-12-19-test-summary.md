@@ -19,3 +19,5 @@
 ## 后续处置
 
 - 2026-12-19 · 首轮 CI 在 ubuntu-latest 安装浏览器时报告 Playwright does not support chromium on ubuntu26.04-x64。更新到支持该平台的 1.66.1 并保留浏览器必跑条件。通过 `playwright install --dry-run chromium --no-shell` 检查安装参数，实际安装和执行由四组 CI 复核。
+
+- 2026-12-19 · CI 启用浏览器后暴露环境差异。中文断言需指定 zh-CN，屏外消息有延迟绘制，先滚入视口再断言可见文案。macOS 长临时目录下 Unix socket 创建报 EINVAL，缩短测试目录名，保留失效链接和拒绝连接场景。另见[窄屏触控](../ui/2026-12-19-receiver-touch.md)。三组回归合计 10 项通过。

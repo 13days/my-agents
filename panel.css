@@ -1613,7 +1613,7 @@ body[data-sidebar-collapsed="true"] #emptyBrowse { display: inline-flex; }
 .im-receiver label { grid-template-columns: minmax(0, 1fr); align-content: end; }
 #render .im-receiver p { margin-bottom: 0; }
 .im-receiver .panel-select-option { white-space: normal; overflow-wrap: anywhere; }
-@media (pointer: coarse) {
+@media (any-pointer: coarse), (max-width:700px) {
   .im-receiver :is(.panel-select-trigger, .panel-select-option) { min-height: 44px; }
 }
 .channel-status [data-connection-error]:not(:empty) { color: var(--danger); flex-basis: 100%; }

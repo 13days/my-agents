@@ -129,7 +129,8 @@ test('official private socket symlinks are allowed, shared control directories a
 });
 
 test('dangling socket symlink and stale dead socket gracefully fall back instead of throwing ENOENT', async t => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-cn-dangling-'));
+  // macOS limits the complete Unix socket path to 103 bytes.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, 'app-server-control'); fs.mkdirSync(dir, { mode: 0o700 });
   const sock = path.join(dir, 'app-server-control.sock');
