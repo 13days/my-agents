@@ -4664,6 +4664,7 @@ function paintNewButton(type) {
 }
 // All selects share an in-page menu; native selects remain the source of form values.
 const panelSelects = new WeakMap();
+const panelSelectAnchors = new WeakMap();
 let panelSelectSequence = 0;
 function enhancePanelSelect(select) {
   if (panelSelects.has(select)) return panelSelects.get(select).sync();
@@ -4737,6 +4738,7 @@ function enhancePanelSelect(select) {
     if (filter) { filter.value = ''; filter.oninput(); }
     menu.showPopover(); trigger.setAttribute('aria-expanded', 'true');
     const r = trigger.getBoundingClientRect(), gap = 6, padding = 10;
+    panelSelectAnchors.set(menu, { trigger, left: r.left, top: r.top });
     menu.style.width = 'max-content';
     const width = Math.min(Math.max(r.width, Math.min(menu.getBoundingClientRect().width, 420)), innerWidth - padding * 2);
     menu.style.width = width + 'px';
@@ -4803,7 +4805,17 @@ document.addEventListener('click', e => {
   const select = label.control; if (select?.tagName === 'SELECT' && panelSelects.has(select)) { e.preventDefault(); select.parentElement.querySelector('.panel-select-trigger').focus(); }
 });
 function closePanelSelects(e) {
-  document.querySelectorAll('.panel-select-menu:popover-open').forEach(menu => { if (e?.type === 'scroll' && menu.contains(e.target)) return; menu.hidePopover(); });
+  document.querySelectorAll('.panel-select-menu:popover-open').forEach(menu => {
+    if (e?.type === 'scroll') {
+      if (menu.contains(e.target)) return;
+      // Focusing an offscreen trigger can queue a scroll before open() measures it.
+      // Only dismiss the menu if that measurement is now stale.
+      const anchor = panelSelectAnchors.get(menu);
+      const rect = anchor?.trigger.getBoundingClientRect();
+      if (rect && rect.left === anchor.left && rect.top === anchor.top) return;
+    }
+    menu.hidePopover();
+  });
 }
 window.addEventListener('resize', closePanelSelects);
 document.addEventListener('scroll', closePanelSelects, true);

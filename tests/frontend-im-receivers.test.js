@@ -62,11 +62,26 @@ test('browser: independent IM receiver preferences, takeover, failback and exist
   receivers.active.feishu = 'a';
   await current.filter({hasText:'当前接收节点：Alpha'}).waitFor();
   assert.doesNotMatch(await current.textContent(), /临时接管/);
-  await pick(0).press('ArrowDown');
+  // Focus can scroll the receiver into view in the same frame as open().
+  // That already-completed movement must not close a just-positioned menu.
+  await pick(0).evaluate(async trigger => {
+    const scroller = document.querySelector('#content');
+    scroller.scrollTop = scroller.scrollHeight;
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const menu = card.locator('.panel-select-menu:popover-open');
+  assert.equal(await menu.count(),1, 'delayed focus scroll closed the keyboard menu');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await card.getByText('已保存',{exact:true}).waitFor();
   assert.ok(await pick(0).evaluate(e => e === document.activeElement));
+  // Movement after positioning still dismisses a detached popover.
+  await pick(1).press('ArrowDown');
+  await menu.waitFor();
+  await page.locator('#content').evaluate(el => { el.scrollTop = el.scrollTop > 0 ? 0 : 50; });
+  await menu.waitFor({state:'hidden'});
   await tapOption(1, 'Beta');
   assert.deepEqual(writes, [{feishu:'a'}, {defaultMachine:'b'}]);
   assert.equal(await page.inputValue('#feishu-default-machine'), 'b');
