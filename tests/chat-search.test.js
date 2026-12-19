@@ -127,5 +127,13 @@ test('browser: one finder searches the active chat, pages older answers, and kee
   await scope.tap();
   assert.equal(await options.filter({hasText:'另一个分屏'}).count(),1);
   await page.keyboard.press('Escape');
+  await pane.locator('#session-more').tap();
+  const menuSearch = pane.locator('#session-actions').getByRole('button',{name:'搜索',exact:true});
+  assert.equal(await menuSearch.count(),1);
+  await menuSearch.tap();
+  await scope.tap();
+  assert.equal(await options.filter({hasText:'另一个分屏'}).count(),1);
+  assert.equal(await pane.locator('.conversation-finder[open]').count(),0);
+  await page.keyboard.press('Escape');
   assert.deepEqual(errors,[]);
 });

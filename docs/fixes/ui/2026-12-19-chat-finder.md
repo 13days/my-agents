@@ -22,3 +22,7 @@
 node --test --test-concurrency=2 tests/{chat-search,chat-actions,chat-timeline,panel-theme,panel-language,chat-window,chat-launch,chat-navigation-cache,chat-history-follow,chat-input,chat-progress,chat-projects,session-library,split-workspace,navigation,transcript-search,remote-cli}.test.js
 npm run test:package
 ```
+
+## 后续处置
+
+- 2026-12-19 · [展开侧栏后「…」缺少搜索](2026-12-19-search-overflow.md)。沿用统一搜索窗口，修正顶栏放大镜隐藏时的菜单入口。原测试一律禁止菜单出现搜索，现按顶栏实际可见性检查。

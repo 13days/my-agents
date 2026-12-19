@@ -1322,14 +1322,14 @@ function createConversationSearch() {
   get('[data-close]').onclick=close;
   get('[data-scope]').onclick=()=>{scope(null);chrome();paint();input.focus();};
   clear.onclick=()=>{scope(null);trigger.focus();};
-  trigger.onclick=()=>open();
-  $('#workspace-search').onclick = () => open();
+  const openFinder = () => splitFrame ? parent.splitWorkspaceView.search() : open();
+  trigger.onclick = openFinder;
+  $('#workspace-search').onclick = openFinder;
   document.addEventListener('keydown',e=>{
     if (e.isComposing || e.altKey || e.shiftKey || !(e.metaKey||e.ctrlKey) || e.key.toLowerCase()!=='k') return;
     if (!dialog.open && (document.querySelector('dialog[open]') || $('#modal').style.display==='flex')) return;
     e.preventDefault();
-    if (splitFrame) parent.splitWorkspaceView.search();
-    else if (dialog.open) close(); else open();
+    if (dialog.open) close(); else openFinder();
   });
   return {open,close,matchesProject,syncTrigger,draftLocation, refreshMonitors() { if (dialog.open && taskSnapshot) { applyTasks(taskSnapshot); paint(); } }, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
 }
@@ -4169,12 +4169,13 @@ sessionActions.addEventListener('beforetoggle', event => {
   if (event.newState !== 'open') return;
   positionToolbarPopover(sessionActions, sessionMore);
   sessionActions.replaceChildren();
-  // The active conversation owns the actions, including handlers restored from the page cache.
-  for (const selector of ['#chat-detail', '#chat-links > summary', '#split-open', '#displayToggle']) {
+  // Mirror only controls that overflowed. Keep the active pane's handlers and translated labels.
+  for (const selector of ['#workspace-search', '#chat-detail', '#chat-links > summary', '#split-open', '#displayToggle']) {
     const source = $('#toolbar ' + selector);
-    if (!source || source.closest('[hidden]') || (splitFrame && source.id === 'displayToggle')) continue;
+    if (!source || source.closest('[hidden]') || source.offsetWidth > 0 || (splitFrame && source.id === 'displayToggle')) continue;
     const button = document.createElement('button');
     button.type = 'button';
+    if (source.hasAttribute('aria-haspopup')) button.setAttribute('aria-haspopup', source.getAttribute('aria-haspopup'));
     button.append(source.querySelector('svg').cloneNode(true), source.querySelector('span').textContent);
     const count = source.querySelector('.chat-links-count');
     if (count) button.append(count.cloneNode(true));
@@ -4187,6 +4188,10 @@ sessionActions.addEventListener('beforetoggle', event => {
     };
     sessionActions.append(button);
   }
+});
+// The phone layout restores the search icon even when the overflow button stays visible.
+narrowNav.addEventListener('change', () => {
+  if (sessionActions.matches(':popover-open')) sessionActions.hidePopover();
 });
 new ResizeObserver(() => {
   if (!sessionMore.offsetWidth && sessionActions.matches(':popover-open')) sessionActions.hidePopover();

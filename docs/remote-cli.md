@@ -185,7 +185,7 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 网页输入区的圆形方块按钮直接停止当前托管任务及其排队消息。跨机器操作时，读取会话列表中 `stopTarget` 的 `jobId` 和 `messageId`，连同 `nativeAttached: false` 提交给 `POST /api/chat/:id/stop`。仅在返回 `stopped: true` 后确认已停止。若任务已切换，请刷新列表，避免误停下一轮。网页接入独立终端时隐藏停止按钮，切换页面后自动恢复同步。原终端继续运行。
 
-网页点放大镜或按 `⌘K` / `Ctrl+K`，默认搜索全部。选「本次对话」可查当前分屏里的提问、回复和切机前的记录。远程调用时，用 `search messages` 跨项目搜索历史问答。只查指定会话时，用 `sessions messages` 逐页读取，在本地匹配正文。切换机器前的记录按 `previousSessionId` 单独分页。
+网页点放大镜或按 `⌘K` / `Ctrl+K`，默认搜索全部。顶栏收起且没有放大镜时，点「… → 搜索」。选「本次对话」可查当前分屏里的提问、回复和切机前的记录。远程调用时，用 `search messages` 跨项目搜索历史问答。只查指定会话时，用 `sessions messages` 逐页读取，在本地匹配正文。切换机器前的记录按 `previousSessionId` 单独分页。
 
 T 恤图标打开「外观」。手机竖屏和窄分屏下，点右上角「…」可以查看详情、打开已有产物或分屏。请在主窗口的「… → 外观」调整主题、背景、字号与语言，各分屏共用这些设置。
 

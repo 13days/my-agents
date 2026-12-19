@@ -10,7 +10,7 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const embedded = page => page.match(/id="panelThemes">([^<]+)<\/script>/)[1];
 
-test('browser: appearance stays recognizable without a second search in the toolbar or overflow menu', {skip: !process.env.CHAT_WINDOW_CHROME}, async t => {
+test('browser: appearance stays recognizable and search moves between the toolbar and overflow menu', {skip: !process.env.CHAT_WINDOW_CHROME}, async t => {
   const browser = await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
   t.after(() => browser.close());
   const page = await browser.newPage({locale:'zh-CN', hasTouch:true, viewport:{width:1440,height:840}});
@@ -46,16 +46,46 @@ test('browser: appearance stays recognizable without a second search in the tool
   await page.evaluate(() => { chatView.sessionId='saved'; renderChat(); });
   assert.equal(await page.locator('#chat-find').count(), 0);
   assert.equal(await page.locator('#workspace-search, #conversation-search-open').count(), 2);
+  const search = page.locator('#workspace-search');
+  const more = page.locator('#session-more');
+  const actions = page.locator('#session-actions');
+  const menuSearch = actions.getByRole('button',{name:/^(搜索|Search|検索)$/});
+  // Unfolded phone with the conversation list pinned. The header itself is narrow.
+  await page.setViewportSize({width:692,height:686});
+  await page.locator('#conversation-search-open').waitFor();
+  assert.ok(await search.isHidden());
+  await more.tap();
+  assert.equal(await menuSearch.count(),1);
+  assert.ok((await menuSearch.boundingBox()).height >= 44);
+  await menuSearch.tap();
+  const finder = page.locator('.conversation-finder[open]');
+  await finder.waitFor();
+  assert.ok(await actions.isHidden());
+  assert.ok(await finder.locator('input').evaluate(input => input === document.activeElement));
+  assert.equal(await finder.locator('[data-tabs] [aria-pressed=true]').innerText(),'全部');
+  await finder.getByRole('button',{name:'本次对话'}).tap();
+  await page.keyboard.press('Escape');
+  await page.locator('#libraryCollapse').tap();
+  await search.waitFor();
+  assert.ok(await more.isHidden());
+  await page.locator('#libraryToggle').tap();
+  await more.press('Enter');
+  await menuSearch.press('Enter');
+  await finder.waitFor();
+  await page.keyboard.press('Escape');
+  await more.tap();
+  await menuSearch.waitFor();
+  await page.setViewportSize({width:375,height:820});
+  await search.waitFor();
+  await actions.waitFor({state:'hidden',timeout:1800});
   for (const [lang,label,width,theme] of [['zh','外观',375,'paper'],['en','Appearance',320,'dark'],['ja','外観',600,'glass']]) {
     await page.setViewportSize({width,height:820});
     await page.evaluate(async language => { applyFontScale(150); await setLang(language); }, lang);
     assert.ok(await trigger.isHidden());
-    await page.locator('#session-more').tap();
-    const actions = page.locator('#session-actions');
+    await more.tap();
     const entry = actions.getByRole('button',{name:label,exact:true});
     assert.deepEqual(await glyph(entry), appearance);
-    assert.equal(await actions.getByRole('button',{name:/搜索|Search|検索/}).count(),0);
-    assert.ok(await page.locator('#workspace-search, #conversation-search-open').evaluateAll(nodes => nodes.some(n => n.offsetWidth > 0)));
+    assert.equal(await menuSearch.count(),await search.isVisible() ? 0 : 1);
     assert.ok((await entry.boundingBox()).height >= 44);
     await entry.tap();
     await menu.locator('input[value="' + theme + '"]').tap();
