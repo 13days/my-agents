@@ -13,6 +13,10 @@
 
 ## 模块边界
 
+- [账号交换](../core/account-transport.js)在既有成员鉴权内为账号同步、委托刷新、刷新响应和原生登录响应提供封装。双方声明 v2 时，收件方在认证成功后核对目标、用途、60 秒时效与有界接收记录。已取得对端交换信息的请求同时核对响应的公钥和版本。旧节点保留原 JSON 报文格式，保护边界见[威胁模型](threat-model.md)。凭据落盘格式、账号写入权和刷新租约不变。
+- [Claude 用量统计](../engines/claude/stats.js)按用户目录创建实例，复用同一份增量解析结果计算明细、实时用量与回顾。文件缓存归实例，配置和预算通知归面板。历史线程与执行守护不共享可变缓存。
+- [分屏](../panel/split-workspace.js)、[会话标签](../panel/session-tags.js)和[搜索](../panel/conversation-search.js)是仅浏览器加载的视图。首页注入导航与实时状态读取回调，页面切换和搜索不会产生新的执行连接。
+
 - `core/session-manager`：校验输入、登记准备任务、选择执行位置、建立引擎会话、停止和恢复只读任务。
 - `core/run-store`：每个 Run 的元数据与顺序事件日志。Conversation ID、原生 Session ID、Run ID、Message ID 分开记录。
 - `core/direct-execution`：仅在直连的常驻集群成员间协商 `execution.*`。执行机本地管理任务；各入口从执行机按游标分页，不复制完整日志，不重试写请求。

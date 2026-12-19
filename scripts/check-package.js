@@ -18,7 +18,8 @@ async function freePort() {
     const cwd = path.join(temp, 'package');
     for (const asset of ['core/proxy-process-worker.js', 'channels/im-worker.js', 'core/coordination-worker.js', 'http/web-worker.js', 'assets/my-agents.png', 'vendor/qr.js', 'chat-code.js', 'chat-code-worker.js',
       'vendor/highlight/highlight.min.js', 'vendor/highlight/LICENSE', 'scripts/ensure-node.sh',
-      'docs/engine-compatibility.md', 'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',
+      'docs/engine-compatibility.md', 'docs/threat-model.md', 'SECURITY.md', 'scripts/check-engines.js',
+      'engines/claude/stats.js', 'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',
       'feishu-task-recovery.js', 'core/execution-read.js', 'wecom-ui.js', 'toolbox-ui.mjs', 'reports-ui.js', 'session-library.js',
       'chat-timeline.js', 'chat-timeline.css', 'chat-window.js', 'chat-window.css', 'chat-drafts.js', 'chat-actions.js', 'chat-actions.css', 'chat-insights.js', 'chat-insights.css',
       'core/session-folders.js', 'core/machine-reports.js', 'directory-browser.js', 'engines/deepseek/index.js', 'engines/deepseek/history.js']) {
@@ -97,7 +98,20 @@ async function freePort() {
         if (!reports.machines.find(m => m.id === reports.selfId)?.operations.includes('activity')) throw Error('Packaged machine reports unavailable');
         const page = await fetch(base + '/sessions/example');
         const html = await page.text();
-        if (!page.ok || !['function createConversationSearch()', 'function createSplitWorkspace(', 'data-manage-tags'].every(marker => html.includes(marker))) throw Error('Packaged conversation controls are unavailable');
+        assert.ok(page.ok);
+        for (const [file, marker] of [
+          ['panel/conversation-search.js', 'function createConversationSearch('],
+          ['panel/split-workspace.js', 'function createSplitWorkspace('],
+          ['panel/session-tags.js', 'function createSessionTagView('],
+        ]) {
+          assert.ok(html.includes('src="/' + file + '"'), file);
+          const response = await fetch(base + '/' + file);
+          assert.equal(response.status, 200);
+          const body = await response.text();
+          assert.equal(body, fs.readFileSync(path.join(cwd, file), 'utf8'));
+          assert.ok(body.includes(marker), file);
+          if (file.endsWith('conversation-search.js')) assert.ok(body.includes('data-manage-tags'));
+        }
         const wallpaperScript = await fetch(base + '/panel-wallpaper.js');
         assert.ok(html.includes('id="wallpaperFile"') && html.includes('src="/panel-wallpaper.js"'));
         assert.match(html, /id="wallpaperTransparency" type="range" min="0" max="100"/);

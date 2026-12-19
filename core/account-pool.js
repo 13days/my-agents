@@ -66,9 +66,9 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     observe(); if (snapshot) vault.merge(snapshot); install();
     return { snapshot: vault.export(), capability: catalog() };
   }
-  function exchangeWire({ publicKey, sealed }) {
-    const input = transport.open(sealed, publicKey);
-    const reply = result => ({ publicKey: transport.publicKey, sealed: transport.seal(result, publicKey) });
+  function exchangeWire(message) {
+    const input = transport.receive(message, 'exchange.request');
+    const reply = result => transport.packet(result, message, 'exchange.reply');
     if (typeof input?.ifUnchanged === 'string') {
       observe();
       if (input.ifUnchanged !== vault.generation()) return reply({ needFull: true });
@@ -76,16 +76,16 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     }
     return reply({ ...exchange(input), generation: vault.generation() });
   }
-  async function refreshWire({ publicKey, ...request }) {
+  async function refreshWire({ publicKey, credentialVersion, ...request }) {
     const result = await refreshAtLeader(request);
-    return { publicKey: transport.publicKey, sealed: transport.seal(result, publicKey) };
+    return transport.packet(result, { publicKey, credentialVersion }, 'refresh.reply');
   }
   async function syncPeer({ id, label, peer }) {
     try {
       const key = await peer.call('accounts.key', {}, { timeout: 3000 });
       const send = async payload => {
-        const packet = await peer.call('accounts.exchange', { publicKey: transport.publicKey, sealed: transport.seal(payload, key.publicKey) }, { timeout: 5000 });
-        return transport.open(packet.sealed, packet.publicKey);
+        const packet = await peer.call('accounts.exchange', transport.packet(payload, key, 'exchange.request'), { timeout: 5000 });
+        return transport.receive(packet, 'exchange.reply', key);
       };
       // Both sides must confirm an unchanged generation over the encrypted
       // channel. Never acknowledge a newer local write that raced this request.
@@ -311,8 +311,8 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     if (coordination && votes < coordination.required()) throw new Error('共享账号更新尚未同步到多数节点，暂不继续刷新登录');
   }
   // The elected coordinator owns rotation, but may need another full node's egress.
-  async function renewWire(source, { publicKey, sealed }) {
-    const request = transport.open(sealed, publicKey);
+  async function renewWire(source, message) {
+    const request = transport.receive(message, 'renew.request');
     if (!coordination?.authorizeRenew?.(source, request.term)) throw new Error('只有当前主节点可以委托账号刷新');
     const lease = vault.lease(request.id);
     if (!lease || lease.holder !== source || lease.until <= now()) throw new Error('账号刷新委托租约无效');
@@ -326,7 +326,7 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
       return { snapshot: vault.export() };
     })().finally(() => refreshing.delete(request.id));
     refreshing.set(request.id, pending);
-    return { publicKey: transport.publicKey, sealed: transport.seal(await pending, publicKey) };
+    return transport.packet(await pending, message, 'renew.reply');
   }
   async function renewWithEgress(entry) {
     let failure;
@@ -338,8 +338,8 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
       try {
         const key = await peer.call('accounts.key', {}, { timeout: 3000 });
         const input = { id: entry.key, expected: fingerprint(entry.auth.tokens.access_token).slice(0, 16), term: coordination.term() };
-        const result = await peer.call('accounts.renew', { publicKey: transport.publicKey, sealed: transport.seal(input, key.publicKey) }, { timeout: 20000 });
-        vault.merge(transport.open(result.sealed, result.publicKey).snapshot);
+        const result = await peer.call('accounts.renew', transport.packet(input, key, 'renew.request'), { timeout: 20000 });
+        vault.merge(transport.receive(result, 'renew.reply', key).snapshot);
         const fresh = vault.credential(entry.key, entry.auth);
         if (fresh.tokens.access_token === entry.auth.tokens.access_token) throw new Error('出网节点未返回更新后的登录');
         return fresh;
@@ -378,7 +378,10 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     const request = { id: entry.key, expected: fingerprint(entry.auth.claudeAiOauth?.accessToken || entry.auth.tokens?.access_token).slice(0, 16), force };
     let response;
     if (!coordination || coordination.canRefresh()) response = await refreshAtLeader(request);
-    else { const packet = await coordination.refresh({ ...request, publicKey: transport.publicKey }); response = transport.open(packet.sealed, packet.publicKey); }
+    else {
+      const packet = await coordination.refresh({ ...request, ...transport.identity() });
+      response = transport.receive(packet, 'refresh.reply');
+    }
     vault.merge(response.snapshot); vault.preference('codex-health:' + entry.key, { cooldownUntil: 0, lastStatus: 200 }); install();
   }
   async function resolveCodex(mode, sessionId = '', excluded = [], forced = '', options = {}) {
@@ -436,6 +439,6 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
   observe(); install();
   accounts.setPreparation?.(prepareClaude);
   accounts.setRoutingObserver?.(input => { if (input.selected || input.mode!=='manual') setClaudeRouting(input); });
-  return { setClaudeRouting, observeNative: (source, input) => { for(const auth of (Array.isArray(input.claude)?input.claude:[input.claude]))if(auth)vault.importClaude(auth,{origin:source}); for(const auth of (Array.isArray(input.codex)?input.codex:[input.codex]))if(auth)vault.importCodex(auth,{origin:source}); install(); }, claudeStatus, importClaude, configureClaude, prepareClaude, catalog, egress: excluded => { const candidate = [...sources].filter(([id, source]) => !excluded.includes(id) && !source.peer.closed && !source.relay.health?.().cooling && source.catalog?.codex?.token).sort(([a], [b]) => a.localeCompare(b))[0]; return candidate ? { id: candidate[0], url: candidate[1].url, token: candidate[1].catalog.codex.token } : null; }, codexStatus, resetCodex: () => { for (const entry of Object.values(vault.codexAccounts())) vault.preference('codex-health:' + entry.id, { cooldownUntil: 0, lastStatus: 0 }); return codexStatus(); }, setRouting, pinCodex, defaultModels, defaultEffort, defaults, setDefaultModel, accountModel, accountEffort, accountPreferences, setAccountModel, checkCodexUsage, refreshCodexUsage, importCodex, configureCodex, accepted, rejected, exchange, exchangeWire, refreshWire, renewWire, exchangeKey: () => ({ publicKey: transport.publicKey }), refresh, refreshAtLeader, resolveCodex, codexRoute, status, vault };
+  return { setClaudeRouting, observeNative: (source, input) => { for(const auth of (Array.isArray(input.claude)?input.claude:[input.claude]))if(auth)vault.importClaude(auth,{origin:source}); for(const auth of (Array.isArray(input.codex)?input.codex:[input.codex]))if(auth)vault.importCodex(auth,{origin:source}); install(); }, claudeStatus, importClaude, configureClaude, prepareClaude, catalog, egress: excluded => { const candidate = [...sources].filter(([id, source]) => !excluded.includes(id) && !source.peer.closed && !source.relay.health?.().cooling && source.catalog?.codex?.token).sort(([a], [b]) => a.localeCompare(b))[0]; return candidate ? { id: candidate[0], url: candidate[1].url, token: candidate[1].catalog.codex.token } : null; }, codexStatus, resetCodex: () => { for (const entry of Object.values(vault.codexAccounts())) vault.preference('codex-health:' + entry.id, { cooldownUntil: 0, lastStatus: 0 }); return codexStatus(); }, setRouting, pinCodex, defaultModels, defaultEffort, defaults, setDefaultModel, accountModel, accountEffort, accountPreferences, setAccountModel, checkCodexUsage, refreshCodexUsage, importCodex, configureCodex, accepted, rejected, exchange, exchangeWire, refreshWire, renewWire, exchangeKey: transport.identity, refresh, refreshAtLeader, resolveCodex, codexRoute, status, vault };
 }
 module.exports = { createAccountPool };

@@ -34,7 +34,7 @@ test('all declared panel bindings and assistant messages cover the three panel l
 });
 
 test('inline panel copy includes Japanese when Chinese and English literals are supplied', () => {
-  const uiFiles = ['index.html', 'directory-browser.js', 'feishu-help.js', 'session-library.js', 'remote/access-ui.js',
+  const uiFiles = ['index.html', ...fs.readdirSync(path.join(__dirname, '..', 'panel')).map(file => 'panel/' + file), 'directory-browser.js', 'feishu-help.js', 'session-library.js', 'remote/access-ui.js',
     ...fs.readdirSync(path.join(__dirname, '..')).filter(file => /-ui\.(?:js|mjs)$/.test(file))];
   const quoted = String.raw`(?:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")`;
   const pair = new RegExp(String.raw`\b(?:ui|rt|tr|copy|text|t)\(\s*(${quoted})\s*,\s*${quoted}\s*\)`, 'gu');

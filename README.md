@@ -1,5 +1,7 @@
 # <img src="https://raw.githubusercontent.com/13days/my-agents/main/assets/my-agents.png" width="38" height="38" alt="三个相连的节点"> my-agents
 
+[![自动化测试](https://github.com/13days/my-agents/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/13days/my-agents/actions/workflows/test.yml)
+
 **在飞书里把需求交给电脑上的 Claude Code，出门用手机接着问。**
 
 my-agents 是一个自托管的 AI 编程工作台。Claude Code、Codex 和 DeepSeek Harness 在你的 Mac 或 Linux 服务器上运行。你可以从终端、网页、飞书或企业微信回到同一条会话。
@@ -75,4 +77,4 @@ curl -fsSL https://raw.githubusercontent.com/13days/my-agents/main/install.sh | 
 
 [使用手册](https://github.com/13days/my-agents/blob/main/docs/user-guide.md) · [远程 CLI 与 ACP](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md) · [引擎兼容性](https://github.com/13days/my-agents/blob/main/docs/engine-compatibility.md) · [集群部署](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
 
-[npm](https://www.npmjs.com/package/@13days/my-agents) · [发布记录](https://github.com/13days/my-agents/releases) · [自动化测试](https://github.com/13days/my-agents/actions/workflows/test.yml) · [反馈问题](https://github.com/13days/my-agents/issues) · [MIT](https://github.com/13days/my-agents/blob/main/LICENSE)
+[npm](https://www.npmjs.com/package/@13days/my-agents) · [发布记录](https://github.com/13days/my-agents/releases) · [安全政策](https://github.com/13days/my-agents/blob/main/SECURITY.md) · [参与贡献](https://github.com/13days/my-agents/blob/main/CONTRIBUTING.md) · [反馈问题](https://github.com/13days/my-agents/issues) · [MIT](https://github.com/13days/my-agents/blob/main/LICENSE)

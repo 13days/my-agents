@@ -1,5 +1,7 @@
 # <img src="https://raw.githubusercontent.com/13days/my-agents/main/assets/my-agents.png" width="38" height="38" alt="Three connected nodes"> my-agents
 
+[![Tests](https://github.com/13days/my-agents/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/13days/my-agents/actions/workflows/test.yml)
+
 **Give Claude Code on your computer a task from Feishu. Follow up from your phone.**
 
 my-agents is a self-hosted workspace for Claude Code, Codex and DeepSeek Harness. They run on your Mac or Linux server. You can return to the same session from a terminal, a browser, Feishu (Lark) or WeCom.
@@ -75,4 +77,4 @@ Remember “checkout button” but forgot which machine you used? Press **⌘K /
 
 [User manual (中文)](https://github.com/13days/my-agents/blob/main/docs/user-guide.md) · [Remote CLI and ACP (中文)](https://github.com/13days/my-agents/blob/main/docs/remote-cli.md) · [Engine compatibility (中文)](https://github.com/13days/my-agents/blob/main/docs/engine-compatibility.md) · [Cluster setup (中文)](https://github.com/13days/my-agents/blob/main/docs/cluster-setup.md)
 
-[npm](https://www.npmjs.com/package/@13days/my-agents) · [Releases](https://github.com/13days/my-agents/releases) · [Tests](https://github.com/13days/my-agents/actions/workflows/test.yml) · [Report an issue](https://github.com/13days/my-agents/issues) · [MIT](https://github.com/13days/my-agents/blob/main/LICENSE)
+[npm](https://www.npmjs.com/package/@13days/my-agents) · [Releases](https://github.com/13days/my-agents/releases) · [Security](https://github.com/13days/my-agents/blob/main/SECURITY.md) · [Contributing](https://github.com/13days/my-agents/blob/main/CONTRIBUTING.md) · [Report an issue](https://github.com/13days/my-agents/issues) · [MIT](https://github.com/13days/my-agents/blob/main/LICENSE)

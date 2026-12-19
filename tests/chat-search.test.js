@@ -22,6 +22,8 @@ test('browser: one finder searches the active chat, pages older answers, and kee
     if (p === '/api/engines') return route.fulfill({json:{engines:[{id:'claude',label:'Claude Code',capabilities:{}}],default:'claude'}});
     if (p === '/api/workspaces') return route.fulfill({json:{selfId:'local',machines:[{id:'local',online:true}],config:{projects:[]}}});
     if (p === '/api/sessions') return route.fulfill({json:{items}});
+    if (p === '/api/tasks') return route.fulfill({json:{items:[],monitors:
+      ['deadline_passed','timed_out','started'].map(state=>({sessionId:'saved',id:state,state,description:'watch '+state}))}});
     if (p === '/api/search') {
       requests.push(url.searchParams.get('q'));
       return route.fulfill({json:{results:[{session:'other',key:'other1',role:'user',snippet:'飞书外部结果'},{session:'saved',key:'saved1',role:'user',snippet:messages[0].text}]}});
@@ -52,6 +54,12 @@ test('browser: one finder searches the active chat, pages older answers, and kee
   const options = finder.getByRole('option');
   await page.locator('#workspace-search').tap();
   assert.equal(await scope.count(),1);
+  await finder.getByRole('button',{name:'任务',exact:true}).tap();
+  await options.filter({hasText:'watch started'}).waitFor();
+  await finder.getByRole('button',{name:'已到期',exact:true}).tap();
+  assert.equal(await options.count(),2);
+  await options.filter({hasText:'监控已过预计期限，结果未知'}).waitFor();
+  await options.filter({hasText:'监控超时'}).waitFor();
   await scope.tap();
   assert.equal(await options.count(),2);
   await input.fill('外观设置');
@@ -90,8 +98,16 @@ test('browser: one finder searches the active chat, pages older answers, and kee
   await options.filter({hasText:'飞书外部结果'}).waitFor();
   assert.equal(await options.filter({hasText:'飞书里的主题'}).count(),1);
   await scope.tap();
-  assert.equal(await input.inputValue(),'飞书');
-  assert.equal(await options.filter({hasText:'外部结果'}).count(),0);
+  // Folding and rotating during a query must preserve the active scope and focus.
+  for (const [width,height] of [[692,686],[820,375],[320,690],[375,812]]) {
+    await page.setViewportSize({width,height});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await input.inputValue(),'飞书');
+    assert.equal(await input.evaluate(node => node === document.activeElement), true);
+    const box = await input.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height);
+    assert.equal(await options.filter({hasText:'外部结果'}).count(),0);
+  }
   await page.keyboard.press('Escape');
   // A repeat search must see messages written after the workspace response was cached.
   await page.evaluate(() => {

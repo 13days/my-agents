@@ -1,0 +1,36 @@
+name: 问题反馈 / Bug report
+description: 描述一次可以复现的异常
+body:
+  - type: markdown
+    attributes:
+      value: |
+        如涉及安全风险，请[私密报告](https://github.com/13days/my-agents/security/advisories/new)。
+        请勿上传真实对话、凭据、访问链接、原始日志或集群配置。
+  - type: input
+    id: version
+    attributes:
+      label: 安装来源和版本 / Version
+      description: npm 包名与版本，或 Git 提交。多机环境请标注入口和执行机的版本。
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境 / Environment
+      description: 系统、Node.js、引擎和 CLI 版本。网页问题请补充浏览器、设备与主题。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 用虚构内容说明从哪个入口开始，是否跨机、续聊或切换设备。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 期望和实际结果 / Expected and actual behavior
+      description: 附上脱敏后的错误码。若发送状态不明，请先核实原任务，避免重复发送。
+    validations:
+      required: true

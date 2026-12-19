@@ -55,7 +55,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
   if (toolbox) peer.handle('toolbox.read', toolbox);
   if (nativeLogins) {
     const transport=require('../core/account-transport').createAccountTransport('my-agents/runtime-native-accounts/v1');
-    peer.handle('accounts.native', ({publicKey}) => ({publicKey:transport.publicKey,sealed:transport.seal(nativeLogins(),publicKey)}));
+    peer.handle('accounts.native', peerKey => transport.packet(nativeLogins(), peerKey, 'native.reply'));
   }
   peer.handle('engine.nativeSession', async ({ engine, id: sessionId }) => !!await engineOf(engine).nativeSessionAvailable?.(sessionId));
   peer.handle('engine.owns', async ({ engine, id: sessionId }) => !!await engineOf(engine).owns(sessionId));

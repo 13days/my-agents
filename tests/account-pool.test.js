@@ -196,6 +196,23 @@ test('credential RPC payloads need the negotiated private key, not just the clus
   assert.throws(() => b.open({ ...packet, body: 'AAAA' }, a.publicKey), /解密失败/);
 });
 
+test('pool negotiates the credential envelope per exchange and keeps legacy snapshots readable', t => {
+  const pool = fixture(t).add('owner', auth()).pool;
+  const peer = require('../core/account-transport').createAccountTransport('shared-cluster-secret');
+  const key = pool.exchangeKey();
+  assert.equal(key.credentialVersion, 2);
+  const request = peer.packet(null, key, 'exchange.request');
+  const response = pool.exchangeWire(request);
+  assert.equal(response.credentialVersion, 2);
+  assert.ok(peer.receive(response, 'exchange.reply', key).snapshot);
+  assert.throws(() => pool.exchangeWire(request), /重复/);
+  const legacy = pool.exchangeWire({publicKey:peer.publicKey, sealed:peer.seal(null, key.publicKey)});
+  assert.equal(legacy.credentialVersion, undefined);
+  assert.ok(peer.open(legacy.sealed, key.publicKey).snapshot);
+  const fresh = peer.packet({ifUnchanged:'stale'}, key, 'exchange.request');
+  assert.deepEqual(peer.receive(pool.exchangeWire(fresh), 'exchange.reply', key), {needFull:true});
+});
+
 test('local bridge dependencies are marked separately from portable replicated API accounts', async t => {
   const f = fixture(t), a = f.add('a'), b = f.add('b');
   a.router.save({ mode: 'manual', selected: 'bridge', accounts: [{ id: 'bridge', name: 'TRAE', url: 'http://127.0.0.1:8790', token: 'local-bridge', authType: 'bearer', enabled: true, modelMap: {} }] });

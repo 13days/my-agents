@@ -1,0 +1,21 @@
+name: 功能建议 / Feature request
+description: 告诉我们哪一步可以做得更好
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 想完成什么 / Use case
+      description: 从哪个入口开始，在哪一步遇到困难？请使用虚构内容，省略账号和内部信息。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望的体验 / Desired outcome
+      description: 描述理想流程和完成标准。如果涉及自动执行，哪些操作应该先询问？
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 现在怎么处理 / Current workaround

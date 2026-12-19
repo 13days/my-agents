@@ -43,7 +43,7 @@ test('catalog covers panel route families and statically addressed web actions',
   for(const [,family] of handler.matchAll(/(?:type|parts\[1\]) === '([\w-]+)'/g))assert.ok(families.has(family),'missing family '+family);
   assert.equal(new Set(operations.map(op=>op.name)).size,operations.length);
   for(const op of operations)assert.equal(match(op.method,op.path.replace(/:\w+/g,'example')).name,op.name);
-  for(const file of ['index.html','feishu-ui.js','wecom-ui.js','heartflow-ui.js','health-ui.js','schedules-ui.js']){
+  for(const file of ['index.html', ...fs.readdirSync(path.join(root, 'panel')).map(file => 'panel/' + file), 'feishu-ui.js','wecom-ui.js','heartflow-ui.js','health-ui.js','schedules-ui.js']){
     const ui=fs.readFileSync(path.join(root,file),'utf8');
     for(const [,method,raw] of ui.matchAll(/\bapi\(\s*['"](GET|POST|PUT|PATCH|DELETE)['"]\s*,\s*['"]([\w/.-]+)(?:\?[^'"]*)?['"]\s*[,)]/g)){
       assert.ok(match(method,raw) || raw==='capabilities',method+' '+raw+' in '+file);

@@ -181,6 +181,10 @@ test('runtime native sign-ins are exchanged in encrypted envelopes on the authen
   const packet=await hub.call('accounts.native',{publicKey:transport.publicKey});
   assert.equal(JSON.stringify(packet).includes('private-refresh'),false);
   assert.deepEqual(transport.open(packet.sealed,packet.publicKey),login);
+  const current = await hub.call('accounts.native',transport.identity());
+  assert.equal(current.credentialVersion, 2);
+  assert.deepEqual(transport.receive(current,'native.reply'),login);
+  assert.throws(() => transport.receive(current,'native.reply'), /重复/);
 });
 
 test('a connection reset fails over to another pooled account and records the failed attempt', async t => {

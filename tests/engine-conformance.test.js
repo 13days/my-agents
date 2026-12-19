@@ -74,6 +74,7 @@ console.log(JSON.stringify({ event: 'result', conversation_id: conv, status: 'SU
 });
 
 const streams = require('./fixtures/engines/stream-v1.json');
+const recordings = require('./fixtures/engines/loopback-2026-12.json');
 const {createClaudeEngine} = require('../engines/claude');
 const {createCodexEngine} = require('../engines/codex');
 const adapters = {
@@ -82,15 +83,22 @@ const adapters = {
   deepseek: createDeepseekEngine,
 };
 
-// Replay synthetic protocol records through an actual child process, including
-// the native resume flags. No installed CLI, account, or network is required.
+// Replay both captured and synthetic events through the same child process
+// contract. No installed CLI, account, or network is required.
 for (const [name,build] of Object.entries(adapters)) {
-  test(name+' stream v1: start, reopen, and fail the same session', {timeout:15000}, async t => {
+  replay(name, build, streams[name], false);
+  replay(name, build, recordings[name], true);
+}
+
+function replay(name, build, fixture, recorded) {
+  const label = recorded ? fixture.version+' recorded start and resume' : 'stream v1: start, reopen, and fail the same session';
+  test(name+' '+label, {timeout:15000}, async t => {
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'engine-replay-'));
     t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
     const cli=path.join(dir,'fixture-cli'), log=path.join(dir,'args.json');
     const env={PATH:process.env.PATH, HOME:dir, CLAUDE_CLI:cli, CODEX_CLI:cli, DSH_CLI:cli};
-    const sessionId=streams.codex.start.thread_id;
+    const start = recorded ? fixture.start[0] : fixture.start;
+    const sessionId = name === 'codex' ? start.thread_id : '11111111-1111-4111-8111-111111111111';
     fs.writeFileSync(cli,`#!/usr/bin/env node
 const fs = require('node:fs');
 if(process.argv.includes('--version')) { console.log('1.0.0');process.exit(0); }
@@ -100,10 +108,10 @@ process.stdin.once('data', chunk => {
 });
 `,{mode:0o755});
     await verifyAdapterConformance(build({dir,env}),assert);
-    for(const which of ['start','resume','failure']) {
-      const resume=which!=='start', fixture=streams[name];
-      const events=[], rows=fixture[which==='failure'?'failure':'success'].slice();
-      if(fixture.start) rows.unshift(fixture.start);
+    for (const which of recorded ? ['start','resume'] : ['start','resume','failure']) {
+      const resume=which!=='start';
+      const events=[], rows=recorded ? fixture[which] : fixture[which==='failure'?'failure':'success'].slice();
+      if(!recorded && fixture.start) rows.unshift(fixture.start);
       fs.writeFileSync(path.join(dir,'stream.jsonl'),rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
       let finish;
       const idle=new Promise(resolve=>{finish=resolve});
@@ -120,7 +128,7 @@ process.stdin.once('data', chunk => {
         assert.match(input,/fixture question/);
         const flag={claude:'--resume',codex:'resume',deepseek:'--session-id'}[name];
         assert.equal(args.includes(flag),resume);
-        if (resume) assert.ok(args.includes(name==='deepseek'?fixture.start.sessionId:sessionId));
+        if (resume) assert.ok(args.includes(name==='deepseek'?start.sessionId:sessionId));
         if (!resume && name==='claude') assert.equal(args[args.indexOf('--session-id')+1],sessionId);
         if (resume && name==='codex') assert.ok(args.includes('model_provider="openai"'));
         const of=event=>events.filter(e=>e.event===event).map(e=>e.data);
@@ -128,6 +136,10 @@ process.stdin.once('data', chunk => {
         if(which==='failure') {
           assert.equal(successes.length,0);
           assert.match([...of('error'),...of('done')].map(d=>d.error).join(' '),/fixture failure/);
+        } else if (recorded) {
+          assert.equal(successes.length,1);
+          assert.equal(of('text').map(d=>d.text).join(''), 'sample-reply-'+(resume ? 2 : 1));
+          assert.equal(of('error').length,0);
         } else {
           assert.equal(successes.length,1);
           assert.equal(of('tool').length,1);

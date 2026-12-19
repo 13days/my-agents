@@ -5,8 +5,9 @@ const { planSteps, captures, inputUsage } = require('../chat-insights');
 const html = fs.readFileSync(require.resolve('../index.html'),'utf8');
 
 test('global task search retains explicit and elapsed monitor states', () => {
-  assert.match(html,/deadline_passed: \['elapsed', '监控已过预计期限，结果未知'/);
-  assert.match(html,/timed_out: \['elapsed'/);
+  const search = fs.readFileSync(require.resolve('../panel/conversation-search.js'),'utf8');
+  assert.match(search,/deadline_passed: \['elapsed', '监控已过预计期限，结果未知'/);
+  assert.match(search,/timed_out: \['elapsed'/);
 });
 
 test('only confirmed plan edits appear in the plan, separate from child runs', () => {
