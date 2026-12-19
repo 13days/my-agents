@@ -259,24 +259,35 @@ test('a leader on a slow link keeps its lease when one follower is down', async 
 
 test('a slow follower receives one snapshot transfer at a time instead of a new copy every heartbeat', async t => {
   const spec = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
-  const { clusters, networks, dirs } = fixture(spec);
-  const inflight = { count: 0, max: 0 };
-  for (const id of ['a', 'b', 'c']) {
-    const original = networks[id].call.bind(networks[id]);
-    networks[id].call = async (other, method, params, options) => {
-      if (method !== 'cluster.snapshot' || other !== 'c') return original(other, method, params, options);
-      inflight.count++; inflight.max = Math.max(inflight.max, inflight.count);
-      try { await sleep(250); return await original(other, method, params, options); } finally { inflight.count--; }
-    };
-  }
-  t.after(async () => { for (const c of Object.values(clusters)) await c.stop(); for (const d of Object.values(dirs)) fs.rmSync(d, { recursive: true, force: true }); });
-  for (const c of Object.values(clusters)) await c.start();
-  await sleep(300);
-  const leader = Object.entries(clusters).find(([, c]) => c.status().role === 'leader')?.[0];
-  assert.ok(leader && leader !== 'c' || leader === 'c');
-  fs.writeFileSync(path.join(dirs[leader], 'panel-session-tags.json'), JSON.stringify({ tags: [{ id: 't', name: 'x', sessions: [] }] }));
-  await sleep(600);
-  if (leader !== 'c') assert.ok(inflight.max <= 1, `concurrent snapshot pushes to slow follower: ${inflight.max}`);
+  const { clusters, networks, dirs } = fixture(spec, {}, {}, {electionMinMs:60000,leaseMs:5000});
+  let release, transfers=0, beats=0;
+  const held = new Promise(resolve => { release=resolve; });
+  const original = networks.a.call.bind(networks.a);
+  networks.a.call = async (other, method, params, options) => {
+    if (other === 'c' && method === 'cluster.heartbeat') beats++;
+    if (other === 'c' && method === 'cluster.snapshot' && ++transfers === 1) await held;
+    return original(other, method, params, options);
+  };
+  t.after(async () => {
+    release();
+    await Promise.all(Object.values(clusters).map(c => c.stop()));
+    for (const dir of Object.values(dirs)) fs.rmSync(dir, {recursive:true,force:true});
+  });
+  await Promise.all(Object.values(clusters).map(c => c.start()));
+  await clusters.a.campaign();
+  assert.ok(clusters.a.canStart());
+  await until(()=>transfers > 0,'initial snapshot');
+  const file = 'panel-session-tags.json';
+  const payload = JSON.stringify({tags:[{id:'t',name:'x',sessions:[]}]});
+  const start = beats;
+  fs.writeFileSync(path.join(dirs.a,file), payload);
+  const applied = id => fs.existsSync(path.join(dirs[id],file)) && fs.readFileSync(path.join(dirs[id],file),'utf8') === payload;
+  await until(()=>beats >= start + 3 && applied('b'),'healthy peer caught up while slow peer blocked');
+  assert.equal(transfers,1,'heartbeats must not duplicate the blocked transfer');
+  assert.equal(applied('c'),false);
+  release();
+  await until(()=>applied('c'),'slow peer received the newest snapshot');
+  assert.equal(transfers,2,'only the initial and latest snapshots should be sent');
 });
 
 test('codec-2 followers receive compressed deltas and recover with a full snapshot after local drift', async t => {
