@@ -122,3 +122,18 @@ test('side question submits only to the fresh fork and never mixes with unrelate
   assert.equal(sendSideQuestion({sessionId:'fork'},'fork',input,'another'),false);
   assert.deepEqual(sent,['hello']);
 });
+
+test('chat search matches separated words and visible Markdown while retaining a verifiable source excerpt', async () => {
+  const view = { messages:[
+    { role:'user', text:'飞书里的主题怎么更新' },
+    { role:'assistant', text:'a'.repeat(80) + '在**外观**设置中\n调整 `Font` 字号' },
+    { role:'tool', text:'外观设置' },
+    { role:'assistant', text:'  ', tools:[{name:'Font'}] },
+  ] };
+  for (const [q,expected] of [['更新 飞书',[0]],['外观设置',[1]],['FONT  调整',[1]],['**外观**',[1]],['飞书 字号',[]],['',[1,0]]]) {
+    const hits = [];
+    await scan(view,q,assert.fail,batch => hits.push(...batch),() => true);
+    assert.deepEqual(hits.map(hit=>hit.index),expected,q);
+    for (const hit of hits) assert.equal(locate(view,hit),view.messages[hit.index]);
+  }
+});

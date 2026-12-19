@@ -168,7 +168,7 @@ group('folders', [
   ['edit','POST','session-folders','管理自建文件夹，移动或移出对话；默认收藏常驻','action:create|rename|delete|move|unfile|favorite|remove, id?, name?, sessions[]?'],
 ]);
 group('tags', [['list','GET','session-tags','列出标签、会话绑定和 AI 自动标签状态','','read'],['edit','POST','session-tags','管理标签或启停 AI 话题归类','action (create/rename/delete/attach/detach/configureTopics), id, name, sessions[], enabled (boolean for configureTopics)']]);
-group('search', [['messages','GET','search','跨项目搜索历史问答','?q (必填), engine, before','read']]);
+group('search', [['messages','GET','search','跨项目搜索历史问答，空格分隔的关键词需出现在同一条消息中。网页「本次对话」使用已加载的正文和 sessions.messages 分页查找，不受全局搜索结果页限制','?q (必填), engine, before','read']]);
 group('jobs', [
   ['submit','POST','agent-jobs','后台启动或接续并返回持久任务标识。新任务默认使用原目录','prompt, messageId (重试键), sessionId?, engine?, machineId?, workspaceId?, cwd?, model?, worktree? (默认 false)','project'],
   ['show','GET','agent-jobs/:id','读取整个任务的状态、异常投递标记及会话链接；有待执行消息时保持运行中','','project'],

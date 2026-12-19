@@ -485,7 +485,7 @@ function createSplitWorkspace(app) {
     dialog.refresh = paint;
     let splitSearchTimer;
     input.oninput = e => { if (!e.isComposing) { limit = 50; clearTimeout(splitSearchTimer); splitSearchTimer = setTimeout(paint, 80); } };
-    input.oncompositionend = () => { limit = 50; clearTimeout(splitSearchTimer); paint(); };
+    input.addEventListener('compositionend', () => { limit = 50; clearTimeout(splitSearchTimer); paint(); });
     input.onkeydown = event => {
       if (!event.isComposing && ['Enter','ArrowDown'].includes(event.key)) {
         event.preventDefault(); const first = results.querySelector('button:not(:disabled):not([hidden])');
@@ -534,12 +534,15 @@ function createSplitWorkspace(app) {
     if (dest && event.dataTransfer.getData(mime) === id) { event.preventDefault(); insert(id, dest.id, dest.side); }
   });
   document.addEventListener('drop', endDrag);
-  primary.addEventListener('focusin', () => markActive(''));
-  primary.addEventListener('pointerdown', () => markActive(''), true);
+  // The shared search trigger lives in the primary toolbar even when another pane owns focus.
+  const activatePrimary = event => { if (!event.target.closest('#workspace-search')) markActive(''); };
+  primary.addEventListener('focusin', activatePrimary);
+  primary.addEventListener('pointerdown', activatePrimary, true);
   new ResizeObserver(() => { if (!resizing) layout(); }).observe(main);
   layout();
   return {
     visible: app.visible, engines: app.engines, routes: app.routes, search: app.search, items:app.items,
+    activeChat: () => (active ? frames.get(active)?.contentDocument : document)?.querySelector('#chat-messages')?.chatActions?.finder?.(),
     item: frame => app.item(frame.dataset.session),
     multiple: () => app.visible() && typeof tree !== 'string',
     startDrag(row, event) { dragging = row; event.dataTransfer.setData(mime, row.key); surface.classList.add('split-dragging'); },
@@ -812,7 +815,10 @@ function createConversationSearch() {
   let version = 0, timer, queryVersion = 0, search = {}, loadNotes = [], loading = false;
   let options = [], active = 0, limit = 40, taskTimer, taskNotes = [];
   const tr = (...copy) => rt(...copy);
-  const modes = () => [['all',tr('全部','All', 'すべて')],['projects',tr('项目','Projects', 'プロジェクト')],['chats',tr('对话','Chats', '会話')],['tags',tr('标签','Tags', 'タグ')],['messages',tr('问答','Messages', '質問と回答')],['tasks',tr('任务','Tasks', 'タスク')]];
+  let chat;
+  const chatLabel = () => tr('本次对话','This chat','この会話');
+  const modes = () => [['all',tr('全部','All', 'すべて')], ...(chat ? [['current',chatLabel()]] : []),
+    ['projects',tr('项目','Projects', 'プロジェクト')],['chats',tr('对话','Chats', '会話')],['tags',tr('标签','Tags', 'タグ')],['messages',tr('问答','Messages', '質問と回答')],['tasks',tr('任务','Tasks', 'タスク')]];
   const states = () => [['',tr('全部状态','All states', 'すべての状態')],['active',tr('进行中','Active', '進行中')],['attention',tr('需要处理','Needs attention', '要対応')],['completed',tr('已完成','Completed', '完了')],['cancelled',tr('已停止','Stopped', '停止済み')],['elapsed',tr('已到期','Deadline passed','期限経過')]];
   const stateGroup = s => ['running','executing','queued','preparing','preparing_workspace'].includes(s) ? 'active' : ['failed','unknown','blocked','interrupted'].includes(s) ? 'attention' : s;
   const stateLabel = s => states().find(([id]) => id === stateGroup(s))?.[1] || s || '';
@@ -918,7 +924,8 @@ function createConversationSearch() {
     }));
   }
   function chrome() {
-    input.placeholder=tr('搜索项目、对话、标签或问答…','Search projects, chats, tags or messages…', 'プロジェクト、会話、タグ、質問と回答を検索…');
+    input.placeholder=tab==='current' ? tr('搜索这段对话里的消息…','Search this chat…','この会話の質問と回答を検索…')
+      : tr('搜索项目、对话、标签或问答…','Search projects, chats, tags or messages…', 'プロジェクト、会話、タグ、質問と回答を検索…');
     input.setAttribute('aria-label',input.placeholder);dialog.setAttribute('aria-label',tr('搜索工作空间','Search workspace', 'ワークスペースを検索'));
     get('[data-close]').setAttribute('aria-label',tr('关闭搜索','Close search', '検索を閉じる'));
     get('[data-key-help]').textContent=tr('↑ ↓ 选择　 ↵ 打开','↑ ↓ Select　 ↵ Open', '↑ ↓ で選択　↵ で開く');
@@ -927,7 +934,7 @@ function createConversationSearch() {
     manage.hidden = tab !== 'tags'; manage.textContent = tr('管理标签','Manage tags', 'タグを管理');
     const tagScope = get('[data-tag-scope]');
     const selected = sessionTagView.available().filter(tag => sessionTagView.selected(tag.id));
-    tagScope.hidden = !selected.length;
+    tagScope.hidden = tab==='current' || !selected.length;
     tagScope.replaceChildren(...selected.map(tag => {
       const chip = document.createElement('button');
       chip.type = 'button'; chip.textContent = '#' + tag.name + ' ×';
@@ -937,7 +944,7 @@ function createConversationSearch() {
     }));
     const filters = get('[data-states]'); filters.hidden = tab !== 'tasks';
     if (!filters.hidden) buttons(filters,states(),status,id => { status=id; limit=40; active=0; paint(); chrome(); });
-    const chip = get('[data-scope]'); chip.hidden = !project;
+    const chip = get('[data-scope]'); chip.hidden = tab==='current' || !project;
     chip.textContent = project ? project.name + '  ×' : '';
     chip.title = tr('搜索所有项目','Search all projects', 'すべてのプロジェクトを検索');
   }
@@ -953,18 +960,62 @@ function createConversationSearch() {
   function query() {
     clearTimeout(timer);
     searchAbort?.abort(); searchAbort = null;
+    get('.finder-results').scrollTop = 0;
     const q = input.value.trim(), token = ++queryVersion;
     const wantMessages = !!q && (tab==='messages' || (tab==='all' && !q.startsWith('#')));
+    // Live messages may not have reached the transcript index (or its cache) yet.
+    if (tab==='current') {
+      const before = chat.cursor();
+      search = { q, before, local:chat.loaded(q, q ? Infinity : 10), pending:!!q && chat.valid() && !!(before || chat.hasStages()) };
+      paint();
+      if (search.pending) timer = setTimeout(() => readEarlier(token), 200);
+      return;
+    }
+    const local = chat && wantMessages ? chat.loaded(q,4) : [];
     const cacheKey = q + '\0all';
     const cached = wantMessages ? hitCache.get(cacheKey) : null;
     if (cached && Date.now() - cached.at < HIT_CACHE_TTL) {
-      search = { results: [...cached.results], q, next: cached.next, unavailable: cached.unavailable, pending: false, fetching: false };
+      search = { results: [...cached.results], q, local, next: cached.next, unavailable: cached.unavailable, pending: false, fetching: false };
       paint();
       return;
     }
-    search = { results:[], q, pending: wantMessages };
+    search = { results:[], q, local, pending: wantMessages };
     paint();
     if (search.pending) timer = setTimeout(() => fetchHits(token), q.length === 1 ? 350 : 200);
+  }
+  async function readEarlier(token) {
+    if (!dialog.open || token !== queryVersion) return;
+    const s = search, controller = searchAbort = new AbortController();
+    const valid = () => dialog.open && token === queryVersion && !controller.signal.aborted;
+    try {
+      await chat.earlier(s.q, s.before, hits => {
+        if (!hits.length || !valid()) return;
+        const visible = s.local.length <= limit;
+        s.local.push(...hits);
+        if (visible) paint();
+      }, controller.signal);
+    } catch {
+      s.incomplete = true;
+    } finally {
+      if (searchAbort === controller) searchAbort = null;
+      if (valid()) { s.pending = false; paint(); }
+    }
+  }
+  async function jumpLocal(hit) {
+    if (search.jumping) return;
+    clearTimeout(timer); searchAbort?.abort();
+    const s = search, controller = searchAbort = new AbortController();
+    s.jumping = true;
+    get('.finder-note').textContent = tr('定位中…','Locating…','移動中…');
+    try {
+      await chat.jump(hit, controller.signal, close);
+    } catch {
+      if (dialog.open && !controller.signal.aborted) {
+        s.jumping = s.pending = false;
+        s.jumpError = tr('未能定位消息，请重新搜索','Message not found. Search again.','メッセージが見つかりません。再検索してください。');
+        paint();
+      }
+    }
   }
   async function fetchHits(token) {
     if (!dialog.open || token !== queryVersion || search.fetching) return;
@@ -1019,22 +1070,51 @@ function createConversationSearch() {
     const previous = options[active]?.key, q = input.value.trim().toLowerCase();
     const words=q.split(/\s+/).filter(Boolean);
     const matches = (...values) => { const hay=values.filter(Boolean).join(' ').toLowerCase(); return words.every(w=>hay.includes(w)); };
-    const entries=[], markup=[], notes=[...loadNotes], byId = idx.byId;
+    const entries=[], markup=[], notes=tab==='current' ? [] : [...loadNotes], byId = idx.byId;
     const groups = idx.groups;
     const scopedEntries = sessionTagView.filterKey() ? idx.groupEntries.filter(entry => sessionTagView.matches(entry.group)) : idx.groupEntries;
     const scopedIds = scopedEntries === idx.groupEntries ? null : new Set(scopedEntries.flatMap(entry => entry.stages.map(stage => stage.key)));
     const inTags = id => !scopedIds || scopedIds.has(id);
+    function excerpt(text) {
+      const word = words[0], at = word ? text.toLowerCase().indexOf(word) : -1;
+      if (at < 0) return esc(text);
+      const end = at + word.length;
+      return esc(text.slice(0,at)) + '<mark>' + esc(text.slice(at,end)) + '</mark>' + esc(text.slice(end));
+    }
     function row(key,type,title,meta,run) {
       const i=entries.length; entries.push({key,run});
-      markup.push(`<div id="finder-option-${i}" role="option" data-i="${i}" class="finder-option"><span class="finder-icon">${icon(type)}</span><span class="finder-copy"><strong>${esc(title)}</strong>${meta ? '<small>'+esc(meta)+'</small>':''}</span><span class="finder-enter" aria-hidden="true">↵</span></div>`);
+      const message = type === 'chat';
+      markup.push(`<div id="finder-option-${i}" role="option" data-i="${i}" class="finder-option"><span class="finder-icon">${icon(type)}</span><span class="finder-copy"><strong${message ? ' class="finder-excerpt"' : ''}>${message ? excerpt(title) : esc(title)}</strong>${meta ? '<small>'+esc(meta)+'</small>':''}</span><span class="finder-enter" aria-hidden="true">↵</span></div>`);
     }
     function section(name,items,max,draw,mode) {
       if (!items.length) return;
       markup.push('<div class="finder-group" role="presentation">'+esc(name)+'</div>');
       items.slice(0,max).forEach(draw);
-      if (items.length>max) row('more-'+mode+'-'+name,'arrow',tr('更多','More', 'その他')+' · '+name,'',()=>{ if(tab==='all') changeTab(mode); else { limit+=40; paint(); } });
+      if (items.length>max) row('more-'+mode+'-'+name,'arrow',tr('更多','More', 'その他')+' · '+name,'',()=>{
+        if (tab==='all' || (mode==='current' && tab!=='current')) changeTab(mode);
+        else { limit+=40; paint(); }
+      });
     }
-    if (detail) {
+    const showLocal = chat?.valid() && (tab==='current' || (inTags(chat.id) && inProject(where(byId.get(chat.id) || {}))));
+    const local = showLocal ? search.local : [];
+    function drawMessage(hit) {
+      const from = hit.role==='user' ? tr('你','You','あなた') : tr('回复','Reply','回答');
+      const stage = hit.stage;
+      const time = hit.timestamp && new Date(hit.timestamp);
+      const when = time && Number.isFinite(time.getTime()) && time.toLocaleString(document.documentElement.lang,{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+      const meta = [from, when, stage && (stage.machineId || tr('切换前','Prior stage','切り替え前')), hit.checkpoint && tr('检查点','Checkpoint','チェックポイント')].filter(Boolean);
+      row('local-'+(stage?.key || '')+'-'+hit.index,'chat',hit.preview,meta.join(' · '),()=>jumpLocal(hit));
+    }
+    if (tab==='current') {
+      if (!chat.valid()) notes.push(tr('对话已切换，请重新打开搜索','Chat changed. Reopen search.','会話が変わりました。検索を開き直してください。'));
+      else {
+        section(q ? tr('匹配的问答','Matches','検索結果') : tr('最近问答','Recent messages','最近の質問と回答'),local,limit,drawMessage,'current');
+        if (search.pending) notes.push(tr('正在搜索更早的消息…','Searching older messages…','以前のメッセージを検索中…'));
+        if (search.incomplete) row('retry-current','arrow',tr('部分历史未能读取，点击重试','Some history is unavailable. Retry','一部の履歴を取得できません。再試行'),'',query);
+        if (chat.partial()) notes.push(tr('仅有部分对话记录','Only partial history is available','一部の履歴のみ表示しています'));
+        if (!q && !local.length) notes.push(tr('暂无问答','No messages yet','メッセージはまだありません'));
+      }
+    } else if (detail) {
       row('back','arrow',tr('返回任务结果','Back to tasks', 'タスクの結果に戻る'),'',()=>{detail=null;paint();input.focus();});
       markup.push('<div class="finder-detail"><strong>'+esc(clean(detail.prompt) || tr('执行任务','Task', 'タスクを実行'))+'</strong><p>'+esc(detail.error || detail.reason || stateLabel(detail.state))+'</p></div>');
     } else {
@@ -1095,7 +1175,9 @@ function createConversationSearch() {
         if (state.type==='sessions') openNewChat();
       });
       if (tab==='messages' || tab==='all') {
-        const hits=(search.results || []).filter(h=>inTags(h.session) && inProject(idx.resolveWhere(byId.get(h.session) || {cwd:h.project,machineId:h.machineId})));
+        section(chatLabel(),local,3,drawMessage,'current');
+        const hits=(search.results || []).filter(h=>inTags(h.session) && inProject(idx.resolveWhere(byId.get(h.session) || {cwd:h.project,machineId:h.machineId}))
+          && !(h.session===chat?.id && local.some(m=>m.role===h.role && (m.timestamp || '')===(h.ts || '') && h.snippet.includes(m.snippet.replace(/\s+/g,' ')))));
         section(tr('问答内容','Messages', '質問と回答の内容'),hits,tab==='all'?4:limit,h=>row('h'+h.key,'chat',h.snippet,
           [h.role==='user'?tr('提问','Question', '質問'):tr('回答','Answer', '回答'),clean(byId.get(h.session)?.name)||basename(h.project||''),idx.resolveMachineLabel(h.machineId)].filter(Boolean).join(' · '),()=>go(h.session,h)),'messages');
         if (search.next && !search.pending && hits.length <= (tab==='all'?4:limit)) row('more-hits','arrow',tr('继续查找问答','Load more messages', '質問と回答をさらに検索'),'',()=>fetchHits(queryVersion));
@@ -1122,10 +1204,11 @@ function createConversationSearch() {
         }, 'tasks');
       }
     }
-    if (loading) notes.push(tr('正在读取记录…','Loading records…', '履歴を読み込み中…'));
-    if (!entries.length && !loading && !search.pending && !notes.length) notes.unshift(tab==='messages'&&!q?tr('输入关键词搜索提问和回答','Type to search questions and answers', '質問と回答のキーワードを入力'):tr('没有匹配结果','No matches', '一致する結果はありません'));
+    if (search.jumpError) notes.push(search.jumpError);
+    if (loading && tab!=='current') notes.push(tr('正在读取记录…','Loading records…', '履歴を読み込み中…'));
+    if (!entries.length && !search.pending && !notes.length) notes.unshift(tab==='messages'&&!q?tr('输入关键词搜索提问和回答','Type to search questions and answers', '質問と回答のキーワードを入力'):tr('没有匹配结果','No matches', '一致する結果はありません'));
     options=entries;list.innerHTML=markup.join('');
-    get('.finder-note').textContent=notes.join(' · ');
+    if (!search.jumping) get('.finder-note').textContent=notes.join(' · ');
     const ix=options.findIndex(o=>o.key===previous);highlight(ix>=0?ix:0);
   }
   let taskSnapshot;
@@ -1192,6 +1275,7 @@ function createConversationSearch() {
   }
   async function open(mode='all') {
     if (dialog.open) { input.focus(); return; }
+    chat = state.type==='sessions' ? splitWorkspace?.activeChat() : null;
     const rev=++version; active=0; options=[]; status=''; detail=null; limit=40; tab=mode;
     loading=true; loadNotes=[]; input.value='';
     if (state.type==='sessions' && state.items.length) sessions=state.items;
@@ -1208,11 +1292,24 @@ function createConversationSearch() {
     if (dialog.open && rev===version) {loading=false;paint();scheduleTaskRefresh(rev);}
   }
   function close() { if(dialog.open) dialog.close(); }
-  dialog.addEventListener('close',()=>{monitorSearchAbort?.abort();monitorSearchAbort=null;++version;++queryVersion;clearTimeout(taskTimer);clearTimeout(timer);searchAbort?.abort();searchAbort=null;});
-  dialog.addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
+  dialog.addEventListener('close',()=>{
+    if (dialog.open) return;
+    monitorSearchAbort?.abort(); monitorSearchAbort=null; ++version; ++queryVersion;
+    clearTimeout(taskTimer); clearTimeout(timer); searchAbort?.abort(); searchAbort=null;
+    chat=null; search={}; options=[]; list.replaceChildren();
+  });
+  dialog.addEventListener('keydown',e=>{
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    if (!e.isComposing && e.keyCode !== 229) { e.preventDefault(); close(); }
+  });
   dialog.addEventListener('click',e=>{ if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();} });
-  input.oninput=e=>{ if (!e.isComposing) { detail=null;active=0;options=[];limit=40;query(); } };
-  input.oncompositionend=()=>{ detail=null;active=0;options=[];limit=40;query(); };
+  function onQueryInput(e) {
+    if (e.isComposing || input.value.trim() === search.q) return;
+    detail=null; active=0; options=[]; limit=40; query();
+  }
+  input.addEventListener('input', onQueryInput);
+  input.addEventListener('compositionend', onQueryInput);
   input.onkeydown=e=>{
     if(e.isComposing || e.keyCode===229)return;
     if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();highlight(active+(e.key==='ArrowDown'?1:-1),true);}
@@ -1439,7 +1536,6 @@ const $ = s => document.querySelector(s);
 const ICONS = {im: '<path d="M7 12h10M12 7v10M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z"/>', "terminal": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "stats": "<path d=\"M4 19V5m0 14h16M8 15v-4m5 4V7m5 8v-6\"/>", "proxy": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"6\" rx=\"2\"/><rect x=\"3\" y=\"14\" width=\"18\" height=\"6\" rx=\"2\"/><path d=\"M7 7h.01M7 17h.01M12 10v4\"/>", "inspector": "<path d=\"M3 12h4l3-7 4 14 3-7h4\"/>", "sessions": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "voyage": "<path d=\"m3 17 9 4 9-4M5 15l7-3 7 3M12 3v9M12 3l7 6h-7M5 15v3m14-3v3\"/>", "commands": "<path d=\"m5 6 6 6-6 6M13 18h6\"/>", "skills": "<path d=\"m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z\"/>", "agents": "<rect x=\"4\" y=\"7\" width=\"16\" height=\"14\" rx=\"3\"/><path d=\"M12 3v4M8 12h.01M16 12h.01M9 17h6M1 12v5m22-5v5\"/>", "plugins": "<path d=\"M9 3v4m6-4v4M7 7h10v5a5 5 0 0 1-10 0V7Zm5 10v4\"/>", "workflows": "<rect x=\"8\" y=\"2\" width=\"8\" height=\"5\" rx=\"1\"/><rect x=\"2\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><rect x=\"15\" y=\"17\" width=\"7\" height=\"5\" rx=\"1\"/><path d=\"M12 7v5M5.5 17v-5h13v5\"/>", "config": "<path d=\"M4 7h16M4 17h16M8 4v6m8 4v6\"/>", "chat": "<path d=\"M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z\"/>", "folder": "<path d=\"M3 8a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9H3V8Z\"/>", "arrow": "<path d=\"M5 12h14m-6-6 6 6-6 6\"/>"};
 ICONS.appearance = '<path d="M8 3.5a4 4 0 0 0 8 0l6 3.3-2.3 5-2.4-1.2v9a1 1 0 0 1-1 1H7.7a1 1 0 0 1-1-1v-9l-2.4 1.2-2.3-5Z"/>';
 ICONS.search = '<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>';
-ICONS.chatSearch = '<path d="M10 18H8l-5 3V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v2"/><circle cx="14.5" cy="13.5" r="4"/><path d="m17.5 16.5 4 4"/>';
 ICONS.split = '<rect x="2.5" y="4" width="7.5" height="16" rx="2"/><rect x="14" y="4" width="7.5" height="16" rx="2"/>';
 ICONS.heartflow = '<path d="M10 4c.8 6 2 7.2 8 8-6 .8-7.2 2-8 8-.8-6-2-7.2-8-8 6-.8 7.2-2 8-8ZM19 2v5m-2.5-2.5h5"/>';
 ICONS.attachmentImage = '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.4"/><path d="m4 17 5-5 4 4 3-3 5 5"/>';
@@ -4074,7 +4170,7 @@ sessionActions.addEventListener('beforetoggle', event => {
   positionToolbarPopover(sessionActions, sessionMore);
   sessionActions.replaceChildren();
   // The active conversation owns the actions, including handlers restored from the page cache.
-  for (const selector of ['#chat-find', '#chat-detail', '#chat-links > summary', '#split-open', '#displayToggle']) {
+  for (const selector of ['#chat-detail', '#chat-links > summary', '#split-open', '#displayToggle']) {
     const source = $('#toolbar ' + selector);
     if (!source || source.closest('[hidden]') || (splitFrame && source.id === 'displayToggle')) continue;
     const button = document.createElement('button');
@@ -6221,7 +6317,7 @@ function renderChat(position = null) {
   $('#chat-older')?.addEventListener('click', () => loadOlderChat(v));
   if (!launch) globalThis.ChatTimeline && syncChatTimeline();
   if (!launch) box.inputNavigator = createInputNavigator(box, v, { api, rt, loadOlderChat, settleChatScroll });
-  if (!launch) box.chatActions = globalThis.ChatActions?.mount(box, v, { api, rt, icon, toast, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current: () => chatView });
+  if (!launch) box.chatActions = globalThis.ChatActions?.mount(box, v, { api, rt, toast, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current: () => chatView });
   const linkMenu = $('#chat-links');
   box.refreshLinks = force => refreshChatLinks(v, force);
   linkMenu.ontoggle = () => { paintChatLinks(v); if (linkMenu.open) box.refreshLinks(); };

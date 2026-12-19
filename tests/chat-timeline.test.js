@@ -43,3 +43,14 @@ test('stage search pages backwards and keeps source IDs separate', async t => {
   }), batch=>hits.push(...batch), ()=>true);
   assert.deepEqual(hits.map(hit=>[hit.stage.key,hit.index]),[['one',1],['one',0],['two',1],['two',0]]);
 });
+
+test('search stops if paginated history switches to a checkpoint with different message offsets', async t => {
+  globalThis.ChatTimeline = require('../chat-timeline').ChatTimeline;
+  t.after(()=>delete globalThis.ChatTimeline);
+  const {scanStages} = require('../chat-actions');
+  const hits = [];
+  await assert.rejects(scanStages([{key:'prior'}], 'keyword', async (id,before) => ({
+    id, checkpoint:before != null, historyBefore:before == null ? 1 : 0, messages:[{role:'user',text:'keyword'}],
+  }), batch=>hits.push(...batch), ()=>true), /stage/);
+  assert.deepEqual(hits.map(hit=>hit.index),[1]);
+});

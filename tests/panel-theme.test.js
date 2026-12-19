@@ -10,7 +10,7 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const embedded = page => page.match(/id="panelThemes">([^<]+)<\/script>/)[1];
 
-test('browser: appearance and chat search stay recognizable in the toolbar and overflow menu', {skip: !process.env.CHAT_WINDOW_CHROME}, async t => {
+test('browser: appearance stays recognizable without a second search in the toolbar or overflow menu', {skip: !process.env.CHAT_WINDOW_CHROME}, async t => {
   const browser = await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
   t.after(() => browser.close());
   const page = await browser.newPage({locale:'zh-CN', hasTouch:true, viewport:{width:1440,height:840}});
@@ -44,8 +44,8 @@ test('browser: appearance and chat search stay recognizable in the toolbar and o
   await page.keyboard.press('Escape');
   await menu.waitFor({state:'hidden'});
   await page.evaluate(() => { chatView.sessionId='saved'; renderChat(); });
-  const find = await glyph(page.locator('#chat-find'));
-  assert.notEqual(find[0], (await glyph(page.locator('#workspace-search')))[0]);
+  assert.equal(await page.locator('#chat-find').count(), 0);
+  assert.equal(await page.locator('#workspace-search, #conversation-search-open').count(), 2);
   for (const [lang,label,width,theme] of [['zh','外观',375,'paper'],['en','Appearance',320,'dark'],['ja','外観',600,'glass']]) {
     await page.setViewportSize({width,height:820});
     await page.evaluate(async language => { applyFontScale(150); await setLang(language); }, lang);
@@ -54,8 +54,8 @@ test('browser: appearance and chat search stay recognizable in the toolbar and o
     const actions = page.locator('#session-actions');
     const entry = actions.getByRole('button',{name:label,exact:true});
     assert.deepEqual(await glyph(entry), appearance);
-    const findLabel = await page.locator('#chat-find').getAttribute('aria-label');
-    assert.deepEqual(await glyph(actions.getByRole('button',{name:findLabel,exact:true})), find);
+    assert.equal(await actions.getByRole('button',{name:/搜索|Search|検索/}).count(),0);
+    assert.ok(await page.locator('#workspace-search, #conversation-search-open').evaluateAll(nodes => nodes.some(n => n.offsetWidth > 0)));
     assert.ok((await entry.boundingBox()).height >= 44);
     await entry.tap();
     await menu.locator('input[value="' + theme + '"]').tap();

@@ -15,3 +15,7 @@ Aa 表示字号，难以联想到主题和背景。移动端从工具栏复制 S
 ## 回归与防复发
 
 提供 Playwright 和 `CHAT_WINDOW_CHROME` 后运行 `node --test tests/panel-theme.test.js tests/panel-language.test.js tests/chat-actions.test.js`。[新增浏览器用例](../../../tests/panel-theme.test.js)在修改前因入口仍为「显示设置」失败，修改后检查中英日入口、菜单图形与桌面线宽一致、44px 菜单项、键盘开关、触摸选主题与设置页回显。另用 Chromium 检查全部主题、两种搜索和实际双栏分屏。未在实体手机验证。
+
+## 后续处置
+
+- 2026-12-19 · [统一搜索入口](2026-12-19-chat-finder.md)取代本文的双搜索图标方案。保留「外观」和窄屏菜单的图形约定。

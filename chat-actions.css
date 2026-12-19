@@ -1,18 +1,12 @@
 .ca-actions { display:none; flex-wrap:wrap; align-items:center; gap:3px; }
 .chat-transcript > .chat-message:not([aria-busy="true"],.is-streaming,.is-waiting) > .chat-message-label .ca-actions { display:inline-flex; }
-.ca-actions button, .ca-results button { background:none; border:0; border-radius:6px; color:var(--muted); font:inherit; padding:4px 6px; }
+.ca-actions button { background:none; border:0; border-radius:6px; color:var(--muted); font:inherit; padding:4px 6px; }
 .ca-actions button { font-size:.69rem; font-weight:400; }
-.ca-actions button:is(:hover,:focus-visible), .ca-results button:is(:hover,:focus-visible) { background:var(--hover); color:var(--accent2); }
-#chat-find span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-@container session-tools (max-width:34rem) { #toolbar #chat-find { display:none; } }
+.ca-actions button:is(:hover,:focus-visible) { background:var(--hover); color:var(--accent2); }
 .ca-dialog { width:min(490px,calc(100vw - 28px)); max-height:88dvh; overflow:auto; }
 .ca-dialog header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:16px; }
 .ca-dialog blockquote { margin:12px 0; padding-inline-start:12px; border-inline-start:3px solid var(--accent); font-size:.8rem; overflow-wrap:anywhere; }
 .ca-dialog textarea { display:block; width:100%; min-height:100px; padding:10px; border-radius:8px; border:1px solid var(--border); background:var(--bg); color:var(--text); resize:vertical; }
-.ca-dialog small { display:block; color:var(--muted); margin-top:10px; }
-.ca-results { max-height:50dvh; overflow:auto; overscroll-behavior:contain; }
-.ca-results button { display:grid; width:100%; text-align:start; gap:4px; padding:9px; font-size:.8rem; color:var(--text); overflow-wrap:anywhere; }
-.ca-results b { color:var(--accent2); font-size:.7rem; }
 @media (pointer:coarse) { .ca-actions button { min-height:32px; } .ca-dialog :is(input,textarea) { font-size:16px; } }
 
 .ca-paths:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr); max-height:22vh; overflow:auto; }
