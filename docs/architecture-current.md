@@ -89,3 +89,7 @@ IM 在首条输入前分配会话 ID。跨机启动时找不到历史归属就�
 - 面板安装与自愈滚动更新共用部署互斥。Git 只对明确的单组件普通文件增加和修改做独立切换，检查工作区和装载版本；`conversation-state.js`、`feishu-help.js`、协议、依赖、共享代码、混合变更、删除或重命名都不走快速路径。代理等在途请求，IM 等收发空闲，协调还要有多数派；执行服务更新仍检查准备任务、在途输入、引擎、执行器、模型和 IM，停止准入后再检查。首次从旧版迁移和 npm 更新都按整机排空处理。
 - `releaseCommit` 表示已经完成切换的兼容发布，不改写旧进程的 `build.gitCommit`。独立切换后旧进程可能继续运行未受影响的代码；整机迁移须确认所有活动进程均加载目标、启动时间已变化且节点恢复连接。失败时核对磁盘、工作区与各进程，禁止靠改版本号、强制重置或重放业务输入修复。Web 候选失败保留原页面，不能据此假定磁盘也回退了。
 - 回归入口：`tests/process-isolation.test.js`、`tests/cluster-server.test.js`、`tests/component-update.test.js` 和 `tests/{coordination,im,proxy}-process.test.js`。性能比较在 Linux 上运行 `node scripts/bench-processes.js --root .`，同机同负载多轮比较；进程树 RSS 包含 CLI 并会重复计入共享页面，不是物理独占内存。
+
+### ACP 入口与适配器验证
+
+ACP 只通过授权面板的现有会话和任务操作观察或提交。查询按授权目录精确匹配，分叉必须收到执行节点创建原生历史的回执。每个 stdio 进程仅在观察期间保留 sessionId 与已确认 jobId 的关联，取消只使用该任务的 stop，不降级到按会话停止。观察失败不补发写请求。详见[远程使用手册](remote-cli.md)和[引擎兼容性检查](engine-compatibility.md)。

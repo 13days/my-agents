@@ -7,7 +7,7 @@
 | 目录 | 负责范围 | 症状 / 案例 |
 | --- | --- | --- |
 | `cluster/` | 节点发现、RPC、选举与复制 | [换网后仍连旧地址](cluster/2026-12-05-stale-address.md) · [慢线路快照积压](cluster/2026-12-05-snapshot-backlog.md) · [连接假在线、跨机回执丢失](cluster/2026-12-17-stalled-rpc.md) · [controlPing 迟回、直连反复重置](cluster/2026-12-18-control-timeout-streak.md) · [重连补传检查点反复重写整表](cluster/2026-12-18-checkpoint-mirror-amplification.md) |
-| `execution/` | 执行权、会话、队列、审批、进程与恢复 | [跨面板追问报会话占用 409](execution/2026-12-05-session-owner.md) · [旧版执行器空闲仍占用](execution/2026-12-18-legacy-executor-handoff.md) · [503 后核实原消息、SSE 读错任务](execution/2026-12-18-message-receipt.md) |
+| `execution/` | 执行权、会话、队列、审批、进程与恢复 | [ACP 分叉、查找与取消](execution/2026-12-19-acp-contract.md) · [跨面板追问报会话占用 409](execution/2026-12-05-session-owner.md) · [旧版执行器空闲仍占用](execution/2026-12-18-legacy-executor-handoff.md) · [503 后核实原消息、SSE 读错任务](execution/2026-12-18-message-receipt.md) |
 | `im/` | 飞书、企微、话题绑定、卡片和接收租约 | [跨机新话题未启动却提示进度同步中断](execution/2026-12-18-im-draft-owner.md)、[面板已有回复，飞书停收或续租后进度同步中断](im/2026-12-18-feishu-task-card-recovery.md)、[首答后自主补充漏发](im/2026-12-18-feishu-follow-up.md) |
 | `model/` | 模型代理、账号、路由、流式请求 | — |
 | `ui/` | Web、主题、交互、进度展示 | [接收节点窄屏触控不足 44px](ui/2026-12-19-receiver-touch.md) · [输入框只能添加 4 张图片](ui/2026-12-18-chat-image-limit.md) · [重开时旧回复闪现、子任务消失](ui/2026-12-18-chat-replay-followup.md) · [后台任务执行中被启动回执覆盖](ui/2026-12-18-subtask-progress.md) · [输出文字后工具进度消失、只剩工具计数](ui/2026-12-18-chat-progress.md) · [HTTP 503 被当作发送失败、追加重复投递](ui/2026-12-18-chat-delivery.md) |

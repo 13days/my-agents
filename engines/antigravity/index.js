@@ -1,3 +1,4 @@
+const { validModelId } = require('../../core/model-id');
 // Experimental Antigravity CLI (`agy`) engine adapter built on core/engine-sdk.js.
 // Uses `agy -p --output-format stream-json --input-format stream-json` for headless execution,
 // maps init/step_update/result NDJSON events into my-agents events, and persists
@@ -68,7 +69,7 @@ function createAntigravityEngine({ dir, env = process.env } = {}) {
     },
     detect,
     owns: id => !!nativeId(id),
-    validModel: model => /^[\w./:-]{1,100}$/.test(String(model || '')),
+    validModel: model => validModelId('antigravity', model),
     async open({ host, cwd, model, sessionId, resume, emit, onIdle, onClosed }) {
       if (!UUID_RE.test(sessionId)) throw Error('Antigravity CLI 会话 ID 无效');
       const cli = detect();

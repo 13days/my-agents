@@ -18,7 +18,7 @@ async function freePort() {
     const cwd = path.join(temp, 'package');
     for (const asset of ['core/proxy-process-worker.js', 'channels/im-worker.js', 'core/coordination-worker.js', 'http/web-worker.js', 'assets/my-agents.png', 'vendor/qr.js', 'chat-code.js', 'chat-code-worker.js',
       'vendor/highlight/highlight.min.js', 'vendor/highlight/LICENSE', 'scripts/ensure-node.sh',
-      'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',
+      'docs/engine-compatibility.md', 'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',
       'feishu-task-recovery.js', 'core/execution-read.js', 'wecom-ui.js', 'toolbox-ui.mjs', 'reports-ui.js', 'session-library.js',
       'chat-timeline.js', 'chat-timeline.css', 'chat-window.js', 'chat-window.css', 'chat-drafts.js', 'chat-actions.js', 'chat-actions.css', 'chat-insights.js', 'chat-insights.css',
       'core/session-folders.js', 'core/machine-reports.js', 'directory-browser.js', 'engines/deepseek/index.js', 'engines/deepseek/history.js']) {
@@ -39,6 +39,12 @@ async function freePort() {
       ...process.env, HOME:isolated, PATH:bin + path.delimiter + process.env.PATH, npm_config_offline:'true',
     }});
     assert.deepEqual(fs.readFileSync(marker,'utf8').trim().split('\n').sort(), ['lark-cli','wecom-cli']);
+    const init = JSON.parse(execFileSync(process.execPath, ['server.js','acp'], {
+      cwd, env:{...process.env, HOME:isolated}, timeout:10000, encoding:'utf8',
+      input:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize'})+'\n',
+    }));
+    assert.equal(init.result.serverInfo.version, packed.version);
+    assert.deepEqual(init.result.capabilities.modes, ['default']);
     child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env,
       HOME: isolated, MY_AGENTS_HOME: path.join(isolated, 'panel'), CLAUDE_DIR: path.join(isolated, 'claude'),
       CODEX_HOME: path.join(isolated, 'codex'), AGENTS_HOME: path.join(isolated, 'agents'),

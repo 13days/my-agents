@@ -145,6 +145,47 @@ test('installed client pairs, submits once, resumes a journal and loses access a
     }
   });
 
+  await t.test('ACP stdio uses project credentials, and only the owner can fork native history', async () => {
+    const { createHttpAcpBackend } = require('../core/acp-server');
+    const project = createHttpAcpBackend({base,token}), owner = createHttpAcpBackend({base});
+    const proc=spawn(process.execPath,[script,'acp','--url',base],{env:{...env,MY_AGENTS_TOKEN:token}});
+    let output='',errors='';
+    proc.stdout.on('data',part=>output+=part);
+    proc.stderr.on('data',part=>errors+=part);
+    const closed=once(proc,'close');
+    const timer=setTimeout(()=>proc.kill(),15000);
+    const messageId='acp-paired-0001';
+    proc.stdin.end(JSON.stringify({id:1,jsonrpc:'2.0',method:'session/prompt',params:{prompt:'check',engine:'claude',messageId}})+'\n');
+    const [code]=await closed;
+    clearTimeout(timer);
+    assert.equal(code,0,errors);
+    const frames=output.trim().split('\n').map(line=>JSON.parse(line));
+    const reply=frames.find(f=>f.id===1);
+    assert.ok(reply?.result,JSON.stringify(reply));
+    const {sessionId,jobId}=reply.result;
+    assert.equal(reply.result.response,'fixture reply');
+    assert.equal(reply.result.finished,true);
+    assert.equal(reply.result.status,'SUCCESS');
+    assert.ok(frames.some(f=>f.method==='session/update'));
+    assert.equal((await project.getSession(sessionId)).id,sessionId);
+    assert.equal((await call('GET','agent-jobs/'+jobId,null,token)).data.messageId,messageId);
+    const dirName=path.join(env.CLAUDE_DIR,'projects',repo.replace(/[^a-zA-Z0-9]/g,'-'));
+    fs.mkdirSync(dirName,{recursive:true});
+    const rows=['user','assistant','user','assistant'].map((type,i)=>({
+      type,sessionId,uuid:require('node:crypto').randomUUID(),cwd:repo,timestamp:new Date(1700000000000+i*1000).toISOString(),
+      message:{role:type,content:[{type:'text',text:'fixture '+i}],...(type==='assistant'&&{stop_reason:'end_turn'})},
+    }));
+    fs.writeFileSync(path.join(dirName,sessionId+'.jsonl'),rows.map(row=>JSON.stringify(row)).join('\n')+'\n');
+    const params={forkAt:{index:1,timestamp:rows[1].timestamp},title:'Native fork'};
+    await assert.rejects(project.forkSession(sessionId,params),{status:403});
+    await assert.rejects(owner.forkSession(sessionId,{forkAt:{index:0}}),{status:409});
+    const fork=await owner.forkSession(sessionId,params);
+    assert.equal(fork.started,false);
+    assert.equal((await owner.getSession(fork.sessionId)).id,fork.sessionId);
+    const page=await call('GET','sessions/'+fork.sessionId+'/messages');
+    assert.deepEqual(page.data.messages.map(m=>m.text),['fixture 0','fixture 1']);
+  });
+
   assert.equal((await call('DELETE','agent-access/'+issued.id)).status,200);
   assert.equal((await call('GET','capabilities',null,token)).status,401);
   const installed=await exec(process.execPath,[script,'skill','install','--dir',path.join(dir,'skills')],{env});

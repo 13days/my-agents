@@ -1,10 +1,9 @@
+const { validModelId, isClaudeModel } = require('../../core/model-id');
 const { toolboxCapabilities } = require('../../core/toolbox');
 const { resolveCodex, codexEnvironment } = require('./cli');
 const { createCodexRunner } = require('./runner');
 const { codexRelayConfig, RELAY_TOKEN_ENV } = require('./proxy');
 
-const MODEL = /^[\w.\/:-]{1,100}$/;
-const isClaudeModel = model => /^(claude|opus|sonnet|haiku|default)\b/i.test(model);
 
 // Codex has no stdin protocol for follow-up turns, so the turn input is plain
 // text: channel context is prepended to the prompt.
@@ -27,7 +26,7 @@ function createCodexEngine({ toolbox = null, sessions, nativeSessions = null, ca
       usage: { cost: false }, search: true, wrapped: false, capture: true,
     },
     detect: () => resolveCodex({ env }),
-    validModel: model => MODEL.test(model) && !isClaudeModel(model),
+    validModel: model => validModelId('codex', model),
     owns: id => !!sessions.pathFor(id),
     nativeSessionAvailable: async id => !!await nativeSessions?.find(id),
     // `routeEnv` comes from a hub when this adapter runs inside a remote node: the hub's proxy

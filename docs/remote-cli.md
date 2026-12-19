@@ -322,3 +322,15 @@ my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID --aft
 ## Codex 写入冲突
 
 当原终端在启动期间加载同一会话，面板会在确认原请求未投递后重新检查一次原生队列。仍无法接入时，`chat.start` 返回 HTTP 409、`code=CODEX_WRITER_BUSY`、`delivery=not_sent`。在原终端继续，或等待释放后手动重试。不要对投递未知的请求自动重发。
+
+### ACP 的实际执行边界
+
+`my-agents acp` 使用本项目的 stdio JSON-RPC 方言（`2026-01`）。先发 `initialize`，按返回的 capabilities 选择功能。面板地址和令牌从启动参数或进程环境获取。当前实现不承诺兼容任意版本的第三方编辑器。
+
+- `session/list` 支持 q、offset、limit。`session/load` 与 `session/resume` 在授权目录按完整 ID 定位，不会启动任务。继续会话时在 `session/prompt` 带上原 sessionId。多项目授权可以显式传 workspaceId，项目凭证不要传 cwd。
+- `session/set_mode` 只支持 default。plan 和 accept-edits 无法由执行端保证，返回 -32602。模式字段与任务的排队、插入策略相互独立。模型 ID 按引擎校验格式，可用性仍由执行端和账号决定。
+- `session/fork` 需要 Owner 权限和已结束助手回复的零基位置，例如 `{"sessionId":"…","forkAt":{"index":3},"title":"备选方案"}`。可传 timestamp 和 digest 核对原文，成功时创建原生分支，等待下一条输入。分叉响应丢失时先检查会话目录。
+- 每轮传入稳定的 messageId。收到 jobId 后用 `jobs show`、`jobs events` 和 `jobs result` 核对结果。连接中断或 delivery 为 unknown 时保留原标识，不要换 ID 重新提交。任务结束与指定消息得到答复由 status 和 finished 分别表示。
+- `session/cancel` 只停止本进程正在观察且取得回执的任务。可同时传 jobId 防止延迟取消命中新一轮。无匹配返回 cancelled=false。观察断开后使用原 jobId 查询或显式执行 `jobs stop`。
+
+适配层的回放范围见[引擎兼容性检查](engine-compatibility.md)。

@@ -1,3 +1,4 @@
+const { validModelId } = require('../../core/model-id');
 const { toolModel } = require('../../core/tool-model');
 const { toolboxCapabilities } = require('../../core/toolbox');
 const { deliveryMetadata } = require('../../conversation-state').links;
@@ -37,7 +38,7 @@ function createDeepseekEngine({ dir, env = process.env, route } = {}) {
     },
     id: 'deepseek', meta: { label: 'DeepSeek Harness', short: 'DSH', aliases: ['dsh','deepseek-harness'], emblem: '◈', cliEnv: 'DSH_CLI' },
     capabilities: { sessionId: 'assigned', steer: 'queue', streamingText: false, permissions: 'none', accounts: !!route, images: false, ...toolboxCapabilities({ global: ['plugins'], managed: false }), capture: !!route, usage: {} },
-    detect, owns: id => !!nativeId(id), validModel: model => /^[\w./:\[\]-]{1,100}$/.test(model),
+    detect, owns: id => !!nativeId(id), validModel: model => validModelId('deepseek', model),
     async open({ host, cwd, model, useAccountModel, accountId, sessionId, resume, routeEnv, emit, onIdle, onClosed }) {
       if (!uuid.test(sessionId)) throw Error('DeepSeek Harness 会话 ID 无效');
       const cli = detect();

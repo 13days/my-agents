@@ -1,8 +1,8 @@
+const { validModelId } = require('../../core/model-id');
 const { toolboxCapabilities } = require('../../core/toolbox');
 const { resolveClaude, claudeEnvironment } = require('./cli');
 const { openClaudeSession } = require('./session');
 
-const MODEL = /^[\w.\/:\[\]-]{1,100}$/;
 const PROVIDER_SWITCHES = ['CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_FOUNDRY'];
 
 // Environment that points a session at the panel proxy, or {} when no proxy account is enabled.
@@ -51,7 +51,7 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
       usage: { cost: true }, search: true, wrapped: true, capture: true,
     },
     detect: () => resolveClaude({ env }),
-    validModel: model => MODEL.test(model),
+    validModel: model => validModelId('claude', model),
     owns: id => !!transcripts.path(id),
     nativeSessionAvailable: id => !!nativeSessions?.find(id),
     // `routeEnv` comes from a hub when this adapter runs inside a remote node.
