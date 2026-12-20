@@ -633,3 +633,30 @@ test('a rejected Codex resume rechecks only the original native queue and isolat
     await settle();
   }
 });
+
+test('model progress belongs to the current local request and its open turn only', async t => {
+  const {manager,registry} = setup();
+  t.after(() => manager.shutdown());
+  registry.register(fakeEngine('codex','discovered',[]));
+  const {sessionId,run} = await manager.start({engine:'codex',prompt:'test',messageId:'first-turn'});
+  assert.equal(manager.bindModelProgress(sessionId,'claude'), undefined);
+  assert.equal(manager.bindModelProgress('unknown','codex'), undefined);
+  const first = manager.bindModelProgress(sessionId,'codex');
+  const latest = manager.bindModelProgress(sessionId,'codex');
+  manager.warn(sessionId, 'retry', 'upstream_retry', 503);
+  const progress = () => run.job.events.filter(e=>e.event==='status').map(({data:{timestamp,...data}})=>data);
+  first(10);
+  latest(-1);
+  latest('private');
+  assert.deepEqual(run.job.upstreamWait('first-turn'), {httpStatus:503});
+  latest(0);
+  assert.equal(run.job.upstreamWait('first-turn'), undefined);
+  latest(3);
+  run.stopping = true;
+  latest(4);
+  run.stopping = false;
+  await settle();
+  latest(5);
+  assert.equal(manager.bindModelProgress(sessionId,'codex'), undefined);
+  assert.deepEqual(progress(),[0,3].map(characters=>({kind:'model_progress',messageId:'first-turn',characters})));
+});

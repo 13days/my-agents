@@ -456,3 +456,79 @@ test('Codex model and effort resolve per attempt for panel, OpenAI and bridged r
   assert.deepEqual(sent.slice(2).map(row=>row[2]),['high','low','medium','medium','xhigh','xhigh','high','low','high','medium','medium','medium','medium','medium']);
   assert.deepEqual(captures,sent.map(row=>row[2]));
 });
+
+for (const first of [502, 503]) test('a ' + first + ' followed by a healthy Codex stream reports recovery before EOF', async t => {
+  const counts = [], captures = [], ids = [];
+  let upstream, attempts = 0;
+  const https = { request(options, receive) {
+    const req = new PassThrough();
+    req.setTimeout = () => {};
+    req.once('finish', () => {
+      upstream = Object.assign(new PassThrough(), {statusCode: ++attempts === 1 ? first : 200,
+        headers:first===502 ? {} : {'content-type':'text/event-stream; charset=utf-8'},complete:true});
+      receive(upstream);
+      if (attempts === 1) return upstream.end('data: {"type":"response.created"}\n\n');
+      upstream.write(': heartbeat\n\n');
+    });
+    return req;
+  }};
+  const proxy = createCodexProxy({request:{http,https}, record: (_, code) => captures.push(code),
+    bindProgress: id => { ids.push(id); return count => counts.push(count); },
+    relay:{token:'pool',resolve:async (_mode,_id,excluded) => ({id:excluded.length?'second':'first',headers:{}})}});
+  const server = http.createServer(proxy.handle);
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => { upstream?.destroy(); server.closeAllConnections(); server.close(); });
+  const response = await fetch('http://127.0.0.1:' + server.address().port + '/backend-api/codex/responses', {
+    method:'POST', headers:{authorization:'Bearer pool','session-id':'thread'}, body:'{"stream":true}'});
+  assert.deepEqual(captures, [first]);
+  assert.deepEqual(counts, [], 'neither a rejection nor 200 headers and a heartbeat prove recovery');
+  const frames = 'data: {"type":"response.created"}\r\n\r\ndata: {"type":"response.output_text.delta","delta":"好🙂"}\n\n';
+  for (const byte of Buffer.from(frames)) upstream.write(Buffer.from([byte]));
+  assert.deepEqual(counts, [0,2]);
+  const end = 'data: {"type":"response.completed"}\n\n';
+  upstream.end(end);
+  assert.equal(await response.text(), ': heartbeat\n\n' + frames + end);
+  assert.deepEqual(ids,['thread']);
+  assert.deepEqual(counts,[0,2]);
+  assert.deepEqual(captures,[first,200]);
+  assert.equal(attempts,2);
+});
+
+test('progress only observes the authenticated main request and never interferes with forwarding', async t => {
+  const bound = [], reported = [];
+  const frame = 'data: {"type":"response.output_text.delta","delta":"ok"}\n\n';
+  const https = {request(options, receive) {
+    const req = new PassThrough(); req.setTimeout = () => {};
+    req.once('finish', () => {
+      const headers = {'content-type': 'text/event-stream'};
+      if (options.headers['session-id']==='encoded') headers['content-encoding'] = 'gzip';
+      const response = Object.assign(new PassThrough(), {statusCode:200,headers,complete:true});
+      receive(response); response.end(frame);
+    });
+    return req;
+  }};
+  const proxy = createCodexProxy({request:{http,https}, relay:{token:'pool', credentials:()=>({})},
+    bindProgress: id => {
+      bound.push(id);
+      if (id==='unavailable') throw Error('observer unavailable');
+      return n=>{reported.push(n); throw Error('observer failed');};
+    }});
+  const server = http.createServer(proxy.handle);
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const call = async (headers, path='responses') => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/backend-api/codex/' + path, {
+      method:'POST',headers:{authorization:'Bearer pool','session-id':'thread',...headers},body:'{}'});
+    assert.equal(response.status,200);
+    if (headers['session-id']==='encoded') await response.body.cancel();
+    else assert.equal(await response.text(),frame);
+  };
+  for (const extra of [{authorization:'Bearer other'}, {'x-my-agents-egress-hop':'1'}, {'x-my-agents-local-account':'1'},
+    {'x-openai-subagent':'worker'}, {'thread-id':'child'}, {'x-my-agents-route-observation':'bridge'}, {'session-id':''}]) await call(extra);
+  await call({},'models');
+  await call({'session-id':'encoded'});
+  await call({'session-id':'unavailable'});
+  await call({});
+  assert.deepEqual(bound,['encoded','unavailable','thread']);
+  assert.deepEqual(reported,[2]);
+});

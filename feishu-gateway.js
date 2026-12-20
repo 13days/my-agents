@@ -815,7 +815,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       const node = nodeOf(binding);
       const preferredNode = defaultNode();
       const elapsed = now() - startedAt;
-      const canFork = elapsed >= 3 * 60000 && !view.text && !view.reasoning.size &&
+      const canFork = now() - (turn.lastModelAt ?? startedAt) >= 3 * 60000 && !view.text && !view.reasoning.size &&
         !view.tools.size && !view.permissions.size && !view.subtasks?.size;
       const card = cards.task({
         signature: signatureFor(msg, turn), replyFormat: replyFormat(msg), nodeLabel: nodeLabel(node),
@@ -984,7 +984,13 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
         setTimeout(() => withLock(contextKey(again), () => epoch === channelEpoch && processMessage(again)).catch(error => { rememberError(error); send(msg, { text: '重新投递失败：' + errorText(error) }).catch(rememberError); }), 1500).unref?.();
         return;
       }
+      const previousPhase = view.phase;
       conversationState.apply(view, event, data);
+      if (conversationState.modelProgress(event, data)) {
+        turn.lastModelAt = now();
+        // Counters are shown in the web view. Only edit the card on phase changes.
+        if (view.phase === previousPhase) return;
+      }
       if (view.done) {
         saveTask(progress());
       }

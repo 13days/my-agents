@@ -2,7 +2,7 @@
 // losslessly from my-agents internal run/job events so Web, Feishu, Remote CLI,
 // external agents and ACP share one consistent progress and terminal contract.
 
-const { turnOutcome } = require('../conversation-state');
+const { turnOutcome, modelProgress } = require('../conversation-state');
 const STANDARD_PROTOCOL_VERSION = 1;
 
 const TERMINAL_STATUS = Object.freeze({
@@ -19,7 +19,7 @@ const BLOCKING_WARNING_KINDS = new Set(['native_background', 'native_summary', '
 function mapRunStateToStatus(state, data = {}) {
   if (data.delivery === 'unknown') return TERMINAL_STATUS.UNKNOWN;
   if (data.isError || data.error) return TERMINAL_STATUS.ERROR;
-  if (data.terminalInterrupted) return TERMINAL_STATUS.CANCELED;
+  if (data.terminalInterrupted || data.stopped) return TERMINAL_STATUS.CANCELED;
   if (data.terminalTakeover) return TERMINAL_STATUS.UNKNOWN;
   if (data.interrupted) return TERMINAL_STATUS.INTERRUPTED;
   switch (state) {
@@ -201,6 +201,12 @@ function projectStandardEvent(raw, ctx = {}) {
         automatic: !!data.automatic,
       },
       timestamp,
+    };
+  }
+  if (modelProgress(event, data)) {
+    return {
+      event: 'step_update', runId, turnId, seq, timestamp, state: 'active',
+      step: { type: 'status', name: 'model_progress', characters: data.characters },
     };
   }
   if (event === 'warning') {

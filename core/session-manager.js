@@ -579,6 +579,22 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     return run.job.listen(listener);
   }
 
+  // A request can outlive its turn or be superseded by another attempt.
+  // Never look up an archived job, redirect an alias or publish on another node.
+  function bindModelProgress(id, engine) {
+    const run = runs.get(id);
+    if (!live(run) || run.engine !== engine || run.node !== 'local' || run.session.nativeAttached) return;
+    const messageId = run.session.currentId;
+    const active = () => runs.get(id) === run && live(run) && !run.closing && !run.stopped && !run.localStop && !run.stopping &&
+      run.session.currentId === messageId && run.job.turnStartedAt(messageId) != null;
+    if (!messageId || !active()) return;
+    const request = run.modelRequest = Symbol();
+    return characters => {
+      if (run.modelRequest !== request || !active() || !Number.isSafeInteger(characters) || characters < 0) return;
+      run.job.publish('status', { kind: 'model_progress', messageId, characters });
+    };
+  }
+
   // Delivers a warning into the active turn of a session (e.g. upstream errors seen by the proxy).
   function warn(id, warning, kind, httpStatus) {
     const run = runs.get(resolveId(id));
@@ -586,7 +602,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   }
 
   return {
-    start, send, setEffort, joinRunning, continueInput, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, get, current, busy, resolveId, sweepStalled,
+    start, send, setEffort, joinRunning, continueInput, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, bindModelProgress, get, current, busy, resolveId, sweepStalled,
     activeWorktreePaths: () => [...preparations.values()].map(p => p.cwd)
       .concat([...runs.values()].filter(live).map(run => run.job.meta.cwd)).filter(Boolean),
     tasks: () => runStore?.list() || [...preparations.values()],

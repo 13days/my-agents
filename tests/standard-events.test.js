@@ -82,3 +82,13 @@ test('chat-job and conversation-state delay completion while blocking subtasks a
   assert.equal(view.done, true);
   assert.equal(view.phase, '已完成');
 });
+
+test('standard events show model recovery without adding assistant text and distinguish stop from steer', () => {
+  const event=(event,data)=>projectStandardEvent({seq:5,event,data:{messageId:'turn',...data}},{runId:'job'});
+  const progress=event('status',{kind:'model_progress',characters:12,text:'private'});
+  assert.equal(progress.event,'step_update');
+  assert.equal(progress.state,'active');
+  assert.deepEqual(progress.step,{type:'status',name:'model_progress',characters:12});
+  assert.equal(event('done',{interrupted:true,stopped:true}).status,TERMINAL_STATUS.CANCELED);
+  assert.equal(event('done',{interrupted:true}).status,TERMINAL_STATUS.INTERRUPTED);
+});

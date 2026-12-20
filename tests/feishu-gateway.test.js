@@ -1741,6 +1741,10 @@ test('a quiet Feishu card keeps its phase until the engine reports a retry or ne
   const retry = await refresh();
   assert.equal(retry.header.title.content, '等待模型响应');
   assert.match(JSON.stringify(retry), /HTTP 503/);
+  emit('status', {kind:'model_progress',characters:12});
+  const recovered = JSON.stringify(await refresh());
+  assert.doesNotMatch(recovered, /HTTP 503|fork_now/);
+  assert.match(recovered, /正在生成/);
   emit('reasoning', { id: 'r1', text: 'Reviewing' });
   const thinking = await refresh();
   assert.ok(!thinking.header);

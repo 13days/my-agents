@@ -1729,6 +1729,7 @@ if (!HISTORY_WORKER) {
 const readCodexAuth = () => { try { return JSON.parse(fs.readFileSync(path.join(CODEX_HOME, 'auth.json'), 'utf8')); } catch { return null; } };
 let accountPool;
 const codexProxy = createCodexProxy({
+  bindProgress: id => manager.bindModelProgress(id, 'codex'),
   request: proxyProcess,
   liveEffort,
   observation: proxyObservation,

@@ -151,7 +151,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     const entry = queue.current;
     error = explainCodexError(error);
     if (error) emit('error', { error });
-    emit('done', { ...(!error && !interrupted && deliveryMetadata(entry?.replyText)), sessionId: threadId, cost: null, turns: 1, usage: entry?.usage || null, isError: !!error, error, interrupted });
+    emit('done', { ...(!error && !interrupted && deliveryMetadata(entry?.replyText)), sessionId: threadId, cost: null, turns: 1, usage: entry?.usage || null, isError: !!error, error, interrupted, ...(interrupted && stopped && { stopped: true }) });
     queue.finish();
   };
   const queue = createTurnQueue({

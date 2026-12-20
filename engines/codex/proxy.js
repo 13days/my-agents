@@ -2,6 +2,7 @@ const { requestUpstream } = require('../../core/upstreams');
 const crypto = require('crypto');
 const { resolveEffort, applyEffort } = require('../../core/reasoning-effort');
 const { reasoningEffort, TRACE_HEADER } = require('../../core/proxy-observation');
+const { streamProgress } = require('./stream-progress');
 const { retryableStatus } = require('../../core/route-policy');
 
 // Pass-through capture for Codex. Codex keeps its own credentials (ChatGPT
@@ -143,7 +144,7 @@ function extractResponses(reqText, resText, isStream) {
 }
 
 // `relay`: { token, credentials(mode) → headers | null } for remote-node Codex (see above).
-function createCodexProxy({ liveEffort = () => undefined, record = () => {}, reserveCapture = () => ({}), request, relay = null, observation = null } = {}) {
+function createCodexProxy({ bindProgress, liveEffort = () => undefined, record = () => {}, reserveCapture = () => ({}), request, relay = null, observation = null } = {}) {
   const { createBoundedMap } = require('../../core/bounded-map');
   const live = createBoundedMap({ maxEntries: 500, ttlMs: 60 * 60 * 1000 });
   let directUnavailableUntil = 0;
@@ -185,6 +186,16 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
       return null;
     };
     const pooled = authenticated && !req.headers['x-my-agents-local-account'];
+    const sessionId = String(req.headers['session-id'] || req.headers['thread-id'] || '').slice(0, 100);
+    const turn = req.method === 'POST' && /\/responses(\?|$)/.test(req.url);
+    const managed = turn && pooled && !relayedEgress;
+    // Bind before account selection can yield to a later turn. Ignore bridges,
+    // delegated egress and child requests, even when they share a session ID.
+    let report;
+    if (bindProgress && managed && sessionId && !req.headers[TRACE_HEADER] && !req.headers['x-openai-subagent'] &&
+        (!req.headers['thread-id'] || req.headers['thread-id'] === sessionId)) {
+      try { report = bindProgress(sessionId); } catch {}
+    }
     if (authenticated) {
       if (!req.headers['x-my-agents-local-account'] && relay.resolve) {
         const selected = await relay.resolve(route.mode, String(req.headers['session-id'] || req.headers['thread-id'] || ''), [], forcedAccount).catch(onResolveError);
@@ -200,7 +211,6 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
     const info = reserveCapture();
     const trace = authenticated ? observation?.resolve(req.headers[TRACE_HEADER]) : null;
     if (trace) info.observation = { ...trace, hop: 1 };
-    const sessionId = String(req.headers['session-id'] || req.headers['thread-id'] || '').slice(0, 100);
     Object.assign(info, { sessionId, method: req.method, routing: { mode: 'passthrough', reason: route.mode === 'chatgpt' ? 'codex_subscription' : 'codex_api_key', attempt: 1, requestedModel: '', actualModel: '' } });
     const chunks = [];
     let size = 0, upstream, cancelAttempt;
@@ -208,8 +218,7 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
     req.on('end', () => {
       if (res.destroyed) return;
       const body = Buffer.concat(chunks);
-      const started = Date.now(), turn = req.method === 'POST' && /\/responses(\?|$)/.test(req.url);
-      const managed = turn && pooled && !relayedEgress;
+      const started = Date.now();
       const override = managed && sessionId ? liveEffort('codex', sessionId) : undefined;
       const startup = managed && (inheritEffort || trace?.inheritEffort) ? 'auto' : undefined;
       let payload;
@@ -296,6 +305,10 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
         const egressFailure = !!delegatedURL && pooled && !relayedEgress && code === 502 && egressTried.length > 0;
         const buffered = egressFailure || (pooled && !!selectedAccount && retryableStatus(code) && !!relay.resolve);
         const stream = String(response.headers['content-type'] || '').includes('event-stream');
+        // Some subscription endpoints omit the SSE content type. Only valid
+        // Responses data frames can advance the turn, never HTTP headers.
+        let observe = report && (stream || payload?.stream === true) && code >= 200 && code < 300 &&
+          (!response.headers['content-encoding'] || response.headers['content-encoding'] === 'identity') && streamProgress(report);
         // Complete egress failures use a synthetic capture; only keep a prefix for interruptions.
         const maxCaptureBytes = egressFailure ? 256 * 1024 : Math.max(256 * 1024, Number(process.env.MY_AGENTS_MAX_CAPTURE_BYTES) || 32 * 1024 * 1024);
         const captured = [];
@@ -316,6 +329,9 @@ function createCodexProxy({ liveEffort = () => undefined, record = () => {}, res
         response.on('error', abortResponse);
         response.on('close', abortResponse);
         response.on('data', chunk => {
+          if (observe && !saved && !res.destroyed) {
+            try { observe(chunk); } catch { observe = null; } // Progress cannot break byte forwarding.
+          }
           const remaining = maxCaptureBytes - capturedBytes;
           if (chunk.length > remaining) captureTruncated = true;
           if (remaining > 0) {

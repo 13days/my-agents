@@ -294,3 +294,21 @@ test('writer diagnostics after activity or for a different id do not prove non-d
     await assert.rejects(runner.ready,err=>!err.delivery && !err.code);
   }
 });
+
+test('a stopped Codex turn with text already received is not a steering interruption', async () => {
+  const {spawnImpl} = fakeSpawn(({child}) => emitLines(child, [
+    {type:'thread.started',thread_id:'thread'},
+    {type:'item.completed',item:{type:'agent_message',text:'already received'}}
+  ]));
+  let resolveDone;
+  const done = new Promise(resolve=>{resolveDone=resolve;});
+  const runner = createCodexRunner({cli:'codex',cwd:'/work',spawnImpl,emit:(event,data)=>{if(event==='done')resolveDone(data);}});
+  runner.submit('first',{prompt:'test'});
+  await runner.ready;
+  runner.stop();
+  runner.kill('SIGTERM');
+  const result = await done;
+  assert.equal(result.interrupted,true);
+  assert.equal(result.stopped,true);
+  assert.equal(require('../conversation-state').apply(require('../conversation-state').create(),'done',result).phase,'已停止');
+});

@@ -37,10 +37,10 @@ async function launch(t) {
   return {page,errors};
 }
 
-test('browser: live progress survives text and parallel tools', {skip:!process.env.CHAT_WINDOW_CHROME}, async t => {
+async function openLiveTurn(t,engine) {
   const {page,errors}=await launch(t);
-  await page.evaluate(()=>{
-    chatView.engine='claude';chatView.sessionId='saved-0';chatView.messages=[];renderChat();
+  await page.evaluate(engine=>{
+    chatView.engine=engine;chatView.sessionId='saved-0';chatView.messages=[];renderChat();
     const originalFetch=window.fetch;
     window.fetch=(path,...args)=>{
       if(path!=='/api/chat')return originalFetch(path,...args);
@@ -50,11 +50,60 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
     };
     const turn=createChatTurn(chatView,'测试',[],'first');
     streamChat(chatView,{turn,prompt:'测试',images:[],model:''});
-  });
+  },engine);
   await page.waitForFunction(()=>window.pushData);
   const send = (kind, data) => page.evaluate(([kind,data])=>pushData(kind,{messageId:'first',...data}),[kind,data]);
-  await send('meta',{jobId:'job',sessionId:'saved-0',engine:'claude',machineId:'mac'});
+  await send('meta',{jobId:'job',sessionId:'saved-0',engine,machineId:'mac'});
   await send('turn',{id:'first'});
+  return {page,errors,send};
+}
+
+test('mobile: 503 clears when the model resumes, before CLI text and without stopping', {skip:!process.env.CHAT_WINDOW_CHROME}, async t => {
+  const {page,errors,send}=await openLiveTurn(t,'codex');
+  const row=page.locator('.chat-activity'), status=page.locator('#chat-status');
+  await send('warning',{kind:'upstream_retry',httpStatus:503,warning:'HTTP 503'});
+  await send('status',{kind:'output_usage',responseId:'r',outputTokens:2});
+  await send('status',{kind:'model_progress',messageId:'other',characters:99});
+  assert.match(await status.textContent(),/HTTP 503/);
+  await send('status',{kind:'model_progress',characters:0});
+  assert.match(await status.textContent(),/模型已响应/);
+  assert.equal(await page.locator('.chat-warning').count(),0);
+  await send('warning',{kind:'connection_retry',warning:'Reconnecting... 1/5'});
+  await send('status',{kind:'model_progress',characters:2});
+  await send('status',{kind:'model_progress',characters:7});
+  assert.equal(await page.locator('.chat-warning').count(),0);
+  assert.match(await row.textContent(),/正在生成.*7 字符.*2 tokens/);
+  assert.match(await status.textContent(),/正在生成.*7 字符/);
+  assert.ok(await page.locator('#chat-stop').isVisible());
+  assert.equal(await page.locator('.assistant .chat-message-body').textContent(),'');
+  await send('text',{text:'完整答案'});
+  assert.match(await row.textContent(),/正在输出.*4 字符/);
+  await send('done',{});
+  await send('status',{kind:'model_progress',characters:9});
+  assert.equal(await row.count(),0);
+  assert.equal(await page.locator('.assistant .chat-message-body').innerText(),'完整答案');
+  assert.deepEqual(errors,[]);
+});
+
+test('mobile: replaying stale progress leaves the answer intact on manual stop', {skip:!process.env.CHAT_WINDOW_CHROME}, async t => {
+  const {page,errors,send}=await openLiveTurn(t,'codex');
+  const row=page.locator('.chat-activity');
+  await send('warning',{kind:'upstream_retry',httpStatus:502,warning:'HTTP 502'});
+  await send('status',{kind:'model_progress',characters:20,timestamp:new Date(Date.now()-15000).toISOString()});
+  assert.match(await row.textContent(),/等待后续输出.*20 字符/);
+  await send('status',{kind:'model_progress',characters:22});
+  assert.match(await row.textContent(),/正在生成.*22 字符/);
+  await send('text',{text:'已收到的正文'});
+  await send('done',{interrupted:true,stopped:true});
+  await send('stopped',{});
+  const body=await page.locator('.assistant .chat-message-body').innerText();
+  assert.match(body,/已收到的正文[\s\S]*已停止/);
+  assert.doesNotMatch(body,/补充消息|HTTP 502/);
+  assert.deepEqual(errors,[]);
+});
+
+test('browser: live progress survives text and parallel tools', {skip:!process.env.CHAT_WINDOW_CHROME}, async t => {
+  const {page,errors,send}=await openLiveTurn(t,'claude');
   await send('text',{text:'开始🙂'});
   const row = page.locator('.chat-activity');
   await page.locator('.assistant:not(.is-waiting) .chat-message-body').waitFor();

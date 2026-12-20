@@ -5894,6 +5894,12 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   const usage = new Map();
   let characters = 0, tokens = 0;
   turn.progress = (kind, data) => {
+    if (ConversationState.modelProgress(kind, data)) {
+      turn.modelCharacters = data.characters;
+      turn.lastModelAt = Date.parse(data.timestamp) || Date.now();
+      const phase = data.characters ? '正在生成' : '模型已响应';
+      turn.phaseCopy = [phase, ...ConversationState.labels(phase)];
+    }
     if (kind === 'text' && data.text) {
       characters += Array.from(data.text).length;
       turn.lastTextAt = Date.parse(data.timestamp) || Date.now();
@@ -5906,9 +5912,9 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
       }
     }
   };
-  turn.showProgress = phase => {
+  turn.showProgress = (phase, generating) => {
     if (label.textContent !== phase) label.textContent = phase;
-    const count = [characters && characters + rt(' 字符',' chars',' 文字'), tokens && tokens + ' tokens'].filter(Boolean).join(' · ');
+    const count = [generating || characters && characters + rt(' 字符',' chars',' 文字'), tokens && tokens + ' tokens'].filter(Boolean).join(' · ');
     const seconds = Math.max(0, Math.floor((Date.now() - turn.startedAt) / 1000));
     const value = [count, seconds + 's'].filter(Boolean).join(' · ');
     if (metrics.textContent !== value) metrics.textContent = value;
@@ -6280,11 +6286,14 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (active?.upstreamWait) phase = upstreamWaitLabel(active.upstreamWait);
     else if (active && run.permissions.size && active.article.querySelector('.chat-permission')) phase = rt('等待授权','Waiting for approval','承認待ち');
     else if (active?.lastTextAt && active.phaseCopy[0] === '正在输出' && Date.now() - active.lastTextAt > 10000) phase = rt('等待后续输出','Waiting for more output','続きの応答待ち');
-    if (active?.nativeConfirmed) active.showProgress?.(run.reconnecting ? run.lastStatus : phase);
+    const generating = !run.reconnecting && active?.modelCharacters > 0 && active.phaseCopy[0] === '正在生成' && phase === active.phase
+      ? active.modelCharacters + rt(' 字符',' chars',' 文字') : '';
+    if (generating && Date.now() - active.lastModelAt > 10000) phase = rt('等待后续输出','Waiting for more output','続きの応答待ち');
+    if (active?.nativeConfirmed) active.showProgress?.(run.reconnecting ? run.lastStatus : phase, generating);
     if (run.reconnecting) status.textContent = run.lastStatus;
     else if (run.terminalContinued && !run.ended) status.textContent = rt('已同步原终端的新对话', 'Synced the latest terminal conversation', '元の端末の最新の会話を同期しました');
     else if (active) {
-      const value = `${phase} · ${Math.max(0,Math.floor((Date.now() - active.startedAt) / 1000))}s`;
+      const value = [phase, generating, Math.max(0,Math.floor((Date.now() - active.startedAt) / 1000)) + 's'].filter(Boolean).join(' · ');
       if (status.textContent !== value) status.textContent = value;
     } else if (run.lastStatus) status.textContent = run.lastStatus;
   };
@@ -6454,7 +6463,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (['native_background','native_summary'].includes(payload.kind) && active.article.querySelector('.reply-tasks, .reply-monitors')) {
           updateChatSendState(v); updateStatus(); return;
         }
-        const retry = payload.kind === 'upstream_retry' || /^(上游返回 \d{3}|上游请求失败|Codex 账号「.*」返回 HTTP \d{3})/.test(payload.warning || '');
+        const retry = payload.kind === 'upstream_retry' || payload.kind === 'connection_retry' || ConversationState.connectionRetry(payload.warning) || /^(上游返回 \d{3}|上游请求失败|Codex 账号「.*」返回 HTTP \d{3})/.test(payload.warning || '');
         let detail = active.article.querySelector(retry ? '.chat-upstream-retry' : '.chat-warning:not(.chat-upstream-retry)');
         if (!detail) { detail = document.createElement('small'); detail.className = retry ? 'chat-warning chat-upstream-retry' : 'chat-warning'; active.article.append(detail); }
         detail.textContent = terminalNote || payload.warning;
@@ -6502,12 +6511,13 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (v.lastEndedMessageId === run.activeId) run.activeId = '';
       run.statusCopy = kind === 'error' || payload.isError ? ['请求失败', 'Request failed', 'リクエストに失敗しました'] : ['完成', 'Done', '完了'].map(label => label + (payload.cost ? ` · $${Number(payload.cost).toFixed(4)}` : ''));
     }
+    if (kind === 'done' && payload.stopped) run.statusCopy = ['已停止', ...ConversationState.labels('已停止')];
     if (kind === 'done' && payload.terminalTakeover) run.statusCopy = ['已由原终端接手', 'Continued in the original terminal', '元の端末で続行中'];
     if (kind === 'done' && payload.terminalInterrupted) run.statusCopy = ['已在原终端中断', ...ConversationState.labels('已在原终端中断')];
     if (!current) { if (kind === 'done') { updateChatSendState(v); refreshSessionList(); } updateStatus(); return; }
     if (!current.finished) current.progress?.(kind, payload);
     const answer = current.answer;
-    if (['text', 'reasoning', 'tool', 'tool_input', 'tool_result'].includes(kind)) current.article.querySelector('.chat-upstream-retry')?.remove();
+    if (ConversationState.modelProgress(kind, payload) || ['text', 'reasoning', 'tool', 'tool_input', 'tool_result'].includes(kind)) current.article.querySelector('.chat-upstream-retry')?.remove();
     // Reasoning is engine-neutral: any engine that streams it gets the same collapsible summary.
     if (kind === 'reasoning') {
       answer.reasoning ||= [];
@@ -6550,7 +6560,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     }
     if (kind === 'text') { answer.text += payload.text || ''; current.phaseCopy = ['正在输出', 'Responding', '応答中']; current.paint(); }
     if (kind === 'done') {
-      current.finish(payload.terminalInterrupted || payload.terminalTakeover ? run.lastStatus : payload.continued ? rt('已与补充消息一同处理', 'Handled with the follow-up', '追加入力と一緒に処理しました') : payload.interrupted ? rt('已按补充消息继续', 'Continued with follow-up input', '追加の入力で続行しました') : payload.isError ? '⚠ ' + (payload.error || rt('本轮执行失败', 'Turn failed', 'このターンは失敗しました')) : '', payload);
+      current.finish(payload.stopped || payload.terminalInterrupted || payload.terminalTakeover ? run.lastStatus : payload.continued ? rt('已与补充消息一同处理', 'Handled with the follow-up', '追加入力と一緒に処理しました') : payload.interrupted ? rt('已按补充消息继续', 'Continued with follow-up input', '追加の入力で続行しました') : payload.isError ? '⚠ ' + (payload.error || rt('本轮执行失败', 'Turn failed', 'このターンは失敗しました')) : '', payload);
       updateChatSendState(v); refreshSessionList();
     }
     if (kind === 'error') { current.finish('⚠ ' + (payload.error || 'Error'), payload); updateChatSendState(v); }
