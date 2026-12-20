@@ -498,3 +498,20 @@ test('effort and model preferences sync independently, survive restart and valid
   assert.equal(peer.pool.codexRoute('chatgpt').preferredModel,'example');
   assert.equal(peer.pool.defaultEffort('claude'),'medium');
 });
+
+test('Codex egress preference respects current membership, exclusion and relay health', async t => {
+  const f=fixture(t);
+  let cooling = false;
+  const node=f.add('local',null,{relayClient:()=>({url:async()=>'http://127.0.0.1:1234',health:()=>({cooling})})});
+  f.add('a'); f.add('b');
+  await node.pool.refresh();
+  assert.equal(node.pool.egress([]).id,'a');
+  assert.equal(node.pool.egress([],'b').id,'b');
+  assert.equal(node.pool.egress(['b'],'b').id,'a');
+  assert.equal(node.pool.egress([],'removed').id,'a');
+  cooling=true;
+  assert.equal(node.pool.egress([],'b'),null);
+  cooling=false;
+  f.nodes.delete('b'); await node.pool.refresh();
+  assert.equal(node.pool.egress([],'b').id,'a');
+});

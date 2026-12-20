@@ -1734,7 +1734,7 @@ const codexProxy = createCodexProxy({
   liveEffort,
   observation: proxyObservation,
   record: recordExchange, reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
-  relay: { token: codexRelayToken, fallbackEffort: () => accountPool?.defaultEffort('codex'), fallbackModel: async id => accountPool?.defaultModels().codex || (id && (await codexModelCatalog.get(id).catch(() => null))?.defaultModel) || '', credentials: mode => codexCredentials(readCodexAuth(), mode), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
+  relay: { token: codexRelayToken, fallbackEffort: () => accountPool?.defaultEffort('codex'), fallbackModel: async id => accountPool?.defaultModels().codex || (id && (await codexModelCatalog.get(id).catch(() => null))?.defaultModel) || '', credentials: mode => codexCredentials(readCodexAuth(), mode), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced), egress: (excluded, preferred) => accountPool.egress(excluded, preferred), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
 });
 // A separate Claude-compatible endpoint uses only subscription entries.
 const { createCodexBridge, equal: bridgeSecretEqual } = require('./core/codex-bridge');
@@ -1748,7 +1748,7 @@ const subscriptionProxy = createCodexProxy({
   request: proxyProcess,
   observation: proxyObservation,
   record: recordExchange, reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
-  relay: { token: codexRelayToken, fallbackEffort: () => accountPool?.defaultEffort('codex'), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced, { subscriptionOnly: true }), egress: excluded => accountPool.egress(excluded), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
+  relay: { token: codexRelayToken, fallbackEffort: () => accountPool?.defaultEffort('codex'), resolve: (mode, sessionId, excluded, forced) => accountPool.resolveCodex(mode, sessionId, excluded, forced, { subscriptionOnly: true }), egress: (excluded, preferred) => accountPool.egress(excluded, preferred), accepted: (route, id) => accountPool.accepted(route, id), rejected: (route, status, retryAfter) => accountPool.rejected(route, status, retryAfter) },
 });
 async function subscriptionModels() {
   await accountPool.refresh();

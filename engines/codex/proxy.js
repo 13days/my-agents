@@ -144,10 +144,12 @@ function extractResponses(reqText, resText, isStream) {
 }
 
 // `relay`: { token, credentials(mode) → headers | null } for remote-node Codex (see above).
-function createCodexProxy({ bindProgress, liveEffort = () => undefined, record = () => {}, reserveCapture = () => ({}), request, relay = null, observation = null } = {}) {
+function createCodexProxy({ now = Date.now, bindProgress, liveEffort = () => undefined, record = () => {}, reserveCapture = () => ({}), request, relay = null, observation = null } = {}) {
   const { createBoundedMap } = require('../../core/bounded-map');
   const live = createBoundedMap({ maxEntries: 500, ttlMs: 60 * 60 * 1000 });
-  let directUnavailableUntil = 0;
+  // The five-minute window starts on direct connection failure. Peer
+  // successes do not renew it. Store IDs only, never a relay URL or token.
+  const fallbackRoutes = createBoundedMap({ maxEntries: 256, ttlMs: 5 * 60 * 1000, now });
   async function handle(req, res) {
     const route = routeFor(req.url);
     if (!route || req.headers.origin) {
@@ -239,10 +241,19 @@ function createCodexProxy({ bindProgress, liveEffort = () => undefined, record =
       headers['accept-encoding'] = 'identity';
       if (body.length) headers['content-length'] = body.length;
       const excluded = [], egressTried = []; let attemptCount = 0;
+      const routeKey = () => pooled && !relayedEgress && relay.egress && selectedAccount?.accountId && !selectedAccount.url
+        ? JSON.stringify([route.mode, selectedAccount.accountId, selectedAccount.upstream || route.origin]) : null;
+      let key = routeKey(), fallback = fallbackRoutes.get(key), egressId = '';
       const useEgress = async () => {
-        if (!pooled || relayedEgress || !relay.egress || !selectedAccount?.accountId || res.destroyed) return false;
-        const next = await relay.egress(egressTried); if (!next || res.destroyed) return false;
-        egressTried.push(next.id); delegatedURL = next.url;
+        if (!key || res.destroyed) return false;
+        const cooled = fallback ? [...fallback.failed].filter(id => !egressTried.includes(id)) : [];
+        let next = await relay.egress([...egressTried, ...cooled], fallback?.preferred);
+        // A failed peer is a last resort, not a permanent ban. Never use a
+        // peer twice in one request, even if it reconnects during failover.
+        if (!next && cooled.length && !res.destroyed) next = await relay.egress(egressTried);
+        if (!next || res.destroyed || egressTried.includes(next.id)) return false;
+        egressId = next.id;
+        egressTried.push(egressId); delegatedURL = next.url;
         headers.authorization = `Bearer ${next.token}`;
         delete headers['x-my-agents-local-account'];
         headers['x-my-agents-codex-account'] = selectedAccount.accountId; headers['x-my-agents-egress-hop'] = '1';
@@ -256,6 +267,9 @@ function createCodexProxy({ bindProgress, liveEffort = () => undefined, record =
         const next = await relay.resolve(route.mode, sessionId, excluded, forcedAccount).catch(onResolveError);
         if (!next || excluded.includes(next.id) || res.destroyed) return false;
         selectedAccount = next; delegatedURL = next.url || null;
+        egressId = '';
+        key = routeKey();
+        fallback = fallbackRoutes.get(key);
         delete headers['chatgpt-account-id'];
         delete headers['x-my-agents-local-account'];
         delete headers['x-my-agents-codex-account'];
@@ -286,7 +300,7 @@ function createCodexProxy({ bindProgress, liveEffort = () => undefined, record =
       } else attemptInfo.routing.effort = reasoningEffort(payload);
       if (outgoing.length) headers['content-length'] = outgoing.length;
       observation?.begin({ ...attemptInfo, purpose: trace?.purpose || (turn ? 'model_request' : 'other'), upstreamId: selectedAccount?.accountId || '', upstreamName: selectedAccount?.label || '', model: attemptInfo.routing.actualModel });
-      attemptInfo.routing.egress = delegatedURL ? egressTried.at(-1) || 'remote' : 'local';
+      attemptInfo.routing.egress = egressId || (delegatedURL ? 'remote' : 'local');
       let saved = false, abortResponse;
       const interrupted = () => {
         if (res.destroyed) return;
@@ -302,7 +316,7 @@ function createCodexProxy({ bindProgress, liveEffort = () => undefined, record =
       const attemptRequest = requestUpstream(request, { connectTimeout: 12000, timeout: 10 * 60 * 1000, protocol: target.protocol, hostname: target.hostname, port: target.port || undefined, path: target.pathname + target.search, method: req.method, headers }, response => {
         if (saved || res.destroyed) return response.destroy();
         const code = response.statusCode;
-        const egressFailure = !!delegatedURL && pooled && !relayedEgress && code === 502 && egressTried.length > 0;
+        const egressFailure = !!egressId && code === 502;
         const buffered = egressFailure || (pooled && !!selectedAccount && retryableStatus(code) && !!relay.resolve);
         const stream = String(response.headers['content-type'] || '').includes('event-stream');
         // Some subscription endpoints omit the SSE content type. Only valid
@@ -343,6 +357,11 @@ function createCodexProxy({ bindProgress, liveEffort = () => undefined, record =
           if (saved) return;
           if (response.complete === false) return abortResponse();
           if (!buffered && !res.destroyed) res.end();
+          if (egressFailure) fallback?.failed.add(egressId);
+          if (code >= 200 && code < 300 && egressId && fallback) {
+            fallback.failed.delete(egressId);
+            fallback.preferred = egressId;
+          }
           finishCapture(false);
           if (!buffered || res.destroyed) return;
           if (egressFailure && await useEgress()) return send();
@@ -354,7 +373,7 @@ function createCodexProxy({ bindProgress, liveEffort = () => undefined, record =
         });
         if (buffered) return;
         if (code >= 200 && code < 300) {
-          if (!delegatedURL) directUnavailableUntil = 0;
+          if (!delegatedURL && fallback && fallbackRoutes.get(key) === fallback) fallbackRoutes.delete(key);
           relay?.accepted?.(relayedEgress && selectedAccount ? { ...selectedAccount, explicit: false } : selectedAccount, sessionId);
         }
         const out = {};
@@ -383,7 +402,10 @@ function createCodexProxy({ bindProgress, liveEffort = () => undefined, record =
         save(uncertain && turn && !res.headersSent ? 422 : 502, Buffer.from(JSON.stringify({ error: e.message })), false, '', true);
         if (res.destroyed) return;
         if (uncertain) return interrupted();
-        if (!res.headersSent && !delegatedURL) directUnavailableUntil = Date.now() + 5 * 60 * 1000;
+        if (!res.headersSent && !delegatedURL && key) {
+          fallback = fallbackRoutes.get(key) || { failed: new Set(), preferred: '' };
+          fallbackRoutes.set(key, fallback);
+        } else if (egressId) fallback?.failed.add(egressId);
         // Exhaust egress for this account, then follow the pool's routing policy.
         // No retries once response bytes have reached the caller.
         if (!res.headersSent && (await useEgress() || await switchAccount(502))) return send();
@@ -391,7 +413,7 @@ function createCodexProxy({ bindProgress, liveEffort = () => undefined, record =
       });
       attemptRequest.end(outgoing);
       };
-      if (directUnavailableUntil > Date.now()) useEgress().then(() => { if (!res.destroyed) send(); }); else send();
+      if (fallback) useEgress().then(() => { if (!res.destroyed) send(); }); else send();
     });
     res.on('close', () => {
       if (!res.writableFinished) {

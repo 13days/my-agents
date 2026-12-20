@@ -532,3 +532,70 @@ test('progress only observes the authenticated main request and never interferes
   assert.deepEqual(bound,['encoded','unavailable','thread']);
   assert.deepEqual(reported,[2]);
 });
+
+test('Codex reuses the healthy egress after a 502 and cools only the affected route', async t => {
+  const calls = [], captures = [], peers = new Map(), statuses = new Map([['a',502],['b',200]]);
+  let now = 0, direct = false, upstream;
+  const listen = async handler => {
+    const server = http.createServer(handler);
+    await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>{server.closeAllConnections();server.close();});
+    return 'http://127.0.0.1:' + server.address().port;
+  };
+  for (const id of ['a','b']) {
+    const url = await listen((req,res) => {
+      calls.push([id,req.headers['x-my-agents-codex-account'],req.headers.authorization]);
+      req.resume();
+      res.writeHead(statuses.get(id)); res.end('{}');
+    });
+    peers.set(id,{id,url,token:id});
+  }
+  const https = {request(options,receive) {
+    const req = new PassThrough(); req.setTimeout = () => {};
+    req.on('finish',()=>{
+      calls.push(['local',options.headers.authorization]);
+      if (!direct) return req.emit('error',new Error('ECONNRESET'));
+      const response=Object.assign(new PassThrough(),{statusCode:200,headers:{},complete:true});
+      receive(response); response.end('{}');
+    });
+    return req;
+  }};
+  const proxy = createCodexProxy({request:{http,https},now:()=>now,record:(_,status)=>captures.push(status),
+    relay:{token:'relay',resolve:async (_mode,_sid,excluded,forced) => excluded.length ? null :
+      {id:forced,accountId:forced,upstream,headers:{authorization:'Bearer '+forced}},
+    egress:(excluded,preferred)=>[preferred,'a','b'].map(id=>peers.get(id)).find(p=>p&&!excluded.includes(p.id))}});
+  const url = await listen(proxy.handle);
+  async function call(id='one', extra={}) {
+    const r=await fetch(url+'/backend-api/codex/responses',{method:'POST',body:'{}',
+      headers:{authorization:'Bearer relay','x-my-agents-codex-account':id,...extra}});
+    await r.text();
+    return r.status;
+  }
+  assert.equal(await call(),200);
+  assert.deepEqual(captures,[502,502,200]);
+  assert.deepEqual(calls.splice(0),[['local','Bearer one'],['a','one','Bearer a'],['b','one','Bearer b']]);
+  peers.get('b').token='renewed';
+  assert.equal(await call(),200);
+  assert.deepEqual(calls.splice(0),[['b','one','Bearer renewed']],'skip the failed exit and resolve fresh credentials');
+  direct=true;
+  assert.equal(await call('two'),200);
+  upstream='https://another.example.test/v1';
+  assert.equal(await call(),200);
+  upstream=undefined;
+  assert.equal(await call('one',{'x-my-agents-egress-hop':'1'}),200);
+  assert.deepEqual(calls.splice(0),[['local','Bearer two'],['local','Bearer one'],['local','Bearer one']]);
+  assert.equal(await call(),200);
+  assert.deepEqual(calls.splice(0),[['b','one','Bearer renewed']],'unrelated traffic must not reset this cooldown');
+  statuses.set('a',200); statuses.set('b',502);
+  assert.equal(await call(),200);
+  assert.deepEqual(calls.splice(0).map(c=>c[0]),['b','a'],'use the previously failed peer if it is the last remaining option');
+  assert.equal(await call(),200);
+  assert.deepEqual(calls.splice(0).map(c=>c[0]),['a']);
+  peers.delete('a');
+  statuses.set('b',200);
+  assert.equal(await call(),200);
+  assert.deepEqual(calls.splice(0).map(c=>c[0]),['b'],'a disconnected peer cannot be reused');
+  now += 5*60*1000;
+  assert.equal(await call(),200);
+  assert.deepEqual(calls.splice(0),[['local','Bearer one']],'successful fallback must not indefinitely extend the cooldown');
+});

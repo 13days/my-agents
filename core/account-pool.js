@@ -426,6 +426,15 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     if (failed.length) throw Object.assign(new Error('共享登录刷新失败'), { failedAccounts: failed });
     return null;
   }
+  // A previous success is only a preference. Re-check membership, relay
+  // health and the current token for every request, including retries.
+  function egress(excluded, preferred) {
+    const candidates = [...sources].filter(([id, source]) => !excluded.includes(id) &&
+      !source.peer.closed && !source.relay.health?.().cooling && source.catalog?.codex?.token);
+    const candidate = candidates.find(([id]) => id === preferred) ||
+      candidates.sort(([a], [b]) => a.localeCompare(b))[0];
+    return candidate ? { id: candidate[0], url: candidate[1].url, token: candidate[1].catalog.codex.token } : null;
+  }
   function status() {
     const online = new Set([identity().id, ...peers().map(peer => peer.id)]);
     return origins().map(source => ({ id: source.id, label: source.label || source.id, local: source.id === identity().id, online: online.has(source.id), replicated: true,
@@ -439,6 +448,6 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
   observe(); install();
   accounts.setPreparation?.(prepareClaude);
   accounts.setRoutingObserver?.(input => { if (input.selected || input.mode!=='manual') setClaudeRouting(input); });
-  return { setClaudeRouting, observeNative: (source, input) => { for(const auth of (Array.isArray(input.claude)?input.claude:[input.claude]))if(auth)vault.importClaude(auth,{origin:source}); for(const auth of (Array.isArray(input.codex)?input.codex:[input.codex]))if(auth)vault.importCodex(auth,{origin:source}); install(); }, claudeStatus, importClaude, configureClaude, prepareClaude, catalog, egress: excluded => { const candidate = [...sources].filter(([id, source]) => !excluded.includes(id) && !source.peer.closed && !source.relay.health?.().cooling && source.catalog?.codex?.token).sort(([a], [b]) => a.localeCompare(b))[0]; return candidate ? { id: candidate[0], url: candidate[1].url, token: candidate[1].catalog.codex.token } : null; }, codexStatus, resetCodex: () => { for (const entry of Object.values(vault.codexAccounts())) vault.preference('codex-health:' + entry.id, { cooldownUntil: 0, lastStatus: 0 }); return codexStatus(); }, setRouting, pinCodex, defaultModels, defaultEffort, defaults, setDefaultModel, accountModel, accountEffort, accountPreferences, setAccountModel, checkCodexUsage, refreshCodexUsage, importCodex, configureCodex, accepted, rejected, exchange, exchangeWire, refreshWire, renewWire, exchangeKey: transport.identity, refresh, refreshAtLeader, resolveCodex, codexRoute, status, vault };
+  return { setClaudeRouting, observeNative: (source, input) => { for(const auth of (Array.isArray(input.claude)?input.claude:[input.claude]))if(auth)vault.importClaude(auth,{origin:source}); for(const auth of (Array.isArray(input.codex)?input.codex:[input.codex]))if(auth)vault.importCodex(auth,{origin:source}); install(); }, claudeStatus, importClaude, configureClaude, prepareClaude, catalog, egress, codexStatus, resetCodex: () => { for (const entry of Object.values(vault.codexAccounts())) vault.preference('codex-health:' + entry.id, { cooldownUntil: 0, lastStatus: 0 }); return codexStatus(); }, setRouting, pinCodex, defaultModels, defaultEffort, defaults, setDefaultModel, accountModel, accountEffort, accountPreferences, setAccountModel, checkCodexUsage, refreshCodexUsage, importCodex, configureCodex, accepted, rejected, exchange, exchangeWire, refreshWire, renewWire, exchangeKey: transport.identity, refresh, refreshAtLeader, resolveCodex, codexRoute, status, vault };
 }
 module.exports = { createAccountPool };
