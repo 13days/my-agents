@@ -68,6 +68,20 @@
   // Keep the accordion local to a reply. The tool ID stays stable when its
   // launch receipt arrives, and when the transcript replaces a streamed turn.
   const openPanels = new WeakMap();
+  const taskTime = value => typeof value === 'number' ? value : Date.parse(value);
+  function taskElapsed(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return '';
+    const sec = Math.floor(ms / 1000);
+    return sec >= 60 ? Math.floor(sec/60)+'m '+sec%60+'s' : sec+'s';
+  }
+  function tickTasks(box) {
+    if (!box) return;
+    const now = Date.now();
+    for (const clock of box.querySelectorAll('.reply-tasks[open] time[data-start]')) {
+      const next = taskElapsed(now - Number(clock.dataset.start));
+      if (next !== clock.textContent) clock.textContent = next;
+    }
+  }
   function replyTasks(body, message, view, tr) {
     const article = body.parentElement;
     if (!article || !view || message.role !== 'assistant') return;
@@ -153,6 +167,8 @@
     }
     if (!rows.length) return;
     const title = tr('子任务','Subtasks','サブタスク');
+    const background = tr('后台命令','Background command','バックグラウンドコマンド');
+    const shellLabel = task => background + (/^shell:\d+$/.test(task.id) ? ' #'+task.id.slice(6) : '');
     const group = section('reply-tasks',rows[0].task.key,title+' '+rows.length);
     // Only the current subscription can vouch for live progress. History
     // and launch receipts alone cannot distinguish a slow task from a lost result.
@@ -171,12 +187,12 @@
       // Raw task.name may contain a full command or prompt. Only expose a
       // display name outside the disclosure.
       const names = rows.filter((_,i)=>states[i]==='running').reverse().map(({task,tool}) =>
-        text(tool?.input?.description || tool?.input?.task_name || tool?.input?.name || (!tool && task.name)) || tool?.name || title);
+        text(tool?.input?.description || tool?.input?.task_name || tool?.input?.name || (!tool && (task.kind === 'background' ? shellLabel(task) : task.name))) || tool?.name || title);
       if (!preview) {
         preview = el('span'); preview.className = 'reply-task-preview';
         summary.insertBefore(preview,summary.lastElementChild);
       }
-      preview.textContent = names.join(' · ');
+      preview.textContent = names.slice(0,2).join(' · ');
     } else preview?.remove();
     summarize(group,states,label);
     const list = group.lastElementChild;
@@ -188,6 +204,7 @@
           const next = el('details'); next.dataset.key = task.key;
           const heading = el('summary');
           heading.append(el('span'),el('small'));
+          heading.lastElementChild.append(el('time'),el('span'));
           next.append(heading,el('div'));
           remember(next,'task:' + task.key);
           if (row) row.replaceWith(next); else list.append(next);
@@ -195,8 +212,16 @@
         }
         row.dataset.state = states[i];
         const heading = row.firstElementChild;
-        heading.firstElementChild.textContent = task.name || title;
-        heading.lastElementChild.textContent = states[i] === 'unconfirmed'
+        const shell = task.kind === 'background' && !tool;
+        heading.firstElementChild.textContent = task.name || (shell ? shellLabel(task) : title);
+        const clock = heading.lastElementChild.firstElementChild;
+        const start = taskTime(task.startedAt), liveClock = states[i] === 'running' && Number.isFinite(start);
+        const finished = ['completed','failed','interrupted','cancelled','timed_out'].includes(states[i]);
+        if (liveClock) clock.dataset.start = start;
+        else delete clock.dataset.start;
+        clock.textContent = liveClock ? taskElapsed(Date.now()-start)
+          : finished ? taskElapsed(task.durationMs ?? (taskTime(task.updatedAt)-start)) : '';
+        heading.lastElementChild.lastElementChild.textContent = states[i] === 'unconfirmed'
           ? tr('已启动，状态待确认','Started, status unconfirmed','起動済み・状態未確認') : label(states[i]);
         const info = row.lastElementChild;
         const kind = task.kind === 'agent' ? tr('子 Agent','Agent','子エージェント')
@@ -204,7 +229,8 @@
         const timestamp = task.updatedAt || task.startedAt;
         const time = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
         const count = task.toolCount && tr(`${task.toolCount} 次工具调用`,`${task.toolCount} tool calls`,`ツール ${task.toolCount} 回`);
-        const meta = [kind,tool?.input?.subagent_type,task.model,count,Number.isFinite(time) && new Date(time).toLocaleTimeString()].filter(Boolean);
+        const code = Number.isInteger(task.exitCode) && tr('退出码','Exit code','終了コード') + ' ' + task.exitCode;
+        const meta = [kind,tool?.input?.subagent_type,task.model,count,code,Number.isFinite(time) && new Date(time).toLocaleTimeString()].filter(Boolean);
         const output = Array.isArray(tool?.output) ? tool.output.find(b=>b?.type === 'text')?.text : tool?.output;
         const request = tool?.input?.prompt || tool?.input?.message || tool?.input?.content || tool?.input?.command || tool?.input?.cmd;
         const result = task.detail || (['completed','failed'].includes(states[i]) && output);
@@ -327,7 +353,7 @@
       if (box.isConnected) repaint();
     }, Math.min(due - now, 2147483647));
   }
-  const api = { replyTasks, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
+  const api = { replyTasks, tickTasks, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.ChatInsights = api;
 })();

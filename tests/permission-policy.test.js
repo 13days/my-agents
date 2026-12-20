@@ -74,3 +74,19 @@ test('agent access supports fine-grained scopes, token expiration, and catalog v
   clock += 121 * 1000;
   assert.throws(() => access.authenticate(token), /已过期/);
 });
+
+test('limited grants keep task status without raw worker reports in history or replay',()=>{
+  const {historyForGrant}=require('../remote/panel');
+  const grant={canReadToolOutput:false};
+  const task={id:'shell:3',kind:'background',name:'private name',state:'completed',detail:'private report'};
+  const history={messages:[{role:'assistant',text:'answer',tools:[{id:'a',name:'exec_command',state:'done',input:{cmd:'private command'},output:'private output',task}],subtasks:[task]}]};
+  const view=historyForGrant(history,grant);
+  assert.equal(view.messages[0].text,'answer');
+  assert.equal(view.messages[0].tools[0].task.state,'completed');
+  assert.equal(view.messages[0].subtasks[0].state,'completed');
+  assert.doesNotMatch(JSON.stringify(view),/private/);
+  assert.equal(historyForGrant(history,null),history);
+  assert.equal(history.messages[0].tools[0].task.detail,'private report');
+  assert.equal(allowed(operations.find(op=>op.name==='sessions.replay'),'owner',grant),false);
+  assert.equal(allowed(operations.find(op=>op.name==='sessions.messages'),'read',grant),true);
+});

@@ -7,6 +7,20 @@ const { createAgentAccess, prepareRedemption, fail } = require('./access');
 const { turnOutcome, sessionGroups, create: createView, apply: applyView } = require('../conversation-state');
 const { mapRunStateToStatus, projectStandardEvent, makeInitEvent } = require('../core/standard-events');
 
+// A task's name may be the launch command, and detail may be raw stdout.
+// Return fresh projections so a restricted reader cannot mutate shared history.
+const taskStatus = ({key,id,kind,state}) => ({key,id,kind,state});
+function historyForGrant(page,grant) {
+  if (grant?.canReadToolOutput !== false || !page?.messages) return page;
+  return { ...page, messages:page.messages.map(message=>({
+    ...message,
+    ...(message.tools && {tools:message.tools.map(({id,name,state,model,modelSource,task})=>({
+      id,name,state,model,modelSource,output:'[redacted by grant scope]',...(task && {task:taskStatus(task)}),
+    }))}),
+    ...(message.subtasks && {subtasks:message.subtasks.map(taskStatus)}),
+  })) };
+}
+
 const views = ['sessions','heartflow','im','proxy','commands','skills','agents','plugins','workflows','stats','connections','toolbox','capabilities','inspector','config','settings','guide'];
 const receipt = row => ({
   jobId: row.id, messageId: row.messageId, state: row.state, status: mapRunStateToStatus(row.state), engine: row.engine, machineId: row.jobMeta?.machineId || row.machineId || row.agentRequest?.machineId || row.node,
@@ -496,8 +510,15 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
         events.push(event); if(events.length>limit)break;
       }
       const rawItems = events.slice(0,limit).map(ev => {
+        if (redactTools && ev.event === 'tool' && (ev.data.input?.agents_states || ev.data.input?.agentsStates)) {
+          return { ...ev, data:{ ...ev.data, input:{} } };
+        }
         if (redactTools && ev.event === 'tool_result') {
           return { ...ev, data: { ...ev.data, output: '[redacted by grant scope]' } };
+        }
+        if (redactTools && ev.event === 'status' && ['codex_task','background_task'].includes(ev.data?.kind)) {
+          const {kind,messageId,id,state,task} = ev.data;
+          return { ...ev, data: { kind,messageId,id,state,...(task && {task:taskStatus(task)}) } };
         }
         return ev;
       });
@@ -525,4 +546,4 @@ function createAgentPanel({ dir, workspaces, directory, tags, ownerOf, manager, 
   }
   return { authenticate, handle, executeJob, checkSessionScope, access, redeem, endpointProof, recordConnections };
 }
-module.exports = { createAgentPanel };
+module.exports = { createAgentPanel, historyForGrant };

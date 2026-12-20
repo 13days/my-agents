@@ -270,6 +270,10 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 用 `sessions messages SESSION_ID --source transcript` 读取回复下的子任务。启动工具的 `messages[].tools[].task` 包含类型 `kind`、名称 `name`、状态 `state`，引擎提供时还包含任务 ID、最近回报 `detail` 和更新时间。晚到的结果按任务 ID 回填到原工具，分页时请读取启动任务的那一页。`started` 只表示收到启动回执，`unknown` 表示缺少结果。仅通过实时事件上报的子任务可能不在原生历史里。
 
+Codex 还会将独立的后台活动放在 `messages[].subtasks[]`，与 `tools[].task` 一起读取。原始事件流里的 `status` 可带 `kind=codex_task` 和 `task` 快照，按 `messageId` 和 `task.key` 合并。进程编号会在不同轮次复用。引擎提供时可读取 `startedAt`、`durationMs`、`exitCode` 和结果摘要。历史中的 `running` 只说明最后一次观测时仍在执行。主任务的结果以原有终态为准。
+
+授权禁止读取工具输出时，消息历史及任务事件只返回子任务的标识、类型与状态。原始执行轨迹包含工具结果，因此该授权不能读取 `sessions.replay`。
+
 网页将「规划」「监控」和「子任务」分别放在对应回复下。规划来自已加载的 Claude 任务工具或 Codex `update_plan` 记录，显示截至该回复的进度。缺少早期步骤时可加载更早的消息。完整执行记录仍使用 `jobs list`。网页「详情」中的「上下文用量」按需查询请求诊断。
 
 ## 飞书与企业微信的接收节点

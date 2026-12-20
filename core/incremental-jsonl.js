@@ -79,7 +79,7 @@ function forEachLine(fp, consume, chunkSize = 256 * 1024, { skip, maxLineBytes =
 
 // Each reader retains parsed state, not raw rollout records. Re-read only the
 // appended bytes; preserve an incomplete UTF-8/JSON line until the next append.
-function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, maxLineBytes = DEFAULT_MAX_LINE_BYTES } = {}) {
+function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, maxLineBytes = DEFAULT_MAX_LINE_BYTES, maxReadBytes = Infinity, completeLinesOnly = false } = {}) {
   let fd;
   try { fd = fs.openSync(fp, 'r'); } catch { return null; }
   try {
@@ -98,7 +98,8 @@ function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, ma
       consume(cached, row);
       return true;
     };
-    const remaining = stat.size - cached.offset;
+    const until = Math.min(stat.size, cached.offset + maxReadBytes);
+    const remaining = until - cached.offset;
     if (remaining > 0) {
       cached.eof = false;
       const buffer = Buffer.allocUnsafe(Math.min(1024 * 1024, remaining));
@@ -106,8 +107,8 @@ function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, ma
       let partLen = cached.pending.length;
       let skipping = !!cached.skipping;
       let checkedSkip = false;
-      while (cached.offset < stat.size) {
-        const n = fs.readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - cached.offset), cached.offset);
+      while (cached.offset < until) {
+        const n = fs.readSync(fd, buffer, 0, Math.min(buffer.length, until - cached.offset), cached.offset);
         if (!n) break;
         cached.offset += n;
         let start = 0;
@@ -149,7 +150,7 @@ function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, ma
     }
     // Historical exports may omit the final newline. Consume a complete JSON
     // record once, but rebuild if a later write extends that same line.
-    if (!cached.skipping && cached.pending.length) {
+    if (!completeLinesOnly && until === stat.size && !cached.skipping && cached.pending.length) {
       if (skip && skip(cached.pending.subarray(0, Math.min(cached.pending.length, HEAD_BYTES)))) {
         cached.pending = Buffer.alloc(0); cached.eof = true;
       } else if (consumeLine(cached.pending.toString('utf8'), false)) {

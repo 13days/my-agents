@@ -1,4 +1,5 @@
 const ChatTasks = require('../../conversation-state').replyTasks;
+const { createActivities } = require('./activities');
 const { toolModel } = require('../../core/tool-model');
 const fs = require('fs');
 const path = require('path');
@@ -43,23 +44,7 @@ function codexRecord(row) {
 function codexAssistantText(content) {
   return (Array.isArray(content) ? content : []).filter(b => b?.type === 'output_text' || b?.type === 'text').map(b => b.text || '').join('');
 }
-// Peek top-level envelope type (and payload.type when present) strictly before
-// large payload bodies so multi-MB ignored records (e.g. `compacted`) are
-// skipped at the byte level without UTF-8 decoding or JSON.parse.
-function codexSkipFor(allowedTop, allowedPayload) {
-  return head => {
-    const text = head.toString('utf8');
-    const payloadAt = text.indexOf('"payload"');
-    if (payloadAt < 0) return false;
-    const top = text.slice(0, payloadAt).match(/"type"\s*:\s*"([^"]+)"/)?.[1];
-    if (!top) return false;
-    if (!allowedTop.has(top)) return true;
-    const byPayload = allowedPayload?.[top];
-    if (!byPayload) return false;
-    const sub = text.slice(payloadAt).match(/"payload"\s*:\s*\{\s*"type"\s*:\s*"([^"]+)"/)?.[1];
-    return !!sub && !byPayload.has(sub);
-  };
-}
+const { codexSkipFor } = require('./rollout');
 const SKIP_SUMMARY = codexSkipFor(
   new Set(['session_meta', 'turn_context', 'event_msg', 'response_item']),
   { event_msg: new Set(['thread_settings_applied']), response_item: new Set(['message']) },
@@ -67,6 +52,10 @@ const SKIP_SUMMARY = codexSkipFor(
 const SKIP_MESSAGES = codexSkipFor(
   new Set(['session_meta', 'turn_context', 'event_msg', 'response_item']),
   { event_msg: new Set(['task_started', 'task_complete', 'thread_settings_applied']) },
+);
+const SKIP_HISTORY = codexSkipFor(
+  new Set(['session_meta', 'turn_context', 'event_msg', 'response_item','world_state']),
+  { event_msg: new Set(['task_started', 'task_complete', 'thread_settings_applied','item_completed']) },
 );
 const SKIP_STATS = codexSkipFor(
   new Set(['turn_context', 'event_msg']),
@@ -152,16 +141,21 @@ function createCodexSessions({ home } = {}) {
     return out.sort((a, b) => b.last - a.last);
   }
   const messageCache = new Map();
+  function initHistory() {
+    const out = [], tasks = ChatTasks.create();
+    function assistant() {
+      const prev = out.at(-1);
+      if (prev?.role === 'assistant') return prev;
+      const msg = { role: 'assistant', text: '', tools: [] }; out.push(msg); return msg;
+    }
+    const activity = createActivities(tasks,task => (assistant().subtasks ||= []).push(task));
+    return { out, tasks, assistant, activity, tools:new Map(), project:'', explicitDuration:new WeakSet() };
+  }
   function messages(id, options) {
     const fp = pathFor(id);
     if (!fp) return null;
-    const state = updateRecords(fp, messageCache.get(fp), () => ({ out: [], tools: new Map(), tasks: ChatTasks.create(), project: '', explicitDuration: new WeakSet() }), (state, { ts, kind, p }) => {
-      const { out, tools } = state;
-      const assistant = () => {
-        const prev = out[out.length - 1];
-        if (prev?.role === 'assistant') return prev;
-        const msg = { role: 'assistant', text: '', tools: [] }; out.push(msg); return msg;
-      };
+    const state = updateRecords(fp, messageCache.get(fp), initHistory, (state, { ts, kind, p }) => {
+      const { out, tools, assistant } = state;
       if (kind === 'session_meta' && !state.project) state.project = p.cwd || '';
       if (kind === 'turn_context' && !state.project) state.project = p.cwd || '';
       const model = kind === 'turn_context' ? p.model : kind === 'event_msg' && p.type === 'thread_settings_applied' ? p.thread_settings?.model : null;
@@ -169,6 +163,7 @@ function createCodexSessions({ home } = {}) {
       if (kind === 'turn_context') state.turnModel = p.model;
       if (typeof model === 'string' && model) state.transcriptModel = { model, at: messageTimestamp(ts), source: 'settings' };
       const timestamp = messageTimestamp(ts || p.timestamp);
+      state.activity(kind,p,timestamp);
       if (kind === 'event_msg' && p.type === 'task_complete') {
         const last = out.at(-1);
         if (last?.role === 'assistant') {
@@ -204,7 +199,7 @@ function createCodexSessions({ home } = {}) {
         const tool = { id, ...toolModel(state.turnModel, 'settings'), name: 'web_search', input: p.action || {}, state: 'done' };
         tools.set(id, tool); assistant().tools.push(tool);
       }
-    }, { skip: SKIP_MESSAGES });
+    }, { skip: SKIP_HISTORY });
     if (!state) { messageCache.delete(fp); return null; }
     messageCache.delete(fp); messageCache.set(fp, state);
     while (messageCache.size > 2) messageCache.delete(messageCache.keys().next().value);

@@ -2,7 +2,7 @@
 
 - 日期 / 状态：2026-12-18 · 本地验证通过
 - 范围 / 检索词：replyTasks、background_task、taskReceipt、子任务、已启动
-- 历史参考：[主回复进度](2026-12-18-chat-progress.md)处理正文与工具进度。本次涉及主回复结束后子任务的独立状态。
+- 历史参考：[主回复进度](2026-12-18-chat-progress.md)处理正文与工具进度。本次涉及主回复结束后子任务的独立状态。Codex 缺少原始事件的情况见[后台命令和子 Agent](2026-12-21-codex-background-tasks.md)。
 
 ## 现象与根因
 

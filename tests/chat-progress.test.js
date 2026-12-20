@@ -353,3 +353,49 @@ test('mobile: compaction shows only summary counts, then restores the reply and 
   assert.equal(await visibleAnswer(page),'回答');
   assert.deepEqual(errors,[]);
 });
+
+test('mobile: Codex task details show elapsed time and final output, without exposing commands in the folded row', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,send}=await openLiveTurn(t,'codex');
+  const start=Date.now()-6500;
+  const task=(key,state,extra={})=>send('status',{kind:'codex_task',task:{key,id:key,kind:'background',state,startedAt:start,name:'private build command',...extra}});
+  await task('one','running');await task('two','completed',{durationMs:2000});
+  const group=page.locator('.reply-tasks'),summary=group.locator(':scope > summary');
+  assert.equal(await group.count(),1);
+  assert.match(await summary.innerText(),/1 执行中/);
+  assert.match(await summary.innerText(),/1 已完成/);
+  assert.doesNotMatch(await summary.innerText(),/private/);
+  for (const skin of ['paper','dark','light','glass']) {
+    await page.evaluate(skin=>applyTheme(skin),skin);
+    assert.ok(await group.evaluate(el=>el.clientWidth>=240),'the task list must use the available phone width on '+skin);
+    assert.ok(await summary.evaluate(el=>el.clientHeight<96),'task counts must not wrap character by character');
+  }
+  await summary.tap();
+  const first=group.locator('details').first();
+  assert.match(await first.innerText(),/[6-9]s/);
+  await first.locator('summary').tap();
+  await task('one','failed',{durationMs:8000,exitCode:2,detail:'<b>check failed</b>'});
+  assert.match(await first.innerText(),/8s/);
+  assert.match(await first.innerText(),/退出码 2/);
+  assert.match(await first.innerText(),/check failed/);
+  assert.equal(await first.locator('b').count(),0);
+  await send('text',{text:'answer'});await send('done',{});
+  await page.locator('.chat-activity').waitFor({state:'detached'});
+  assert.deepEqual(errors,[]);
+  assert.equal(await visibleAnswer(page),'answer');
+  assert.equal(await group.locator('details').count(),2);
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex transcript refresh keeps the exact live command through a change of tool representation', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page}=await launch(t);
+  const result=await page.evaluate(()=>{
+    const live={key:'codex:turn:shell:1',id:'shell:1',kind:'background',state:'running'};
+    const tool={id:'cmd',name:'exec_command',task:{...live,key:'cmd',activityKey:live.key,name:'run tests'}};
+    const old={...live,key:'codex:old:shell:1',state:'completed'};
+    const [row]=mergeFollowedMessages([{subtasks:[live]}],[{tools:[tool],subtasks:[old]}]);
+    const linked=row.tools[0].task===live;
+    live.state='failed';
+    return [linked,row.tools[0].task.name,row.tools[0].task.state,row.subtasks[0].state];
+  });
+  assert.deepEqual(result,[true,'run tests','failed','completed']);
+});

@@ -5517,6 +5517,27 @@ function mergeFollowedMessages(current, incoming) {
     if (!tool.task || (['started','receipt','unknown'].includes(tool.task.state) &&
         ['running','completed','failed','cancelled','timed_out'].includes(task.state))) tool.task = task;
   }
+  // Keep the same live task object across a transcript repaint. Only an exact
+  // turn-scoped activity id may carry a live subscription into restored history.
+  const activities = new Map();
+  const activityId = task => task.activityKey || (task.key?.startsWith('codex:') && task.key);
+  for (const message of current) {
+    for (const task of message.subtasks || []) if (activityId(task)) activities.set(activityId(task), task);
+    for (const tool of message.tools || []) if (tool.task?.activityKey) activities.set(tool.task.activityKey,tool.task);
+  }
+  function restore(task) {
+    const prior = activities.get(activityId(task));
+    if (!prior || (prior.id !== task.id && (!task.threadId || task.threadId !== prior.threadId))) return task;
+    if (['running','started','unknown'].includes(prior.state)) {
+      const {id,key,...fields} = task;
+      Object.assign(prior,fields);
+    }
+    return prior;
+  }
+  if (activities.size) for (const message of incoming) {
+    if (message.subtasks) message.subtasks = message.subtasks.map(restore);
+    for (const tool of message.tools || []) if (tool.task?.activityKey) tool.task = restore(tool.task);
+  }
   // Keep explicitly loaded older history. Prefer a user boundary: an assistant
   // message can grow or acquire tools while its CLI turn is still running.
   const anchor = incoming.findIndex(message => message.role === 'user');
@@ -6268,8 +6289,9 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   function taskBodies(owner) {
     if (owner.node?.isConnected) return [owner.node];
     const nodes = new Set();
-    for (const tool of owner.answer?.tools || []) {
-      const body = run.taskBodies.get(tool.task);
+    const tasks = (owner.answer?.tools || []).map(tool=>tool.task).concat(owner.answer?.subtasks || []);
+    for (const task of tasks) {
+      const body = run.taskBodies.get(task);
       if (body?.isConnected) nodes.add(body);
     }
     return nodes;
@@ -6351,6 +6373,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       listening.cancel().catch(() => {});
       listening = null;
     }
+    if (visible() && !document.hidden) globalThis.ChatInsights?.tickTasks?.($('#chat-messages'));
     updateStatus();
   }, 1000);
   updateChatSendState(v); updateStatus();

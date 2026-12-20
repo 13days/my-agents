@@ -627,12 +627,17 @@
       if (value.trimStart().startsWith('{')) { try { return JSON.parse(value); } catch {} }
     };
     const terminal = new Set(['completed','failed','cancelled','interrupted','timed_out']);
+    function shellSession(output) {
+      if (typeof output !== 'string') return;
+      const header = output.slice(0,512).split(/^Output:/m,1)[0];
+      return header.match(/^Process running with session ID (\d+)\s*$/m)?.[1];
+    }
     function outcome(value) {
       const state = typeof value === 'object' && value ? Object.keys(value)[0] : value;
       if (['stopped','cancelled','shutdown','closed'].includes(state)) return 'cancelled';
-      if (['errored','error','not_found'].includes(state)) return 'failed';
+      if (['errored','error','not_found','notFound'].includes(state)) return 'failed';
       if (terminal.has(state)) return state;
-      if (['running','in_progress','pending_init'].includes(state)) return 'running';
+      if (['running','in_progress','inProgress','pending_init','pendingInit'].includes(state)) return 'running';
     }
     function notification(row) {
       const queued = row.type === 'attachment' && row.attachment?.type === 'queued_command' && row.attachment.commandMode === 'task-notification';
@@ -645,17 +650,26 @@
       if (id && state) return { id, state, detail:clean(body.match(/<summary>([\s\S]*?)<\/summary>/)?.[1],600) };
     }
     function create(changed = () => {}) {
-      const ids = new Map(), calls = new Map();
+      const ids = new Map(), calls = new Map(), shells = new Map();
+      const index = id => typeof id === 'string' && id.startsWith('shell:') ? shells : ids;
+      const register = (id, task) => index(id).set(id,task);
+      const lookup = id => index(id).get(id);
       // A tool in flight is weaker evidence than a background task status.
       const confirmed = new WeakMap();
       function update(id, status, detail, at, toolId) {
         if (id && toolId && calls.has(toolId)) {
           const task = calls.get(toolId);
           task.id = id;
-          ids.set(id,task);
+          register(id,task);
         }
-        const task = ids.get(id), state = outcome(status);
-        if (!task || !state || terminal.has(task.state)) return;
+        const task = lookup(id), state = outcome(status);
+        if (!task || !state) return;
+        if (terminal.has(task.state)) {
+          // A completion notice can precede the agent's final report.
+          const note = clean(detail || (typeof status === 'object' && status?.[state]),600);
+          if (state === task.state && !task.detail && note) { task.detail = note; changed(task); }
+          return;
+        }
         if (state === 'running') confirmed.set(task, id);
         if (task.state !== state) delete task.detail;
         task.state = state;
@@ -674,8 +688,11 @@
         if (!agent && !monitor && !background && !tool.task) return;
         const task = tool.task ||= { key:tool.id, kind:agent ? 'agent' : monitor ? 'monitor' : 'background', startedAt:at };
         if (tool.id) calls.set(tool.id,task);
-        task.name = clean(input.description || input.task_name || input.name || input.subject || input.prompt || input.message || input.content || input.command || input.cmd || input.subagent_type || tool.name);
-        if (at) task.updatedAt = at;
+        if (spawn && input.task_name) {
+          const path = clean(input.task_name,128);
+          if (path) ids.set(path.startsWith('/') ? path : '/root/' + path,task);
+        }
+        if (!task.activityKey || !task.name) task.name = clean(input.description || input.task_name || input.name || input.subject || input.prompt || input.message || input.content || input.command || input.cmd || input.subagent_type || tool.name);
         const data = receipt || parse(text(tool.output));
         if (monitor && Number.isSafeInteger(data?.timeoutMs) && data.timeoutMs > 0) {
           const start = typeof at === 'number' ? at : Date.parse(at);
@@ -685,11 +702,12 @@
         if (Number.isSafeInteger(data?.totalToolUseCount)) task.toolCount = data.totalToolUseCount;
         const id = clean(data?.agentId || data?.resumedAgentId || data?.backgroundTaskId || data?.taskId || data?.agent_id || data?.task_name || data?.receiver_thread_ids?.[0] || data?.receiverThreadIds?.[0] || (monitor && monitorReceipt(tool)?.id) || task.id,128);
         if (id) {
-          task.id = id; ids.set(id, task);
+          task.id = id; register(id, task);
           if (data?.task_name) ids.set(data.task_name, task);
           if (spawn && input.task_name) ids.set(input.task_name,task);
         }
         if (terminal.has(task.state)) return;
+        if (at) task.updatedAt = at;
         if (tool.state === 'error') task.state = 'failed';
         else if (data?.status && terminal.has(outcome(data.status))) task.state = outcome(data.status);
         else if (tool.state === 'running') task.state = 'running';
@@ -721,11 +739,11 @@
         // Codex records a yielded shell session in the tool envelope. Never
         // interpret command stdout (which follows Output:) as process status.
         if (['exec_command','write_stdin'].includes(name) && typeof tool.output === 'string') {
-          const header = tool.output.slice(0,512).split(/^Output:/m,1)[0];
-          const session = header.match(/^Process running with session ID (\d+)\s*$/m)?.[1];
+          const session = shellSession(tool.output);
           if (name === 'exec_command' && session) {
             track(tool,at,{backgroundTaskId:'shell:'+session});
           } else if (name === 'write_stdin' && Number.isSafeInteger(tool.input?.session_id)) {
+            const header = tool.output.slice(0,512).split(/^Output:/m,1)[0];
             const code = header.match(/^Process exited with code (-?\d+)\s*$/m)?.[1];
             if (code) update('shell:'+tool.input.session_id,code === '0' ? 'completed' : 'failed',tool.output.split(/^Output:\s*/m,2)[1],at);
           }
@@ -735,24 +753,67 @@
           const id = (receipt || parse(text(tool.output)))?.task_id;
           if (id && id === tool.input?.task_id) update(id,'cancelled','',at);
         }
-        if (['wait_agent','wait','waitAgent','close_agent','closeAgent'].includes(name)) {
+        track(tool,at,receipt);
+        if (['spawn_agent','spawnAgent','spawnAgentTool','wait_agent','wait','waitAgent','close_agent','closeAgent','list_agents','listAgents'].includes(name)) {
           const data = parse(text(tool.output));
           const states = data?.agents_states || data?.agentsStates || data?.status;
           if (states && typeof states === 'object') for (const [id, info] of Object.entries(states)) {
             update(id,info?.status || info,info?.message,at);
           }
+          if (Array.isArray(data?.agents)) for (const agent of data.agents) {
+            if (agent?.agent_name) update(agent.agent_name,agent.agent_status,agent.message,at);
+          }
         }
-        track(tool,at,receipt);
       }
-      return { track, result, claude, codex, update };
+      return { track, result, claude, codex, update, lookup, register, resetShells:()=>shells.clear() };
     }
     function stream(run, repaint) {
-      const byId = new Map(), owners = new Map();
+      const byId = new Map(), owners = new Map(), activities = new WeakMap();
+      // CLI tool events use thread ids, while rollout activity also carries a
+      // path. Join only a matching launch in the same reply, in either order.
+      function attach(owner, target, value) {
+        if (!terminal.has(target.state) || target.state === value.state) {
+          const {key,id,...fields} = value;
+          if (target.state !== value.state) delete target.detail;
+          Object.assign(target,fields);
+          target.activityKey = key;
+        }
+        if (target !== value && owner.answer.subtasks?.includes(value)) {
+          owner.answer.subtasks = owner.answer.subtasks.filter(task=>task!==value);
+          const entry = activities.get(value);
+          if (entry?.owner === owner) entry.task = target;
+        }
+      }
       const tasks = create(task => {
         const owner = owners.get(task.key);
-        if (owner) repaint(owner);
+        if (!owner) return;
+        if (task.id && owner.answer.subtasks?.length) {
+          const prior = owner.answer.subtasks.find(t=>t.kind === 'agent' && (t.id === task.id || t.threadId === task.id));
+          if (prior) attach(owner,task,prior);
+        }
+        repaint(owner);
       });
       function event(kind, data) {
+        if (kind === 'status' && data.kind === 'codex_task') {
+          const owner = run.turns.get(data.messageId), value = data.task;
+          if (!owner || !value?.key || !outcome(value.state)) return;
+          const key = JSON.stringify([data.messageId,value.key]);
+          let entry = byId.get(key);
+          if (!entry) {
+            const launch = value.kind === 'agent' && (tasks.lookup(value.threadId) || tasks.lookup(value.id));
+            if (launch && owners.get(launch.key) === owner) {
+              attach(owner,launch,value);
+              entry = {owner,task:launch};
+            } else {
+              entry = {owner,task:{...value}};
+              (owner.answer.subtasks ||= []).push(entry.task);
+            }
+            byId.set(key,entry);
+            if (value.kind === 'agent') activities.set(entry.task,entry);
+          } else attach(owner,entry.task,value);
+          repaint(owner);
+          return;
+        }
         if (kind === 'stopped' || kind === 'error' || kind === 'end') {
           for (const {task,owner} of byId.values()) if (task.state === 'running') {
             task.state = 'unknown'; repaint(owner);
@@ -805,7 +866,7 @@
       if (copy.task?.state === 'completed' && !copy.task.id) copy.task.state = 'returned';
       return copy.task;
     }
-    return { create, notification, stream, fromTool };
+    return { create, notification, stream, fromTool, outcome, shellSession };
   })();
 
   return { turnOutcome, imageLimits, imageBytes, attachmentBytes, replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, modelProgress, modelPhase, isModelPhase: phase => progressPhases.has(phase), create, apply, labels: phase => translations[phase] || [phase, phase] };

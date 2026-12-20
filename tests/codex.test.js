@@ -312,3 +312,67 @@ test('a stopped Codex turn with text already received is not a steering interrup
   assert.equal(result.stopped,true);
   assert.equal(require('../conversation-state').apply(require('../conversation-state').create(),'done',result).phase,'已停止');
 });
+
+test('Codex observes only the active writer append and drains its final background state before done', async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'codex-writer-'));
+  t.after(()=>fs.rmSync(dir,{force:true,recursive:true}));
+  const file=path.join(dir,'rollout.jsonl');
+  const add=(type,payload)=>fs.appendFileSync(file,JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n');
+  const begin=turn_id=>add('event_msg',{type:'task_started',turn_id});
+  const running=session_id=>add('world_state',{state:{command_sessions:{sessions:{[session_id]:{session_id,status:'Running'}}}}});
+  begin('old');running(999);
+  const events=[];let closed;
+  const done=new Promise(resolve=>{closed=resolve});
+  const {spawnImpl}=fakeSpawn(({child})=>{
+    begin('current'); running(21);
+    emitLines(child,[{type:'thread.started',thread_id:'thread-1'},{type:'turn.started'}]);
+    setTimeout(()=>{
+      add('event_msg',{type:'item_completed',turn_id:'old',item:{type:'CommandExecution',process_id:'21',status:'failed',exit_code:1}});
+      add('event_msg',{type:'item_completed',turn_id:'current',item:{type:'CommandExecution',process_id:'21',status:'completed',exit_code:0,aggregated_output:'ok'}});
+      emitLines(child,[{type:'turn.completed'}]);child.emit('close',0);
+    },30);
+  });
+  const runner=createCodexRunner({cli:'codex',cwd:dir,threadId:'thread-1',transcriptPath:()=>file,spawnImpl,emit:(event,data)=>events.push({event,...data}),onIdle:closed});
+  runner.submit('first',{prompt:'test'});await done;
+  assert.deepEqual(events.filter(e=>e.kind==='codex_task').map(e=>[e.messageId,e.task.id,e.task.state]),[['first','shell:21','running'],['first','shell:21','completed']]);
+  assert.equal(events.at(-1).event,'done');
+  assert.equal(events.at(-1).isError,false);
+});
+
+test('Codex updates the state of an already announced agent without duplicate launches',async()=>{
+  const events=[];let idle;
+  const done=new Promise(resolve=>{idle=resolve});
+  const {spawnImpl}=fakeSpawn(({child})=>{
+    const item={id:'i1',type:'collab_tool_call',tool:'spawn_agent',receiver_thread_ids:['child'],agents_states:{child:{status:'running'}}};
+    emitLines(child,[{type:'thread.started',thread_id:'id'},{type:'item.started',item},{type:'item.updated',item},
+      {type:'item.completed',item:{...item,status:'completed'}},{type:'turn.completed'}]);child.emit('close',0);
+  });
+  const runner=createCodexRunner({cli:'codex',cwd:'/work',spawnImpl,emit:(event,data)=>events.push({event,...data}),onIdle:idle});
+  runner.submit('msg',{prompt:'hi'});await done;
+  assert.equal(events.filter(e=>e.event==='tool').length,1);
+  assert.ok(events.some(e=>e.kind==='background_task'&&e.id==='child'&&e.state==='running'));
+});
+
+test('Codex rollout observation uses yielded command names, skips oversized lines, and stops on file replacement',t=>{
+  const {observeTurn}=require('../engines/codex/rollout');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'codex-tail-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'thread.jsonl'), states=[];
+  fs.writeFileSync(file,'');
+  const read=observeTurn('test',()=>file,update=>states.push(update.task));
+  const add=(type,payload)=>fs.appendFileSync(file,JSON.stringify({type,payload})+'\n');
+  const begin=()=>add('event_msg',{type:'task_started',turn_id:'turn'});
+  const run=session_id=>add('world_state',{state:{command_sessions:{sessions:{[session_id]:{session_id,status:'Running'}}}}});
+  begin();
+  add('response_item',{type:'function_call',name:'exec_command',call_id:'cmd',arguments:'{"cmd":"npm test"}'});
+  add('response_item',{type:'function_call_output',call_id:'cmd',output:'Process running with session ID 42\nOutput:\n'});
+  add('compacted',{padding:'x'.repeat(5<<20)});
+  run(42);
+  read('wrong');read('test');
+  assert.equal(states.length,0);
+  read('test');
+  assert.deepEqual(states.map(t=>[t.name,t.state]),[['npm test','running']]);
+  fs.renameSync(file,file+'.old');
+  begin();run(43);read('test');
+  assert.equal(states.length,1);
+});

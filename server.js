@@ -2468,7 +2468,7 @@ function executionHandlers() {
       if (!run) return null;
       const grant = authorize(request,'sessions.messages',run.engine);
       if (grant) agentPanel.checkSessionScope(grant,run.job.meta);
-      return liveHistory(request.sessionId,run,request.limit,request.pending);
+      return historyForGrant(liveHistory(request.sessionId,run,request.limit,request.pending),grant);
     },
     receipt:executionRead.receipt,
     recoverTurn:executionRead.recoverTurn,
@@ -3271,7 +3271,8 @@ async function handleLocalPairAuth(action, payload = {}) {
   }
   throw Object.assign(new Error('未知配对操作'), { status: 400 });
 }
-const agentPanel = HISTORY_WORKER ? null : require('./remote/panel').createAgentPanel({
+const { createAgentPanel, historyForGrant } = require('./remote/panel');
+const agentPanel = HISTORY_WORKER ? null : createAgentPanel({
   execution, dir: DATA_DIR, workspaces: workspaceStore, directory: sessionDirectory, tags: sessionTags,
   ownerOf: resolveSessionReference, manager, runs: runStore, machineId, readBody, sendJSON,
   routes: () => require('./remote/routes').panelRoutes(clusterConfig, id => id === machineId()
@@ -4493,7 +4494,7 @@ const server = http.createServer(async (req, res) => {
             const target = await execution.control(id).catch(error => { if (error.status !== 503) throw error; });
             if (target) base = await execution.call(target,'history',{sessionId:id,limit,pending,grantId:grant?.id});
           }
-          if (base) return sendJSON(res, 200, base);
+          if (base) return sendJSON(res, 200, historyForGrant(base,grant));
         }
         const { directoryItem, metadata, saved, owner } = await sessionHistoryLocation(id);
         const page = { ...(inputsOnly && { inputsOnly:true }), since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
@@ -4522,7 +4523,7 @@ const server = http.createServer(async (req, res) => {
           const failure = state.lastCodexLoginFailure(diagnosticRun.job.events, r.messages);
           if (failure) lastLoginFailure = { at: failure.timestamp, hint: state.codexLoginHint(failure.error, codexLoginSource(diagnosticRun)) };
         }
-        return sendJSON(res, 200, { ...r, queuedInputs, effort: previousEffort(id, running?.job.meta || record?.jobMeta), modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, workspaceId:metadata?.workspaceId || saved?.workspaceId || directoryItem?.workspaceId, worktree: metadata?.worktree || saved?.worktree || directoryItem?.worktree || r.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
+        return sendJSON(res, 200, { ...historyForGrant(r,grant), queuedInputs, effort: previousEffort(id, running?.job.meta || record?.jobMeta), modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, workspaceId:metadata?.workspaceId || saved?.workspaceId || directoryItem?.workspaceId, worktree: metadata?.worktree || saved?.worktree || directoryItem?.worktree || r.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'replay') {
         const r = await conversationDocument(decodeURIComponent(parts[2]), 'replay', lang);

@@ -213,3 +213,59 @@ test('one click reveals only the monitors launched in this reply, including late
   await page.locator('.reply-plan summary').press('Enter');
   await page.waitForFunction(()=>document.querySelector('.reply-plan').innerText.includes('检查结果'));
 });
+
+test('Codex spawn, wait and list snapshots preserve known agent states across follow-ups',()=>{
+  const index=replyTasks.create();
+  const spawn={id:'start',name:'spawnAgent',state:'done',input:{prompt:'check'},output:{receiverThreadIds:['a'],agentsStates:{a:{status:'running'}}}};
+  index.result(spawn,1000);
+  assert.equal(spawn.task.state,'running');
+  index.result({name:'collaboration.list_agents',state:'done',output:JSON.stringify({agents:[{agent_name:'a',agent_status:{completed:'passed'}}]})},4000);
+  index.result({name:'waitAgent',output:{agentsStates:{a:{status:'running'}}}},4500);
+  assert.deepEqual([spawn.task.state,spawn.task.detail,spawn.task.updatedAt],['completed','passed',4000]);
+});
+
+test('Codex task snapshots follow their originating turn, survive replay and never complete the main turn',()=>{
+  const a={answer:{tools:[]}}, b={answer:{tools:[]}};
+  const run={turns:new Map([['a',a],['b',b]]),activeId:'b'};
+  const live=replyTasks.stream(run,owner=>assert.equal(owner,a));
+  const send=(state,messageId='a')=>live.event('status',{kind:'codex_task',messageId,task:{key:'cmd',id:'shell:1',kind:'background',state}});
+  send('running','missing');send('running');send('completed');send('running');
+  assert.deepEqual(a.answer.subtasks.map(t=>t.state),['completed']);
+  assert.equal(b.answer.subtasks,undefined);
+  assert.ok(!run.ended);
+});
+
+test('worker activity and a CLI spawn receipt share a single task in either order',()=>{
+  for(const first of [true,false]){
+    const owner={answer:{tools:[]}},live=replyTasks.stream({turns:new Map([['m',owner]])},()=>{});
+    const send=state=>live.event('status',{kind:'codex_task',messageId:'m',task:{kind:'agent',key:'agent-key',id:'/root/check',threadId:'worker',name:'check',state}});
+    if(first) send('running');
+    const tool={name:'spawn_agent',id:'a',state:'running',input:{}};
+    owner.answer.tools.push(tool);
+    live.tool(owner,tool,{});
+    live.event('status',{kind:'background_task',messageId:'m',toolId:'a',id:'worker',state:'running'});
+    tool.state='done';tool.output={receiver_thread_ids:['worker']};
+    live.tool(owner,tool,{});
+    if(!first) send('running');
+    send('completed');
+    assert.equal(owner.answer.subtasks?.length||0,0);
+    assert.equal(tool.task.state,'completed');
+    assert.equal(tool.task.name,'check');
+  }
+});
+
+test('late launch and repeated terminal snapshots do not discard a worker name or final report',()=>{
+  const owner={answer:{tools:[]}},live=replyTasks.stream({turns:new Map([['m',owner]])},()=>{});
+  const tool={name:'spawn_agent',id:'a',state:'running',input:{}};
+  owner.answer.tools.push(tool);live.tool(owner,tool,{});
+  live.event('status',{kind:'background_task',messageId:'m',toolId:'a',id:'worker',state:'running'});
+  const send=(state,extra)=>live.event('status',{kind:'codex_task',messageId:'m',task:{kind:'agent',key:'agent-key',id:'/root/check',threadId:'worker',name:'check',state,...extra}});
+  send('running',{detail:'checking'});
+  tool.state='done';tool.output={receiver_thread_ids:['worker']};live.tool(owner,tool,{});
+  assert.equal(tool.task.name,'check');
+  send('completed');
+  assert.equal(tool.task.detail,undefined);
+  send('completed',{detail:'passed'});send('completed');send('running');
+  assert.equal(tool.task.detail,'passed');
+  assert.equal(tool.task.state,'completed');
+});

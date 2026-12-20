@@ -120,12 +120,18 @@ test('six jobs operations run on the executor, preserve grant scope, and only se
   assert.equal(worker.inputs[0].turn.mode,'queue');
   const log = worker.runs.journal(jobId);
   log.append('tool_result',{output:'hidden'});
+  log.append('status',{kind:'codex_task',task:{state:'failed',name:'hidden command',detail:'hidden output'}});
+  log.append('status',{kind:'background_task',state:'completed',detail:'hidden result'});
   log.append('done',{messageId:turn.messageId,finalText:'final answer'});
   worker.changeGrant({canReadToolOutput:true}); // stale replica must not relax ingress redaction
   const page = await entry.request(base+'/events?after=1&limit=1&token='+token);
   assert.equal(page.data.items[0].data.output,'[redacted by grant scope]');
   assert.equal(page.data.next,2);
   assert.equal(page.data.more,true);
+  const updates = (await entry.request(base+'/events?after=2')).data.items;
+  assert.equal(updates[0].data.task.state,'failed');
+  assert.equal(updates[1].data.state,'completed');
+  assert.doesNotMatch(JSON.stringify(updates),/hidden/);
   assert.equal((await entry.request(base+'/events?format=standard')).data.format,'standard');
   assert.equal((await entry.request(base+'/result?messageId='+turn.messageId)).data.text,'final answer');
   assert.deepEqual((await entry.request(base+'/stop',{})).data,{jobId,stopped:true});

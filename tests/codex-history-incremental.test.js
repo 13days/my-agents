@@ -83,3 +83,59 @@ test('multi-MB compacted lines are skipped at byte level while paged reads clone
   assert.equal(older.historyBefore, 0);
   assert.deepEqual(older.messages.map(m => m.text), ['turn 1 ("type":"compacted" inside user text)', 'answer 1', 'turn 2']);
 });
+
+test('Codex restores parallel command sessions from world state and finishes only the matching process', t => {
+  const { file, id, sessions } = fixture(t);
+  const put = (...rows) => fs.appendFileSync(file, rows.join('\n')+'\n');
+  const start = turn_id=>record('event_msg',{type:'task_started',turn_id});
+  const running = (...ids)=>record('world_state',{state:{command_sessions:{sessions:Object.fromEntries(ids.map(session_id=>[session_id,{session_id,status:'Running'}]))}}});
+  const end = (process_id,exit_code)=>record('event_msg',{type:'item_completed',turn_id:'one',item:{type:'CommandExecution',
+    id:'exec-'+process_id,process_id:String(process_id),command:['/bin/sh','-c','run '+process_id],status:exit_code?'failed':'completed',
+    duration:{secs:4,nanos:500000000},exit_code,aggregated_output:'output '+process_id}});
+  put(start('one'),user('build'),record('response_item',{type:'custom_tool_call',name:'exec',call_id:'call-a',input:'run()'}),
+    record('response_item',{type:'custom_tool_call_output',call_id:'call-a',output:[{type:'input_text',text:'{"session_id":999}'}]}),
+    end(111,0),running(21,22),running(21,22));
+  const first=sessions.messages(id).messages.at(-1);
+  assert.deepEqual(first.subtasks.map(t=>t.state),['running','running']);
+  put(end(22,1),end(21,0),running(21),record('world_state',{state:{command_sessions:{sessions:{22:null}}}}),
+    start('two'),user('new question'),running(21));
+  const next=sessions.messages(id).messages;
+  assert.deepEqual(next[1].subtasks.map(t=>[t.state,t.name,t.durationMs,t.detail]),[['completed','run 21',4500,'output 21'],['failed','run 22',4500,'output 22']]);
+  assert.equal(first.subtasks[0].state,'running');
+  assert.deepEqual(next.at(-1).subtasks.map(t=>t.state),['running']);
+  sessions.invalidate();
+  assert.deepEqual(sessions.messages(id).messages,next);
+});
+
+test('Codex attributes activity, final messages and list results to the spawning reply, never user text', t => {
+  const {file,id,sessions}=fixture(t);
+  const put=(...rows)=>fs.appendFileSync(file,rows.join('\n')+'\n');
+  const call=(name,call_id,args)=>record('response_item',{type:'function_call',namespace:'collaboration',name,call_id,arguments:JSON.stringify(args)});
+  const result=(call_id,data)=>record('response_item',{type:'function_call_output',call_id,output:JSON.stringify(data)});
+  const activity=kind=>record('event_msg',{type:'item_completed',item:{type:'SubAgentActivity',kind,agent_thread_id:'worker',agent_path:'/root/review',model:'worker-model'}});
+  put(user('check'),call('spawn_agent','a',{task_name:'review',message:'check docs'}),activity('started'),result('a',{task_name:'/root/review'}),
+    call('spawn_agent','b',{task_name:'audit'}),result('b',{task_name:'/root/audit'}));
+  const first=sessions.messages(id).messages.at(-1);
+  assert.equal(first.tools[0].task.state,'running');
+  assert.equal(first.tools[0].task.model,'worker-model');
+  assert.equal(first.subtasks?.length||0,0);
+  put(user('more'),call('list_agents','c',{}),result('c',{agents:[{agent_name:'/root/audit',agent_status:{errored:'test failed'}}]}),
+    activity('completed'),record('response_item',{type:'agent_message',author:'/root/review',recipient:'/root',content:[{type:'input_text',text:'Message Type: FINAL_ANSWER\nSender: /root/review\nPayload:\nreviewed'}]}),activity('started'));
+  const next=sessions.messages(id).messages;
+  assert.deepEqual(next[1].tools.map(t=>[t.task.state,t.task.detail]),[['completed','reviewed'],['failed','test failed']]);
+  assert.equal(next.at(-1).subtasks?.length||0,0);
+  assert.ok(next.every(row=>!row.text.includes('reviewed')));
+});
+
+test('the Codex process completion updates a yielded exec_command once without a second task row',t=>{
+  const {file,id,sessions}=fixture(t);
+  const rows=[user('build'),record('response_item',{type:'function_call',call_id:'cmd',name:'exec_command',arguments:'{"cmd":"build"}'}),
+    record('response_item',{type:'function_call_output',call_id:'cmd',output:'Process running with session ID 42\nOutput:\n'}),
+    record('world_state',{state:{command_sessions:{sessions:{42:{session_id:42,status:'Running'}}}}}),
+    record('event_msg',{type:'item_completed',item:{type:'CommandExecution',id:'cmd',process_id:'42',status:'completed',exit_code:0,aggregated_output:'success'}})];
+  fs.writeFileSync(file,rows.join('\n')+'\n');
+  const answer=sessions.messages(id).messages.at(-1);
+  assert.equal(answer.tools[0].task.state,'completed');
+  assert.equal(answer.tools[0].task.detail,'success');
+  assert.equal(answer.subtasks?.length||0,0);
+});

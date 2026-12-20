@@ -1,3 +1,5 @@
+const { observeTurn } = require('./rollout');
+const { collabProgress } = require('./activities');
 const { toolModel, codexCallId } = require('../../core/tool-model');
 const { deliveryMetadata } = require('../../conversation-state').links;
 const fs = require('fs');
@@ -95,7 +97,7 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
       throw error;
     } finally { client.close(); }
   }
-  function open({ sessionId, emit, onIdle, onClosed }) {
+  function open({ sessionId, transcriptPath, emit, onIdle, onClosed }) {
     const client = clientFactory({ socketPath }), entries = new Map(), seen = new Set();
     let closed = false, timer, polling = false;
     const publish = (entry, event, data) => emit(event, { ...data, messageId: entry.id });
@@ -118,10 +120,12 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
             : item.type === 'collabAgentToolCall' ? {name:item.tool, input:item}
             : item.type === 'dynamicToolCall' ? { name: item.tool, input: item.arguments } : null;
           if (tool && !previous) publish(entry, 'tool', { id, ...codexCallId(item.callId, item.id), ...toolModel(turn.model, 'settings'), ...tool });
+          if (item.type === 'collabAgentToolCall') entry.progress(item,id);
           if (tool && ['completed', 'failed', 'declined'].includes(item.status) && previous?.status !== item.status) publish(entry, 'tool_result', { id, ...codexCallId(item.callId, item.id), output: item.type === 'collabAgentToolCall' ? {receiverThreadIds:item.receiverThreadIds,agentsStates:item.agentsStates} : item.aggregatedOutput || item.result?.content || item.error?.message || '', isError: item.status !== 'completed' });
         }
         entry.items.set(item.id, item);
       }
+      entry.observe?.(sessionId,entry.turnId);
       // A message, a quiet stream, or a transport disconnect never finishes a turn.
       if (['completed', 'failed', 'interrupted'].includes(turn.status)) {
         const error = turn.error?.message || (turn.status === 'failed' ? 'Codex 原会话本轮失败' : '');
@@ -171,7 +175,10 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
         if (seen.has(id)) return;
         if (entries.size >= 20) throw new Error('等待中的消息太多，请稍后再发送');
         const entry = { id, items: new Map(), turnId: '', wroteText: false }; entries.set(id, entry); seen.add(id); onAccept?.();
-        publish(entry, 'warning', { kind: 'native_attachment', nativeSession: { id: sessionId }, warning: '已连接原 Codex 会话，沿用原终端的模型与权限。消息会加入同一会话的队列；断开同步不会停止原终端或撤回已投递的消息。' });
+        const status = data => publish(entry,'status',data);
+      entry.observe = observeTurn(sessionId,transcriptPath,status);
+      entry.progress = collabProgress(status);
+      publish(entry, 'warning', { kind: 'native_attachment', nativeSession: { id: sessionId }, warning: '已连接原 Codex 会话，沿用原终端的模型与权限。消息会加入同一会话的队列；断开同步不会停止原终端或撤回已投递的消息。' });
         const prompt = input.context ? input.context + '\n\n' + input.prompt : input.prompt;
         const content = [{ type: 'text', text: prompt || '请查看这些图片。' }, ...(input.images || []).map(image => ({ type: 'image', url: `data:${image.mimeType};base64,${image.data}` }))];
         // clientUserMessageId is stable. Never retry a write after a lost ACK.

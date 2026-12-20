@@ -153,3 +153,29 @@ test('dangling socket symlink and stale dead socket gracefully fall back instead
   t.after(() => new Promise(resolve => server.close(resolve)));
   assert.equal(await staleNative.find('original-thread'), null);
 });
+
+test('native Codex follows only the accepted turn and updates workers without duplicating launches',async t=>{
+  const d=await daemon(t);
+  const file=path.join(d.home,'log.jsonl');
+  const append=(type,payload)=>fs.appendFileSync(file,JSON.stringify({type,payload,timestamp:new Date().toISOString()})+'\n');
+  const begin=turn_id=>append('event_msg',{type:'task_started',turn_id});
+  const run=session_id=>append('world_state',{state:{command_sessions:{sessions:{[session_id]:{session_id,status:'Running'}}}}});
+  begin('old');run(200);
+  const session=d.native.open({sessionId:'original-thread',transcriptPath:()=>file,emit:(event,data)=>d.events.push({event,...data}),onIdle(){},onClosed(){}});
+  t.after(()=>session.close());
+  session.submit('mine',{prompt:'test'});
+  await waitFor(()=>d.queued.length===1);
+  const current=d.turn('mine');
+  begin('other');run(201);begin(current.id);run(202);
+  const spawn={type:'collabAgentToolCall',id:'spawn',tool:'spawnAgent',status:'completed',receiverThreadIds:['worker'],agentsStates:{worker:{status:'running'}}};
+  current.items.push(spawn);
+  d.turns.push(current);
+  await waitFor(()=>d.events.some(e=>e.event==='tool_result'));
+  spawn.agentsStates.worker={status:'completed',message:'ok'};
+  current.status='completed';
+  await waitFor(()=>d.events.some(e=>e.event==='done'));
+  assert.deepEqual(d.events.filter(e=>e.kind==='codex_task').map(e=>e.task.id),['shell:202']);
+  assert.deepEqual(d.events.filter(e=>e.kind==='background_task').map(e=>e.state),['running','completed']);
+  assert.equal(d.events.filter(e=>e.event==='tool').length,1);
+  assert.equal(d.queued.length,1);
+});

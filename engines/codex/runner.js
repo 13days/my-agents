@@ -1,3 +1,5 @@
+const { observeTurn } = require('./rollout');
+const { collabProgress } = require('./activities');
 const { toolModel, codexCallId } = require('../../core/tool-model');
 const { deliveryMetadata } = require('../../conversation-state').links;
 const fs = require('fs');
@@ -46,7 +48,7 @@ function toolResult(item) {
   return { output: '', isError: item.status === 'failed' };
 }
 
-function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], env = process.env, emit, onIdle, onThread, spawnImpl = spawn, tmpDir = path.join(os.tmpdir(), 'my-agents-codex') }) {
+function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], env = process.env, emit, onIdle, onThread, transcriptPath, spawnImpl = spawn, tmpDir = path.join(os.tmpdir(), 'my-agents-codex') }) {
   // Wait for CLI confirmation; an occupied thread must never silently fork.
   const resumeId = threadId;
   threadId = '';
@@ -68,7 +70,10 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     emit('turn', { id: entry.id });
     const files = writeImages(entry.payload.images);
     const args = codexArgs({ threadId: threadId || resumeId, cwd, model, config, images: files });
-    let proc;
+    const status = data => emit('status',{...data,messageId:entry.id});
+    const observe = observeTurn(threadId || resumeId,transcriptPath,status);
+    const progress = collabProgress(status);
+    let proc, timer;
     try { proc = spawnImpl(cli, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (e) { for (const file of files) fs.rm(file, { force: true }, () => {}); finish({ error: `无法启动 Codex：${e.message}` }); return; }
     child = proc;
@@ -84,6 +89,11 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
       let msg; try { msg = JSON.parse(text); } catch { return; }
       if (/^(thread\.started|turn\.|item\.)/.test(msg.type)) started = true;
       if (msg.type === 'thread.started' && msg.thread_id) {
+        if (observe && !timer) {
+          const read = () => observe(msg.thread_id);
+          timer = setInterval(read, 750);
+          timer.unref?.();
+        }
         if (!threadId) { threadId = msg.thread_id; onThread?.(threadId); resolveReady(threadId); }
       } else if (msg.type === 'item.started' || msg.type === 'item.updated' || msg.type === 'item.completed') {
         const item = msg.item || {};
@@ -103,6 +113,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
           entry.replyText = '';
           const id = prefix + item.id;
           if (!tools.has(id)) { tools.add(id); emit('tool', { id, ...codexCallId(item.call_id, item.id), ...toolModel(model, 'settings'), ...tool }); }
+          if (item.type === 'collab_tool_call') progress(item,id);
           if (msg.type === 'item.completed') emit('tool_result', { id, ...codexCallId(item.call_id, item.id), ...toolResult(item) });
         }
       } else if (msg.type === 'turn.completed') {
@@ -127,6 +138,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     const done = (code, signal, spawnError) => {
       if (closed) return; closed = true;
       if (buffer.trim()) line(buffer.trim());
+      if (timer) { clearInterval(timer); observe(threadId); }
       for (const file of files) fs.rm(file, { force: true }, () => {});
       child = null;
       // Only an explicit rejection for this exact thread, before any turn activity,
