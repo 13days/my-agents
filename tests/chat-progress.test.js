@@ -223,3 +223,111 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
   assert.equal(await reply.count(),1);
   assert.deepEqual(errors,[]);
 });
+
+// Exercise the real mobile view against a numbered journal. GETs deliberately
+// stall until the test releases the next batch, just like a slow reconnect.
+async function openMobileJournal(t, events) {
+  const {page,errors}=await launch(t);
+  await page.evaluate(events=>{
+    Object.assign(chatView,{sessionId:'saved-0',engine:'codex',messages:[]});
+    renderChat();
+    const original=window.fetch;
+    window.chatRequests=[];
+    window.fetch=(url,options)=>{
+      if (url!=='/api/chat' && !url.startsWith('/api/chat/saved-0/events')) return original(url,options);
+      chatRequests.push([options.method,url,options.headers?.['Last-Event-ID']]);
+      return Promise.resolve(new Response(new ReadableStream({start(c){
+        options.signal.addEventListener('abort',()=>c.error(options.signal.reason),{once:true});
+        window.pushData=(event,data,seq)=>c.enqueue(new TextEncoder().encode((seq?'id: job:'+seq+'\n':'')+'event: '+event+'\ndata: '+JSON.stringify(data)+'\n\n'));
+        pushData('meta',{jobId:'job',sessionId:'saved-0',engine:'codex',machineId:'mac'});
+        if (url==='/api/chat') {
+          for (const entry of events) pushData(...entry);
+          pushData('replay_end',{});
+        }
+      }})));
+    };
+    const {id,prompt}=events[0][1];
+    const turn=createChatTurn(chatView,prompt,[],id);
+    streamChat(chatView,{turn,prompt,images:[],model:''});
+  },events);
+  await page.waitForFunction(()=>chatView.run?.replayed);
+  return {page,errors};
+}
+
+const firstTurn = [['input',{id:'first',prompt:'first'},1],['turn',{id:'first'},2]];
+const nextInput = ['input',{id:'next',prompt:'next',mode:'queue'},4];
+const eventsUrl='/api/chat/saved-0/events?jobId=job&machineId=mac';
+
+test('mobile: a queued follow-up that joins an existing job waits for its own turn', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await openMobileJournal(t,[nextInput]);
+  assert.match(await page.locator('.chat-activity').textContent(),/已排队/);
+  assert.match(await page.locator('#chat-status').textContent(),/已排队/);
+  await page.evaluate(()=>{
+    pushData('text',{messageId:'other',text:'prior'});
+    pushData('done',{messageId:'other'});
+    pushData('turn',{id:'next'});
+    pushData('text',{messageId:'next',text:'new answer'});
+    pushData('done',{messageId:'next'});
+  });
+  await page.locator('.chat-activity').waitFor({state:'detached'});
+  assert.equal(await visibleAnswer(page),'new answer');
+  assert.deepEqual(errors,[]);
+});
+
+test('mobile: switching away while queued resumes both replies at the original cursor without a fake completion', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await openMobileJournal(t,[...firstTurn,['text',{messageId:'first',text:'before'},3],nextInput]);
+  await page.evaluate(()=>{window.previous=chatView;openNewChat();});
+  await page.waitForFunction(()=>!previous.run || previous.run.abort.signal.aborted);
+  await page.evaluate(()=>openSessionChat('saved-0'));
+  const replies=page.locator('.assistant');
+  assert.doesNotMatch(await replies.last().locator('.chat-message-meta').textContent(),/耗时/);
+  await page.waitForFunction(()=>chatRequests.length===2);
+  assert.deepEqual(await page.evaluate(()=>chatRequests),[['POST','/api/chat',undefined],['GET',eventsUrl,'job:4']]);
+  await page.evaluate(()=>{
+    pushData('text',{messageId:'first',text:'before'},3);
+    pushData('text',{messageId:'first',text:' after'},5);
+    pushData('tool',{id:'a',name:'Read',messageId:'first'},6);
+    pushData('replay_end',{});
+  });
+  await page.waitForFunction(()=>chatView.run?.lastSeq===6);
+  await page.waitForFunction(()=>document.querySelector('.assistant .chat-message-body')?.innerText.includes('before after'));
+  assert.match(await replies.first().locator('.chat-activity').textContent(),/Read/);
+  assert.match(await replies.last().locator('.chat-activity').textContent(),/已排队/);
+  await page.evaluate(()=>{
+    pushData('tool_result',{id:'a',messageId:'first'},7);
+    pushData('done',{messageId:'first'},8);
+    pushData('turn',{id:'next'},9);
+    pushData('text',{messageId:'next',text:'next answer'},10);
+    pushData('done',{messageId:'next'},11);
+  });
+  await page.waitForFunction(()=>chatView.run?.lastSeq===11);
+  assert.deepEqual(await page.locator('.assistant .chat-message-body').allTextContents(),['before after','next answer']);
+  assert.equal(await page.locator('.chat-activity').count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('mobile: an open stream with no heartbeats recovers by GET without repeating the prompt', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await openMobileJournal(t,firstTurn);
+  await page.evaluate(()=>{const now=Date.now; Date.now=()=>now()+60000;});
+  await page.waitForFunction(()=>chatRequests.length===2);
+  assert.deepEqual(await page.evaluate(()=>chatRequests),[['POST','/api/chat',undefined],['GET',eventsUrl,'job:2']]);
+  await page.evaluate(()=>{
+    pushData('text',{messageId:'first',text:'later'},3);
+    pushData('done',{messageId:'first'},4);
+    pushData('replay_end',{});
+  });
+  await page.waitForFunction(()=>chatView.run?.lastSeq===4);
+  assert.equal(await visibleAnswer(page),'later');
+  assert.deepEqual(errors,[]);
+});
+
+test('mobile: a stop event distinguishes a cancelled queue entry from a started turn', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,send}=await openLiveTurn(t,'codex');
+  await send('text',{text:'partial'});
+  await send('input',{id:'later',mode:'queue',prompt:'next'});
+  await send('stopped',{});
+  const answers=page.locator('.assistant .chat-message-body');
+  assert.match(await answers.first().textContent(),/partial[\s\S]*已停止/);
+  assert.match(await answers.last().textContent(),/取消排队.*未执行/);
+  assert.deepEqual(errors,[]);
+});

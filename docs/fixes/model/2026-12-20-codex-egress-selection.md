@@ -19,3 +19,7 @@
 ## 回归与防复发
 
 修复前，[连续请求回归](../../../tests/codex-relay.test.js)在第二次请求仍记录先失败后成功，[候选选择回归](../../../tests/account-pool.test.js)忽略了已成功的出口。修复后覆盖更新凭证、退出集群、冷却节点、备用再次失效、仅剩历史失败节点、不同账号或上游、代转流量和冷却到期。运行 `node --test tests/{account-pool,codex-relay,codex-progress,codex-bridge,proxy-process,session-list,chat-stop,chat-job}.test.js`，107 项通过。`npm run test:package` 通过。另用本地模拟服务连续请求 24 次。首个请求遇到直连重置和第一个备用出口返回 502，后续 23 次均直接使用可用出口。未重放生产消息或注入线上故障。
+
+## 后续处置
+
+- 2026-12-20 · 8fa4788 的四组 CI 最终通过，其中一组首次在集群交接测试失败，单独复测和重跑均通过。两台 Linux 节点已核实磁盘版本、进程换代、组件提交、集群及消息渠道连接。另一个执行节点有运行任务，安排空闲后再更新。若消息已排队或页面显示空白回复和耗时，另查[会话观察与排队](../ui/2026-12-20-chat-observer-resume.md)。

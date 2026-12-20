@@ -4404,7 +4404,10 @@ function rememberChatPage() {
     const item = state.items.find(item => item.key === chatView.sessionId);
     if (item) item.running = true;
   }
-  if (run?.metaSeen || run?.reconnect) run.abort.abort();
+  if (run?.metaSeen || run?.reconnect) {
+    run.detaching = true;
+    run.abort.abort();
+  }
   if (box?.expiryTimer) clearTimeout(box.expiryTimer);
   const position = captureChatPosition(box, 'cache');
   globalThis.ChatWindow?.disconnect(box);
@@ -4445,7 +4448,15 @@ function restoreChatPage(key) {
   if (cached.reconcile) chatView.revision = '';
   startChatHistoryFollow(chatView);
   // Catch up without hiding the cached transcript or sending another prompt.
-  const refresh=()=>{if(state.type==='sessions'&&chatView===cached.view)refreshOpenChat();};
+  const refresh=()=>{
+    if (state.type !== 'sessions' || chatView !== cached.view || chatView.run) return;
+    const paused = chatView.pausedRun;
+    delete chatView.pausedRun;
+    if (paused && paused.sessionId === chatView.sessionId && paused.machineId === chatView.machineId &&
+        !chatView.deliveryRun && !chatView.stopRequest && !chatView.historyPendingTurn?.unverified) {
+      streamChat(chatView, {reconnect:true, jobId:paused.jobId, machineId:paused.machineId, paused});
+    } else refreshOpenChat();
+  };
   if(chatView.run)chatView.run.finished.then(refresh);else refresh();
   return true;
 }
@@ -6240,17 +6251,20 @@ function associateClaudeFollowUps(packets) {
     }
   }
 }
-async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), effort = v.effort || '', reconnect = false, paintHistory, jobId, machineId = v.machineId }) {
+async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), effort = v.effort || '', reconnect = false, paintHistory, jobId, machineId = v.machineId, paused }) {
   const abort = new AbortController();
   let resolveReady, rejectReady;
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; }); ready.catch(() => {});
   let resolveFinished;
   const finished = new Promise(resolve => { resolveFinished = resolve; });
-  const run = v.run = { abort, model, effort, reconnect, finished, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', ready, inputChain: Promise.resolve(), statusCopy: [''], get lastStatus() { return rt(...this.statusCopy); }, permissions: new Map(), metaSeen: false, ended: false };
+  // Keep the displayed turns and their tool/permission associations across navigation.
+  // Only the reader, cancellation signal and readiness promises belong to a subscription.
+  const run = v.run = paused || { model, effort, turns: new Map(turn ? [[turn.id, turn]] : []), activeId: turn?.id || '', inputChain: Promise.resolve(), statusCopy: [''], get lastStatus() { return rt(...this.statusCopy); }, permissions: new Map(), metaSeen: false, ended: false };
+  Object.assign(run, {abort, reconnect, finished, ready, detaching:false, subscriptionClosed:false});
   let status = $('#chat-status');
   // The history follower may replace a finished article while its tasks
   // still receive events. Route those updates to the currently mounted body.
-  run.taskBodies = new WeakMap();
+  run.taskBodies ||= new WeakMap();
   function taskBodies(owner) {
     if (owner.node?.isConnected) return [owner.node];
     const nodes = new Set();
@@ -6260,7 +6274,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     }
     return nodes;
   }
-  const replyTasks = ConversationState.replyTasks?.stream(run, owner => {
+  const replyTasks = run.replyTasks ||= ConversationState.replyTasks?.stream(run, owner => {
     for (const body of taskBodies(owner)) {
       updateChatContent(owner.box, () => globalThis.ChatInsights?.replyTasks(body, body === owner.node ? owner.answer : body.timing, v, rt));
     }
@@ -6276,7 +6290,12 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   // A resumed POST normally skips the existing journal. An exact GET starts at zero instead.
   let waitForInput = reconnect && turn?.id;
   let replay = paintHistory ? [] : null;
-  run.restoring = !!paintHistory;
+  run.restoring = !!(paintHistory || paused);
+  if (paused) {
+    run.reconnecting = true;
+    run.statusCopy = ['正在同步进度', 'Syncing progress', '進捗を同期中'];
+    for (const item of run.turns.values()) if (!item.finished && item.answer.text) item.paint();
+  }
   const visible = () => state.type === 'sessions' && chatView === v && !!$('#chat-messages');
   const updateStatus = () => {
     const active = pendingChatTurn(run);
@@ -6298,7 +6317,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     } else if (run.lastStatus) status.textContent = run.lastStatus;
   };
   run.updateStatus = updateStatus;
-  run.markStopped = payload => {
+  run.markStopped = (payload, ordered = false) => {
     if (run.stopped) return;
     v.lastEndedMessageId = run.activeId || v.lastEndedMessageId;
     run.stopped = run.ended = true;
@@ -6309,12 +6328,29 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         .map(turn => ({ id: turn.id, prompt: turn.user.text, imageCount: turn.user.images?.length || 0 }))];
     }
     run.statusCopy = run.nativeAttached || run.taskState?.nativeAttached ? ['同步已断开，原终端继续运行', 'Sync disconnected; original terminal continues', '同期を切断しました。元の端末で実行中です'] : run.metaSeen ? ['已停止', 'Stopped', '停止しました'] : ['已取消本次请求', 'Request cancelled', 'リクエストを取り消しました'];
-    run.turns.forEach(item => { if (!item.finished) item.finish(run.lastStatus, payload); });
+    for (const item of run.turns.values()) {
+      if (item.finished) continue;
+      // Only a journal stop proves that there was no intervening turn. The
+      // stop HTTP response can race a turn already on its way to this page.
+      const cancelled = ordered && !run.nativeAttached && item.queued && !item.nativeConfirmed;
+      item.finish(cancelled ? rt('已取消排队，未执行', 'Queue cancelled before execution', '実行前に待機をキャンセルしました') : run.lastStatus, payload);
+    }
     run.activeId = '';
     abort.abort();
     updateChatSendState(v); updateStatus();
   };
-  const timer = setInterval(updateStatus, 1000); updateChatSendState(v); updateStatus();
+  let listening, lastByteAt;
+  const timer = setInterval(() => {
+    // Both local and remote streams send a heartbeat at least every 15 s.
+    // A suspended mobile socket may never report EOF. Close only its reader
+    // once we have an exact journal cursor; the normal GET loop takes over.
+    if (listening && run.metaSeen && jobId && run.lastSeq && Date.now() - lastByteAt >= 45000) {
+      listening.cancel().catch(() => {});
+      listening = null;
+    }
+    updateStatus();
+  }, 1000);
+  updateChatSendState(v); updateStatus();
   // State events always apply, even while another view is open; only DOM work is skipped when the chat isn't on screen.
   const receive = ({kind, payload, sequence, followUpOwner, followUpText}) => {
     if (sequence && sequence <= (run.lastSeq || 0)) return;
@@ -6361,18 +6397,20 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (!run.turns.has(payload.id) && shown) run.turns.set(payload.id, createChatTurn(v, payload.prompt || '', payload.images || [], payload.id, true));
       const current = run.turns.get(payload.id);
       if (run.nativeAttached) v.followRevision = '';
-      if (current && !current.nativeConfirmed && run.activeId && run.activeId !== current.id && payload.mode === 'queue') {
-        current.phaseCopy = ['已排队', 'Queued', '送信待ち'];
+      if (current && !current.nativeConfirmed && payload.mode === 'queue') {
+        current.queued = true;
+        if (run.activeId === current.id) run.activeId = '';
+        current.phaseCopy = ['已排队，等待上一轮结束', 'Queued until the previous turn finishes', '前の応答が終わるまで待機中'];
         current.label.textContent = current.phase;
       }
       if (current && payload.timestamp) { current.user.timestamp = payload.timestamp; paintChatTiming(current.userNode, current.user); }
-      updateChatSendState(v); return;
+      updateChatSendState(v); updateStatus(); return;
     }
-    if (kind === 'stopped') { run.markStopped(payload); return; }
+    if (kind === 'stopped') { run.markStopped(payload, true); return; }
     if (kind === 'meta') {
       if (turn) delete turn.restoreDraft;
       jobId = run.jobId = payload.jobId; run.engine = payload.engine; run.metaSeen = true;
-      sessionId = payload.sessionId || sessionId;
+      run.sessionId = sessionId = payload.sessionId || sessionId;
       machineId = run.machineId = payload.machineId || machineId;
       run.codexLogin = payload.codexLogin || { machineLabel: payload.machineId || payload.node, routed: !!payload.routed };
       run.nativeAttached = !!payload.nativeAttached;
@@ -6438,7 +6476,13 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (shown) paintChatModel(v);
       return;
     }
-    if (kind === 'replay_end') { if (shown) $('#chat-messages')?.refreshLinks?.(); run.replayed = true; if (run.nativeAttached) v.followRevision = ''; return; }
+    if (kind === 'replay_end') {
+      if (shown) $('#chat-messages')?.refreshLinks?.();
+      if (paused && run.restoring) { run.restoring = false; resolveReady(); updateStatus(); }
+      run.replayed = true;
+      if (run.nativeAttached) v.followRevision = '';
+      return;
+    }
     if (kind === 'turn') {
       run.activeId = payload.id; run.terminalContinued = false;
       const current = run.turns.get(payload.id);
@@ -6622,8 +6666,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (!response.ok) throw await responseError(response);
         if (run.reconnecting) { run.reconnecting = false; refreshLiveTasks(); }
         const reader = response.body.getReader(), decoder = new TextDecoder(); let buffer = '';
+        listening = reader; lastByteAt = Date.now();
         while (true) {
           const { value, done } = await reader.read(); if (done) break;
+          lastByteAt = Date.now();
           buffer += decoder.decode(value, { stream: true }); let at;
           while ((at = buffer.indexOf('\n\n')) >= 0) { receivePacket(buffer.slice(0, at)); buffer = buffer.slice(at + 2); }
           await new Promise(resolve => setTimeout(resolve, 0));
@@ -6633,7 +6679,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       } catch (err) {
         if (abort.signal.aborted) throw abort.signal.reason;
         lost = friendlyError(err);
-      }
+      } finally { listening = null; }
       if (run.ended) break;
       abort.signal.throwIfAborted();
       if (!resume && !run.metaSeen) {
@@ -6673,6 +6719,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         ? ['会话占用中', 'Chat in use', '会話は使用中です'] : [chatRefusal(failure)];
     }
     rejectReady(failure || new Error(rt('会话连接已结束', 'Session connection ended', 'セッション接続が終了しました')));
+    if (run.detaching && !run.ended && !run.nativeAttached && run.metaSeen && run.jobId && run.lastSeq &&
+        !v.deliveryRun && !v.stopRequest && !waitForInput && [...run.turns.values()].some(item => !item.finished)) {
+      v.pausedRun = run;
+    }
     for (const item of run.turns.values()) {
       if (item.finished) continue;
       if (item.awaitingReceipt && item.delivery !== 'accepted') {
@@ -6680,7 +6730,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         continue; // The input response, not this stream's end, decides its delivery.
       }
       if (item.delivery === 'unknown') { run.statusCopy = chatDeliveryPending; finishChatPending(v,item,run.statusCopy); }
-      else if (abort.signal.aborted) item.finish('');
+      else if (abort.signal.aborted && !run.ended) {
+        // Losing an observer says nothing about the execution or its elapsed time.
+        if (item.nativeConfirmed || item.phaseCopy?.[0] === '等待处理') item.showProgress?.(rt('正在同步进度', 'Syncing progress', '進捗を同期中'));
+      }
       else if (failure && run.statusCopy !== chatOutcomePending) item.finish('⚠ ' + chatRefusal(failure));
       else { run.statusCopy = chatOutcomePending; finishChatPending(v,item,run.statusCopy); }
     }
