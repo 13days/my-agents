@@ -53,6 +53,20 @@ test('model discovery uses the pinned account, authenticates upstream, and cache
   assert.deepEqual(hits, [0, 1]);
 });
 const reply = (req, res, raw) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ id: req.headers.authorization, model: JSON.parse(raw).model, apiKey: req.headers['x-api-key'] || null })); };
+test('Claude summary routing distinguishes managed requests from third-party, delegated and harness calls', async t => {
+  const seen = [];
+  const f = await fixture(t,[reply],{associateBridge:(_,trace,managed)=>{ seen.push([trace.purpose,managed]); }});
+  f.router.save({mode:'manual',selected:'a0',accounts:f.accounts});
+  const sid = '11111111-1111-4111-8111-111111111111';
+  const input = {model:'test',metadata:{user_id:'user_session_'+sid},messages:[
+    {role:'user',content:[{type:'tool_result',content:'ok'},{type:'text',text:'CRITICAL: Respond with TEXT ONLY.\nYour task is to create a detailed summary of the conversation'}]}
+  ]};
+  const auth = {authorization:'Bearer '+f.router.sharedCatalog().token};
+  for (const headers of [{}, {...auth,'x-my-agents-account':'a0'}, {...auth,'x-my-agents-session':sid}, auth]) {
+    assert.equal((await f.send(input,{headers})).status,200);
+  }
+  assert.deepEqual(seen,[false,false,false,true].map(managed=>['compaction',managed]));
+});
 test('model picker discovers the selected or pinned account and shares its cache with defaults', async t => {
   const hits = [0, 0];
   const f = await fixture(t, [0, 1].map(index => (req, res) => {

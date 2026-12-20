@@ -89,6 +89,9 @@ test('standard events show model recovery without adding assistant text and dist
   assert.equal(progress.event,'step_update');
   assert.equal(progress.state,'active');
   assert.deepEqual(progress.step,{type:'status',name:'model_progress',characters:12});
+  assert.deepEqual(event('status',{kind:'model_progress',characters:12,phase:'compacting',text:'private'}).step,
+    {...progress.step,phase:'compacting'});
+  assert.deepEqual(event('status',{kind:'model_progress',characters:12,phase:'untrusted'}).step,progress.step);
   assert.equal(event('done',{interrupted:true,stopped:true}).status,TERMINAL_STATUS.CANCELED);
   assert.equal(event('done',{interrupted:true}).status,TERMINAL_STATUS.INTERRUPTED);
 });

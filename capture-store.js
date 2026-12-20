@@ -14,12 +14,21 @@ function captureMetadata(rec) {
   const route = (rec.path || '').split('?')[0];
   let purpose = /\/count_tokens$/.test(route) ? 'count_tokens' : /\/messages$/.test(route) || /\/chat\/completions$/.test(route) || /\/responses$/.test(route) ? 'model_request' : /\/models(?:\/|$)/.test(route) ? 'models' : /\/oauth\//.test(route) ? 'oauth' : 'other';
   let purposeInferred = false;
-  if (purpose === 'model_request') {
+  if (purpose === 'model_request' && rec.observation?.hop === 1 && rec.observation.purpose === 'compaction') {
+    // Responses no longer has Claude's messages array. Reuse the parent classification.
+    purpose = 'compaction';
+    purposeInferred = true;
+  } else if (purpose === 'model_request') {
     const last = Array.isArray(payload.messages) ? payload.messages.filter(m => m.role === 'user').at(-1) : null;
     const content = typeof last?.content === 'string' ? last.content : Array.isArray(last?.content) ? last.content.filter(p => p.type === 'text').map(p => p.text || '').join('\n') : '';
     // Inspect only the leading instruction, avoiding quoted history and tool results.
     const instruction = (content || rec.lastUser || '').slice(0, 1500);
-    if (/^(?:Your task is to\s+|Please\s+)?(?:provide|create|write|generate)\b[^\n]{0,100}summary (?:of|for) (?:the|this|our) conversation|^.*?(?:conversation is being continued from a previous conversation|summarize (?:the|this|our) conversation)/i.test(instruction.slice(0, 500))) { purpose = 'compaction'; purposeInferred = true; }
+    // Claude appends its compact prompt as a separate block after user/tool history.
+    const tail = Array.isArray(last?.content) ? last.content.at(-1) : null;
+    const prompt = tail?.type === 'text' && typeof tail.text === 'string' ? tail.text.slice(0, 1200) : instruction;
+    const compact = /^CRITICAL: Respond with TEXT ONLY\./i.test(prompt) &&
+      /Your task is to create a detailed summary of the conversation/i.test(prompt);
+    if (compact || /^(?:Your task is to\s+|Please\s+)?(?:provide|create|write|generate)\b[^\n]{0,100}summary (?:of|for) (?:the|this|our) conversation|^.*?(?:conversation is being continued from a previous conversation|summarize (?:the|this|our) conversation)/i.test(instruction.slice(0, 500))) { purpose = 'compaction'; purposeInferred = true; }
     else if (/^(?:Please\s+)?(?:generate|create|write|provide)\b[^\n]{0,100}(?:title|session name)\b/i.test(instruction)) { purpose = 'title'; purposeInferred = true; }
   }
   const requestPolicy = {};

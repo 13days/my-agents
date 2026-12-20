@@ -363,7 +363,7 @@ function createRouter({ request: transport, liveEffort = () => undefined, dir, c
           proxyName: account.name, requestedModel: model,
           inheritEffort: !effort && (startup === 'auto' || override === '') };
         attemptInfo.observation = trace;
-        const association = associateBridge(account, trace);
+        const association = associateBridge(account, trace, managed);
         if (association) headers[TRACE_HEADER] = association;
         observeRoute({ ...attemptInfo, purpose, upstreamId: account.id, upstreamName: account.name, model: attemptInfo.routing.actualModel });
         delete headers['x-my-agents-effort'];

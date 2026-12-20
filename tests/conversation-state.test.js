@@ -65,3 +65,21 @@ test('input index preserves transcript offsets and repeated prompts, excluding r
     {index:84,text:'',timestamp:'third'}, {index:85,text:'追问',timestamp:'fourth'},
   ]);
 });
+
+test('compaction progress stays out of reply content and respects permission and completion',()=>{
+  const view=state.create();
+  const status=phase=>state.apply(view,'status',{kind:'model_progress',phase,characters:20});
+  status('compacting');
+  assert.equal(view.phase,'正在压缩对话');
+  assert.equal(state.labels(view.phase)[0],'Compacting conversation');
+  assert.equal(view.text,'');
+  state.apply(view,'permission',{id:'ask'});
+  status('compacting');
+  assert.equal(view.phase,'等待你的授权');
+  state.apply(view,'permission_resolved',{id:'ask'});
+  status('compacted');
+  assert.match(view.phase,/压缩完成/);
+  state.apply(view,'done',{});
+  status('compacting');
+  assert.equal(view.phase,'已完成');
+});

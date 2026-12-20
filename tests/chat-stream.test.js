@@ -368,3 +368,43 @@ test('Claude reports cumulative output usage for each main response only', () =>
   assert.deepEqual(h.events().filter(e=>e.data.kind==='output_usage')
     .map(({data:d})=>[d.messageId,d.responseId,d.outputTokens]), [['first','a',12],['first','b',5]]);
 });
+
+test('Claude compaction is scoped to the active main turn and ends at the real boundary', () => {
+  const h = streamHarness();
+  const compact = { type:'system', subtype:'status', status:'compacting' };
+  const boundary = { type:'system', subtype:'compact_boundary', compact_metadata:{ pre_tokens:30000 } };
+  const progress = () => h.events().filter(e=>e.data.kind==='model_progress').map(e=>e.data);
+  h.send(compact);
+  h.session.submit('first', {prompt:'hi'});
+  h.send({...compact,parent_tool_use_id:'child'});
+  assert.deepEqual(progress(), []);
+  h.send(compact);
+  const token = h.session.compaction;
+  assert.ok(token);
+  h.send(compact);
+  h.send({...boundary,parent_tool_use_id:'child'});
+  assert.equal(h.session.compaction, token);
+  h.send({...compact,status:null});
+  h.send(boundary);
+  h.send(boundary);
+  assert.ok(!h.session.compaction);
+  assert.deepEqual(progress(), ['compacting','compacted'].map(phase=>({messageId:'first',kind:'model_progress',phase,characters:0})));
+  h.send(compact);
+  assert.notEqual(h.session.compaction,token);
+  h.send({type:'result',subtype:'success',result:'done'});
+  h.send(boundary);
+  assert.ok(!h.session.compaction);
+  assert.equal(progress().length,3);
+});
+
+test('a new Claude request without a boundary never announces successful compaction', () => {
+  const h = streamHarness();
+  h.session.submit('first', {prompt:'hi'});
+  const status = value => h.send({type:'system',subtype:'status',status:value});
+  status('requesting');
+  status('compacting');
+  status(null);
+  status('requesting');
+  assert.ok(!h.session.compaction);
+  assert.deepEqual(h.events().filter(e=>e.data.kind==='model_progress').map(e=>e.data.phase), ['compacting','requesting']);
+});

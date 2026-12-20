@@ -331,3 +331,25 @@ test('mobile: a stop event distinguishes a cancelled queue entry from a started 
   assert.match(await answers.last().textContent(),/取消排队.*未执行/);
   assert.deepEqual(errors,[]);
 });
+
+test('mobile: compaction shows only summary counts, then restores the reply and its own metrics', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const {page,errors,send}=await openLiveTurn(t,'claude');
+  const row=page.locator('.chat-activity'), status=page.locator('#chat-status');
+  const progress=(phase,characters)=>send('status',{kind:'model_progress',phase,characters});
+  await send('warning',{kind:'upstream_retry',httpStatus:502,warning:'HTTP 502'});
+  await progress('compacting',0);
+  assert.match(await status.textContent(),/正在压缩对话/);
+  await progress('compacting',35287);
+  assert.match(await row.textContent(),/正在压缩对话.*35287 字符/);
+  assert.match(await status.textContent(),/正在压缩对话.*35287 字符/);
+  assert.equal(await page.locator('.assistant .chat-message-body').textContent(),'');
+  await send('status',{kind:'model_progress',phase:'compacting',characters:35288,timestamp:new Date(Date.now()-15000).toISOString()});
+  assert.match(await status.textContent(),/等待后续摘要.*35288 字符/);
+  await progress('compacted',0);
+  assert.match(await status.textContent(),/压缩完成/);
+  await send('text',{text:'回答'});
+  assert.match(await row.textContent(),/正在输出.*2 字符/);
+  await send('done',{});
+  assert.equal(await visibleAnswer(page),'回答');
+  assert.deepEqual(errors,[]);
+});

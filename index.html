@@ -5908,7 +5908,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     if (ConversationState.modelProgress(kind, data)) {
       turn.modelCharacters = data.characters;
       turn.lastModelAt = Date.parse(data.timestamp) || Date.now();
-      const phase = data.characters ? '正在生成' : '模型已响应';
+      const phase = ConversationState.modelPhase(data);
       turn.phaseCopy = [phase, ...ConversationState.labels(phase)];
     }
     if (kind === 'text' && data.text) {
@@ -6305,9 +6305,12 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (active?.upstreamWait) phase = upstreamWaitLabel(active.upstreamWait);
     else if (active && run.permissions.size && active.article.querySelector('.chat-permission')) phase = rt('等待授权','Waiting for approval','承認待ち');
     else if (active?.lastTextAt && active.phaseCopy[0] === '正在输出' && Date.now() - active.lastTextAt > 10000) phase = rt('等待后续输出','Waiting for more output','続きの応答待ち');
-    const generating = !run.reconnecting && active?.modelCharacters > 0 && active.phaseCopy[0] === '正在生成' && phase === active.phase
+    const compacting = active?.phaseCopy?.[0] === '正在压缩对话';
+    const generating = !run.reconnecting && active?.modelCharacters > 0 && (compacting || active.phaseCopy[0] === '正在生成') && phase === active.phase
       ? active.modelCharacters + rt(' 字符',' chars',' 文字') : '';
-    if (generating && Date.now() - active.lastModelAt > 10000) phase = rt('等待后续输出','Waiting for more output','続きの応答待ち');
+    if (generating && Date.now() - active.lastModelAt > 10000) phase = compacting
+      ? rt('正在压缩对话，等待后续摘要','Compacting, waiting for summary','会話を圧縮中、要約待ち')
+      : rt('等待后续输出','Waiting for more output','続きの応答待ち');
     if (active?.nativeConfirmed) active.showProgress?.(run.reconnecting ? run.lastStatus : phase, generating);
     if (run.reconnecting) status.textContent = run.lastStatus;
     else if (run.terminalContinued && !run.ended) status.textContent = rt('已同步原终端的新对话', 'Synced the latest terminal conversation', '元の端末の最新の会話を同期しました');

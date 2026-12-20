@@ -584,6 +584,8 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   function bindModelProgress(id, engine) {
     const run = runs.get(id);
     if (!live(run) || run.engine !== engine || run.node !== 'local' || run.session.nativeAttached) return;
+    const compaction = engine === 'claude' ? run.session.compaction : null;
+    if (engine === 'claude' && !compaction) return;
     const messageId = run.session.currentId;
     const active = () => runs.get(id) === run && live(run) && !run.closing && !run.stopped && !run.localStop && !run.stopping &&
       run.session.currentId === messageId && run.job.turnStartedAt(messageId) != null;
@@ -591,7 +593,8 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const request = run.modelRequest = Symbol();
     return characters => {
       if (run.modelRequest !== request || !active() || !Number.isSafeInteger(characters) || characters < 0) return;
-      run.job.publish('status', { kind: 'model_progress', messageId, characters });
+      if (compaction && run.session.compaction !== compaction) return;
+      run.job.publish('status', { kind: 'model_progress', messageId, characters, ...(compaction && { phase: 'compacting' }) });
     };
   }
 

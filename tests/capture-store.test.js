@@ -131,3 +131,25 @@ test('tool model lookup uses the exact session, call and upstream hop after relo
   assert.equal(store.toolModel('s','missing'),null);
   store.clear(); assert.equal(store.toolModel('s','a'),null);
 });
+
+test('Claude summary instructions in a trailing text block are distinct from ordinary queries and quoted tools',()=>{
+  const {captureMetadata}=require('../capture-store');
+  const instruction='CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nWrite a <summary> block.\n\nYour task is to create a detailed summary of the conversation so far.';
+  const single={type:'text',text:instruction};
+  const tool={type:'tool_result',content:instruction};
+  const purpose=content=>captureMetadata({path:'/v1/messages',requestBody:JSON.stringify({messages:[{role:'user',content}]})}).purpose;
+  assert.equal(purpose([{type:'text',text:'x'.repeat(2800)},tool,single]),'compaction');
+  assert.equal(purpose([tool]),'model_request');
+  assert.equal(purpose([{type:'text',text:{}}]),'model_request');
+  assert.equal(purpose([single,{type:'text',text:'continue'}]),'model_request');
+  assert.equal(purpose([{type:'text',text:'quoted '+instruction}]),'model_request');
+});
+
+test('a linked Responses capture retains the Claude compaction purpose even without messages',()=>{
+  const {captureMetadata}=require('../capture-store');
+  const rec={path:'/backend-api/codex/responses',requestBody:'{"input":[]}',observation:{hop:1,purpose:'compaction'}};
+  assert.equal(captureMetadata(rec).purpose,'compaction');
+  assert.equal(captureMetadata(rec).purposeInferred,true);
+  assert.equal(captureMetadata({...rec,observation:null}).purpose,'model_request');
+  assert.equal(captureMetadata({...rec,path:'/v1/messages/count_tokens'}).purpose,'count_tokens');
+});

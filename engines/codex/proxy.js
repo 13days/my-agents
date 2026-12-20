@@ -144,7 +144,7 @@ function extractResponses(reqText, resText, isStream) {
 }
 
 // `relay`: { token, credentials(mode) → headers | null } for remote-node Codex (see above).
-function createCodexProxy({ now = Date.now, bindProgress, liveEffort = () => undefined, record = () => {}, reserveCapture = () => ({}), request, relay = null, observation = null } = {}) {
+function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEffort = () => undefined, record = () => {}, reserveCapture = () => ({}), request, relay = null, observation = null } = {}) {
   const { createBoundedMap } = require('../../core/bounded-map');
   const live = createBoundedMap({ maxEntries: 500, ttlMs: 60 * 60 * 1000 });
   // The five-minute window starts on direct connection failure. Peer
@@ -191,12 +191,16 @@ function createCodexProxy({ now = Date.now, bindProgress, liveEffort = () => und
     const sessionId = String(req.headers['session-id'] || req.headers['thread-id'] || '').slice(0, 100);
     const turn = req.method === 'POST' && /\/responses(\?|$)/.test(req.url);
     const managed = turn && pooled && !relayedEgress;
-    // Bind before account selection can yield to a later turn. Ignore bridges,
-    // delegated egress and child requests, even when they share a session ID.
+    // Bind before account selection can yield to a later turn. Only a linked
+    // summary request can report to the Claude session doing the compaction.
+    const trace = authenticated ? observation?.resolve(req.headers[TRACE_HEADER]) : null;
     let report;
-    if (bindProgress && managed && sessionId && !req.headers[TRACE_HEADER] && !req.headers['x-openai-subagent'] &&
+    if (managed && sessionId && !req.headers['x-openai-subagent'] &&
         (!req.headers['thread-id'] || req.headers['thread-id'] === sessionId)) {
-      try { report = bindProgress(sessionId); } catch {}
+      try {
+        if (trace?.purpose === 'compaction') report = bindCompaction?.(trace.sessionId);
+        else if (!req.headers[TRACE_HEADER]) report = bindProgress?.(sessionId);
+      } catch {}
     }
     if (authenticated) {
       if (!req.headers['x-my-agents-local-account'] && relay.resolve) {
@@ -211,7 +215,6 @@ function createCodexProxy({ now = Date.now, bindProgress, liveEffort = () => und
       }
     }
     const info = reserveCapture();
-    const trace = authenticated ? observation?.resolve(req.headers[TRACE_HEADER]) : null;
     if (trace) info.observation = { ...trace, hop: 1 };
     Object.assign(info, { sessionId, method: req.method, routing: { mode: 'passthrough', reason: route.mode === 'chatgpt' ? 'codex_subscription' : 'codex_api_key', attempt: 1, requestedModel: '', actualModel: '' } });
     const chunks = [];

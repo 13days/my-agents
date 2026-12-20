@@ -29,7 +29,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
   child.stdin.on('error', () => {});
   child.stdout.setEncoding('utf8');
 
-  let processing = false;
+  let processing = false, compaction = null;
   let stdout = '', stderr = '', sentText = false, ended = false, timer;
   let streamedText = '', responseText = '', separateReply = false;
   const streamingTools = new Map(), thinking = new Map();
@@ -93,6 +93,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
         send('error', { error: `本轮已达到配置的超时时间（${Math.round(timeoutMs / 1000)} 秒）` });
         child.kill('SIGTERM');
       }, timeoutMs);
+      compaction = null;
       turnIds.length = 0; turnIds.push(entry.id);
       clearAgents(); separateReply = false; streamedText = responseText = ''; sawNoResponseMarker = false; sentText = false; streamingTools.clear(); thinking.clear(); toolAliases.clear(); pendingTools.clear(); interruptId = '';
       send('turn', { id: entry.id });
@@ -219,6 +220,20 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
     // Nested model streams have their own block indexes and text. Their report is
     // delivered to the main assistant, which writes the user-facing answer.
     if (msg.parent_tool_use_id) return;
+    if (msg.type === 'system' && queue.currentId) {
+      // The CLI clears status before emitting the boundary. Only the boundary
+      // confirms success, and each compaction owns its own progress callbacks.
+      if (msg.subtype === 'status' && msg.status === 'compacting' && !compaction) {
+        compaction = Symbol();
+        send('status', { kind:'model_progress', phase:'compacting', characters:0 });
+      } else if (compaction && msg.subtype === 'compact_boundary') {
+        compaction = null;
+        send('status', { kind:'model_progress', phase:'compacted', characters:0 });
+      } else if (compaction && msg.subtype === 'status' && msg.status === 'requesting') {
+        compaction = null;
+        send('status', { kind:'model_progress', phase:'requesting', characters:0 });
+      }
+    }
     if (msg.type === 'control_response') {
       if (msg.response?.request_id === interruptId && msg.response?.subtype === 'error') {
         queue.keep(); interruptId = '';
@@ -227,6 +242,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
     } else if (msg.type === 'stream_event') {
       const ev = msg.event;
       if (ev?.type === 'message_start') {
+        compaction = null;
         if (activeAgents.size) syncToolResults();
         waitingForSummary = false; modelMessage = ev.message?.id || ''; responseModel = ev.message?.model || '';
         responseText = ''; streamingTools.clear(); reportedTokens = 0;
@@ -289,6 +305,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
         if (block.type === 'tool_result') emitToolResult(block, msg.tool_use_result || msg.toolUseResult);
       }
     } else if (msg.type === 'result' && !msg.parent_tool_use_id) {
+      compaction = null;
       // A resumed CLI can finish an interrupted input before acknowledging the new UUID.
       // Its empty success must not release our turn or start the next queued input.
       if (awaitingResumeInput && queue.currentId && msg.subtype === 'success' && !msg.is_error && msg.num_turns === 0 &&
@@ -373,6 +390,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
     },
     respondPermission: (id, behavior) => permissions.respond(id, behavior),
     get currentId() { return outputId(); },
+    get compaction() { return compaction; },
     get pendingCount() { return queue.pendingCount; },
     get busy() { return processing || !!queue.currentId || permissions.size > 0 || backgroundTasks.size > 0; },
   };

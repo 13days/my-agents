@@ -495,7 +495,8 @@ for (const first of [502, 503]) test('a ' + first + ' followed by a healthy Code
 });
 
 test('progress only observes the authenticated main request and never interferes with forwarding', async t => {
-  const bound = [], reported = [];
+  const bound = [], reported = [], summaries = [];
+  const observation = require('../core/proxy-observation').createProxyObservation();
   const frame = 'data: {"type":"response.output_text.delta","delta":"ok"}\n\n';
   const https = {request(options, receive) {
     const req = new PassThrough(); req.setTimeout = () => {};
@@ -508,6 +509,8 @@ test('progress only observes the authenticated main request and never interferes
     return req;
   }};
   const proxy = createCodexProxy({request:{http,https}, relay:{token:'pool', credentials:()=>({})},
+    observation,
+    bindCompaction:id=>n=>summaries.push([id,n]),
     bindProgress: id => {
       bound.push(id);
       if (id==='unavailable') throw Error('observer unavailable');
@@ -528,6 +531,12 @@ test('progress only observes the authenticated main request and never interferes
   await call({},'models');
   await call({'session-id':'encoded'});
   await call({'session-id':'unavailable'});
+  const summary={'x-my-agents-route-observation':observation.associate({purpose:'compaction',sessionId:'claude-turn'})};
+  await call({...summary,authorization:'Bearer other'});
+  await call({...summary,'x-my-agents-egress-hop':'1'});
+  await call({...summary,'x-openai-subagent':'child'});
+  await call(summary);
+  assert.deepEqual(summaries,[['claude-turn',2]]);
   await call({});
   assert.deepEqual(bound,['encoded','unavailable','thread']);
   assert.deepEqual(reported,[2]);

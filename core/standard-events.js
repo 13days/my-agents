@@ -2,7 +2,7 @@
 // losslessly from my-agents internal run/job events so Web, Feishu, Remote CLI,
 // external agents and ACP share one consistent progress and terminal contract.
 
-const { turnOutcome, modelProgress } = require('../conversation-state');
+const { turnOutcome, modelProgress, isModelPhase } = require('../conversation-state');
 const STANDARD_PROTOCOL_VERSION = 1;
 
 const TERMINAL_STATUS = Object.freeze({
@@ -206,7 +206,7 @@ function projectStandardEvent(raw, ctx = {}) {
   if (modelProgress(event, data)) {
     return {
       event: 'step_update', runId, turnId, seq, timestamp, state: 'active',
-      step: { type: 'status', name: 'model_progress', characters: data.characters },
+      step: { type: 'status', name: 'model_progress', characters: data.characters, ...(isModelPhase(data.phase) && { phase: data.phase }) },
     };
   }
   if (event === 'warning') {

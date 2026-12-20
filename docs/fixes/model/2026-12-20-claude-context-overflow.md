@@ -21,3 +21,7 @@
 运行 `node --test --test-concurrency=2 tests/{codex-bridge,proxy-router,session-list,codex-relay,codex-progress,proxy-process,account-pool,proxy-observation}.test.js`，161 项通过。`npm run test:package` 通过。另验证上游端口拒绝连接时仍返回 502，和已发送后断线区分。
 
 用临时目录、模拟凭证与回环 Responses 服务，在 Claude Code 2.1.319 和 2.1.352 验证。19 轮合成输入在最后一轮超限，两版都产生 `compact_boundary`，压缩后的请求仍含最后一条输入，备用账号调用为零。另将拒绝延迟至首次心跳之后，两版均可继续。没有重放真实业务请求、修改原会话或验证生产长对话的压缩结果。
+
+## 后续处置
+
+- 2026-12-20 · 在运行 `7e219b8` 的执行机确认，超限后 CLI 已发起摘要请求。压缩期间页面仍显示「正在思考」，见[长对话压缩进度](../ui/2026-12-20-claude-compaction-progress.md)。

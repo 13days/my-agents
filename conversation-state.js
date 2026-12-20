@@ -182,6 +182,14 @@
   function modelProgress(event, data) {
     return event === 'status' && data.kind === 'model_progress' && Number.isSafeInteger(data.characters) && data.characters >= 0;
   }
+  const progressPhases = new Map([
+    ['compacting', '正在压缩对话'],
+    ['compacted', '压缩完成，等待回复'],
+    ['requesting', '等待模型响应'],
+  ]);
+  function modelPhase(data) {
+    return progressPhases.get(data.phase) || (data.characters ? '正在生成' : '模型已响应');
+  }
   function upstreamWait(previous, event, data) {
     if (event === 'warning' && data.kind === 'upstream_retry') {
       const code = Number(data.httpStatus || /(?:HTTP\s+|[（(])([45]\d\d)\b/i.exec(data.warning || '')?.[1]);
@@ -241,7 +249,7 @@
       view.phase = warningPhases[data.kind] || (reconnecting ? '连接重试中' : view.phase);
       view.warning = String(data.warning || warningPhases[data.kind] || (reconnecting ? view.phase : '')).slice(0, 500);
     }
-    if (modelProgress(event, data) && !view.permissions.size) view.phase = data.characters ? '正在生成' : '模型已响应';
+    if (modelProgress(event, data) && !view.permissions.size) view.phase = modelPhase(data);
     if (event === 'permission') { view.permissions.set(data.id, data); view.phase = '等待你的授权'; }
     if (event === 'permission_resolved') { view.permissions.delete(data.id); view.phase = data.behavior === 'allow' ? '正在处理' : '授权已结束'; }
     if (event === 'text') { view.text += data.text || ''; view.phase = '正在输出'; }
@@ -270,6 +278,7 @@
     return view;
   }
   const translations = {
+    '正在压缩对话': ['Compacting conversation','会話を圧縮中'], '压缩完成，等待回复': ['Compacted, awaiting reply','圧縮完了、応答待ち'],
     '模型已响应': ['Model responded','モデルが応答しました'], '正在生成': ['Generating','生成中'], '已停止': ['Stopped','停止しました'],
     '等待模型响应': ['Waiting for model response','モデルの応答待ち'], '已由原终端接手': ['Continued in the original terminal','元のターミナルで続行'], '已在原终端中断': ['Interrupted in the original terminal','元のターミナルで中断'], '等待后台任务': ['Waiting for background tasks','バックグラウンドタスク待ち'], '等待原会话汇总': ['Waiting for terminal summary','元のセッションの要約待ち'], '等待原窗口确认': ['Waiting for terminal approval','元のターミナルの承認待ち'], '投递待确认': ['Delivery awaiting confirmation','送信確認待ち'], '等待节点重连': ['Waiting for node reconnection','ノードの再接続待ち'], '结果待核对': ['Outcome needs review','結果の確認が必要'], '已连接原终端': ['Original terminal connected','元のターミナルに接続済み'], '等待原会话接续': ['Waiting to continue the original session','元のセッションの再開待ち'], '连接重试中': ['Retrying connection','接続を再試行中'] };
 
@@ -799,5 +808,5 @@
     return { create, notification, stream, fromTool };
   })();
 
-  return { turnOutcome, imageLimits, imageBytes, attachmentBytes, replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, modelProgress, create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { turnOutcome, imageLimits, imageBytes, attachmentBytes, replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, modelProgress, modelPhase, isModelPhase: phase => progressPhases.has(phase), create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

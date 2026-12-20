@@ -660,3 +660,23 @@ test('model progress belongs to the current local request and its open turn only
   assert.equal(manager.bindModelProgress(sessionId,'codex'), undefined);
   assert.deepEqual(progress(),[0,3].map(characters=>({kind:'model_progress',messageId:'first-turn',characters})));
 });
+
+test('Claude summary counters cannot update a different compaction, a normal request or a finished turn',async t=>{
+  const {manager,registry} = setup();
+  t.after(()=>manager.shutdown());
+  registry.register(fakeEngine('claude','discovered',[]));
+  const {sessionId,run}=await manager.start({engine:'claude',prompt:'test',messageId:'first-turn'});
+  const bind=()=>manager.bindModelProgress(sessionId,'claude');
+  assert.equal(bind(),undefined);
+  run.session.compaction=Symbol();
+  const report=bind();
+  report(40);
+  run.session.compaction=Symbol();
+  report(50);
+  const next=bind();
+  next(60);
+  await settle();
+  next(70);
+  const rows=run.job.events.filter(e=>e.data.kind==='model_progress');
+  assert.deepEqual(rows.map(e=>[e.data.messageId,e.data.phase,e.data.characters]),[['first-turn','compacting',40],['first-turn','compacting',60]]);
+});

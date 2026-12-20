@@ -1717,9 +1717,10 @@ const accountRouter = require('./proxy-router').createRouter({
   fallbackModel: () => accountPool?.defaultModels().claude || '',
   preferredEffort: account => accountPool?.accountEffort('claude', account),
   fallbackEffort: () => accountPool?.defaultEffort('claude'),
-  associateBridge: (account, trace) => {
+  associateBridge: (account, trace, managed) => {
     const url = new URL(account.url);
-    if (!trace.sessionId || trace.purpose !== 'model_request' || account.token !== bridgeToken || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || Number(url.port) !== Number(PORT) || url.pathname.replace(/\/$/, '') !== '/codex-subscription') return '';
+    const observed = trace.purpose === 'model_request' || (managed && trace.purpose === 'compaction');
+    if (!trace.sessionId || !observed || account.token !== bridgeToken || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || Number(url.port) !== Number(PORT) || url.pathname.replace(/\/$/, '') !== '/codex-subscription') return '';
     return proxyObservation.associate(trace);
   },
 });
@@ -1751,6 +1752,7 @@ if (!HISTORY_WORKER) {
   catch (error) { if (error.code !== 'ENOENT') throw error; bridgeToken = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(bridgeTokenFile, bridgeToken, { flag: 'wx', mode: 0o600 }); }
 }
 const subscriptionProxy = createCodexProxy({
+  bindCompaction: id => manager.bindModelProgress(id, 'claude'),
   request: proxyProcess,
   observation: proxyObservation,
   record: recordExchange, reserveCapture: () => ({ id: captureStore.nextId(), startedAt: new Date().toISOString() }),
