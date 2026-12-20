@@ -1,0 +1,238 @@
+'use strict';
+const crypto = require('node:crypto');
+const direct = require('./transport');
+const { createStore } = require('./store');
+
+const TEN_MINUTES = 600000, WEEK = 7 * 86400000;
+const roles = ['view', 'write'];
+const unsettled = item => ['pending','sending','unknown'].includes(item.state);
+const fail = (status, message, delivery) => Object.assign(new Error(message), { status, delivery });
+const invalid = () => fail(400, '协作参数无效');
+const expired = () => fail(410, '协作已失效');
+const revoked = () => ({ state:'revoked', messages:[], requests:[], busy:false });
+
+function label(value, limit) {
+  if (typeof value !== 'string' || !value.trim() || value.length > limit || /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(value)) throw invalid();
+  return value.trim();
+}
+function nickname(value) {
+  const name = label(value, 24);
+  if (/[\[\]]/.test(name)) throw fail(400, '协作名字不能包含方括号');
+  return name;
+}
+function message(text, messageId) {
+  if (typeof text !== 'string' || !text.trim() || text.length > 4000 || /[\p{Bidi_Control}\0]/u.test(text) ||
+      typeof messageId !== 'string' || !/^[\w-]{8,100}$/.test(messageId)) throw invalid();
+  return { text, messageId };
+}
+
+// Only exchange ephemeral public keys under the one-use invitation. Compare the
+// independently derived check on a trusted channel before granting any access.
+function exchange(id) {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
+  return {
+    publicKey:publicKey.export({ format:'jwk' }).x,
+    finish(x) {
+      try {
+        if (typeof x !== 'string' || !/^[\w-]{43}$/.test(x)) throw invalid();
+        const peer = crypto.createPublicKey({ key:{ kty:'OKP', crv:'X25519', x }, format:'jwk' });
+        const secret = crypto.diffieHellman({ privateKey, publicKey:peer });
+        const bytes = Buffer.from(crypto.hkdfSync('sha256', secret, id, 'my-agents/collaboration/member/v1', 36));
+        return { key:bytes.subarray(0,32).toString('base64url'), check:bytes.subarray(32).toString('hex').toUpperCase() };
+      } catch { throw invalid(); }
+    },
+  };
+}
+
+function summary({ id, title, role, name, check, state, expiresAt }) {
+  return { id, title, role, name, check, state, expiresAt };
+}
+const brief = ({ id, text, state }) => ({ id, text, state });
+
+function createCollaboration({ dir, origin, sessions, now = Date.now, transport = direct.createDirectTransport({ now }), invites = direct }) {
+  const store = createStore(dir, now);
+  const hosted = id => store.get('hosted', id);
+  const joined = id => store.get('joined', id);
+  const save = member => store.put('hosted', member.id, member);
+  const lookup = id => hosted(id)?.key;
+
+  function invite({ sessionId, title, role, origin:address }) {
+    if (!roles.includes(role)) throw invalid();
+    const target = sessions.bind(sessionId);
+    const id = crypto.randomBytes(16).toString('hex'), key = crypto.randomBytes(32).toString('base64url');
+    const code = invites.encodeInvite({ id, key, origin:address || origin() });
+    const expiresAt = now() + TEN_MINUTES;
+    save({ id, key, target, title:label(title || '协作会话', 100), role, state:'invited', expiresAt, requests:[] });
+    return { code, id, expiresAt };
+  }
+  function approve({ id, check }) {
+    const member = hosted(id);
+    if (member?.state !== 'pending' || typeof check !== 'string' || !/^[0-9A-F]{8}$/.test(check) || member.check !== check) {
+      throw fail(409, '请先核对双方显示的核对码');
+    }
+    sessions.current(member.target);
+    save({ ...member, state:'active', expiresAt:now() + WEEK });
+    return { ok:true };
+  }
+  function revoke({ id }) {
+    if (!hosted(id)) throw expired();
+    store.put('hosted', id, null);
+    return { ok:true };
+  }
+  function writable(id) {
+    const member = hosted(id);
+    if (!member || member.state !== 'active' || member.role !== 'write') throw fail(403, '当前协作不能发言', 'not_sent');
+    return member;
+  }
+  function update(member, request, state) {
+    const requests = member.requests.map(item => item === request ? { ...item, state } : item);
+    // Keep deduplication identities for the entire grant, but only the latest four settled texts.
+    const trim = new Set(requests.filter(item => !unsettled(item) && item.text).slice(0,-4));
+    const next = { ...member, requests:requests.map(item => trim.has(item) ? { ...item, text:undefined } : item) };
+    save(next);
+    return next;
+  }
+  function reconcile(member) {
+    for (const item of member.requests) {
+      if (item.state === 'unknown' && sessions.accepted(member.target, item)) member = update(member, item, 'accepted');
+    }
+    return member;
+  }
+  function list() {
+    return {
+      origin:origin(),
+      hosted:store.list('hosted').map(reconcile).map(member => ({ ...summary(member), sessionId:member.target.sessionId,
+        requests:member.requests.filter(unsettled).map(brief) })),
+      joined:store.list('joined').map(member => ({ ...summary(member), origin:member.origin })),
+    };
+  }
+  function propose(id, input) {
+    const member = writable(id);
+    const { messageId, text } = message(input.text, input.messageId);
+    const hash = crypto.createHash('sha256').update(JSON.stringify(text)).digest('hex');
+    const old = member.requests.find(item => item.id === messageId);
+    if (old && old.hash !== hash) throw fail(409, '消息标识已用于其他内容');
+    if (old) return { ok:true, state:old.state };
+    if (member.requests.length >= 256) throw fail(429, '已达本次协作发言上限，请重新邀请');
+    if (member.requests.filter(unsettled).length >= 4) throw fail(429, '请等待所有者处理之前的消息');
+    const jobId = sessions.current(member.target);
+    const request = { id:messageId, text, hash, state:'pending', messageId:crypto.randomUUID(), jobId };
+    save({ ...member, requests:[...member.requests, request] });
+    return { ok:true, state:'pending' };
+  }
+  async function decide({ id, requestId, accept }) {
+    if (typeof accept !== 'boolean') throw invalid();
+    const member = writable(id), item = member.requests.find(row => row.id === requestId);
+    if (!item || item.state !== 'pending') throw fail(409, '此消息不在待确认列表中');
+    if (!accept) { update(member, item, 'rejected'); return { ok:true }; }
+    if (sessions.current(member.target) !== item.jobId) throw fail(409, '原任务已切换，请拒绝后让协作者重新提交', 'not_sent');
+    const prompt = `[协作者 ${member.name} · ${member.check}]\n${item.text}`;
+    update(member, item, 'sending');
+    const validate = () => {
+      const current = writable(id);
+      const request = current.requests.find(row => row.messageId === item.messageId);
+      if (request?.state !== 'sending') throw fail(409, '审批已失效', 'not_sent');
+      return { current, request };
+    };
+    let state = 'accepted';
+    try {
+      await sessions.submit(member.target, { prompt, jobId:item.jobId, messageId:item.messageId }, validate);
+    } catch (error) {
+      state = error.delivery === 'not_sent' ? 'rejected' : 'unknown';
+    }
+    // A concurrent revoke/leave must never be undone by a late delivery receipt.
+    if (hosted(id)) {
+      const { current, request } = validate();
+      update(current, request, state);
+    }
+    if (state === 'unknown') throw fail(503, '投递结果未知，请核对原会话，不要重发', 'unknown');
+    if (state === 'rejected') throw fail(409, '原会话不可用，消息未投递', 'not_sent');
+    return { ok:true };
+  }
+
+  // This is the entire peer protocol. No RPC names, paths, task IDs or owner methods from the peer.
+  function dispatch(id, data) {
+    try {
+      const member = hosted(id);
+      if (!member) throw expired();
+      if (member.state === 'invited' && data?.op === 'join') {
+        const name = nickname(data.name), handshake = exchange(id);
+        const pending = { ...member, ...handshake.finish(data.publicKey), name, state:'pending', expiresAt:now() + TEN_MINUTES };
+        save(pending);
+        return { publicKey:handshake.publicKey, role:member.role, expiresAt:pending.expiresAt };
+      }
+      if (member.state === 'invited') throw fail(403, '请先加入协作');
+      if (data?.op === 'leave') return revoke({ id });
+      if (data?.op === 'send') return propose(id, data);
+      if (data?.op !== 'read') throw invalid();
+      if (member.state === 'pending') return { state:'pending', expiresAt:member.expiresAt };
+      if (member.state !== 'active' || !roles.includes(member.role)) throw fail(403, '协作授权无效');
+      const { messages, busy } = sessions.read(member.target);
+      const requests = reconcile(member).requests.filter(item => item.text).map(brief);
+      return { state:'active', title:member.title, expiresAt:member.expiresAt, messages, requests, busy };
+    } catch (error) {
+      if (!error.status) throw error;
+      return { status:error.status, error:'协作请求未获准' };
+    }
+  }
+  const receive = box => transport.receive(box, lookup, dispatch);
+
+  async function call(peer, data) {
+    const result = await transport.send({ id:peer.id, key:peer.key, origin:peer.origin }, data);
+    if (result?.error) {
+      const status = [400,403,409,410,429].includes(result.status) ? result.status : 502;
+      throw fail(status, status === 429 ? '协作发言已达上限，请联系所有者' : '协作请求被拒绝，请核对权限和原会话');
+    }
+    if (!result || typeof result !== 'object') throw fail(502, '协作应答无效');
+    return result;
+  }
+  const inspect = ({ code }) => ({ origin:invites.decodeInvite(code).origin });
+  async function join({ code, name }) {
+    const peer = invites.decodeInvite(code), { id, origin } = peer;
+    if (joined(id) || hosted(id)) throw fail(409, '不能重复加入或加入本机邀请');
+    name = nickname(name);
+    const handshake = exchange(id);
+    const result = await call(peer, { op:'join', name, publicKey:handshake.publicKey });
+    if (joined(id) || !roles.includes(result.role)) throw invalid();
+    const { key, check } = handshake.finish(result.publicKey);
+    // The host may approve while this panel is offline. Enforce the shorter pending deadline there.
+    store.put('joined', id, { id, origin, name, check, key, role:result.role, state:'pending', title:'',
+      pendingUntil:now() + TEN_MINUTES, expiresAt:now() + TEN_MINUTES + WEEK });
+    return { id, check };
+  }
+  async function read({ id }) {
+    const peer = joined(id);
+    if (!peer) return revoked();
+    let result;
+    try { result = await call(peer, { op:'read' }); }
+    catch (error) {
+      if (error.status === 410) return revoked(); // An HTTP status alone is not authority to erase a key.
+      throw error;
+    }
+    if (joined(id)?.key !== peer.key) return revoked();
+    if (result.state === 'pending') return { ...summary(peer), expiresAt:peer.pendingUntil, messages:[], requests:[], busy:false };
+    if (result.state !== 'active' || !Number.isSafeInteger(result.expiresAt) || !Array.isArray(result.messages) || !Array.isArray(result.requests)) throw invalid();
+    const title = label(result.title, 100), expiresAt = Math.min(result.expiresAt, peer.expiresAt);
+    if (expiresAt <= now()) return revoked();
+    const active = { ...peer, title, state:'active', expiresAt };
+    if (peer.state !== 'active' || peer.title !== title || peer.expiresAt !== expiresAt) store.put('joined', id, active);
+    const messages = result.messages.filter(m => ['user','assistant'].includes(m?.role) && typeof m.text === 'string').map(({ role, text }) => ({ role, text }));
+    return { ...summary(active), messages, requests:result.requests.map(brief), busy:!!result.busy };
+  }
+  async function send({ id, text, messageId }) {
+    const peer = joined(id);
+    if (!peer || peer.role !== 'write') throw fail(403, '当前协作不能发言');
+    const result = await call(peer, { op:'send', ...message(text, messageId) });
+    if (result.ok !== true) throw fail(502, '提交结果未知，请刷新核对', 'unknown');
+    return { ok:true };
+  }
+  async function leave({ id }) {
+    const peer = joined(id);
+    if (!peer) return { ok:true };
+    store.put('joined', id, null);
+    try { await call(peer, { op:'leave' }); return { ok:true, notified:true }; }
+    catch { return { ok:true, notified:false }; }
+  }
+  return { list, inspect, invite, join, approve, revoke, leave, read, send, decide, receive };
+}
+module.exports = { createCollaboration };

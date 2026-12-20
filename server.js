@@ -2338,6 +2338,24 @@ const manager = createSessionManager({
   },
 });
 
+const { createCollaborationHandler, isWire: isCollaborationWire } = require('./http/collaboration');
+const handleCollaboration = HISTORY_WORKER ? null : createCollaborationHandler({
+  dir:DATA_DIR, port:PORT, bindHost:BIND_HOST, sendJSON,
+  sessions:require('./core/collaboration/session').createSessionBridge({
+    manager, runs:runStore, self:machineId,
+    available({ sessionId:id, engine }) {
+      const saved = sessionStore.read()[id];
+      const owners = [saved?.machineId, conversations.get(id)?.machineId, sessionDirectory.findCached(id)?.machineId, cluster?.ownerOf(id)];
+      return !!saved && !saved.deleted && saved.engine === engine && owners.every(owner => !owner || owner === machineId());
+    },
+    async withInput(submit) {
+      admitWork();
+      pendingChatInputs++;
+      try { return await submit(); } finally { pendingChatInputs--; }
+    },
+  }),
+});
+
 if (!HISTORY_WORKER) captureStore.loadAsync().catch(error => console.warn('历史抓包索引加载失败：' + error.message));
 proxyServer.on('error', e => {
   // 端口被占等情况：只关掉 Inspector，别拖垮整个面板
@@ -2670,6 +2688,14 @@ const feishuGateway = require('./feishu-bots').createFeishuBots({
       return pairLeaderCall(value.decision === 'approve' ? 'approve' : 'deny', { userCode: value.userCode, role: value.role || 'read' });
     },
     panelUrls: () => panelEndpointsList(),
+    collaborationUrl: target => {
+      const id = target && target !== 'local' ? target : machineId();
+      const member = clusterConfig?.members?.find(item => item.id === id && !item.witness);
+      const address = member?.url || (id === machineId() && require('./node/connection-hint').connectionHint({ port:PORT, bindHost:BIND_HOST }).lanOrigin);
+      if (!address) return '';
+      const url = new URL(address);
+      return ['http:', 'https:'].includes(url.protocol) ? url.origin : '';
+    },
     mergeSession: input => executeSessionMerge(input),
     mergePreview: input => prepareSessionMerge(input),
     recordSessionMerge: input => recordSessionMergeCluster(input),
@@ -3406,8 +3432,9 @@ const server = http.createServer(async (req, res) => {
         (req.method === 'GET' && parts[2] === 'inspect' && parts.length === 4)
       ));
       grant = agentPanel.authenticate(req);
-      const denied = auth.check(req, { authenticated: !!grant || redeem || proof || publicPairAuth });
+      const denied = auth.check(req, { authenticated: !!grant || redeem || proof || publicPairAuth || isCollaborationWire(req, url) });
       if (denied) return sendJSON(res, 403, { error: denied });
+      if (parts[1] === 'collaboration') return await handleCollaboration(req, res, url, grant);
       if (publicPairAuth) {
         res.setHeader('Cache-Control', 'no-store');
         if (parts[2] === 'inspect') {

@@ -484,6 +484,60 @@ test('web inputs arriving during idle teardown resume once, retain their IDs and
   await settle();
 });
 
+test('guarded continuation rechecks permission on live send and after open; never takes over a terminal', async t => {
+  const { manager, registry, opened } = setup();
+  t.after(() => manager.shutdown());
+  const id = 'existing-thread';
+  const { run } = await manager.start({ sessionId:id, prompt:'first', cwd:os.tmpdir() });
+  await settle();
+  const input = { jobId:run.job.meta.jobId, prompt:'second', messageId:'guarded-2', resumeIfClosed:true, mode:'queue' };
+  const deny = () => { throw Object.assign(Error('revoked'), { status:403, delivery:'not_sent' }); };
+  await assert.rejects(manager.continueInput(id, input, null, deny), /revoked/);
+  run.session.close();
+  await assert.rejects(manager.continueInput(id, input, null, () => { if (opened.length > 1) deny(); }), /revoked/);
+  assert.equal(opened.length, 2);
+  registry.get('assigned').nativeSessionAvailable = async () => true;
+  await assert.rejects(manager.continueInput(id, input, null, ({ nativeAttached }) => { if (nativeAttached) deny(); }), /revoked/);
+  assert.equal(opened.length, 2);
+  assert.equal(run.job.events.filter(row => row.event === 'turn').length, 1);
+});
+
+test('协作审批在原执行机重启后仍可续接同一目录和会话，准备记录不遮蔽已确认的任务代次', async t => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'collab-resume-')));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const id = 'existing-thread', opened = [];
+  const registry = createRegistry({ defaultEngine:'assigned' });
+  registry.addNode({ id:'local', host:createLocalHost() });
+  registry.register(fakeEngine('assigned', 'assigned', opened));
+  function boot() {
+    const runs = require('../core/run-store').createRunStore({ dir });
+    const manager = createSessionManager({ registry, runStore:runs,
+      history:{ ownerOf:() => null, messages:() => ({ messages:[] }), touch() {} },
+      resolveLocation:({ cwd, workspaceId }) => ({ machineId:'self', node:'local', cwd, workspaceId }),
+    });
+    const sessions = require('../core/collaboration/session').createSessionBridge({
+      manager, runs, self:() => 'self', available:() => true, withInput:fn => fn(),
+    });
+    return { manager, sessions };
+  }
+  const owner = boot();
+  const { run } = await owner.manager.start({ sessionId:id, prompt:'first', cwd:dir, workspaceId:'project' });
+  await settle();
+  const target = owner.sessions.bind(id);
+  const input = { jobId:run.job.meta.jobId, messageId:'collab-approved', prompt:'second' };
+  owner.manager.shutdown();
+  const { manager, sessions } = boot();
+  t.after(() => manager.shutdown());
+  assert.equal(sessions.current(target), input.jobId);
+  await sessions.submit(target, input, () => {});
+  await settle();
+  assert.equal(opened.length, 2);
+  assert.equal(opened[1].resume, true);
+  assert.equal(sessions.accepted(target, input), true);
+  assert.notEqual(sessions.current(target), input.jobId);
+  assert.deepEqual(sessions.read(target).messages.filter(m => m.role === 'user').map(m => m.text), ['first','second']);
+});
+
 test('explicit stops, unrelated jobs and ambiguous send errors never launch a replacement', async t => {
   const { manager, opened } = setup(); t.after(() => manager.shutdown());
   const id = 'existing-thread';

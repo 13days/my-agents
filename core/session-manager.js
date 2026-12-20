@@ -77,7 +77,17 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   function get(id) {
     const resolved = resolveId(id), current = runs.get(resolved);
     if (current) return current;
-    const saved = runStore?.find(resolved); if (!saved?.sessionId) return null;
+    let saved = runStore?.find(resolved);
+    // When a conversation ID equals its native ID, begin() can temporarily
+    // shadow the recovered job. Only follow this preparation's exact parent.
+    if (saved && !saved.sessionId && saved.requestedId === resolved && saved.conversationId === resolved) {
+      const parent = preparations.get(saved.id)?.resumeFrom;
+      if (parent) {
+        const previous = runStore.byId(parent);
+        if (previous?.sessionId === resolved && previous.conversationId === resolved) saved = previous;
+      }
+    }
+    if (!saved?.sessionId) return null;
     const owner = runs.get(saved.sessionId);
     if (owner?.job.meta.jobId === saved.id) return owner;
     if (!handoffAliases.has(id) && history.isOriginal?.(id) && saved.sessionId !== id) return null;
@@ -103,7 +113,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   // Starts (or resumes) a session and its first turn. Resolves once the engine
   // knows the real session id, which may differ from the requested one.
-  async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation, nativeHandoff, execution } = {}) {
+  async function start(input, { resumeFrom = '', agentRequest, prepared, authorizeLocation, beforeSubmit, nativeHandoff, execution } = {}) {
     admitWork();
     // A draft identifies only this pending web request. Never treat its UI key
     // as an engine ID, a historical owner or a persistent conversation alias.
@@ -131,7 +141,8 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     preparations.set(preparingId, preparation);
     try {
       prepared?.(record);
-      return await startActual(input, turn, record, preparation, resumeFrom, authorizeLocation, agentRequest || authorizeLocation ? null : nativeHandoff);
+      return await startActual(input, turn, record, preparation, { resumeFrom, authorizeLocation, beforeSubmit,
+        nativeHandoff:agentRequest || authorizeLocation ? null : nativeHandoff });
     } catch (error) {
       if (record) runStore.update(record.id, { state: preparation.controller.signal.aborted ? 'cancelled' : error.delivery === 'unknown' ? 'unknown' : 'failed',
         error: error.message, ...(error.delivery && {delivery:error.delivery}) });
@@ -139,7 +150,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     }
     finally { preparations.delete(preparingId); }
   }
-  async function startActual(input, turn, record, preparation, resumeFrom, authorizeLocation, nativeHandoff) {
+  async function startActual(input, turn, record, preparation, { resumeFrom, authorizeLocation, beforeSubmit, nativeHandoff }) {
     const requested = typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? resolveId(input.sessionId) : '';
     // Keep ownership unless an explicit switch or an offline handoff selects a new execution.
     const { execution } = preparation;
@@ -320,11 +331,14 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       cancelled();
       const routeEnv = !nativeOnly && execution?.plan ? await executionEnv(engineId, { sessionId, model }, execution.plan) : undefined;
       cancelled();
+      // Internal, synchronous guard: opening the CLI may outlive a revocable grant.
+      beforeSubmit?.({ sessionId, cwd, nativeAttached:nativeOnly });
       session = await engine.open({ host, sessionId, routeEnv, resume: known, nativeOnly, recoveringWriter, cwd, model, effort, useAccountModel: !requestedModel && !nativeOnly, accountId: execution ? undefined : input.accountId, emit, onIdle: armIdle, onClosed });
       if (preparation.controller.signal.aborted) { session.close(); cancelled(); }
       const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });
       let realId, readyTimer;
       try {
+        beforeSubmit?.({ sessionId, cwd, nativeAttached:nativeOnly || !!session.nativeAttached });
         if (transfer) emit('warning', { kind: 'session_handoff', messageId: turn.messageId, warning: transfer.warning });
         emit('input', { id: turn.messageId, prompt: turn.prompt, images: turn.images });
         if (session.retainedModel !== undefined) {
@@ -435,15 +449,22 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   // A web follow-up carries the job the tab was following. Only a refusal before
   // acceptance may open a replacement. Simultaneous follow-ups share that opening.
-  async function continueInput(id, input, authorizeLocation) {
-    if (input.resumeIfClosed !== true || !input.jobId || typeof input.messageId !== 'string' || !MESSAGE_ID.test(input.messageId)) return send(id, input, true);
+  async function continueInput(id, input, authorizeLocation, beforeSubmit) {
+    function deliver(turn) {
+      if (beforeSubmit) {
+        const run = get(id);
+        beforeSubmit({ sessionId:run?.id, cwd:run?.job.meta.cwd, nativeAttached:!!run?.session?.nativeAttached });
+      }
+      return send(id, turn, true);
+    }
+    if (input.resumeIfClosed !== true || !input.jobId || typeof input.messageId !== 'string' || !MESSAGE_ID.test(input.messageId)) return deliver(input);
     const previous = get(id);
     const receipt = run => ({ messageId: input.messageId, jobId: run.job.meta.jobId, reconnected: true });
     const acceptedBy = run => runStore?.acceptedByJob?.(run.job.meta.jobId, input.messageId) ||
       run.job.events.some(row => row.event === 'input' && row.data.id === input.messageId);
     async function deliverToReplacement(run) {
       if (acceptedBy(run)) return receipt(run);
-      await send(id, { ...input, jobId: run.job.meta.jobId }, true);
+      await deliver({ ...input, jobId: run.job.meta.jobId });
       return receipt(run);
     }
     if (!previous || previous.id !== id) throw httpError(409, '无法确认原连接，请重新打开会话');
@@ -456,7 +477,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     }
     if (previous.stopped || previous.job.events.some(row => row.event === 'stopped')) throw httpError(409, '这轮任务已停止，请在当前会话继续发送');
     if (live(previous) && !previous.closing && !resumingInputs.has(id)) {
-      try { return await send(id, input, true); }
+      try { return await deliver(input); }
       catch (error) {
         if (error.code !== 'INPUT_CLOSED' || acceptedBy(previous)) throw error;
         previous.closing = true;
@@ -476,7 +497,8 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     if (previous.stopped) throw httpError(409, '这轮任务已停止，请在当前会话继续发送');
     const meta = previous.job.meta;
     const open = start({ sessionId: id, engine: meta.engine, node: meta.node, machineId: meta.machineId, cwd: meta.cwd, effort: meta.effort, model: meta.requestedModel ?? meta.model,
-      prompt: input.prompt, images: input.images, messageId: input.messageId }, { resumeFrom: input.jobId, authorizeLocation });
+      ...(beforeSubmit && meta.workspaceId ? { workspaceId:meta.workspaceId } : {}),
+      prompt: input.prompt, images: input.images, messageId: input.messageId }, { resumeFrom: input.jobId, authorizeLocation, beforeSubmit });
     resumingInputs.set(id, { jobId: input.jobId, messageId: input.messageId, open });
     try {
       const { run } = await open;
