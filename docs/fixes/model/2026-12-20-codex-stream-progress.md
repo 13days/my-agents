@@ -25,3 +25,7 @@
 - [手机视口](../../../tests/chat-progress.test.js)、[切换会话](../../../tests/chat-navigation-cache.test.js)和[飞书](../../../tests/feishu-gateway.test.js)覆盖等待恢复、进度停更、已收到的正文、停止按钮和卡片状态。
 
 使用 Playwright 并将 CHAT_WINDOW_CHROME 指向 Chrome，运行 `node --test --test-concurrency=2 tests/*.test.js`，最终 1209 项全部通过，`npm run test:package` 通过。使用本机模拟出口验证直连失败后切换、响应结束前重连回放和最终正文仅一次。另在执行机离线读取两次已有响应，仅核对事件与计数。未重发原消息，未人为制造生产故障，未用实体手机或真实群做端到端测试。
+
+## 后续处置
+
+- 2026-12-20 · cb331cf 的 macOS Node 22 检查在进度行消失后首次读取 innerText 得到空字符串，另外三组通过。在本机对模拟会话启用 CPU 限速重复 22 次未复现，原检查没有记录当时的 DOM，无法断定是布局延迟还是正文缺失。测试现立即断言 DOM 已写入非空正文，再等待浏览器显示并核对完整文字。不添加固定延时，不改变生产渲染。手机进度与会话切换测试共 22 项通过。

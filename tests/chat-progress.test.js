@@ -58,6 +58,17 @@ async function openLiveTurn(t,engine) {
   return {page,errors,send};
 }
 
+// A row with content-visibility:auto can have its final DOM before the
+// browser lays it out. Check both without delaying the DOM assertion.
+async function visibleAnswer(page) {
+  const body = page.locator('.assistant .chat-message-body');
+  const text = await body.textContent();
+  assert.ok(text.trim(), 'the CLI answer must be written when the activity ends');
+  await body.waitFor({state:'visible'});
+  await page.waitForFunction(() => document.querySelector('.assistant .chat-message-body')?.innerText.trim());
+  return body.innerText();
+}
+
 test('mobile: 503 clears when the model resumes, before CLI text and without stopping', {skip:!process.env.CHAT_WINDOW_CHROME}, async t => {
   const {page,errors,send}=await openLiveTurn(t,'codex');
   const row=page.locator('.chat-activity'), status=page.locator('#chat-status');
@@ -81,7 +92,7 @@ test('mobile: 503 clears when the model resumes, before CLI text and without sto
   await send('done',{});
   await send('status',{kind:'model_progress',characters:9});
   assert.equal(await row.count(),0);
-  assert.equal(await page.locator('.assistant .chat-message-body').innerText(),'完整答案');
+  assert.equal(await visibleAnswer(page),'完整答案');
   assert.deepEqual(errors,[]);
 });
 
@@ -96,7 +107,7 @@ test('mobile: replaying stale progress leaves the answer intact on manual stop',
   await send('text',{text:'已收到的正文'});
   await send('done',{interrupted:true,stopped:true});
   await send('stopped',{});
-  const body=await page.locator('.assistant .chat-message-body').innerText();
+  const body=await visibleAnswer(page);
   assert.match(body,/已收到的正文[\s\S]*已停止/);
   assert.doesNotMatch(body,/补充消息|HTTP 502/);
   assert.deepEqual(errors,[]);
