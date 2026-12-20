@@ -1,5 +1,6 @@
-const { retryableStatus, cooldownSeconds } = require('./core/route-policy');
 'use strict';
+const { retryableStatus, cooldownSeconds, modelRejection } = require('./core/route-policy');
+const PROVIDER_DISABLED = '上游已停用当前模型的服务，暂无可用的备用线路。请切换代理或模型。';
 const fs = require('fs');
 const path = require('path');
 const { requestUpstream } = require('./core/upstreams');
@@ -480,13 +481,15 @@ function createRouter({ request: transport, liveEffort = () => undefined, dir, c
             saveResponse(false);
             if(res.destroyed)return;
             if(inspectModelError){
-              const errorText=Buffer.concat(captured).toString();
-              const unavailable=/model/i.test(errorText)&&/not.found|not.exist|unavailable|unsupported|not.support|no.access|not.have.access|不存在|不支持|不可用/i.test(errorText);
-              if (unavailable) {
-                if (!countTokens) modelHealth.set(modelKey(account,attemptInfo.routing.actualModel),{ok:false,at:Date.now()});
+              const payload = Buffer.concat(captured);
+              const rejection = modelRejection(code, payload.toString());
+              if (rejection) {
+                if (!countTokens) modelHealth.set(modelKey(account, attemptInfo.routing.actualModel), { ok: false, at: Date.now(), rejection });
                 if (index < candidates.length && !delegated) { moved = true; attempt(); return; }
+                // A relay must preserve the rejection so the originating router can select a fallback.
+                if (!delegated && rejection === 'provider_disabled') return fail(400, PROVIDER_DISABLED);
               }
-              res.writeHead(code,cleanHeaders(response.headers));res.end(Buffer.concat(captured));return;
+              res.writeHead(code,cleanHeaders(response.headers));res.end(payload);return;
             }
             if(shouldRetry){moved=true;attempt();}
           });
@@ -548,6 +551,9 @@ function createRouter({ request: transport, liveEffort = () => undefined, dir, c
       // Respect cooldowns, but keep a request alive for short recovery windows.
       // Disconnect cancels the timer; repeated requests cannot hammer a cooling account.
       if (!candidates.length && routable.length && !isOAuth && !delegated) {
+        if (routable.every(a => !usableModel(a) && modelHealth.get(modelKey(a, actualModel(a)))?.rejection === 'provider_disabled')) {
+          return fail(400, PROVIDER_DISABLED);
+        }
         const readyAt = Math.min(...routable.map(a => accountHealth.get(a.id)?.cooldownUntil || 0));
         const delay = Math.max(0, readyAt - Date.now());
         if (delay <= recoveryWaitMs) {

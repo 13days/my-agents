@@ -1,9 +1,22 @@
 'use strict';
 const crypto = require('crypto');
 const { TRACE_HEADER } = require('./proxy-observation');
+const { isContextOverflow } = require('./route-policy');
 const { StringDecoder } = require('string_decoder');
 const PREFIX = '/codex-subscription';
 const invalid = message => Object.assign(new Error(message), { status: 400 });
+// A lost response is not a rejection. A 5xx here would make the router resend the POST.
+const unknownDelivery = () => Object.assign(new Error('Codex 上游响应中断，投递结果未知，未自动重发'), { status: 422 });
+// Claude Code uses this error phrase to trigger its native history compaction.
+function upstreamError(value, status) {
+  if ((!status || [400, 413, 422].includes(status)) && isContextOverflow(value)) {
+    return Object.assign(invalid('prompt is too long: 对话超过模型的上下文窗口，如未自动压缩，请使用 /compact 后继续。'), { code: 'context_length_exceeded' });
+  }
+  const detail = value?.response?.error?.message || value?.error?.message || value?.message ||
+    (typeof value?.error === 'string' && value.error) || value?.response?.incomplete_details?.reason;
+  if (!status) return new Error('Codex 上游未完成响应：' + (detail || value?.type));
+  return Object.assign(new Error('Codex 订阅请求失败：HTTP ' + status + (detail ? ' · ' + detail : '')), { status });
+}
 const equal = (a, b) => { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); };
 function toResponses(body) {
   if (!body || typeof body.model !== 'string' || !body.model.trim() || !Array.isArray(body.messages)) throw invalid('请提供实际的 Codex 模型 ID 和 messages');
@@ -100,7 +113,7 @@ function createOutput(body, res) {
     if (typeof ev.response?.model === 'string' && ev.response.model) responseModel = ev.response.model;
     if (ev.type === 'response.output_text.delta') text(ev.delta);
     if (ev.type === 'response.output_item.done' && ev.item?.type === 'function_call') tool(ev.item);
-    if (['error', 'response.failed', 'response.incomplete'].includes(ev.type)) throw new Error('Codex 上游未完成响应：' + (ev.response?.error?.message || ev.error?.message || ev.message || ev.response?.incomplete_details?.reason || ev.type));
+    if (['error', 'response.failed', 'response.incomplete'].includes(ev.type)) throw upstreamError(ev);
     if (ev.type === 'response.completed') {
       // Some upstreams only include final items in the terminal response.
       for (const item of ev.response?.output || []) {
@@ -115,7 +128,27 @@ function createOutput(body, res) {
       else { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify({ id, type: 'message', role: 'assistant', model: responseModel, content: blocks, stop_reason, stop_sequence: null, usage })); }
     }
   }
-  return { event, done: () => terminal, ping: () => { if (body.stream) { start(); send('ping', {}); } }, fail(error) { if (terminal || res.destroyed || res.writableEnded) return; terminal = true; const value = { type: 'error', error: { type: 'api_error', message: error.message } }; if (res.headersSent) { send('error', { error: value.error }); res.end(); } else { res.writeHead(error.status || 502, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); } } };
+  function fail(err) {
+    if (terminal || res.destroyed || res.writableEnded) return;
+    terminal = true;
+    const error = err.code === 'context_length_exceeded'
+      ? { type: 'invalid_request_error', code: err.code, message: err.message }
+      : { type: 'api_error', message: err.message };
+    if (res.headersSent) {
+      send('error', { error });
+      res.end();
+    } else {
+      res.writeHead(err.status || 502, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ type: 'error', error }));
+    }
+  }
+  function ping() {
+    if (!body.stream || terminal || res.destroyed || res.writableEnded) return;
+    // An early message_start would lock in HTTP 200 and prevent native compaction.
+    if (!started) return res.writeProcessing?.();
+    send('ping', {});
+  }
+  return { event, done: () => terminal, ping, fail };
 }
 function createCodexBridge({ token, port, relayToken, models, version = () => '0.167.0', http = require('http'), observation = null }) {
   const live = new Map();
@@ -149,19 +182,29 @@ function createCodexBridge({ token, port, relayToken, models, version = () => '0
       upstream = http.request({ hostname: '127.0.0.1', port, path: '/codex-subscription/internal/responses', method: 'POST', headers: { authorization: 'Bearer ' + relayToken, 'content-type': 'application/json', 'content-length': data.length, 'session-id': session, originator: 'codex_cli_rs', version: version(), ...(traceKey ? { [TRACE_HEADER]: traceKey } : {}) } }, response => {
         let pending = '', total = 0; const decoder = new StringDecoder('utf8');
         const fail = err => { output.fail(err); cancel(); };
-        response.on('error', () => fail(new Error('Codex 上游连接中断')));
-        response.on('aborted', () => fail(new Error('Codex 上游响应中断')));
+        response.on('error', () => fail(unknownDelivery()));
+        response.on('aborted', () => fail(unknownDelivery()));
         const consume = text => {
           pending += text; if (Buffer.byteLength(pending) > 16 * 1024 * 1024) throw new Error('上游事件超过大小限制');
           let end;
           while ((end = pending.indexOf('\n')) >= 0) {
             const line = pending.slice(0, end).trimEnd(); pending = pending.slice(end + 1);
-            if (line.startsWith('data:')) { const raw = line.slice(5).trim(); if (raw && raw !== '[DONE]') output.event(JSON.parse(raw)); }
+            if (!line.startsWith('data:')) continue;
+            const raw = line.slice(5).trim();
+            if (!raw || raw === '[DONE]') continue;
+            let event;
+            try { event = JSON.parse(raw); } catch { throw unknownDelivery(); }
+            output.event(event);
           }
         };
         if (response.statusCode < 200 || response.statusCode >= 300) {
           const error = []; response.on('data', c => { total += c.length; if (total < 65536) error.push(c); });
-          response.on('end', () => { let message = 'Codex 订阅请求失败：HTTP ' + response.statusCode; try { const e = JSON.parse(Buffer.concat(error)); message += ' · ' + (e.error?.message || e.error || e.message || ''); } catch {} fail(Object.assign(new Error(message), { status: response.statusCode })); }); return;
+          response.on('end', () => {
+            let value;
+            try { value = JSON.parse(Buffer.concat(error)); } catch {}
+            fail(upstreamError(value, response.statusCode));
+          });
+          return;
         }
         // Propagate backpressure through the local subscription relay and its
         // outbound worker instead of accumulating converted SSE in res.write.
@@ -174,10 +217,18 @@ function createCodexBridge({ token, port, relayToken, models, version = () => '0
             res.once('drain', resume);
           }
         });
-        response.on('end', () => { try { consume(decoder.end() + '\n'); if (!output.done()) throw new Error('Codex 上游提前结束，未收到完成事件'); } catch (err) { fail(err); } finally { clearInterval(ping); } });
+        response.on('end', () => {
+          try {
+            consume(decoder.end() + '\n');
+            if (!output.done()) throw unknownDelivery();
+          } catch (err) { fail(err); } finally { clearInterval(ping); }
+        });
       });
       upstream.setTimeout(10 * 60 * 1000, () => upstream.destroy(new Error('Codex 订阅请求超时')));
-      upstream.on('error', () => { output.fail(new Error('Codex 订阅代理连接失败或超时')); clearInterval(ping); });
+      upstream.on('error', () => {
+        output.fail(upstream.writableFinished ? unknownDelivery() : new Error('Codex 订阅代理连接失败或超时'));
+        clearInterval(ping);
+      });
       upstream.end(data);
     } catch (error) { clearInterval(ping); if (output) output.fail(error); else reply(error.status || 400, { type: 'error', error: { type: 'invalid_request_error', message: error.message } }); }
   }

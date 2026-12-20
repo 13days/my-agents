@@ -1,15 +1,15 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { createCodexBridge, toResponses } = require('../core/codex-bridge');
+const { createCodexBridge, createOutput, toResponses } = require('../core/codex-bridge');
 const body = extra => ({ model: 'gpt-test', max_tokens: 100, messages: [{ role: 'user', content: '你好' }], ...extra });
 async function fixture(t, events) {
   const calls = [];
   const upstream = http.createServer(async (req, res) => {
     const data = []; for await (const chunk of req) data.push(chunk);
     calls.push({ headers: req.headers, url: req.url, body: JSON.parse(Buffer.concat(data)) });
-    res.writeHead(200, { 'content-type': 'text/event-stream' });
-    if (typeof events === 'function') return events(res);
+    res.setHeader('content-type', 'text/event-stream');
+    if (typeof events === 'function') return events(res, calls.length);
     // Byte-by-byte chunks deliberately split UTF-8 characters and SSE lines.
     for (const event of events) { const bytes = Buffer.from('data: ' + JSON.stringify(event) + '\r\n\r\n'); for (const byte of bytes) res.write(Buffer.from([byte])); }
     res.end();
@@ -54,6 +54,71 @@ test('failed, incomplete and truncated responses never produce successful messag
   for (const end of [null, { type: 'response.failed', response: { error: { message: 'failed' } } }, { type: 'response.incomplete', response: { incomplete_details: { reason: 'max_output_tokens' } } }]) {
     const f = await fixture(t, [{ type: 'response.output_text.delta', delta: 'partial' }, ...(end ? [end] : [])]);
     const r = await f.post(body({ stream: true })); const value = await r.text(); assert.ok(value.includes('event: error')); assert.ok(!value.includes('event: message_stop'));
+  }
+});
+const overflow = { type: 'error', code: 'context_length_exceeded', message: 'Your input exceeds the context window of this model.' };
+test('context limits from Responses map to a Claude-compaction-compatible input error', async t => {
+  for (const events of [
+    [overflow],
+    [{ type: 'response.failed', response: { error: { code: overflow.code } } }],
+    [{ type: 'response.incomplete', response: { incomplete_details: { reason: overflow.code } } }],
+    [{ type: 'error', error: { message: overflow.message } }],
+    res => res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: overflow.code } })),
+  ]) {
+    const f = await fixture(t, events);
+    for (const stream of [true, false]) {
+      const r = await f.post(body({ stream }));
+      assert.equal(r.status, 400);
+      const value = await r.json();
+      assert.equal(value.error.type, 'invalid_request_error');
+      assert.equal(value.error.code, overflow.code);
+      assert.match(value.error.message, /^prompt is too long/i);
+    }
+  }
+});
+test('heartbeats keep the final HTTP status open until output starts, then use SSE', async t => {
+  const server = http.createServer((req, res) => {
+    const output = createOutput(body({ stream: true }), res);
+    output.event({ type: 'response.created' });
+    output.ping();
+    if (req.url === '/reject') {
+      try { output.event(overflow); } catch (error) { output.fail(error); }
+      return;
+    }
+    output.event({ type: 'response.output_text.delta', delta: 'test' });
+    output.ping();
+    output.event(completed);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const rejected = await fetch(url + '/reject');
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json()).error.code, overflow.code);
+  const success = await (await fetch(url + '/ok')).text();
+  assert.equal(success.match(/event: ping/g)?.length, 1);
+  assert.match(success, /event: content_block_delta[\s\S]*event: ping[\s\S]*event: message_stop/);
+});
+test('partial output followed by overflow terminates once in-band without a successful stop', async t => {
+  const f = await fixture(t, [{ type: 'response.output_text.delta', delta: 'partial' }, overflow, completed]);
+  const r = await f.post(body({ stream: true }));
+  assert.equal(r.status, 200);
+  const text = await r.text();
+  assert.equal(text.match(/event: error/g)?.length, 1);
+  assert.match(text, /invalid_request_error.*prompt is too long/i);
+  assert.doesNotMatch(text, /message_stop/);
+});
+test('output limits, auth and truncated streams are not input overflows', async t => {
+  for (const [events, expected] of [
+    [[{ type: 'response.incomplete', response: { incomplete_details: { reason: 'max_output_tokens' } } }], 502],
+    [[{ type: 'error', message: 'model context service unavailable' }], 502],
+    [[], 422],
+    [res => res.writeHead(401).end(JSON.stringify({ error: { message: 'unauthorized' } })), 401],
+  ]) {
+    const f = await fixture(t, events);
+    const r = await f.post(body({ stream: true }));
+    assert.equal(r.status, expected);
+    assert.doesNotMatch(await r.text(), /prompt is too long|context_length_exceeded/i);
   }
 });
 test('invalid tool JSON and undeclared tool calls fail closed', async t => {

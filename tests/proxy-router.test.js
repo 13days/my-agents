@@ -110,6 +110,85 @@ test('manual mode prefers selection but fails over before returning an error', a
   f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
   const response = await f.send(); assert.equal(response.status, 200); assert.equal(await response.text(), 'unexpected'); assert.equal(second, 1);
 });
+async function bridgeFixture(t, respond) {
+  const { createCodexBridge } = require('../core/codex-bridge');
+  const hits = [0, 0];
+  const f = await fixture(t, [(_req, res) => respond(res, ++hits[0]), (_req, res) => { hits[1]++; res.end('wrong route'); }]);
+  const bridge = createCodexBridge({ token: f.accounts[0].token, port: new URL(f.accounts[0].url).port, relayToken: 'relay' });
+  const server = http.createServer(bridge.handle);
+  f.accounts[0].url = await listen(server) + '/codex-subscription';
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
+  const send = content => f.send({ model: 'gpt-test', stream: true, messages: [{ role: 'user', content }] });
+  return { f, send, hits };
+}
+test('a Codex SSE context rejection reaches Claude without changing accounts or cooling the preferred route', async t => {
+  const { f, send, hits } = await bridgeFixture(t, (res, count) => {
+    const event = count === 1 ? { type: 'error', code: 'context_length_exceeded' } : { type: 'response.completed', response: { output: [] } };
+    res.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: ' + JSON.stringify(event) + '\n\n');
+  });
+  const rejected = await send('long history');
+  assert.equal(rejected.status, 400);
+  assert.match((await rejected.json()).error.message, /prompt is too long/i);
+  assert.ok(!f.router.status().accounts[0].cooldownUntil);
+  assert.match(await (await send('summary')).text(), /event: message_stop/);
+  assert.deepEqual(hits, [2, 0]);
+  assert.deepEqual(f.captures.map(row => row[1]), [400, 200]);
+});
+test('losing a submitted Responses request before output cannot replay it on another account', async t => {
+  for (const respond of [
+    res => res.destroy(),
+    res => res.end('data: {"type":"response.created"}\n\n'),
+    res => res.end('data: {"type":"response.fail'),
+    res => { res.write('data: {"type":"response.created"}\n\n'); setImmediate(() => res.destroy()); },
+  ]) {
+    const { send, hits } = await bridgeFixture(t, respond);
+    const r = await send('one request');
+    assert.equal(r.status, 422);
+    assert.match(await r.text(), /投递结果未知/);
+    assert.deepEqual(hits, [1, 0]);
+  }
+});
+test('a disabled provider skips only that mapped model, without replaying ordinary path errors', async t => {
+  const hits = [];
+  const f = await fixture(t, [(req, res, raw) => {
+    const model = JSON.parse(raw).model;
+    hits.push(model);
+    if (model !== 'disabled') return reply(req, res, raw);
+    res.writeHead(404).end(JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'Provider is switched off in gateway, so its deployment is not served' } }));
+  }, reply]);
+  f.accounts[0].modelMap = { sonnet: 'disabled' };
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
+  for (let n = 0; n < 2; n++) assert.equal((await (await f.send()).json()).id, 'Bearer secret-1');
+  assert.equal((await (await f.send({ model: 'other' })).json()).id, 'Bearer secret-0');
+  assert.deepEqual(hits, ['disabled', 'other']);
+  const g = await fixture(t, [(_req, res) => res.writeHead(404).end(JSON.stringify({ error: { type: 'not_found_error', message: 'path not found' } })), reply]);
+  g.router.save({ mode: 'manual', selected: 'a0', accounts: g.accounts });
+  assert.equal((await g.send()).status, 404);
+  assert.equal(g.captures.length, 1);
+});
+test('when no fallback is left, report a disabled provider without blaming the requested model or retrying', async t => {
+  const f = await fixture(t, [(_req, res) => res.writeHead(404).end(JSON.stringify({
+    error: { type: 'not_found_error', message: 'A service is switched off, so this deployment is not served' },
+  }))]);
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
+  for (let i = 0; i < 2; i++) {
+    const r = await f.send();
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).error.message, /停用/);
+  }
+  assert.equal(f.captures.filter(row => row[1] === 404).length, 1);
+  const delegated = await f.send(undefined, { headers: { authorization: 'Bearer ' + f.router.sharedCatalog().token, 'x-my-agents-account': 'a0' } });
+  assert.equal(delegated.status, 404);
+});
+test('explicit context errors take precedence over generic model availability wording', async t => {
+  const f = await fixture(t, [(_req, res) => res.writeHead(400).end(JSON.stringify({
+    error: { code: 'context_length_exceeded', message: 'Model does not support an input this long' },
+  })), reply]);
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
+  assert.equal((await f.send()).status, 400);
+  assert.equal(f.captures.length, 1);
+});
 test('round robin distributes requests and API key replaces client auth', async t => {
   const handler = (req, res) => res.end(JSON.stringify({ bearer: req.headers.authorization || null, apiKey: req.headers['x-api-key'] }));
   const f = await fixture(t, [handler, reply]); f.accounts[0].authType = 'api-key';

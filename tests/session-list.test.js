@@ -54,11 +54,13 @@ test('only upstream inference failures reach the active turn, model discovery st
   const warnings = [];
   const turnStart = Date.parse('2026-01-01T12:00:00Z');
   const context = vm.createContext({ manager: { busy: () => true, current: () => ({ engine: 'claude', session: { currentId: 'turn' }, job: { turnStartedAt: () => turnStart } }), warn: (...args) => warnings.push(args) } });
+  context.isContextOverflow = require('../core/route-policy').isContextOverflow;
   vm.runInContext(source.slice(source.indexOf('function warnUpstream('), source.indexOf('function recordExchange(')), context);
   const failed = { status: 502, sessionId: 'active', responseBody: '{"error":"上游连接失败或超时"}' };
   context.warnUpstream({ ...failed, path: '/codex-subscription/v1/models' });
   context.warnUpstream({ ...failed, path: '/v1/messages', observation: { purpose: 'title' } });
   context.warnUpstream({ ...failed, path: '/v1/messages', startedAt: new Date(turnStart - 1000).toISOString() });
+  context.warnUpstream({ ...failed, path: '/v1/messages', status: 400, responseBody: JSON.stringify({ error: { type: 'invalid_request_error', code: 'context_length_exceeded' } }) });
   context.warnUpstream({ ...failed, path: '/v1/messages?beta=true' });
   assert.equal(warnings.length, 1);
   assert.match(warnings[0][1], /连接失败或超时（HTTP 502）/);

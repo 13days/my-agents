@@ -1622,6 +1622,11 @@ function warnUpstream(rec) {
   const purpose = rec.observation?.purpose;
   if (purpose && !['model_request', 'compaction'].includes(purpose)) return;
   const run = manager.current(rec.sessionId);
+  // Claude Code handles this rejection by compacting history. Keep the capture,
+  // but do not present it as a connectivity failure while the CLI recovers.
+  if (run.engine === 'claude' && rec.status === 400) {
+    try { if (isContextOverflow(JSON.parse(rec.responseBody))) return; } catch {}
+  }
   // A previous turn's slow request can finish after the next prompt was accepted.
   if (Date.parse(rec.startedAt) < run.job.turnStartedAt(run.session.currentId)) return;
   const source = run.engine === 'codex' && rec.upstreamName ? `Codex 账号「${rec.upstreamName}」` : '模型上游';
@@ -1738,6 +1743,7 @@ const codexProxy = createCodexProxy({
 });
 // A separate Claude-compatible endpoint uses only subscription entries.
 const { createCodexBridge, equal: bridgeSecretEqual } = require('./core/codex-bridge');
+const { isContextOverflow } = require('./core/route-policy');
 const bridgeTokenFile = path.join(DATA_DIR, 'codex-bridge-token');
 let bridgeToken = '';
 if (!HISTORY_WORKER) {
