@@ -377,6 +377,77 @@ test('分享加入可就地更正名字；申请回执未知时不重发', optio
   assert.deepEqual(requests('join'), [{code,name:'Lin'}]);
 });
 
+test('跨机分享标出执行面板，只提供不带凭据的会话入口，保留加入表单', options, async t => {
+  const {page,dialog,requests} = await fixture(t,{width:375,touch:true});
+  const member = {id:'peer',label:'Mac',url:'https://computer.test:4321',online:true};
+  await page.route('**/api/cluster?*',r=>r.fulfill({json:{nodeId:'host',members:[member]}}));
+  await page.evaluate(() => { applyTheme('paper'); applyFontScale(150); location.hash='#collaboration/remote-chat'; });
+  const link = dialog.getByRole('link',{name:'打开 Mac 面板'});
+  await link.waitFor();
+  assert.equal(await link.getAttribute('href'),member.url+'/#collaboration/remote-chat');
+  assert.match(await link.getAttribute('rel'),/noreferrer/);
+  assert.equal(await dialog.locator('h2').innerText(),'分享');
+  assert.equal(await button(dialog,'返回').count(),0);
+  assert.equal(await button(dialog,'生成分享链接').count(),0);
+  assert.ok(await dialog.evaluate(n => n.querySelector('.collab-scroll').scrollWidth <= n.clientWidth+1));
+  await dialog.getByLabel('你的名字').fill('Lin');
+  await dialog.getByRole('button',{name:/选择会话/}).tap();
+  await dialog.getByRole('option',{name:'first-chat',exact:true}).tap();
+  await button(dialog,'生成分享链接').waitFor();
+  assert.equal(await link.count(),0);
+  assert.equal(await dialog.getByLabel('你的名字').inputValue(),'Lin');
+  assert.deepEqual(requests('invite'),[]);
+  assert.deepEqual(requests('join'),[]);
+});
+
+test('离线、无效面板和不可信地址不提供跨机分享入口，终端与草稿分别说明', options, async t => {
+  const {page,dialog,requests} = await fixture(t);
+  let member;
+  await page.route('**/api/cluster?*',r=>r.fulfill({json:{nodeId:'host',members:[member]}}));
+  for (const item of [{online:false},{url:'javascript:alert(1)'},{url:'https://user:secret@untrusted.test/'},
+    {url:'https://computer.test/?token=secret'},{witness:true},{url:'http://127.0.0.1:4321'}]) {
+    member = {id:'peer',label:'Mac',url:'https://computer.test',online:true,...item};
+    await page.evaluate(() => location.hash='#collaboration/remote-chat');
+    await dialog.getByText(item.online === false ? /Mac.*离线/ : /Mac.*面板/).waitFor();
+    assert.equal(await dialog.getByRole('link').count(),0);
+    assert.equal(await button(dialog,'生成分享链接').count(),0);
+    assert.ok(await button(dialog,'加入').isVisible());
+    await page.keyboard.press('Escape');
+  }
+  for (const [unavailable,reason] of [['draft',/首条消息/],['switch',/切换执行机器/],['terminal',/终端/]]) {
+    await page.evaluate(unavailable => window.collaborationView.open({sessionId:'first-chat',title:'本地',unavailable}),unavailable);
+    await dialog.getByText(reason).waitFor();
+    assert.equal(await button(dialog,'生成分享链接').count(),0);
+    assert.equal(await dialog.locator('.has-error').count(),0);
+    assert.ok(await button(dialog,'加入').isVisible());
+    await page.keyboard.press('Escape');
+  }
+  assert.deepEqual(requests('invite'),[]);
+});
+
+test('执行面板查询晚到不覆盖新选择的本机会话', options, async t => {
+  const {page,dialog,requests} = await fixture(t);
+  let release;
+  const slow = new Promise(resolve=>{release=resolve;});
+  await page.route('**/api/cluster?*', async r=>{
+    await slow;
+    await r.fulfill({json:{nodeId:'host',members:[{id:'peer',label:'Mac',online:true,url:'https://computer.test'}]}});
+  });
+  const started = page.waitForRequest('**/api/cluster?*');
+  await page.evaluate(() => location.hash='#collaboration/remote-chat');
+  await started;
+  await dialog.getByRole('button',{name:/选择会话/}).click();
+  await dialog.getByRole('option',{name:'first-chat',exact:true}).click();
+  await button(dialog,'生成分享链接').waitFor();
+  const finished = page.waitForResponse('**/api/cluster?*');
+  release();
+  await (await finished).finished();
+  await page.evaluate(()=>new Promise(requestAnimationFrame));
+  assert.equal(await dialog.getByLabel('共享标题').inputValue(),'first-chat');
+  assert.equal(await dialog.getByRole('link').count(),0);
+  assert.deepEqual(requests('invite'),[]);
+});
+
 test('browser: invite from session menu, no network changes, manual copy over HTTP and split targets', options, async t => {
   const {page, dialog, list, requests} = await fixture(t,{handle({action,body},list) {
     if (action !== 'invite') return;
@@ -391,7 +462,9 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   }
   for (const key of ['remote-chat','terminal-chat']) {
     await menu(key);
-    await dialog.getByText(/请在原执行面板/).waitFor();
+    await dialog.getByText(key === 'remote-chat' ? /peer.*面板/ : /终端/).waitFor();
+    assert.equal(await button(dialog,'返回').count(),0);
+    assert.ok(await button(dialog,'加入').isVisible());
     assert.equal(await button(dialog,'生成分享链接').count(),0);
     await page.keyboard.press('Escape');
   }

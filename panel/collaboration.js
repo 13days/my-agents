@@ -11,9 +11,13 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
   const inviteTitle = () => tr('邀请他人', 'Invite someone', '相手を招待');
   const linkLabel = () => tr('分享链接', 'Share link', '共有リンク');
   const badLink = () => tr('分享链接无效，请重新打开完整链接。', 'Invalid share link. Open the complete link again.', '共有リンクが無効です。完全なリンクを開き直してください。');
-  const unavailable = () => tr('请在原执行面板选择本机已有的托管会话。不能分享草稿、原生终端或远程会话。',
-    'Choose an existing managed chat on its original panel. Drafts, native terminals and remote chats cannot be shared.',
-    '実行元のパネルで管理中の会話を選んでください。下書き、外部端末、リモート会話は共有できません。');
+  function unavailable(reason) {
+    if (reason === 'draft') return tr('首条消息送达后，就可以分享这条会话。','Share this chat once the first message is delivered.','最初のメッセージが届くと共有できます。');
+    if (reason === 'switch') return tr('正在切换执行机器，请在切换完成后再分享。','Wait for the computer switch to finish before sharing.','実行先の切り替えが完了してから共有してください。');
+    if (reason === 'terminal') return tr('这条会话由终端控制。请选择面板托管的会话。','This chat runs in a terminal. Choose a panel-managed chat.','この会話はターミナルが管理しています。パネルで管理中の会話を選んでください。');
+    if (reason === 'empty') return tr('本机还没有可分享的会话。','No chats to share on this computer yet.','この端末にはまだ共有できる会話がありません。');
+    return tr('未找到这条会话，请重新选择。','Chat not found. Choose another chat.','会話が見つかりません。選び直してください。');
+  }
   const unknown = () => tr('提交结果未知，请核对记录，不要重复提交。', 'Delivery unknown. Check the history; do not resend.', '送信結果は不明です。履歴を確認し、再送しないでください。');
   const roleName = role => role === 'write' ? tr('协作', 'Collaborate', '共同編集') : tr('只读', 'Read only', '閲覧のみ');
   const relayName = () => tr('自定义中继', 'Custom relay', 'カスタム中継');
@@ -266,6 +270,33 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     if (writing) status.textContent = writing === 'inspect' ? '' : unknown();
   }
 
+  function ownerPanelLink(member,id) {
+    // Use only the configured member origin. Never forward login or invite credentials.
+    if (member?.online !== true || member.witness || member.onlyRuns || !/^[\w-]{1,100}$/.test(id)) return '';
+    if (typeof member.url !== 'string' || !URL.canParse(member.url)) return '';
+    const url = new URL(member.url);
+    if (!['https:','http:'].includes(url.protocol) || url.href !== url.origin + '/' || url.origin === location.origin ||
+        (location.protocol === 'https:' && url.protocol !== 'https:') ||
+        /^(?:127\.|0\.0\.0\.0$|localhost\.?$|\[::1?\]$|\[::ffff:7f)/i.test(url.hostname)) return '';
+    return url.origin + '/#collaboration/' + encodeURIComponent(id);
+  }
+  function remoteInvite(target,workspaces,cluster) {
+    const member = workspaces.selfId && cluster?.nodeId === workspaces.selfId && cluster.members?.find(item => item.id === target.machineId);
+    const computer = workspaces.machines?.find(item => item.id === target.machineId);
+    const label = computer?.label || member?.label || target.machineId;
+    const href = ownerPanelLink(member,target.sessionId);
+    const message = member?.online === false || (!member && computer?.panelOnline === false) ?
+      tr(`「${label}」已离线，请等它上线后再分享。`,`${label} is offline. Share when it reconnects.`,`「${label}」はオフラインです。再接続後に共有してください。`) :
+      tr(`会话在「${label}」上运行，请登录该面板生成分享链接。`,`This chat runs on ${label}. Sign in to its panel to create a share link.`,`「${label}」で実行中です。そのパネルにログインして共有リンクを作成してください。`);
+    const row = group('collab-member',group('collab-person',node('h4','',target.title),note(message)));
+    if (href) {
+      const link = node('a','btn collab-owner-link',tr(`打开 ${label} 面板`,`Open ${label} panel`,`${label} のパネルを開く`));
+      Object.assign(link,{href,target:'_blank',rel:'noopener noreferrer',title:new URL(href).origin});
+      link.prepend(glyph('machine'));
+      row.append(link);
+    }
+    return row;
+  }
   // Each area owns its controls. Directory polling, validation and link expiry must
   // never replace an unrelated name, link or relay credential that is being edited.
   function mountDirectory(v, origin) {
@@ -288,7 +319,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     v.content.replaceChildren(invite,join,connection.element,v.members,v.joined);
     const get = path => api('GET',path,null,{signal:AbortSignal.timeout(6000)});
     let workspace;
-    const selfId = async () => (await (workspace ||= get('workspaces'))).selfId;
+    const workspaces = () => workspace ||= get('workspaces');
     const isLocal = (id,self) => !id || id === 'local' || id === self;
     const rows = sessionRows();
     const directory = rows?.length && (!v.target || v.target.title) ? Promise.resolve(rows) : get('sessions').then(data => data.items);
@@ -297,7 +328,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       try {
         const items = await directory;
         if (!current(v)) return;
-        const self = items.some(row => !isLocal(row.machineId)) ? await selfId() : null;
+        const self = items.some(row => !isLocal(row.machineId)) ? (await workspaces()).selfId : null;
         if (!current(v)) return;
         for (const row of items) {
           if (!row.key || !isLocal(row.machineId,self)) continue;
@@ -309,13 +340,14 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         picker.replaceChildren(...options);
         picker.value = targets.has(v.target?.sessionId) ? v.target.sessionId : '';
         picker.disabled = !targets.size;
-        if (!targets.size && !v.target) form.replaceChildren(note(unavailable()));
+        if (!targets.size && !v.target) form.replaceChildren(note(unavailable('empty')));
       } catch (error) {
         if (current(v) && !v.target) form.replaceChildren(note(error.message));
       }
     }
     function displayForm() {
       v.invite = null;
+      timing.hidden = false;
       form.replaceChildren(inviteForm(v,connection,connection.hide));
     }
     v.resetInvite = displayForm;
@@ -327,6 +359,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       }
       v.target = target;
       form.replaceChildren();
+      timing.hidden = !!target;
       connection.hide();
       if (!target) return;
       const loading = note(tr('正在检查会话…','Checking chat…','会話を確認中…'));
@@ -338,14 +371,23 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         if (!target.title) {
           const row = (await directory).find(item => item.key === id);
           if (!selected()) return;
-          if (!row) throw new Error(unavailable());
+          if (!row) return form.replaceChildren(note(unavailable()));
           Object.assign(target,session(id,row));
         }
-        if (!target.title || target.unavailable || (!isLocal(target.machineId) && target.machineId !== await selfId())) throw new Error(unavailable());
-        if (!selected()) return;
+        if (!target.title || target.unavailable) return form.replaceChildren(note(unavailable(target.unavailable)));
+        if (!isLocal(target.machineId)) {
+          const spaces = await workspaces();
+          if (!selected()) return;
+          if (target.machineId !== spaces.selfId) {
+            const cluster = await get('cluster').catch(() => null);
+            if (selected()) form.replaceChildren(remoteInvite(target,spaces,cluster));
+            return;
+          }
+        }
         const mode = await get('sessions/' + encodeURIComponent(id) + '/model-state?view=control');
         if (!selected()) return;
-        if (!mode || mode.error || mode.mode === 'terminal') throw new Error(unavailable());
+        if (!mode || mode.error) throw new Error(mode?.error || unavailable());
+        if (mode.mode === 'terminal') return form.replaceChildren(note(unavailable('terminal')));
         displayForm();
       } catch (error) {
         if (selected()) form.replaceChildren(node('p','collab-note has-error',error.message));

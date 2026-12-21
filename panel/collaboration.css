@@ -126,6 +126,8 @@ body[data-nav-collapsed="true"]:not([data-nav-preview="true"]) > #navrail #colla
 .collab-expanded > .danger { justify-self:end; }
 .collab-compose .danger { margin-inline-end:auto; }
 .collab-member { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.collaboration-dialog .collab-owner-link { min-height:var(--collab-control); text-decoration:none; }
+.collab-owner-link .collab-icon { flex-shrink:1; }
 .collab-person { flex:1 1 13rem; min-width:0; }
 .collab-person h4 { margin-bottom:3px; }
 .collab-check, .collab-destination { display:flex; gap:8px; align-items:center; padding:10px 12px; border-radius:var(--shell-radius); background:var(--selected); }

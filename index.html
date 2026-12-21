@@ -8385,8 +8385,10 @@ const updateView = (() => {
 // ---------- 初始化 ----------
 function collaborationSession(id, row = state.items.find(item => item.key === id)) {
   const view = chatView.sessionId === id ? chatView : chatPageCache.get(id)?.view;
+  const unavailable = view?.draftId ? 'draft' : view?.switchMachine ? 'switch' :
+    view && chatModelMode(view) === 'terminal' ? 'terminal' : '';
   if (id && (view || row)) return { sessionId:id, title:row?.name || (view === chatView && $('#title').firstChild.textContent) || id,
-    machineId:row?.machineId || view?.machineId, unavailable:!!view && (!!view.draftId || view.switchMachine || chatModelMode(view) === 'terminal') };
+    machineId:row?.machineId || view?.machineId, unavailable };
 }
 function inviteSession(id, row) {
   const session = collaborationSession(id, row);
