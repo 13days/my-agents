@@ -4,7 +4,7 @@
 function createConversationSearch({
   api, rt, esc, icon, engineLabel, sessionTagView, conversations, state,
   renderList, switchType, openNewChat, matchesSessionEngine, resetEngineFilter,
-  currentChat, cachedViews, openParent, navigate,
+  currentChat, cachedViews, openParent, navigate, onProjectsChanged,
 }) {
   const $ = selector => document.querySelector(selector);
   const monitorStatus = {
@@ -47,23 +47,6 @@ function createConversationSearch({
   function ensureIndex() {
     const tagRev = sessionTagView.revision?.() ?? sessionTagView.filterKey();
     if (indexCache && indexCache.sessions === sessions && indexCache.tasks === tasks && indexCache.workspaces === workspaces && indexCache.tagRev === tagRev) return indexCache;
-    const machineLabels = new Map();
-    for (const m of workspaces.machines || []) machineLabels.set(m.id, m.label || m.id);
-    const registeredProjects = new Map();
-    for (const p of workspaces.config?.projects || []) {
-      for (const [nodeId, rawPath] of Object.entries(p.paths || {})) {
-        if (!rawPath) continue;
-        registeredProjects.set(nodeId + '\0' + rawPath.replace(/\/$/, ''), p);
-      }
-    }
-    const resolveMachineLabel = id => { const k = machine(id); return machineLabels.get(k) || k; };
-    const resolveWhere = item => {
-      const p = (item.repository || item.cwd || '').replace(/\/$/, '');
-      if (!p) return null;
-      const node = machine(item.machineId || item.node);
-      const registered = registeredProjects.get(node + '\0' + p);
-      return { key: registered ? 'project:' + registered.id : JSON.stringify([node, p]), name: registered?.name || basename(p), path: p, node };
-    };
     const byId = new Map(sessions.map(s => [s.key, s]));
     const groups = conversations.sessionGroups(sessions);
     const groupEntries = groups.map(group => {
@@ -71,8 +54,8 @@ function createConversationSearch({
       const tags = sessionTagView.forItem(group);
       const tagTokens = tags.map(t => '#' + t.name);
       const tagLower = tagTokens.join(' ').toLowerCase();
-      const places = stages.map(resolveWhere);
-      const primaryPlace = resolveWhere(group);
+      const places = stages.map(where);
+      const primaryPlace = where(group);
       const titleClean = group.titleSource === 'manual' ? group.name : clean(group.name) || '';
       const titleLower = titleClean.toLowerCase();
       const stageHaystacks = stages.map((s, idx) => ({
@@ -86,21 +69,53 @@ function createConversationSearch({
     const taskEntries = tasks.map(t => {
       const sid = t.sessionId || t.conversationId || t.requestedId;
       const s = byId.get(sid);
-      const place = (s && resolveWhere(s)) || resolveWhere({ cwd: t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd, node: t.jobMeta?.machineId || t.node });
+      const place = (s && where(s)) || where({ cwd: t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd, node: t.jobMeta?.machineId || t.node });
       const monitor = t.kind === 'monitor';
       const [group, ...labels] = monitor && Object.hasOwn(monitorStatus,t.state) ? monitorStatus[t.state] : [];
       const label = monitor && labels.length ? tr(...labels) : stateLabel(t.state);
       const haystack = [t.prompt, t.error, t.reason, t.sessionTitle, s?.name, place?.name, place?.path, t.engine, t.node, label,
-        ...(monitor ? [t.id, sid, t.description, resolveMachineLabel(t.machineId), monitorTitle(), '盯盘 monitor'] : [])].filter(Boolean).join(' ').toLowerCase();
+        ...(monitor ? [t.id, sid, t.description, machineLabel(t.machineId), monitorTitle(), '盯盘 monitor'] : [])].filter(Boolean).join(' ').toLowerCase();
       return { task: t, sid, place, haystack, monitor, label, group: monitor ? group : stateGroup(t.state) };
     });
-    indexCache = { sessions, tasks, workspaces, tagRev, machineLabels, registeredProjects, resolveMachineLabel, resolveWhere, byId, groups, groupEntries, taskEntries };
+    indexCache = { sessions, tasks, workspaces, tagRev, byId, groups, groupEntries, taskEntries };
     return indexCache;
   }
-  const machineLabel = id => ensureIndex().resolveMachineLabel(id);
-  function where(item) { return ensureIndex().resolveWhere(item); }
+  // Sidebar grouping and the finder use one machine/path lookup. Resolving a
+  // folder must not build the full-text search index for chats or background jobs.
+  const machineLabels = new Map(), registeredProjects = new Map();
+  function machineLabel(id) {
+    const node = machine(id);
+    return machineLabels.get(node) || node;
+  }
+  function where(item) {
+    const path = launchProjectPath(item.repository || item.worktree?.repository || item.cwd);
+    if (!path) return null;
+    const node = machine(item.machineId || item.node);
+    const registered = registeredProjects.get(node + '\0' + path);
+    return {key:registered ? 'project:' + registered.id : JSON.stringify([node,path]), name:registered?.name || basename(path), path, node};
+  }
+  function updateWorkspaces(data) {
+    if (data.config === workspaces.config && data.machines === workspaces.machines && data.selfId === workspaces.selfId) return;
+    const signature = w => JSON.stringify([w.selfId,w.config?.projects,w.machines?.map(m=>[m.id,m.label])]);
+    const changed = signature(workspaces) !== signature(data);
+    workspaces = {...data};
+    workspacesAt = Date.now();
+    if (!changed) return;
+    machineLabels.clear(); registeredProjects.clear();
+    for (const m of workspaces.machines || []) machineLabels.set(m.id,m.label || m.id);
+    for (const p of workspaces.config?.projects || []) {
+      for (const [id,path] of Object.entries(p.paths || {})) {
+        if (path) registeredProjects.set(machine(id) + '\0' + launchProjectPath(path),p);
+      }
+    }
+    if (project) {
+      project = where({cwd:project.path,machineId:project.node}) || project;
+      syncTrigger();
+      if (state.type==='sessions') renderList();
+    } else onProjectsChanged();
+  }
   function inProject(p) { return !project || (p && (p.key === project.key || (p.node === project.node && p.path === project.path))); }
-  function matchesProject(item) { return inProject(where(item)); }
+  function matchesProject(item) { return !project || inProject(where(item)); }
   function syncTrigger() {
     trigger.querySelector('span').textContent = rt('搜索对话','Search chats','会話を検索');
     trigger.title = rt('搜索对话、问答、标签和项目','Search chats, messages, tags and projects','会話・メッセージ・タグ・プロジェクトを検索');
@@ -336,10 +351,10 @@ function createConversationSearch({
         for (const registered of scopedIds ? [] : workspaces.config?.projects || []) {
           const paths = Object.entries(registered.paths || {}).filter(([, path]) => path);
           const preferred = paths.find(([id]) => id === (workspaces.config.defaultMachine || workspaces.selfId)) || paths[0];
-          if (preferred) addProject(idx.resolveWhere({ machineId: preferred[0], cwd: preferred[1] }));
+          if (preferred) addProject(where({ machineId: preferred[0], cwd: preferred[1] }));
         }
-        const found = [...projects.values()].filter(p => matches(p.name, p.path, idx.resolveMachineLabel(p.node)));
-        section(tr('切换项目','Switch project', 'プロジェクトを切り替え'), found, tab==='all'?3:limit, p => row('p'+p.key,'folder',p.name,[idx.resolveMachineLabel(p.node),p.path].join(' · '),()=>{
+        const found = [...projects.values()].filter(p => matches(p.name, p.path, machineLabel(p.node)));
+        section(tr('切换项目','Switch project', 'プロジェクトを切り替え'), found, tab==='all'?3:limit, p => row('p'+p.key,'folder',p.name,[machineLabel(p.node),p.path].join(' · '),()=>{
           scope(p); input.value=''; changeTab('chats'); input.focus();
         }), 'projects');
       }
@@ -375,7 +390,7 @@ function createConversationSearch({
         section(scopedIds?tr('符合标签的对话','Matching chats', 'タグに一致する会話'):q?tr('对话','Chats', '会話'):tr('最近对话','Recent chats', '最近の会話'), matchedEntries, tab==='all'?5:limit, entry => {
           const s = entry.group;
           row('c'+s.key,'sessions',entry.titleClean||tr('图片对话','Image conversation', '画像を含む会話'),
-            [entry.primaryPlace?.name,idx.resolveMachineLabel(s.machineId),engineLabel(s.engine||'claude',true),...entry.tagTokens].filter(Boolean).join(' · '),()=>go(s.key));
+            [entry.primaryPlace?.name,machineLabel(s.machineId),engineLabel(s.engine||'claude',true),...entry.tagTokens].filter(Boolean).join(' · '),()=>go(s.key));
         }, 'chats');
       }
       if (project && tab==='chats' && !q) row('new-project-chat','plus',tr('在此项目新建对话','New chat in this project', 'このプロジェクトで会話を開始'),project.name,async ()=>{
@@ -385,10 +400,10 @@ function createConversationSearch({
       });
       if (tab==='messages' || tab==='all') {
         section(chatLabel(),local,3,drawMessage,'current');
-        const hits=(search.results || []).filter(h=>inTags(h.session) && inProject(idx.resolveWhere(byId.get(h.session) || {cwd:h.project,machineId:h.machineId}))
+        const hits=(search.results || []).filter(h=>inTags(h.session) && inProject(where(byId.get(h.session) || {cwd:h.project,machineId:h.machineId}))
           && !(h.session===chat?.id && local.some(m=>m.role===h.role && (m.timestamp || '')===(h.ts || '') && h.snippet.includes(m.snippet.replace(/\s+/g,' ')))));
         section(tr('问答内容','Messages', '質問と回答の内容'),hits,tab==='all'?4:limit,h=>row('h'+h.key,'chat',h.snippet,
-          [h.role==='user'?tr('提问','Question', '質問'):tr('回答','Answer', '回答'),clean(byId.get(h.session)?.name)||basename(h.project||''),idx.resolveMachineLabel(h.machineId)].filter(Boolean).join(' · '),()=>go(h.session,h)),'messages');
+          [h.role==='user'?tr('提问','Question', '質問'):tr('回答','Answer', '回答'),clean(byId.get(h.session)?.name)||basename(h.project||''),machineLabel(h.machineId)].filter(Boolean).join(' · '),()=>go(h.session,h)),'messages');
         if (search.next && !search.pending && hits.length <= (tab==='all'?4:limit)) row('more-hits','arrow',tr('继续查找问答','Load more messages', '質問と回答をさらに検索'),'',()=>fetchHits(queryVersion));
         if (search.pending) notes.push(tr('正在搜索问答…','Searching messages…', '質問と回答を検索中…'));
         if (search.error) row('retry','arrow',tr('重试问答搜索','Retry message search', '検索を再試行'),search.error,()=>fetchHits(queryVersion));
@@ -403,7 +418,7 @@ function createConversationSearch({
             ? t.expiresAt && tr('预计到期', 'Due', '終了予定') + ' ' + new Date(t.expiresAt).toLocaleString(document.documentElement.lang)
             : t.updatedAt && new Date(t.updatedAt).toLocaleString(document.documentElement.lang);
           row('monitor-'+t.machineId+'-'+te.sid+'-'+t.id, 'inspector', t.description || tr('后台监控','Background monitor','バックグラウンドモニター'),
-            [te.label, when, t.id, idx.resolveMachineLabel(t.machineId), source?.name || te.sid].filter(Boolean).join(' · '), () => go(te.sid));
+            [te.label, when, t.id, machineLabel(t.machineId), source?.name || te.sid].filter(Boolean).join(' · '), () => go(te.sid));
         }, 'tasks');
         section(tr('执行记录','Task history', '実行履歴'), found.filter(te => !te.monitor), tab==='all'?4:limit, te => {
           const t = te.task, p = te.place, id = t.sessionId || (byId.has(te.sid) ? te.sid : '');
@@ -492,7 +507,7 @@ function createConversationSearch({
     const reads=[
       ['sessions?cachedPeers=1','sessions',v=>{sessions=v.items;if(sessionTagView.sync(v.sessionTags)){if(state.type==='sessions')renderList();chrome();}}],
       ['tasks','tasks',applyTasks],
-      ...(Date.now() - workspacesAt < 60000 && workspaces.machines ? [] : [['workspaces','workspaces',v=>{workspaces=v;workspacesAt=Date.now();if(project) project=where({cwd:project.path,machineId:project.node}) || project;syncTrigger();if(project && state.type==='sessions')renderList();}]]),
+      ...(Date.now() - workspacesAt < 60000 && workspaces.machines ? [] : [['workspaces','workspaces',updateWorkspaces]]),
     ];
     await Promise.all(reads.map(async ([ep,key,apply])=>{
       try { const result=await api('GET',ep); if(rev===version) { apply(result); paint(); } }
@@ -540,5 +555,6 @@ function createConversationSearch({
     e.preventDefault();
     if (dialog.open) close(); else openFinder();
   });
-  return {open,close,matchesProject,syncTrigger,draftLocation, refreshMonitors() { if (dialog.open && taskSnapshot) { applyTasks(taskSnapshot); paint(); } }, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
+  return {open,close,matchesProject,syncTrigger,draftLocation,where,machineLabel,updateWorkspaces,
+    refreshMonitors() { if (dialog.open && taskSnapshot) { applyTasks(taskSnapshot); paint(); } }, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
 }

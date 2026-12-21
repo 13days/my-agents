@@ -1726,11 +1726,20 @@ const sessionVisitHistory = createSessionVisitHistory($('#session-history'), {
 const sessionTagView = createSessionTagView({ api, rt, esc, icon, groups: () => ConversationState.sessionGroups(state.items),
   changed: () => { sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const sessionLibrary = createSessionLibrary({ api, rt, icon, tags:sessionTagView, dragged:()=>draggingSession,
+  anchorPanelMenu, projectOf:item=>conversationSearch.where(item),
+  conversations:()=>ConversationState.sessionGroups(state.items.filter(item=>{
+    // A provisional draft key can change when its engine acknowledges the first turn.
+    const view = item.key === chatView.sessionId ? chatView : chatPageCache.get(item.key)?.view;
+    return view?.optimisticItem !== item || view.run?.metaSeen;
+  })),
+  machineName:id=>conversationSearch.machineLabel(id), engineName:id=>engineLabel(id || LEGACY_ENGINE,true),
+  matchesStage:row=>matchesSessionEngine(row) && conversationSearch.matchesProject(row),
   activeId: () => state.type === 'sessions' ? state.current : '',
   endDrag:()=>{ draggingSession=null; splitWorkspace?.endDrag(); }, notify:message=>toast(message,false), paintRow:paintSessionActivity,
   changed:mutated=>{ if (mutated) sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const conversationSearch = createConversationSearch({
   api, rt, esc, icon, engineLabel, sessionTagView, conversations: ConversationState,
+  onProjectsChanged: () => sessionLibrary.refreshProjects(),
   state, renderList, switchType, openNewChat, matchesSessionEngine,
   resetEngineFilter() { if (selectedSessionEngine() !== 'all') setSessionEngine('all'); },
   currentChat: () => splitWorkspace?.activeChat(),
@@ -2603,6 +2612,8 @@ document.querySelectorAll('.fbtn').forEach(b => b.onclick = () => {
   loadCounts();
 });
 document.addEventListener('keydown', e => {
+  // The native dialog or popover consumes this Escape. Keep the mobile list open.
+  if (e.key === 'Escape' && document.querySelector('.library-dialog[open], .library-folder-menu:popover-open')) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && !expandedWindow && $('#capture-search input')) { e.preventDefault(); $('#capture-search input').focus(); $('#capture-search input').select(); return; }
   if (e.key === 'Escape' && expandedWindow) { e.preventDefault(); closeExpandedWindow(); return; }
   if ((e.metaKey || e.ctrlKey) && e.key === 's' && state.editing) { e.preventDefault(); $('#saveBtn').click(); }
@@ -4524,7 +4535,7 @@ async function refreshSessionList() {
   try {
     const firstLoad = !!$('#list [role="status"]');
     const { items, sessionTags, sessionFavorites } = await api('GET', firstLoad ? 'sessions?cachedPeers=1' : 'sessions');
-    if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open]')) return;
+    if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open], .library-folder-menu:popover-open')) return;
     if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession) return;
     retainStartingChats(items);
     const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.titleUpdatedAt, item.machineId, item.engine, item.cwd, item.repository, item.gitBranch, item.pinnedAt, item.favoriteAt, item.running, item.stopTarget, item.upstreamWait, item.previousSessionId, item.last]));
@@ -4675,7 +4686,12 @@ function paintNewButton(type) {
 }
 // All selects share an in-page menu; native selects remain the source of form values.
 const panelSelects = new WeakMap();
-const panelSelectAnchors = new WeakMap();
+const panelMenuAnchors = new WeakMap();
+function anchorPanelMenu(menu,trigger) {
+  const rect = trigger.getBoundingClientRect();
+  panelMenuAnchors.set(menu,{trigger,left:rect.left,top:rect.top});
+  return rect;
+}
 let panelSelectSequence = 0;
 function enhancePanelSelect(select) {
   if (panelSelects.has(select)) return panelSelects.get(select).sync();
@@ -4748,8 +4764,7 @@ function enhancePanelSelect(select) {
     sync(); const filter = menu.querySelector('.chat-model-search');
     if (filter) { filter.value = ''; filter.oninput(); }
     menu.showPopover(); trigger.setAttribute('aria-expanded', 'true');
-    const r = trigger.getBoundingClientRect(), gap = 6, padding = 10;
-    panelSelectAnchors.set(menu, { trigger, left: r.left, top: r.top });
+    const r = anchorPanelMenu(menu,trigger), gap = 6, padding = 10;
     menu.style.width = 'max-content';
     const width = Math.min(Math.max(r.width, Math.min(menu.getBoundingClientRect().width, 420)), innerWidth - padding * 2);
     menu.style.width = width + 'px';
@@ -4815,21 +4830,21 @@ document.addEventListener('click', e => {
   const label = e.target.closest('label'); if (!label || e.target.closest('button, .panel-select')) return;
   const select = label.control; if (select?.tagName === 'SELECT' && panelSelects.has(select)) { e.preventDefault(); select.parentElement.querySelector('.panel-select-trigger').focus(); }
 });
-function closePanelSelects(e) {
-  document.querySelectorAll('.panel-select-menu:popover-open').forEach(menu => {
+function closePanelMenus(e) {
+  document.querySelectorAll('.panel-select-menu:popover-open, .library-folder-menu:popover-open').forEach(menu => {
     if (e?.type === 'scroll') {
       if (menu.contains(e.target)) return;
       // Focusing an offscreen trigger can queue a scroll before open() measures it.
       // Only dismiss the menu if that measurement is now stale.
-      const anchor = panelSelectAnchors.get(menu);
+      const anchor = panelMenuAnchors.get(menu);
       const rect = anchor?.trigger.getBoundingClientRect();
       if (rect && rect.left === anchor.left && rect.top === anchor.top) return;
     }
     menu.hidePopover();
   });
 }
-window.addEventListener('resize', closePanelSelects);
-document.addEventListener('scroll', closePanelSelects, true);
+window.addEventListener('resize', closePanelMenus);
+document.addEventListener('scroll', closePanelMenus, true);
 
 document.addEventListener('pointerdown', event => {
   if (!event.target.closest('#chat-settings-panel,.composer-pickers,#chat-trail,.panel-select-menu')) {
@@ -5020,6 +5035,7 @@ async function loadChatExecution(v) {
     const panel = $('#chat-settings-panel');
     const folder = $('#chat-launch-folder');
     const syncProjects = () => {
+      if (!splitFrame) conversationSearch.updateWorkspaces(data);
       if (folder) {
         v.projectName = data.config.projects.find(p => p.id === v.workspaceId)?.name || '';
         paintChatTrail(v);
@@ -5871,8 +5887,7 @@ function updateChatSendState(v) {
   syncChatDraftButtons(v);
   if ($('.chat-launch')) return;
   const running = !!v.run && Array.from(v.run.turns.values()).some(turn => !turn.finished);
-  const row = $('#list .item.active[data-sid]');
-  if (row) paintSessionActivity(row);
+  for (const row of document.querySelectorAll('#list .item.active[data-sid]')) paintSessionActivity(row);
   const native = !!(v.run?.nativeAttached || v.run?.taskState?.nativeAttached);
   const liveInput = running && supportsLiveInput(v);
   const sendLabel = running ? (liveInput ? rt('插入消息', 'Insert message', 'メッセージを挿入') : rt('排队发送', 'Queue message', '順番に送信')) : rt('发送', 'Send', '送信');

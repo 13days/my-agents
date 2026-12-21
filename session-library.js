@@ -1,5 +1,6 @@
 // Folder membership is shared by the panel. Only explicit open/close choices persist in this browser.
-function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow, activeId = null }) {
+function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow, activeId = null,
+  conversations, projectOf, machineName, engineName, matchesStage, anchorPanelMenu }) {
   let catalog = ConversationState.sessionFolderCatalog();
   const expansionKey = 'panel-session-expansion';
   const preferences = new Map(), expanded = new Set(), limits = new Map(), batchSize = 80;
@@ -8,7 +9,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     if (localStorage.getItem('panel-session-grouping') === 'tags') mode = 'tags';
     const saved = JSON.parse(localStorage.getItem(expansionKey) || '{}');
     for (const [key, open] of Object.entries(saved)) {
-      if (/^(folder|tag):/.test(key) && typeof open === 'boolean') preferences.set(key, open);
+      if ((key === 'projects' || /^(folder|tag|project):/.test(key)) && typeof open === 'boolean') preferences.set(key, open);
     }
   } catch { /* Storage can be unavailable or contain an invalid preference. */ }
   function saveExpansion() {
@@ -18,6 +19,11 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
   const keys = item => tags.keys(item);
   function isOpen(key) {
     return preferences.get(key) ?? (key === 'folder:' + catalog.defaultFolderId || expanded.has(key));
+  }
+  function toggleGroup(key, draw) {
+    preferences.set(key, !isOpen(key));
+    saveExpansion();
+    draw();
   }
   function sync(next) {
     if (!next || next.revision < catalog.revision) return false;
@@ -46,10 +52,15 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
   function folderName(folder) {
     return folder.translations ? rt(folder.name,folder.translations.en,folder.translations.ja) : folder.name;
   }
-  async function edit(input) {
+  async function edit(input, reveal = false) {
+    const target = input.id;
     if (input.action === 'move' && input.id === catalog.defaultFolderId) input = {...input,id:''};
     const next = await api('POST','session-folders',input);
-    if (sync(next)) changed(true);
+    const updated = sync(next);
+    if (reveal && catalog.folders.some(f=>f.id===target)) {
+      preferences.set('folder:'+target,true); saveExpansion();
+    }
+    if (updated || reveal) changed(true);
   }
   function button(label, glyph) {
     const b = document.createElement('button');
@@ -139,7 +150,133 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     };
     d.showModal(); (select || name).focus();
   }
-  function group({key,label,glyph,count,onOpen,onEdit,onDrop}) {
+  function folderActions(folder) {
+    const name = folderName(folder);
+    const addLabel = rt('添加对话','Add conversation','会話を追加');
+    const fixed = folder.id === catalog.defaultFolderId;
+    const trigger = button((fixed ? addLabel : rt('文件夹操作','Folder actions','フォルダーの操作'))+' · '+name, fixed ? 'plus' : 'more');
+    trigger.className = 'library-group-edit';
+    if (fixed) {
+      trigger.onclick = () => pickConversation(folder);
+      return trigger;
+    }
+    const menu = document.createElement('div');
+    menu.className = 'session-menu-actions library-folder-menu';
+    menu.popover = 'auto';
+    trigger.popoverTargetElement = menu;
+    menu.setAttribute('role','group');
+    menu.setAttribute('aria-label',name);
+    menu.onbeforetoggle = event => {
+      if (event.newState !== 'open') return;
+      const rect = anchorPanelMenu(menu,trigger);
+      const above = rect.bottom > innerHeight / 2;
+      menu.style.top = above ? 'auto' : rect.bottom + 4 + 'px';
+      menu.style.bottom = above ? innerHeight - rect.top + 4 + 'px' : 'auto';
+      menu.style.right = Math.max(8,innerWidth - rect.right) + 'px';
+    };
+    for (const [label,action] of [
+      [addLabel,()=>pickConversation(folder)],
+      [rt('编辑文件夹','Edit folder','フォルダーを編集'),()=>folderDialog({folder})]
+    ]) {
+      const choice = button(label);
+      choice.onclick = () => { menu.hidePopover(); trigger.focus({preventScroll:true}); action(); };
+      menu.append(choice);
+    }
+    menu.firstElementChild.autofocus = true;
+    const fragment = document.createDocumentFragment();
+    fragment.append(trigger,menu);
+    return fragment;
+  }
+
+  function pickConversation(folder) {
+    const d = document.createElement('dialog');
+    d.className = 'session-dialog library-dialog library-picker';
+    d.setAttribute('aria-labelledby','library-picker-title');
+    d.innerHTML = '<form><h3 id="library-picker-title"></h3><input type="search" autocomplete="off"><div class="library-options"></div><p class="library-origin" aria-live="polite"></p><p class="session-dialog-error" role="alert"></p><div class="session-dialog-footer"></div></form>';
+    const form = d.firstChild, search = form.querySelector('input'), list = form.querySelector('.library-options');
+    const note = form.querySelector('.library-origin'), error = form.querySelector('[role=alert]');
+    const name = folderName(folder);
+    form.querySelector('h3').textContent = rt('添加对话到「'+name+'」','Add a conversation to “'+name+'”','「'+name+'」に会話を追加');
+    search.placeholder = rt('搜索对话、项目、电脑或引擎','Search by chat, project, computer or engine','会話、プロジェクト、マシン、エンジンを検索');
+    search.setAttribute('aria-label',search.placeholder);
+    const cancel = button(rt('取消','Cancel','キャンセル')); cancel.className = 'btn'; cancel.onclick = () => d.close();
+    const addLabel = rt('添加','Add','追加');
+    const save = button(addLabel); save.className = 'btn primary'; save.type = 'submit';
+    form.lastElementChild.append(cancel,save);
+    const folders = new Map(catalog.folders.map(f=>[f.id,folderName(f)]));
+    const fold = s => s.normalize('NFKC').toLowerCase();
+    const candidates = [];
+    for (const item of conversations()) {
+      const from = location(item);
+      if (from === folder.id) continue;
+      const stages = item.stages || [item];
+      const title = item.name || item.key;
+      const sub = [projectOf(item)?.name, machineName(item.machineId), engineName(item.engine), folders.get(from)].filter(Boolean).join(' · ');
+      const text = stages.flatMap(s=>[s.name,s.key,s.repository,s.cwd,s.machineId,s.engine,projectOf(s)?.name]);
+      candidates.push({item,from,title,sub,words:fold([title,sub,...text].join(' '))});
+    }
+    let selected, saving = false;
+    function select(row, choice) {
+      selected = row;
+      list.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed','false');
+      choice?.setAttribute('aria-pressed','true');
+      const from = folders.get(row?.from);
+      note.textContent = from ? rt('将从「'+from+'」移入此文件夹。','This will move the chat from “'+from+'”.','「'+from+'」から移動します。') : '';
+      save.textContent = from ? rt('移入','Move','移動') : addLabel;
+      save.title = save.textContent; save.setAttribute('aria-label',save.textContent);
+      save.disabled = !row;
+      error.textContent = '';
+    }
+    function render() {
+      select(null);
+      const terms = fold(search.value).trim().split(/\s+/);
+      const matches = candidates.filter(row=>terms.every(word=>row.words.includes(word)));
+      list.replaceChildren();
+      list.scrollTop = 0;
+      if (!matches.length) {
+        list.textContent = candidates.length ? rt('没有匹配的对话','No matching conversations','一致する会話がありません') :
+          rt('暂无可添加的对话','No conversations to add','追加できる会話はありません');
+        return;
+      }
+      appendRows(list,matches,null,row=>{
+        const choice = button(row.title);
+        choice.className = 'library-candidate';
+        choice.removeAttribute('aria-label');
+        choice.setAttribute('aria-pressed','false');
+        const title = document.createElement('span'), sub = document.createElement('small');
+        title.textContent = row.title; sub.textContent = row.sub;
+        choice.replaceChildren(title,sub);
+        choice.onclick = () => select(row,choice);
+        return choice;
+      });
+    }
+    list.onkeydown = e => {
+      if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      const next = e.key === 'ArrowDown' ? e.target.nextElementSibling : e.target.previousElementSibling || search;
+      next?.focus();
+    };
+    search.oninput = render;
+    search.onkeydown = e => {
+      if (e.isComposing) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); list.querySelector('button')?.focus(); }
+      if (e.key === 'Enter') { e.preventDefault(); list.querySelector('button')?.click(); if (selected) save.focus(); }
+    };
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (!selected || saving) return;
+      saving = true; form.inert = true;
+      try {
+        await edit({action:'move',id:folder.id,sessions:keys(selected.item)},true);
+        d.close();
+      } catch (err) { error.textContent = err.message; }
+      finally { saving = false; form.inert = false; }
+    };
+    d.oncancel = e => { if (saving) e.preventDefault(); };
+    d.onclose = () => d.remove();
+    render(); document.body.append(d); d.showModal(); search.focus();
+  }
+  function group({key,label,glyph,count,onOpen,folder,onDrop}) {
     const section = document.createElement('section'), header = document.createElement('div'), body = document.createElement('div');
     section.className = 'library-group'; section.dataset.groupKey = key; header.className = 'library-group-head'; body.className = 'library-group-body';
     const toggle = button(label); toggle.className = 'library-group-toggle';
@@ -147,10 +284,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     const title = document.createElement('span'), n = document.createElement('small');
     title.textContent = label; n.textContent = count; title.className = 'library-group-name'; toggle.append(title,n);
     header.append(toggle);
-    if (onEdit) {
-      const more = button(rt('编辑文件夹','Edit folder','フォルダーを編集')+' · '+label,'more');
-      more.className = 'library-group-edit'; more.onclick = onEdit; header.append(more);
-    }
+    if (folder) header.append(folderActions(folder));
     section.append(header,body);
     const draw = () => {
       const open = isOpen(key);
@@ -165,11 +299,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
         }
       }
     };
-    toggle.onclick = () => {
-      preferences.set(key, !isOpen(key));
-      saveExpansion();
-      draw();
-    };
+    toggle.onclick = () => toggleGroup(key,draw);
     if (onDrop) {
       header.ondragover = e => {
         if (!dragged()) return;
@@ -187,15 +317,72 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
   function appendRows(body,items,key,makeRow) {
     function append(start,limit) {
       for (const item of items.slice(start,limit)) {
-        const row = makeRow(item); body.append(row); paintRow(row.querySelector('[data-sid]'));
+        const row = makeRow(item); body.append(row);
+        if (row.classList.contains('session-row')) paintRow(row.querySelector('[data-sid]'));
       }
       if (items.length <= limit) return;
       const more = button(rt('显示更多','Show more','さらに表示'));
       more.className = 'library-show-more';
-      more.onclick = () => { more.remove(); limits.set(key,limit+batchSize); append(limit,limit+batchSize); };
+      more.onclick = () => { more.remove(); if (key) limits.set(key,limit+batchSize); append(limit,limit+batchSize); };
       body.append(more);
     }
     append(0,limits.get(key) || batchSize);
+  }
+  function projectSection(items,makeRow) {
+    // Project navigation is a second view of the same sessions, independent
+    // of their manual folder. Do not build rows until a project is expanded.
+    const key = 'projects';
+    const section = document.createElement('section'), header = document.createElement('header'), body = document.createElement('div');
+    section.dataset.groupKey = key;
+    const toggle = button(rt('项目','Projects','プロジェクト'));
+    toggle.className = 'library-section-title library-group-toggle';
+    toggle.insertAdjacentHTML('beforeend',icon('disclosure'));
+    header.append(toggle); section.append(header,body);
+    function draw() {
+      const open = isOpen(key);
+      toggle.setAttribute('aria-expanded',String(open));
+      body.replaceChildren(); body.hidden = !open;
+      if (!open) return;
+      const byProject = new Map(), names = new Map(), hosts = new Map();
+      for (const item of items) {
+        const seen = new Set();
+        for (const stage of item.stages || [item]) {
+          if (!matchesStage(stage)) continue;
+          const place = projectOf(stage);
+          if (!place || seen.has(place.key)) continue;
+          seen.add(place.key);
+          if (!byProject.has(place.key)) {
+            byProject.set(place.key,{...place,rows:[],last:0});
+            names.set(place.name,(names.get(place.name)||0)+1);
+            const host = place.name+'\0'+place.node;
+            hosts.set(host,(hosts.get(host)||0)+1);
+          }
+          const project = byProject.get(place.key);
+          project.rows.push(item);
+          project.last = Math.max(project.last,Number(item.last)||0);
+        }
+      }
+      const entries = [...byProject.values()].sort((a,b)=>b.last-a.last);
+      appendRows(body,entries,key,project=>{
+        const id = project.key.startsWith('project:') ? project.key : 'project:'+project.key;
+        let label = project.name;
+        if (hosts.get(project.name+'\0'+project.node)>1) label = project.path;
+        if (names.get(project.name)>1) label += ' · '+machineName(project.node);
+        const section = group({key:id,label,glyph:'folder',count:project.rows.length,
+          onOpen:host=>appendRows(host,project.rows,id,makeRow)});
+        section.querySelector('.library-group-toggle').title = [project.name,machineName(project.node),project.path].join(' · ');
+        return section;
+      });
+    }
+    section.refreshProjects = draw;
+    toggle.onclick = () => toggleGroup(key,draw);
+    draw();
+    return section;
+  }
+  function caption(label) {
+    const heading = document.createElement('h3');
+    heading.className = 'library-section-title'; heading.textContent = label;
+    return heading;
   }
   function layout(items,fragment,makeRow) {
     const buckets = new Map();
@@ -214,10 +401,10 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       }
       return [];
     }
-    const ordinary = [];
+    const ordinary = [], pinned = [];
     for (const item of items) {
       const id = location(item);
-      if (id) add(id,item); else ordinary.push(item);
+      if (id) add(id,item); else if (item.pinnedAt) pinned.push(item); else ordinary.push(item);
     }
     const currentId = activeId?.() || '';
     for (const folder of catalog.folders) {
@@ -229,12 +416,24 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
           if (at >= (limits.get(key) || batchSize)) limits.set(key, (Math.floor(at / batchSize) + 1) * batchSize);
         }
       }
-      fragment.append(group({key,label:folderName(folder),glyph:'folder',count:rows.length,onEdit:folder.id === catalog.defaultFolderId ? null : ()=>folderDialog({folder}),
+      fragment.append(group({key,label:folderName(folder),glyph:'folder',count:rows.length,folder,
         onOpen:body=>appendRows(body,rows,key,makeRow),onDrop:item=>edit({action:'move',id:folder.id,sessions:keys(item)})}));
     }
+    if (pinned.length) {
+      const section = document.createElement('section');
+      section.append(caption(rt('置顶','Pinned','固定済み')));
+      appendRows(section,pinned,'pinned',makeRow);
+      fragment.append(section);
+    }
+    const hasProjects = projectOf && items.some(item=>(item.stages || [item]).some(stage=>matchesStage(stage) && projectOf(stage)));
+    if (hasProjects) fragment.append(projectSection(items,makeRow));
+    if (ordinary.length && (items.length !== ordinary.length || hasProjects)) fragment.append(caption(rt('最近','Recent','最近')));
     return ordinary;
   }
-  return { sync, toolbar, layout, mode:()=>mode, choose:item=>folderDialog({item}) };
+  function refreshProjects() {
+    document.querySelector('#list > [data-group-key="projects"]')?.refreshProjects();
+  }
+  return { sync, toolbar, layout, refreshProjects, mode:()=>mode, choose:item=>folderDialog({item}) };
 }
 
 // Recent visits are scoped to this browser tab. Advance the cursor before starting
