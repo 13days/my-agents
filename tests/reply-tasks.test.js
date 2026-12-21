@@ -194,7 +194,7 @@ test('one click reveals only the monitors launched in this reply, including late
   const group=page.locator('.reply-monitors');
   assert.equal(await group.count(),1);
   assert.equal(await page.locator('article').last().locator('.reply-work').count(),0);
-  assert.equal(await page.locator('.reply-tasks > summary span').first().textContent(),'子任务 1');
+  assert.equal(await page.locator('.reply-tasks > summary span').first().textContent(),'子 Agent 1');
   assert.equal(await group.locator('button').count(),0);
   await group.locator('summary').tap();
   await page.waitForFunction(()=>document.querySelector('.reply-monitors').innerText.includes('预计到期'));

@@ -146,12 +146,17 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
   await send('done',{finalText:'最终答复'});
   await row.waitFor({state:'detached'});
   assert.equal(await page.locator('.assistant .chat-message-body').innerText(),'最终答复');
-  const summary = page.locator('.reply-tasks > summary');
+  const summary = page.locator('.reply-commands > summary');
+  assert.equal(await page.locator('.reply-tasks').count(),0);
+  assert.match(await summary.innerText(),/后台命令.*3/);
   assert.match(await summary.innerText(),/2 执行中/);
   assert.match(await summary.innerText(),/1 失败/);
   assert.doesNotMatch(await summary.innerText(),/private/);
   await taskStatus('d','completed');
-  assert.match(await summary.innerText(),/检查部署/);
+  assert.match(await summary.innerText(),/1 执行中/);
+  await summary.tap();
+  await page.locator('.reply-commands details').first().waitFor();
+  assert.match(await page.locator('.reply-commands').innerText(),/检查部署/);
   await taskStatus('c','completed');
   assert.doesNotMatch(await summary.innerText(),/执行中/);
   await page.evaluate(()=>appendChatMessage(document.querySelector('#chat-messages').firstElementChild,'assistant','',
@@ -213,13 +218,16 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
     window.flushed=true;
   });
   await reply.waitFor();
-  assert.match(await reply.innerText(),/^initial\s+extra$/);
+  assert.match(await visibleAnswer(page),/^initial\s+extra$/);
   await page.waitForFunction(()=>chatView.followRevision==='latest');
   assert.match(await page.locator('.assistant .chat-message-meta').innerText(),/1分10秒/);
   assert.equal(await page.locator('.chat-tool').count(),2);
-  assert.match(await page.locator('.reply-tasks > summary').innerText(),/执行中/);
+  assert.match(await page.locator('.reply-commands > summary').innerText(),/执行中/);
   await page.evaluate(()=>pushData('status',{kind:'background_task',id:'work',toolId:'a',state:'completed'}));
-  await page.waitForFunction(()=>document.querySelector('.reply-tasks > summary')?.innerText.includes('已完成'));
+  await page.waitForFunction(()=>document.querySelector('.reply-commands')?.dataset.state==='completed');
+  await page.locator('.reply-commands > summary').tap();
+  await page.locator('.reply-commands details').first().waitFor();
+  assert.match(await page.locator('.reply-commands > summary').innerText(),/已完成/);
   assert.equal(await reply.count(),1);
   assert.deepEqual(errors,[]);
 });
@@ -359,10 +367,10 @@ test('mobile: Codex task details show elapsed time and final output, without exp
   const start=Date.now()-6500;
   const task=(key,state,extra={})=>send('status',{kind:'codex_task',task:{key,id:key,kind:'background',state,startedAt:start,name:'private build command',...extra}});
   await task('one','running');await task('two','completed',{durationMs:2000});
-  const group=page.locator('.reply-tasks'),summary=group.locator(':scope > summary');
+  const group=page.locator('.reply-commands'),summary=group.locator(':scope > summary');
   assert.equal(await group.count(),1);
   assert.match(await summary.innerText(),/1 执行中/);
-  assert.match(await summary.innerText(),/1 已完成/);
+  assert.equal(await page.locator('.reply-tasks').count(),0);
   assert.doesNotMatch(await summary.innerText(),/private/);
   for (const skin of ['paper','dark','light','glass']) {
     await page.evaluate(skin=>applyTheme(skin),skin);
@@ -370,6 +378,7 @@ test('mobile: Codex task details show elapsed time and final output, without exp
     assert.ok(await summary.evaluate(el=>el.clientHeight<96),'task counts must not wrap character by character');
   }
   await summary.tap();
+  assert.match(await summary.innerText(),/1 已完成/);
   const first=group.locator('details').first();
   assert.match(await first.innerText(),/[6-9]s/);
   await first.locator('summary').tap();
@@ -398,4 +407,81 @@ test('Codex transcript refresh keeps the exact live command through a change of 
     return [linked,row.tools[0].task.name,row.tools[0].task.state,row.subtasks[0].state];
   });
   assert.deepEqual(result,[true,'run tests','failed','completed']);
+});
+
+test('command-only history stays by the tool trace and never counts shells as agents', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const {page,errors}=await openLiveTurn(t,'codex');
+  await page.evaluate(()=>{
+    const subtasks=Array.from({length:28},(_,i)=>({
+      key:'cmd'+i,id:'shell:'+(i+1),kind:'background',state:i<26?'completed':'failed',
+      name:'export TMP_DIR=/private/folder SOME_KEY=hidden\nnode --test test-'+i,
+      detail:'result '+i,durationMs:4500,exitCode:i<26?0:1
+    }));
+    const tools=[{id:'exec',name:'exec',state:'done',input:{}}];
+    appendChatMessage(document.querySelector('#chat-messages').firstElementChild,'assistant','完成',{role:'assistant',tools,subtasks},'codex',true);
+  });
+  const article=page.locator('.chat-message.assistant').last();
+  const commands=article.locator('.chat-tool-trace + .reply-commands');
+  assert.equal(await article.locator('.reply-tasks').count(),0);
+  assert.equal(await commands.count(),1);
+  const header=commands.locator(':scope > summary');
+  await header.scrollIntoViewIfNeeded();
+  await header.waitFor();
+  assert.match(await header.innerText(),/后台命令.*28/);
+  assert.ok(await header.locator(':scope > span').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'show the complete command count');
+  assert.equal(await header.locator('small').isVisible(),false);
+  assert.doesNotMatch(await header.innerText(),/子 Agent|hidden/);
+  assert.equal(await commands.locator('details').count(),0);
+  await header.press('Enter');
+  await commands.locator('details').first().waitFor();
+  assert.equal(await commands.locator('details').count(),28);
+  assert.match(await header.innerText(),/26 已完成/);
+  assert.match(await header.innerText(),/2 失败/);
+  assert.doesNotMatch(await commands.innerText(),/export|hidden/);
+  const list=commands.locator(':scope > div');
+  assert.ok(await list.evaluate(e=>e.scrollHeight>e.clientHeight && e.scrollWidth<=e.clientWidth+1));
+  await commands.locator('details summary').last().tap();
+  assert.match(await commands.locator('details').last().innerText(),/result 27/);
+  assert.equal(await article.locator('.chat-tool-trace').evaluate(e=>e.open),false);
+  assert.deepEqual(errors,[]);
+});
+
+test('live agent and background states stay independent in either source and language', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,send,errors}=await openLiveTurn(t,'codex');
+  const update=(kind,state)=>send('status',{kind:'codex_task',task:{key:kind,id:kind,kind,state,name:kind==='agent'?'检查文档':'private command',startedAt:Date.now()-3000}});
+  await update('background','running');
+  await send('tool',{id:'a',name:'exec',input:{}});
+  await update('agent','running');
+  const agent=page.locator('.reply-tasks'), cmd=page.locator('.reply-commands');
+  await agent.locator('summary').first().waitFor();
+  assert.match(await agent.innerText(),/子 Agent 1/);
+  assert.match(await agent.innerText(),/检查文档/);
+  assert.match(await cmd.innerText(),/后台命令.*1/);
+  assert.ok(await cmd.locator(':scope > summary > span').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  assert.equal(await page.locator('.chat-tool-trace + .reply-commands + .chat-message-body').count(),1);
+  await agent.locator('summary').first().tap();
+  await update('background','failed');
+  assert.equal(await cmd.getAttribute('data-state'),'failed');
+  assert.equal(await agent.getAttribute('data-state'),'running');
+  assert.doesNotMatch(await agent.innerText(),/失败|private|后台命令/);
+  await cmd.locator('summary').first().tap();
+  await update('agent','completed');
+  assert.equal(await agent.getAttribute('data-state'),'completed');
+  assert.equal(await cmd.getAttribute('data-state'),'failed');
+  assert.ok(await agent.evaluate(e=>e.open));
+  await page.evaluate(()=>{
+    const turn=chatView.run.turns.get('first');
+    ChatInsights.replyTasks(turn.node,turn.answer,chatView,(_,en)=>en);
+  });
+  assert.match(await agent.innerText(),/Subagents? 1/);
+  assert.match(await cmd.innerText(),/Background commands/);
+  await page.evaluate(()=>{
+    const turn=chatView.run.turns.get('first');
+    document.documentElement.style.fontSize='24px';
+    for(const group of turn.article.querySelectorAll('.reply-activity')) group.style.width='224px';
+    ChatInsights.replyTasks(turn.node,turn.answer,chatView,(_zh,_en,ja)=>ja);
+  });
+  assert.match(await cmd.innerText(),/バックグラウンドコマンド/);
+  for(const group of [cmd,agent]) assert.ok(await group.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'narrow split with large text');
+  assert.deepEqual(errors,[]);
 });

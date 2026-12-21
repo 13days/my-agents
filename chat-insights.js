@@ -77,24 +77,37 @@
   function tickTasks(box) {
     if (!box) return;
     const now = Date.now();
-    for (const clock of box.querySelectorAll('.reply-tasks[open] time[data-start]')) {
+    for (const clock of box.querySelectorAll('.reply-activity[open] time[data-start]')) {
       const next = taskElapsed(now - Number(clock.dataset.start));
       if (next !== clock.textContent) clock.textContent = next;
     }
+  }
+  // Keep shell setup, paths and arguments inside the individual disclosure.
+  function commandLabel(tool, task, tr) {
+    const description = text(tool?.input?.description);
+    if (description) return description;
+    const source = text(tool?.input?.command || tool?.input?.cmd || task.name);
+    const line = source.split(/\r?\n|&&|;/).map(s=>s.trim()).find(s=>s && !/^(?:export|set|cd|unset)\b/.test(s));
+    const program = line?.match(/^([a-zA-Z][\w.+-]{0,31})(?=\s|$)/)?.[1];
+    return program || tr('命令','Command','コマンド');
   }
   function replyTasks(body, message, view, tr) {
     const article = body.parentElement;
     if (!article || !view || message.role !== 'assistant') return;
     if (!message.tools?.length && !message.subtasks?.length) return;
-    const rows = [], monitors = [];
-    for (const tool of message.tools || []) {
-      const task = tool.task || globalThis.ConversationState?.replyTasks?.fromTool(tool);
-      if (task?.kind === 'monitor') monitors.push({task,tool});
-      else if (task) rows.push({ task, tool });
+    const agents = [], commands = [], monitors = [];
+    // A returned shell session can be independent or attached to its tool.
+    // Never infer a worker from a command name, outcome or running time.
+    function collect(task,tool) {
+      if (!task) return;
+      if (task.kind === 'agent') agents.push({task,tool});
+      else if (task.kind === 'background') commands.push({task,tool});
+      else if (task.kind === 'monitor') monitors.push({task,tool});
     }
-    for (const task of message.subtasks || []) rows.push({ task });
+    for (const tool of message.tools || []) collect(tool.task || globalThis.ConversationState?.replyTasks?.fromTool(tool),tool);
+    for (const task of message.subtasks || []) collect(task);
     const plan = message.tools?.find(t => t.state === 'done' && planTools.has(t.name));
-    if (!rows.length && !monitors.length && !plan) return;
+    if (!agents.length && !commands.length && !monitors.length && !plan) return;
     if (!openPanels.has(view)) openPanels.set(view, new Set());
     const expanded = openPanels.get(view);
     const label = state => tr(...(Object.hasOwn(labels,state) ? labels[state] : labels.unknown));
@@ -114,7 +127,7 @@
         group.append(summary,el('div'));
         remember(group, cls + ':' + key);
         group.addEventListener('toggle', () => { if (group.open) group.draw(); });
-        article.append(group);
+        article.insertBefore(group,cls === 'reply-commands' ? body : null);
       }
       group.firstElementChild.firstElementChild.textContent = title;
       return group;
@@ -165,83 +178,89 @@
       };
       panel.refresh();
     }
-    if (!rows.length) return;
-    const title = tr('子任务','Subtasks','サブタスク');
-    const background = tr('后台命令','Background command','バックグラウンドコマンド');
-    const shellLabel = task => background + (/^shell:\d+$/.test(task.id) ? ' #'+task.id.slice(6) : '');
-    const group = section('reply-tasks',rows[0].task.key,title+' '+rows.length);
-    // Only the current subscription can vouch for live progress. History
-    // and launch receipts alone cannot distinguish a slow task from a lost result.
-    const run = view.run, live = run && !run.subscriptionClosed && !run.stopped && !run.ended && !run.reconnecting;
-    const original = run?.turns?.get(message.messageId)?.answer === message;
-    const states = rows.map(({task}) => {
-      const linked = original || run?.taskBodies?.has(task);
-      if (linked) run.taskBodies?.set(task,body);
-      if (task.state === 'running' && live && linked) return 'running';
-      return ['started','receipt','running'].includes(task.state) ? 'unconfirmed' : task.state;
-    });
-    const active = states.lastIndexOf('running');
-    const summary = group.firstElementChild;
-    let preview = summary.querySelector('.reply-task-preview');
-    if (active >= 0) {
-      // Raw task.name may contain a full command or prompt. Only expose a
-      // display name outside the disclosure.
-      const names = rows.filter((_,i)=>states[i]==='running').reverse().map(({task,tool}) =>
-        text(tool?.input?.description || tool?.input?.task_name || tool?.input?.name || (!tool && (task.kind === 'background' ? shellLabel(task) : task.name))) || tool?.name || title);
-      if (!preview) {
-        preview = el('span'); preview.className = 'reply-task-preview';
-        summary.insertBefore(preview,summary.lastElementChild);
-      }
-      preview.textContent = names.slice(0,2).join(' · ');
-    } else preview?.remove();
-    summarize(group,states,label);
-    const list = group.lastElementChild;
-    const draw = () => {
-      if (!group.open) return;
-      rows.forEach(({task,tool},i) => {
-        let row = list.children[i];
-        if (!row || row.dataset.key !== task.key) {
-          const next = el('details'); next.dataset.key = task.key;
-          const heading = el('summary');
-          heading.append(el('span'),el('small'));
-          heading.lastElementChild.append(el('time'),el('span'));
-          next.append(heading,el('div'));
-          remember(next,'task:' + task.key);
-          if (row) row.replaceWith(next); else list.append(next);
-          row = next;
-        }
-        row.dataset.state = states[i];
-        const heading = row.firstElementChild;
-        const shell = task.kind === 'background' && !tool;
-        heading.firstElementChild.textContent = task.name || (shell ? shellLabel(task) : title);
-        const clock = heading.lastElementChild.firstElementChild;
-        const start = taskTime(task.startedAt), liveClock = states[i] === 'running' && Number.isFinite(start);
-        const finished = ['completed','failed','interrupted','cancelled','timed_out'].includes(states[i]);
-        if (liveClock) clock.dataset.start = start;
-        else delete clock.dataset.start;
-        clock.textContent = liveClock ? taskElapsed(Date.now()-start)
-          : finished ? taskElapsed(task.durationMs ?? (taskTime(task.updatedAt)-start)) : '';
-        heading.lastElementChild.lastElementChild.textContent = states[i] === 'unconfirmed'
-          ? tr('已启动，状态待确认','Started, status unconfirmed','起動済み・状態未確認') : label(states[i]);
-        const info = row.lastElementChild;
-        const kind = task.kind === 'agent' ? tr('子 Agent','Agent','子エージェント')
-          : tr('后台任务','Background task','バックグラウンドタスク');
-        const timestamp = task.updatedAt || task.startedAt;
-        const time = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
-        const count = task.toolCount && tr(`${task.toolCount} 次工具调用`,`${task.toolCount} tool calls`,`ツール ${task.toolCount} 回`);
-        const code = Number.isInteger(task.exitCode) && tr('退出码','Exit code','終了コード') + ' ' + task.exitCode;
-        const meta = [kind,tool?.input?.subagent_type,task.model,count,code,Number.isFinite(time) && new Date(time).toLocaleTimeString()].filter(Boolean);
-        const output = Array.isArray(tool?.output) ? tool.output.find(b=>b?.type === 'text')?.text : tool?.output;
-        const request = tool?.input?.prompt || tool?.input?.message || tool?.input?.content || tool?.input?.command || tool?.input?.cmd;
-        const result = task.detail || (['completed','failed'].includes(states[i]) && output);
-        const lines = [meta.join(' · '), request !== task.name && request, result, task.id].filter(x=>typeof x === 'string' && x);
-        const content = lines.map(line=>line.length > 1600 ? line.slice(0,1600)+'…' : line).join('\n');
-        if (info.textContent !== content) info.textContent = content;
+    if (commands.length) {
+      const n = commands.length;
+      renderActivity(commands,'reply-commands',tr(`后台命令（${n}）`,`Background commands (${n})`,`バックグラウンドコマンド（${n}）`));
+    }
+    if (agents.length) renderActivity(agents,'reply-tasks',tr('子 Agent','Subagents','サブエージェント'));
+
+    function renderActivity(rows,cls,title) {
+      const shell = cls === 'reply-commands';
+      const group = section(cls,rows[0].task.key,shell ? title : title+' '+rows.length);
+      group.classList.add('reply-activity');
+      // Only the current subscription can vouch for live progress. History
+      // and launch receipts alone cannot distinguish a slow task from a lost result.
+      const run = view.run, live = run && !run.subscriptionClosed && !run.stopped && !run.ended && !run.reconnecting;
+      const original = run?.turns?.get(message.messageId)?.answer === message;
+      const states = rows.map(({task}) => {
+        const linked = original || run?.taskBodies?.has(task);
+        if (linked) run.taskBodies?.set(task,body);
+        if (task.state === 'running' && live && linked) return 'running';
+        return ['started','receipt','running'].includes(task.state) ? 'unconfirmed' : task.state;
       });
-      while (list.children.length > rows.length) list.lastElementChild.remove();
-    };
-    group.draw = draw;
-    draw();
+      const active = states.lastIndexOf('running');
+      const summary = group.firstElementChild;
+      let preview = summary.querySelector('.reply-task-preview');
+      if (!shell && active >= 0) {
+        // Raw task.name may contain a full command or prompt. Only expose a
+        // display name outside the disclosure.
+        const names = rows.filter((_,i)=>states[i]==='running').reverse().map(({task,tool}) =>
+          text(tool?.input?.description || tool?.input?.task_name || tool?.input?.name || (!tool && task.name)) || tool?.name || title);
+        if (!preview) {
+          preview = el('span'); preview.className = 'reply-task-preview';
+          summary.insertBefore(preview,summary.lastElementChild);
+        }
+        preview.textContent = names.slice(0,2).join(' · ');
+      } else preview?.remove();
+      summarize(group,states,label);
+      const list = group.lastElementChild;
+      const draw = () => {
+        if (!group.open) return;
+        rows.forEach(({task,tool},i) => {
+          let row = list.children[i];
+          if (!row || row.dataset.key !== task.key) {
+            const next = el('details'); next.dataset.key = task.key;
+            const heading = el('summary');
+            heading.append(el('span'),el('small'));
+            heading.lastElementChild.append(el('time'),el('span'));
+            next.append(heading,el('div'));
+            remember(next,cls + ':item:' + task.key);
+            if (row) row.replaceWith(next); else list.append(next);
+            row = next;
+          }
+          row.dataset.state = states[i];
+          const heading = row.firstElementChild;
+          heading.firstElementChild.textContent = shell ? commandLabel(tool,task,tr) : task.name || title;
+          const clock = heading.lastElementChild.firstElementChild;
+          const start = taskTime(task.startedAt), liveClock = states[i] === 'running' && Number.isFinite(start);
+          const finished = ['completed','failed','interrupted','cancelled','timed_out'].includes(states[i]);
+          if (liveClock) clock.dataset.start = start;
+          else delete clock.dataset.start;
+          clock.textContent = liveClock ? taskElapsed(Date.now()-start)
+            : finished ? taskElapsed(task.durationMs ?? (taskTime(task.updatedAt)-start)) : '';
+          heading.lastElementChild.lastElementChild.textContent = states[i] === 'unconfirmed'
+            ? tr('已启动，状态待确认','Started, status unconfirmed','起動済み・状態未確認') : label(states[i]);
+          const info = row.lastElementChild;
+          const kind = shell ? tr('后台命令','Background command','バックグラウンドコマンド')
+            : tr('子 Agent','Subagent','サブエージェント');
+          const timestamp = task.updatedAt || task.startedAt;
+          const time = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
+          const count = task.toolCount && tr(`${task.toolCount} 次工具调用`,`${task.toolCount} tool calls`,`ツール ${task.toolCount} 回`);
+          const code = Number.isInteger(task.exitCode) && tr('退出码','Exit code','終了コード') + ' ' + task.exitCode;
+          const meta = [kind,tool?.input?.subagent_type,task.model,count,code,Number.isFinite(time) && new Date(time).toLocaleTimeString()].filter(Boolean);
+          const output = Array.isArray(tool?.output) ? tool.output.find(b=>b?.type === 'text')?.text : tool?.output;
+          const request = tool?.input?.prompt || tool?.input?.message || tool?.input?.content || tool?.input?.command || tool?.input?.cmd;
+          const result = task.detail || (['completed','failed'].includes(states[i]) && output);
+          const instruction = shell ? request || task.name : request !== task.name && request;
+          const lines = [meta.join(' · '), instruction, result, task.id].filter(x=>typeof x === 'string' && x);
+          const content = lines.map(line=>line.length > 1600 ? line.slice(0,1600)+'…' : line).join('\n');
+          if (info.textContent !== content) info.textContent = content;
+        });
+        while (list.children.length > rows.length) list.lastElementChild.remove();
+      };
+      group.draw = draw;
+      draw();
+    }
   }
   function monitorState(row, now = Date.now()) {
     return row.state === 'started' && row.expiresAt && row.expiresAt <= now ? 'deadline_passed' : row.state;
@@ -249,7 +268,7 @@
   function summarize(group,states,label) {
     const counts = new Map();
     for (const state of states) counts.set(state,(counts.get(state) || 0)+1);
-    const live = group.classList.contains('reply-tasks') && counts.has('running');
+    const live = group.classList.contains('reply-activity') && counts.has('running');
     const entries = [...counts];
     if (live) entries.sort(([a],[b])=>Number(b==='running')-Number(a==='running'));
     group.firstElementChild.lastElementChild.replaceChildren(...entries.map(([state,n]) => {

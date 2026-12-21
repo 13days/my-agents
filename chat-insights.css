@@ -55,12 +55,12 @@
 /* Show live work even when earlier siblings failed. */
 /* An inline-size query container has no intrinsic width. In a short reply the
    activity label alone would otherwise size the entire task list. */
-.chat-transcript > .chat-message.assistant:has(> .reply-tasks) { inline-size:100%; }
-.reply-tasks > summary > .reply-task-preview { flex:1 1 4rem; font-weight:400; color:var(--muted); }
-.reply-tasks > summary [data-state=running] { color:var(--text); font-weight:550; }
-.reply-tasks > summary [data-state=failed] { color:var(--danger); }
-.reply-tasks[data-state=running] > summary::before,
-.reply-tasks details[data-state=running] > summary::before {
+.chat-transcript > .chat-message.assistant:has(> .reply-activity) { inline-size:100%; }
+.reply-activity > summary > .reply-task-preview { flex:1 1 4rem; font-weight:400; color:var(--muted); }
+.reply-activity > summary [data-state=running] { color:var(--text); font-weight:550; }
+.reply-activity > summary [data-state=failed] { color:var(--danger); }
+.reply-activity[data-state=running] > summary::before,
+.reply-activity details[data-state=running] > summary::before {
   animation:reply-task-pulse 1.8s ease-out infinite;
 }
 @keyframes reply-task-pulse {
@@ -68,8 +68,8 @@
   75%,to { box-shadow:0 0 0 5px transparent; }
 }
 @media (prefers-reduced-motion:reduce) {
-  .reply-tasks[data-state=running] > summary::before,
-  .reply-tasks details[data-state=running] > summary::before { animation:none; }
+  .reply-activity[data-state=running] > summary::before,
+  .reply-activity details[data-state=running] > summary::before { animation:none; }
 }
 .reply-tasks[data-state=running] { container-type:inline-size; }
 @container (max-width: 30rem) {
@@ -81,8 +81,33 @@
   }
   .reply-tasks[data-state=running] > summary > small { max-width:100%; }
 }
-.reply-tasks details summary small { display:flex; flex-wrap:wrap; justify-content:flex-end; column-gap:.5rem; }
-.reply-tasks details time { font-variant-numeric:tabular-nums; }
-.reply-tasks details time:empty { display:none; }
-.reply-tasks details[data-state=running] summary small > span { color:var(--text); }
-.reply-tasks details[data-state=failed] summary small > span { color:var(--danger); }
+.reply-activity details summary small { display:flex; flex-wrap:wrap; justify-content:flex-end; column-gap:.5rem; }
+.reply-activity details time { font-variant-numeric:tabular-nums; }
+.reply-activity details time:empty { display:none; }
+.reply-activity details[data-state=running] summary small > span { color:var(--text); }
+.reply-activity details[data-state=failed] summary small > span { color:var(--danger); }
+
+/* Keep commands beside the tool trace. Each disclosure opens independently. */
+.reply-commands { margin:0; border:0; padding:0; }
+.reply-commands > summary {
+  display:list-item; list-style:revert; min-height:0; font-size:.75rem; padding:3px 0;
+  color:var(--muted); overflow-wrap:anywhere;
+}
+.reply-commands > summary::-webkit-details-marker { display:revert; }
+.reply-commands > summary > span { color:inherit; font-weight:400; white-space:normal; overflow:visible; }
+.reply-commands > summary > small { display:inline-flex; max-width:calc(100% - .35em); justify-content:start; margin-inline-start:.35em; }
+.reply-commands:not([open]):not([data-state=running]) > summary > small { display:none; }
+.reply-commands > summary::after, .reply-commands:not([data-state=running]) > summary::before { display:none; }
+.reply-commands[data-state=running] > summary::before { display:inline-block; margin-inline-end:.4rem; vertical-align:middle; }
+@media (pointer:coarse) {
+  .reply-commands > summary, .chat-tool-trace:has(+ .reply-commands) > summary { padding-block:max(3px,calc(22px - .5625rem)); }
+}
+.reply-commands > div { counter-reset:command; max-height:min(42vh,24rem); overflow:auto; overscroll-behavior:contain; }
+.reply-commands details { counter-increment:command; }
+.reply-commands details summary > span::before {
+  content:counter(command,decimal-leading-zero); font-variant-numeric:tabular-nums;
+  margin-inline-end:.55rem; color:var(--muted);
+}
+.chat-tool-trace:not([open]):has(+ .reply-commands:not([open])),
+.chat-tool-trace:not([open]) + .reply-commands:not([open]) { display:inline-block; vertical-align:middle; max-width:100%; }
+.chat-tool-trace:not([open]):has(+ .reply-commands:not([open])) { margin-inline-end:1rem; }

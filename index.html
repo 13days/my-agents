@@ -6304,7 +6304,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
   function refreshLiveTasks() {
     for (const owner of run.turns.values()) {
       for (const body of taskBodies(owner)) {
-        if (body.parentElement.querySelector('.reply-tasks')) globalThis.ChatInsights?.replyTasks(body,body === owner.node ? owner.answer : body.timing,v,rt);
+        if (body.parentElement.querySelector('.reply-activity')) globalThis.ChatInsights?.replyTasks(body,body === owner.node ? owner.answer : body.timing,v,rt);
       }
     }
   }
@@ -6530,7 +6530,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         const phase = active.upstreamWait ? '等待模型响应' : run.taskState.phase;
         active.phaseCopy = [phase, ...ConversationState.labels(phase)];
         active.label.textContent = active.phase;
-        if (['native_background','native_summary'].includes(payload.kind) && active.article.querySelector('.reply-tasks, .reply-monitors')) {
+        if (['native_background','native_summary'].includes(payload.kind) && active.article.querySelector('.reply-activity, .reply-monitors')) {
           updateChatSendState(v); updateStatus(); return;
         }
         const retry = payload.kind === 'upstream_retry' || payload.kind === 'connection_retry' || ConversationState.connectionRetry(payload.warning) || /^(上游返回 \d{3}|上游请求失败|Codex 账号「.*」返回 HTTP \d{3})/.test(payload.warning || '');
@@ -6825,7 +6825,7 @@ function paintChatTool(body, tool) {
     trace = document.createElement('details'); trace.className = 'chat-tool-trace';
     const summary = document.createElement('summary'), badge = document.createElement('span');
     badge.className = 'chat-tool-model'; summary.append(document.createTextNode(''), badge);
-    trace.append(summary); trace.tools = new Map(); trace.models = new Map(); article.insertBefore(trace, body);
+    trace.append(summary); trace.tools = new Map(); trace.models = new Map(); article.insertBefore(trace, article.querySelector(':scope > .reply-commands') || body);
   }
   let detail = trace.tools.get(tool.id || tool);
   if (!detail) {
