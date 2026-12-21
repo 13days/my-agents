@@ -61,15 +61,16 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     if (member && member.mode === undefined && !member.route) return member.key;
   };
 
-  function invite({ sessionId, title, role, origin:address, mode = 'direct' }) {
+  function invite({ sessionId, title, role, origin:address, mode = 'direct', guestPort }) {
     if (!roles.includes(role) || !['direct','relay'].includes(mode)) throw invalid();
     const connection = mode === 'relay' ? relay.invitation(address) : {};
     const target = sessions.bind(sessionId);
     const id = crypto.randomBytes(16).toString('hex'), key = crypto.randomBytes(32).toString('base64url');
     const code = invites.encodeInvite({ id, key, origin:address || origin(), ...connection });
+    const link = direct.shareLink(code, guestPort);
     const expiresAt = now() + TEN_MINUTES;
-    save({ id, key, target, ...connection, title:label(title || '协作会话', 100), role, state:'invited', expiresAt, requests:[] });
-    return { code, id, expiresAt };
+    save({ id, key, target, ...connection, title:label(title || '分享的会话', 100), role, state:'invited', expiresAt, requests:[] });
+    return { link, code, id, expiresAt };
   }
   function approve({ id, check }) {
     const member = hosted(id);

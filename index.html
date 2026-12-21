@@ -2,6 +2,17 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<script type="text/javascript">
+// Remove even malformed share fragments before loading panel resources. Never persist them.
+function takeShareFragment() {
+  const prefix = '#share/';
+  if (!location.hash.startsWith(prefix)) return;
+  const hash = location.hash;
+  history.replaceState(history.state, '', location.href.split('#')[0]);
+  if (window === window.top) return hash.length <= 1024 + prefix.length ? hash.slice(prefix.length) : '';
+}
+let initialShare = takeShareFragment();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>my-agents</title>
 <link rel="icon" type="image/png" sizes="256x256" href="/assets/my-agents.png?v=b892636c45">
@@ -3247,8 +3258,8 @@ const panelCopy = {
   hideSource: ['收起源码', 'Hide source', 'ソースを閉じる'],
   engine: ['引擎', 'Engine', 'エンジン'],
   sessionActions: ['更多操作', 'More actions', 'その他の操作'],
-  collaboration: ['协作会话', 'Shared chats', '共同作業'],
-  inviteSession: ['邀请协作', 'Invite to collaborate', '共同作業に招待'],
+  collaboration: ['分享', 'Share', '共有'],
+  inviteSession: ['分享', 'Share', '共有'],
   appearance: ['外观', 'Appearance', '外観'],
   appearanceHint: ['主题、背景、字号与语言', 'Theme, wallpaper, text size and language', 'テーマ、背景、文字サイズ、言語'],
   details: ['详情', 'Details', '詳細'],
@@ -8383,7 +8394,9 @@ function inviteSession(id, row) {
 $('#chat-toolbar').addEventListener('click', e => { if (e.target.closest('#chat-invite')) inviteSession(chatView.sessionId); });
 const collaboration = splitFrame ? parent.collaborationView : (window.collaborationView = createCollaboration({
   api, tr:rt, session:collaborationSession, newId:ConversationState.createChatId, notify:toast,
+  copy:copyText, initialShare, takeShareFragment,
 }));
+initialShare = undefined;
 
 // Paint the navigation before any network request can hold up the first frame.
 installPanelSelects();

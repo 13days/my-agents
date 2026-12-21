@@ -9,7 +9,7 @@ function feishuHelp(engineIds, { detailed = true, copy = zh => zh } = {}) {
       ['/switch', text('按列表序号、ID 前缀或名称切换。', 'Switch by list number, ID prefix or name.', '一覧の番号、ID の先頭、名前で切り替えます。'), true],
       ['/projects', text('从已有项目中选择工作目录。', 'Choose a project directory.', '既存のプロジェクトから作業ディレクトリを選びます。'), true],
       ['/history', text('查看最近的对话。', 'Read recent messages.', '最近の会話を表示します。'), true],
-      ['/collab', text('主人私聊打开协作管理；/分享会话 定位当前会话，/加入协作 打开加入页。不要发送邀请码。', 'Owner DM: open shared chats. Use /分享会话 for the current chat or /加入协作 to join. Do not send codes here.', '所有者の個人チャットから共同作業を開きます。/分享会话 で共有、/加入协作 で参加。招待コードは送らないでください。'), true],
+      ['/分享', text('主人私聊打开当前会话的分享页；/collab 管理分享。请勿发送分享链接。', 'Owner DM: open Share for this chat. Use /collab to manage shares. Never send share links here.', '所有者の個人チャットで現在の会話の共有画面を開きます。管理は /collab。共有リンクは送らないでください。'), true],
       ['/rename', text('后接新名称，为当前会话命名。', 'Append a name to rename the current session.', '新しい名前を続けて入力すると会話名を変更します。'), true],
     ]],
     [text('任务执行中', 'While a task runs', 'タスクの実行中'), [

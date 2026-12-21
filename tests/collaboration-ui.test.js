@@ -8,6 +8,7 @@ const { files, webChange } = require('../http/web-assets');
 const root = path.resolve(__dirname, '..');
 const html = loadPanelThemes(path.join(root, 'themes')).render(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const code = 'ma-collab-v1.fake_only', origin = 'http://10.1.2.3:8888', check = '09AF1234';
+const link = 'http://127.0.0.1:4321/#share/' + code;
 const relayOrigin = 'wss://relay.example.com', newOrigin = 'wss://' + 'next-'.repeat(9) + 'relay.example.com:8443';
 const token = 'test_only-'.repeat(4);
 const injected = '<img src=x onerror="window.injected=true">[open](https://invalid.test/)';
@@ -107,22 +108,77 @@ test('browser: the owner reviews the exact original-AI input per request, approv
   assert.ok(await nav.evaluate(n => n === document.activeElement));
 });
 
+test('点开分享链接先展示真实来源，清理地址；刷新、关闭、切换和无效片段不申请加入', options, async t => {
+  let reply;
+  const delayed = new Promise(resolve => { reply = resolve; });
+  const {page,dialog,requests} = await fixture(t,{hash:'#share/'+code,width:320,touch:true,handle({action,body}) {
+    if (action === 'inspect') return body.code === code ? {origin:newOrigin,mode:'relay'} : delayed;
+  }});
+  await page.evaluate(() => { applyTheme('orca'); applyFontScale(150); });
+  await dialog.getByText(newOrigin, {exact:true}).waitFor();
+  assert.match(await dialog.innerText(),/元数据/);
+  assert.ok(await dialog.evaluate(n => n.querySelector('.collab-scroll').scrollWidth <= n.clientWidth+1));
+  assert.equal(await dialog.locator('textarea').count(),0);
+  assert.equal(await page.evaluate(secret => [location.href,JSON.stringify(history.state),JSON.stringify(localStorage),JSON.stringify(sessionStorage),document.body.innerHTML].some(s => s.includes(secret)),code),false);
+  await page.reload();
+  assert.equal(await dialog.count(),0);
+  assert.deepEqual(requests('inspect'),[{code}]);
+  const pending = page.waitForRequest(r => r.url().includes('/collaboration/inspect'));
+  await page.evaluate(() => { location.hash = '#share/ma-collab-v1.later'; });
+  await pending;
+  await page.evaluate(() => { location.hash = '#share/bad-secret'; });
+  await dialog.getByText(/分享链接无效/).waitFor();
+  reply({origin});
+  await page.keyboard.press('Escape');
+  await page.locator('#mobile-nav-open').tap();
+  await button(page,'分享').tap();
+  assert.equal(await dialog.getByLabel('分享链接',{exact:true}).inputValue(),'');
+  assert.equal(new URL(page.url()).hash,'');
+  assert.ok(!page.url().includes('bad-secret'));
+  assert.deepEqual(requests('inspect'),[{code},{code:'ma-collab-v1.later'}]);
+  assert.deepEqual(requests('join'),[]);
+  assert.equal(await button(dialog,'确认加入').count(),0);
+});
+
+test('分享加入可就地更正名字；申请回执未知时不重发', options, async t => {
+  const {page, dialog, requests} = await fixture(t, {hash:'#share/'+code, handle({action,body}) {
+    if (action === 'inspect') return {origin};
+    if (action === 'join') return body.name === 'Lin' ? 'offline' : {error:'名字无效'};
+  }});
+  const input = dialog.getByLabel('你的名字'), join = button(dialog,'确认加入');
+  assert.equal(await input.inputValue(), '访客');
+  for (const bad of ['[Lin]', 'Lin\u202e']) {
+    await input.fill(bad);
+    await join.click();
+    assert.deepEqual(requests('join'), []);
+    assert.equal(await input.evaluate(el => document.activeElement === el), true);
+  }
+  await input.fill('Lin');
+  await join.click();
+  await dialog.getByText(/提交结果未知/).waitFor();
+  assert.equal(await join.count(),0);
+  await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
+  await button(dialog,'返回').click();
+  await dialog.getByLabel('分享链接',{exact:true}).waitFor();
+  assert.deepEqual(requests('join'), [{code,name:'Lin'}]);
+});
+
 test('browser: invite from session menu, no network changes, manual copy over HTTP and split targets', options, async t => {
   const {page, dialog, list, requests} = await fixture(t,{handle({action,body},list) {
     if (action !== 'invite') return;
     const invite = {...body,state:'invited',id:'invited-'+list.hosted.length,expiresAt:Date.now()+600000, requests:[]};
     list.hosted.push(invite);
-    return {code,id:invite.id,expiresAt:invite.expiresAt};
+    return {code,link,id:invite.id,expiresAt:invite.expiresAt};
   }});
   const row = key => page.locator('.session-row').filter({has:page.locator(`[data-sid="${key}"]`)});
   async function menu(key) {
     await row(key).locator('summary').press('Enter');
-    await button(row(key),'邀请协作').click();
+    await button(row(key),'分享').click();
   }
   for (const key of ['remote-chat','terminal-chat']) {
     await menu(key);
     await dialog.getByText(/请在原执行面板/).waitFor();
-    assert.equal(await button(dialog,'生成邀请码').count(),0);
+    assert.equal(await button(dialog,'生成分享链接').count(),0);
     await page.keyboard.press('Escape');
   }
   list.relay = {configured:true,origin:newOrigin,connected:true};
@@ -132,10 +188,18 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   assert.equal(await dialog.getByLabel('直连地址').inputValue(),origin);
   assert.ok(await dialog.getByRole('radio',{name:'只读'}).isChecked());
   await dialog.getByRole('radio',{name:'协作'}).check();
-  await button(dialog,'生成邀请码').click();
-  await button(dialog,'复制邀请码').click();
+  await button(dialog,'生成分享链接').click();
+  await page.evaluate(() => { document.execCommand = action => {
+    if (action === 'copy') window.copied = document.activeElement.value;
+    return true;
+  }; });
+  await button(dialog,'复制分享链接').click();
+  await dialog.getByText('已复制分享链接').waitFor();
+  assert.equal(await page.evaluate(() => window.copied), link);
+  await page.evaluate(() => { document.execCommand = () => false; });
+  await button(dialog,'复制分享链接').click();
   await dialog.getByText(/手动复制/).waitFor();
-  assert.equal(await dialog.locator('textarea[readonly]').inputValue(), code);
+  assert.equal(await dialog.locator('textarea[readonly]').inputValue(), link);
   assert.deepEqual(requests('invite'),[{sessionId:'first-chat',title:'first-chat',role:'write',origin}]);
   await page.keyboard.press('Escape');
   await page.locator('[data-sid="first-chat"]').click();
@@ -149,7 +213,7 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   await pane.locator('.chat-message').waitFor();
   await page.setViewportSize({width:375,height:812});
   await pane.locator('#session-more').click();
-  await button(pane.locator('#session-actions'),'邀请协作').click();
+  await button(pane.locator('#session-actions'),'分享').click();
   assert.equal(await dialog.getByLabel('共享标题').inputValue(),'other-chat');
   assert.equal(await pane.locator('.collaboration-dialog').count(),0);
   assert.equal(requests('invite').length,1);
@@ -161,7 +225,7 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   await dialog.getByText(newOrigin,{exact:true}).waitFor();
   assert.ok(await dialog.getByLabel('直连地址').isHidden());
   assert.ok(await dialog.getByRole('radio',{name:'只读'}).isChecked());
-  const create = button(dialog,'生成邀请码');
+  const create = button(dialog,'生成分享链接');
   list.relay.connected = false;
   await dialog.getByText(/未连接/).waitFor();
   assert.ok(await create.isDisabled());
@@ -178,7 +242,7 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   await dialog.getByText(newOrigin,{exact:true}).waitFor();
   assert.ok(await dialog.evaluate(n => n.querySelector('.collab-scroll').scrollWidth <= n.clientWidth+1));
   await create.click();
-  assert.equal(await dialog.locator('textarea[readonly]').inputValue(),code);
+  assert.equal(await dialog.locator('textarea[readonly]').inputValue(),link);
   assert.deepEqual(requests('invite')[1],{sessionId:'other-chat',title:'[分屏] 新标题',role:'view',mode:'relay',origin:newOrigin});
   assert.equal(await page.evaluate(value => JSON.stringify(localStorage).includes(value), code),false);
 });
@@ -195,7 +259,7 @@ test('browser: relay settings validate fresh credentials, test and save without 
   }});
   const network = dialog.locator('.collab-network'), summary = network.locator('summary');
   await dialog.getByLabel('你的名字').fill('Lin');
-  assert.match(await summary.innerText(),/协作网络.*未配置/s);
+  assert.match(await summary.innerText(),/分享网络.*未配置/s);
   assert.ok(await network.getByLabel('中继地址').isHidden());
   await summary.press('Enter');
   const address = network.getByLabel('中继地址'), credential = network.getByLabel('接入凭据');
@@ -320,7 +384,7 @@ test('browser: joining via relay confirms the inspected WSS address and metadata
   await network.locator('summary').tap();
   await network.getByLabel('接続トークン').waitFor();
   assert.ok(await network.evaluate(n => n.scrollWidth <= n.clientWidth+1));
-  await dialog.getByLabel('招待コード').fill(code);
+  await dialog.getByLabel('共有リンク').fill(code);
   await dialog.getByLabel('名前').fill('Lin');
   const prompts = [];
   page.on('dialog', async modal => { prompts.push(modal.message()); if (prompts.length === 1) await modal.dismiss(); else await modal.accept(); });
@@ -349,9 +413,9 @@ test('browser: phone join from navigation requires inspected address confirmatio
   }});
   await page.evaluate(() => { applyTheme('paper'); applyFontScale(150); });
   await page.locator('#mobile-nav-open').tap();
-  await button(page,'Shared chats').tap();
+  await button(page,'Share').tap();
   assert.ok(await page.locator('#mobile-nav-drawer').isHidden());
-  await dialog.getByLabel('Invitation code').fill(code);
+  await dialog.getByLabel('Share link').fill(link);
   await dialog.getByLabel('Your name').fill('Lin');
   const confirmations = [];
   page.on('dialog', async modal => { confirmations.push(modal.message()); if (confirmations.length === 1) await modal.dismiss(); else await modal.accept(); });
@@ -360,8 +424,8 @@ test('browser: phone join from navigation requires inspected address confirmatio
   assert.deepEqual(requests('join'),[]);
   await button(dialog,'Join').tap();
   await dialog.getByText(check, {exact:true}).waitFor();
-  assert.deepEqual(requests('inspect'),[{code},{code}]);
-  assert.deepEqual(requests('join'),[{code,name:'Lin'}]);
+  assert.deepEqual(requests('inspect'),[{code:link},{code:link}]);
+  assert.deepEqual(requests('join'),[{code:link,name:'Lin'}]);
   assert.ok(confirmations.every(message => message.includes(origin)));
   assert.ok(!page.url().includes(code));
   assert.ok(!(await dialog.innerText()).includes(injected));
@@ -467,7 +531,7 @@ test('browser: an invitation deep link only prepares the selected session, witho
   assert.equal(await dialog.getByLabel('共享标题').inputValue(),'first-chat');
   assert.equal(await dialog.getByLabel('直连地址').inputValue(),'');
   assert.equal(await dialog.getByRole('radio',{name:'自定义中继'}).count(),0);
-  await button(dialog,'生成邀请码').click();
+  await button(dialog,'生成分享链接').click();
   assert.deepEqual(requests('invite'),[]);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.collaboration-dialog').textContent(),'');

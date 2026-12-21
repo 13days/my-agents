@@ -17,6 +17,12 @@ const threadOf = msg => msg.threadId || msg.raw?.message?.thread_id || msg.raw?.
 const contextKey = msg => JSON.stringify([msg.chatType === 'p2p' ? msg.senderId : '*', msg.chatId, msg.chatType === 'p2p' ? 'main' : threadOf(msg) || 'main']);
 const contextLabel = msg => msg.chatType === 'p2p' ? '当前私聊' : threadOf(msg) ? '当前话题' : '当前群聊';
 const messageUUID = id => { const hex = crypto.createHash('sha256').update(id).digest('hex'); return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`; };
+function containsInvitation(value) {
+  if (typeof value !== 'string') return false;
+  // Rich-text link wrappers can escape the prefix even inside otherwise invalid URLs.
+  const plain = value.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  return plain.includes('ma-collab-v1.');
+}
 function atomic(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.' + crypto.randomUUID() + '.tmp';
@@ -1008,13 +1014,13 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     if (command === 'pair') { await pair(msg, arg); return; }
     if (!allowed(msg)) { if (msg.chatType === 'p2p') await send(msg, { text: '此账号尚未配对。请在「远程接入 → 飞书 / Lark」生成配对码，再发送 /pair 配对码。' }); return; }
     const key = scope(msg), binding = state.bindings[key];
-    if (command === 'collab' || /^\/(?:分享会话|加入协作)(?:\s|$)/.test(text)) {
-      if (msg.chatType !== 'p2p' || msg.senderId !== config.allowedUserIds[0]) return send(msg, { text:'请由机器人主人在私聊中打开协作会话。' });
-      const share = text === '/分享会话' && binding?.id;
+    if (command === 'collab' || /^\/(?:分享(?:会话)?|加入协作)(?:\s|$)/.test(text)) {
+      if (msg.chatType !== 'p2p' || msg.senderId !== config.allowedUserIds[0]) return send(msg, { text:'请由机器人主人在私聊中打开「分享」。' });
+      const share = ['/分享','/分享会话'].includes(text) && binding?.id;
       const target = share ? binding.machineId || nodeOf(binding) : panel.machineId?.();
       const url = panel.collaborationUrl?.(target);
-      const link = url ? `${url}/#collaboration${share ? '/' + encodeURIComponent(binding.id) : ''}` : '请在对应面板打开「协作会话」。';
-      return send(msg, { text:`协作会话（需登录本人面板）\n${link}\n请只在面板内填写邀请码，不要发送到机器人或群聊。` });
+      const link = url ? `${url}/#collaboration${share ? '/' + encodeURIComponent(binding.id) : ''}` : '请在对应面板打开「分享」。';
+      return send(msg, { text:`分享（需登录本人面板）\n${link}\n这是你的管理入口。请在面板生成分享链接，仅私发给受邀人，不要发给机器人或群聊。` });
     }
     const engines = catalog();
     if (command === 'panel') {
@@ -1213,7 +1219,7 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
       (msg.mentions?.length > 0 || !allowed(msg) || !await onlyHuman(msg.chatId))));
     // An invitation is never a prompt or an IM pairing code. Strip it before
     // the inbox and replicated pending queue see even the raw SDK content.
-    if ([msg.content, msg.raw?.message?.content, msg.raw?.event?.message?.content].some(value => typeof value === 'string' && value.includes('ma-collab-v1.'))) {
+    if ([msg.content, msg.raw?.message?.content, msg.raw?.event?.message?.content].some(containsInvitation)) {
       msg = { ...msg, content:'/加入协作', raw:undefined, resources:[] };
     }
     const pairingMessage = msg.chatType === 'p2p' && /^\/pair(?:\s|$)/i.test(commandText(msg, channel?.botIdentity));

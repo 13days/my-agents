@@ -63,6 +63,35 @@ test('协作入口仅属于面板所有者，不给配对管理者，wire 不进
   }
 });
 
+test('分享链接只打开对方的本机面板；预检不联系原机，旧码共用一次授权', async t => {
+  const { owner, guest, panel } = fixture(t);
+  const invite = { sessionId, role:'view' };
+  for (const guestPort of [0,-1,65536,3.5,'4321','4321@other.test',null]) {
+    assert.throws(() => owner.invite({...invite,guestPort}), {status:400});
+  }
+  assert.equal(owner.list().hosted.length,0);
+  const {id, code, link} = owner.invite(invite);
+  assert.equal(link, 'http://127.0.0.1:4321/#share/' + code);
+  assert.deepEqual(guest.inspect({code:link}), guest.inspect({code}));
+  for (const prefix of ['https://wrong.test/', 'http://127.0.0.1:4321@other.test/', 'http://127.1:4321/',
+    'http://127.0.0.1:4321/?token=secret', 'http://127.0.0.1:4321/panel-access', 'http://127.0.0.1:65536/']) {
+    assert.throws(() => guest.inspect({code:prefix + '#share/' + code}), e => e.status === 400 && !e.message.includes(code));
+  }
+  for (const bad of [link+'#', link+'?foo', link.replace('#share/', '#'), link.replace('/#','//sequence/../#')]) {
+    await assert.rejects(guest.join({code:bad,name:'Lin'}), {status:400});
+  }
+  assert.equal(owner.list().hosted[0].state, 'invited');
+  await guest.join({code:link,name:'Lin'});
+  assert.equal(owner.list().hosted[0].state, 'pending');
+  assert.deepEqual((await guest.read({id})).messages, []);
+  await assert.rejects(panel('another').join({code,name:'Lin'}));
+  assert.ok(!JSON.stringify([guest.list(),owner.list()]).includes(code));
+  const next = owner.invite({...invite,guestPort:5555});
+  assert.equal(next.link, 'http://127.0.0.1:5555/#share/' + next.code);
+  owner.revoke({id:next.id});
+  await assert.rejects(guest.join({code:next.link,name:'Lin'}));
+});
+
 test('一次性邀请、双端核对、只读、重启与撤销；不保存邀请码密钥或访客正文缓存', async t => {
   const f = fixture(t), { id, code, check } = await f.pair('view');
   const { guest } = f;

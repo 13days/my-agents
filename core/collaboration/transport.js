@@ -50,6 +50,13 @@ function directPeer(peer) {
   return { ...validatePeer(peer), origin:normalizeOrigin(peer.origin) };
 }
 
+// The browser opens the guest's own panel. Only the validated invitation fields
+// identify the host; the outer URL must never become an outbound request target.
+function shareLink(code, guestPort = 4321) {
+  if (!Number.isInteger(guestPort) || guestPort < 1 || guestPort > 65535) throw failure(400, '对方的本机面板端口无效');
+  return `http://127.0.0.1:${guestPort}/#share/${code}`;
+}
+
 // Keep the direct three-field format byte-for-byte. A fourth field is a relay
 // route, never the relay operator's credential. Older panels reject it offline.
 function createInviteCodec(relayPeer) {
@@ -61,6 +68,9 @@ function createInviteCodec(relayPeer) {
     return INVITE + Buffer.from(JSON.stringify(fields)).toString('base64url');
   }
   function decodeInvite(code) {
+    // Accept the whole share link for CLI and off-device browsers, and the original v1 credential.
+    const link = typeof code === 'string' && code.length <= 1100 && /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/#share\/(ma-collab-v1\.[\w-]+)$/.exec(code);
+    if (link && Number(link[1]) <= 65535) code = link[2];
     if (typeof code === 'string' && code.length <= 1024 && code.startsWith(INVITE)) {
       try {
         const [origin, id, key, route] = JSON.parse(Buffer.from(code.slice(INVITE.length), 'base64url').toString());
@@ -69,7 +79,7 @@ function createInviteCodec(relayPeer) {
         if (encodeInvite(peer) === code) return peer;
       } catch { /* Never return JSON parse diagnostics containing invitation material. */ }
     }
-    throw failure(400, '协作邀请码无效');
+    throw failure(400, '分享链接无效');
   }
   return { encodeInvite, decodeInvite };
 }
@@ -219,4 +229,4 @@ function createTransport({ now = Date.now, validate, exchange }) {
 function createDirectTransport({ now, exchange = ({ origin }, box) => post(origin, box) } = {}) {
   return createTransport({ now, validate:directPeer, exchange });
 }
-module.exports = { createDirectTransport, ...createInviteCodec(), normalizeOrigin, createInviteCodec, createTransport, validatePeer, validId };
+module.exports = { createDirectTransport, ...createInviteCodec(), shareLink, normalizeOrigin, createInviteCodec, createTransport, validatePeer, validId };

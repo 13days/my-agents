@@ -48,8 +48,11 @@ test('collaboration commands open an owner-only private view; pasted invitations
   await f.pair();
   await f.gateway.receive(f.msg('/new'));
   f.panel.machineId = () => 'receiver';
-  await f.gateway.receive(f.msg('/分享会话'));
-  assert.match(JSON.stringify(f.sent.at(-1).content), /10\.0\.0\.2:4321\/#collaboration\/[\w-]+/);
+  for (const command of ['/分享', '/分享会话']) {
+    await f.gateway.receive(f.msg(command));
+    assert.match(JSON.stringify(f.sent.at(-1).content), /10\.0\.0\.2:4321\/#collaboration\/[\w-]+/);
+    assert.match(JSON.stringify(f.sent.at(-1).content), /分享链接/);
+  }
   for (const command of ['/collab', '/加入协作']) {
     await f.gateway.receive(f.msg(command));
     assert.match(JSON.stringify(f.sent.at(-1).content), /10\.0\.0\.1:4321\/#collaboration\b/);
@@ -60,11 +63,26 @@ test('collaboration commands open an owner-only private view; pasted invitations
   const pasted = 'ma-collab-v1.sensitive-placeholder';
   await f.gateway.receive(f.msg('/加入协作 ' + pasted, { raw:{ message:{ content:pasted } } }));
   await f.gateway.receive(f.msg(pasted));
+  const link = 'http://127.0.0.1:4321/#share/' + pasted;
+  await f.gateway.receive(f.msg(link));
+  assert.doesNotMatch(JSON.stringify(await f.gateway.messages({ limit:20 })),/sensitive-placeholder/);
   await f.gateway.receive(f.msg('/分享会话', { chatType:'group', chatId:'oc_group', mentionedBot:true }));
   assert.doesNotMatch(JSON.stringify(f.sent.at(-1)), /#collaboration/);
   assert.ok(!JSON.stringify(await f.gateway.messages({ limit:20 })).includes(pasted));
   assert.ok(!JSON.stringify(f.sent).includes(pasted));
   assert.equal(f.calls.length, 0);
+});
+
+test('飞书富文本中转义的分享链接不进入收件箱或 AI', async t => {
+  const f = await fixture(t);
+  await f.pair();
+  await f.gateway.receive(f.msg('/new'));
+  const href = 'http://127.0.0.1:4321/#share/ma-collab-v1%2Esensitive-placeholder';
+  await f.gateway.receive(f.msg('打开分享', {raw:{event:{message:{content:JSON.stringify({href})}}}}));
+  await f.gateway.receive(f.msg(href));
+  assert.equal(f.calls.length,0);
+  assert.doesNotMatch(JSON.stringify(await f.gateway.messages({limit:20})),/sensitive-placeholder/);
+  assert.doesNotMatch(JSON.stringify(f.sent),/sensitive-placeholder/);
 });
 
 test('a rejected preflight updates the original Feishu card without polling or resending', async t => {

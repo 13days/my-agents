@@ -104,6 +104,7 @@ async function freePort() {
         const page = await fetch(base + '/sessions/example');
         const html = await page.text();
         assert.ok(page.ok);
+        assert.ok(html.includes('takeShareFragment()') && html.includes('#share/'), 'packaged panel accepts share links');
         for (const [file, marker] of [
           ['panel/conversation-search.js', 'function createConversationSearch('],
           ['panel/split-workspace.js', 'function createSplitWorkspace('],

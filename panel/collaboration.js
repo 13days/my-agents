@@ -2,12 +2,14 @@
 
 // One controller in the top-level panel. Split panes pass a snapshot of the invite target,
 // never a chat connection. Only the local owner API sees codes and talks to other panels.
-function createCollaboration({ api, tr, session, newId, notify }) {
+function createCollaboration({ api, tr, session, newId, notify, copy, initialShare, takeShareFragment }) {
   const nav = document.getElementById('collaboration-open');
   const dialog = node('dialog', 'collaboration-dialog');
   dialog.setAttribute('aria-labelledby', 'collaboration-title');
   document.body.append(dialog);
-  const title = () => tr('协作会话', 'Shared chats', '共同作業');
+  const title = () => tr('分享', 'Share', '共有');
+  const linkLabel = () => tr('分享链接', 'Share link', '共有リンク');
+  const badLink = () => tr('分享链接无效，请重新打开完整链接。', 'Invalid share link. Open the complete link again.', '共有リンクが無効です。完全なリンクを開き直してください。');
   const unavailable = () => tr('请在原执行面板选择本机已有的托管会话。不能分享草稿、原生终端或远程会话。',
     'Choose an existing managed chat on its original panel. Drafts, native terminals and remote chats cannot be shared.',
     '実行元のパネルで管理中の会話を選んでください。下書き、外部端末、リモート会話は共有できません。');
@@ -16,11 +18,12 @@ function createCollaboration({ api, tr, session, newId, notify }) {
   const relayName = () => tr('自定义中继', 'Custom relay', 'カスタム中継');
   const relayNotice = () => tr('中继可见连接元数据。', 'The relay can see connection metadata.', '中継サーバーには接続メタデータが見えます。');
   const isRelayOrigin = value => typeof value === 'string' && /^wss:\/\/[a-z0-9.-]{1,253}(?::[1-9]\d{0,4})?\/?$/i.test(value) && URL.canParse(value);
-  const invalid = () => new Error(tr('协作数据不可用', 'Sharing data unavailable', '共有データが利用できません'));
-  const isCode = value => typeof value === 'string' && /^ma-collab-v1\.[\w-]+$/.test(value);
+  const invalid = () => new Error(tr('分享数据不可用', 'Sharing data unavailable', '共有データが利用できません'));
+  const isCode = value => typeof value === 'string' && value.length <= 1024 && /^ma-collab-v1\.[\w-]+$/.test(value);
+  const isLink = value => typeof value === 'string' && value.length <= 1100 && /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/#share\/ma-collab-v1\.[\w-]+$/.test(value) && URL.canParse(value);
   const validCheck = value => typeof value === 'string' && /^[0-9A-F]{8}$/.test(value);
   const stateName = state => ({
-    invited:tr('等待使用邀请码', 'Invitation issued', '招待中'),
+    invited:tr('等待对方加入', 'Awaiting guest', '参加待ち'),
     pending:tr('待核对', 'Verify code', '照合待ち'),
     active:tr('已加入', 'Active', '参加中'),
     revoked:tr('已撤销或过期', 'Revoked or expired', '取り消し済み・期限切れ'),
@@ -101,13 +104,13 @@ function createCollaboration({ api, tr, session, newId, notify }) {
   function current(v) { return view === v && dialog.open; }
   function schedule(delay) {
     clearTimeout(timer);
-    if (offline || document.hidden || view?.revoked || view?.writing) return;
+    if (offline || document.hidden || view?.incoming || view?.revoked || view?.writing) return;
     timer = setTimeout(refresh, delay ?? (view ? 2000 : hasShares ? 5000 : 60000));
   }
   function badge(hosted) {
     hasShares = !!hosted.length;
     const count = hosted.reduce((total, m) => total + Number(m.state === 'pending') + (m.requests || []).filter(r => r.state === 'pending').length, 0);
-    const label = tr(`${count} 项协作请求待确认`, `${count} shared chat requests to review`, `共同作業の確認待ち：${count} 件`);
+    const label = tr(`${count} 项分享请求待确认`, `${count} shared chat requests to review`, `共同作業の確認待ち：${count} 件`);
     if (!dialog.open && count > pending) notify(label);
     pending = count;
     for (const el of [nav, document.getElementById('mobile-nav-open')]) {
@@ -135,7 +138,7 @@ function createCollaboration({ api, tr, session, newId, notify }) {
   async function refresh() {
     cancelRead();
     const v = view;
-    if (offline || document.hidden || v?.writing || v?.revoked || (v?.target && !v.ready)) return;
+    if (offline || document.hidden || v?.incoming || v?.writing || v?.revoked || (v?.target && !v.ready)) return;
     const controller = reading = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
     const path = v?.peer ? 'read?id=' + encodeURIComponent(v.peer.id) : 'list';
@@ -197,28 +200,30 @@ function createCollaboration({ api, tr, session, newId, notify }) {
       refresh();
     }
   }
-  function show({ target, peer } = {}) {
+  function show({ target, peer, share } = {}) {
     clearView();
     const heading = node('h2', '', title());
     heading.id = 'collaboration-title';
     const close = button('×', dismiss, 'collab-close');
     close.ariaLabel = tr('关闭', 'Close', '閉じる');
     const header = node('header', 'collab-row');
-    if (peer || target) header.append(button(tr('返回', 'Back', '戻る'), () => show()));
+    const incoming = share !== undefined;
+    if (peer || target || incoming) header.append(button(tr('返回', 'Back', '戻る'), () => show()));
     header.append(heading, close);
     const status = node('p', 'collab-status'), error = node('p', 'collab-error');
     status.role = 'status';
     error.role = 'alert';
     const content = node('div', 'collab-content');
     const scroll = group('collab-scroll', content);
-    const v = view = {target, peer, status, error, content, scroll};
+    const v = view = {target, peer, incoming, status, error, content, scroll};
     dialog.append(header, status, error, scroll);
     if (!dialog.open) dialog.showModal();
     header.querySelector('button').focus({preventScroll:true});
     content.append(note(tr('正在读取…', 'Loading…', '読み込み中…')));
     if (offline) return disconnect();
     if (peer && ['pending','revoked'].includes(peer.state)) paintChat(v, peer);
-    if (target) prepareInvitation(v);
+    if (incoming) openShare(v, share);
+    else if (target) prepareInvitation(v);
     else refresh();
   }
   function disconnect() {
@@ -230,7 +235,9 @@ function createCollaboration({ api, tr, session, newId, notify }) {
     view = {...view, writing:null, revoked:false};
     view.content.inert = false;
     if (writing) view.status.textContent = writing === 'inspect' ? '' : unknown();
-    showError(view, tr('连接已断开', 'Offline', '接続が切れました'));
+    showError(view, view.incoming ? tr('连接已断开。请先在「分享」检查是否已加入，未申请时再重新打开链接。',
+      'Offline. Check Share for an existing request before reopening the link.', 'オフラインです。リンクを開き直す前に共有画面で申請状況を確認してください。') :
+      tr('连接已断开', 'Offline', '接続が切れました'));
   }
 
   async function prepareInvitation(v) {
@@ -256,7 +263,7 @@ function createCollaboration({ api, tr, session, newId, notify }) {
   }
   function networkSettings(v) {
     const details = node('details','collab-network');
-    const summary = node('summary','',tr('协作网络', 'Sharing network', '共有ネットワーク'));
+    const summary = node('summary','',tr('分享网络', 'Sharing network', '共有ネットワーク'));
     const state = node('span','collab-note');
     summary.append(state);
     const section = node('section');
@@ -338,13 +345,13 @@ function createCollaboration({ api, tr, session, newId, notify }) {
   }
   function inviteForm(v, origin) {
     const section = node('section');
-    section.append(node('h3', '', tr('邀请协作', 'Invite to collaborate', '共同作業に招待')),
+    section.append(node('h3', '', tr('分享当前会话', 'Share this chat', 'この会話を共有')),
       note(tr('仅限原执行面板的本机托管会话。对方将看到最近对话正文和后续正文，AI 仍可引用更早的上下文。请先检查敏感信息。',
         'Only chats managed on this panel can be shared. Guests see recent and future conversation text. AI may still refer to earlier context. Check for sensitive information first.',
         '実行元のパネルで管理中の会話のみ共有できます。最近および今後の本文が共有され、AI は以前の内容も参照できます。機密情報を確認してください。')));
     const name = field(section, tr('共享标题', 'Shared title', '共有タイトル'), 100);
     name.value = v.target.title.slice(0,100);
-    const choices = options('collab-role', tr('协作权限', 'Guest access', '共有権限'), [['view',roleName('view')],['write',roleName('write')]]);
+    const choices = options('collab-role', tr('分享权限', 'Guest access', '共有権限'), [['view',roleName('view')],['write',roleName('write')]]);
     section.append(choices, note(tr('协作消息须由你逐条确认后才交给原 AI。', 'You must approve each guest message before it reaches the original AI.', 'メッセージごとに確認してから元の AI に渡します。')));
     const modes = options('collab-mode',tr('连接方式', 'Connection', '接続方法'),
       [['direct',tr('IP 直连', 'Direct IP', 'IP 直接接続')],['relay',relayName()]]);
@@ -356,34 +363,47 @@ function createCollaboration({ api, tr, session, newId, notify }) {
       'Use a trusted private network or VPN only (IPv4:port). This does not open network access.',
       '信頼できるプライベートネットワークまたは VPN の IPv4:ポートのみ。ネットワークは自動で公開されません。')));
     let selectedOrigin;
-    const generate = button(tr('生成邀请码', 'Create invitation code', '招待コードを作成'), () => {
+    const advanced = node('details','collab-network');
+    advanced.append(node('summary','',tr('对方使用其他端口？', 'Guest using a different port?', '相手のポートが異なる場合')));
+    const port = field(advanced, tr('对方的本机面板端口', 'Guest’s local panel port', '相手のローカルパネルのポート'), 5);
+    Object.assign(port, {inputMode:'numeric',pattern:'[1-9][0-9]{0,4}',value:'4321'});
+    advanced.append(note(tr('仅影响链接打开的本机面板，不改变直连或中继地址。',
+      'This only changes which local panel opens, not the direct or relay address.', 'リンクで開くローカルパネルだけを変更します。接続先や中継先は変わりません。')));
+    const generate = button(tr('生成分享链接', 'Create share link', '共有リンクを作成'), () => {
       if (!name.reportValidity() || (!selectedOrigin && !address.reportValidity())) return;
+      if (!port.checkValidity() || Number(port.value) > 65535) {
+        advanced.open = true;
+        v.status.textContent = tr('端口应为 1–65535。', 'Use a port from 1 to 65535.', 'ポートは 1～65535 です。');
+        port.focus(); return;
+      }
+      const guestPort = Number(port.value);
       const role = choices.querySelector('input:checked').value;
       const route = selectedOrigin ? {mode:'relay',origin:selectedOrigin} : {origin:address.value.trim()};
+      if (guestPort !== 4321) route.guestPort = guestPort;
       post(v, 'invite', {sessionId:v.target.sessionId,title:name.value.trim(),role,...route}, result => {
-        if (!isCode(result.code) || !result.id) throw invalid();
+        if (!isLink(result.link) || result.link !== `http://127.0.0.1:${guestPort}/#share/${result.code}` || !result.id) throw invalid();
         section.replaceChildren(node('h3', '', name.value + ' · ' + roleName(role)),
-          note(tr('邀请码 10 分钟有效，仅私发给受邀人。请对方在自己的面板打开「协作会话」粘贴，不是登录链接。',
-            'Send this code privately. It expires in 10 minutes. Paste it into Shared chats on the guest’s panel. It is not a login link.',
-            '10 分間有効です。招待相手のみに送り、相手のパネルの「共同作業」に貼り付けてください。ログインリンクではありません。')));
-        const output = field(section, tr('邀请码', 'Invitation code', '招待コード'),1024,'textarea');
+          note(tr('仅私发给对方，10 分钟内有效，一次使用。请在运行 my-agents 的电脑上点开，链接会打开对方自己的面板。',
+            'Send privately. This single-use link expires in 10 minutes. Open it on the guest’s computer running my-agents.',
+            '個別に送信してください。10 分間有効、1 回限りです。相手が my-agents を起動しているパソコンで開いてください。')));
+        const output = field(section, linkLabel(), 1100, 'textarea');
         output.readOnly = true;
-        output.value = result.code;
-        section.append(note(expiry(result.expiresAt)), button(tr('复制邀请码', 'Copy invitation code', '招待コードをコピー'), async () => {
+        output.value = result.link;
+        section.append(note(expiry(result.expiresAt)), button(tr('复制分享链接', 'Copy share link', '共有リンクをコピー'), async () => {
           try {
-            await navigator.clipboard.writeText(output.value);
-            if (output.isConnected) v.status.textContent = tr('已复制', 'Copied', 'コピーしました');
+            await copy(output.value, output);
+            if (output.isConnected) v.status.textContent = tr('已复制分享链接', 'Share link copied', '共有リンクをコピーしました');
           } catch {
             if (!output.isConnected) return;
             output.focus(); output.select();
-            v.status.textContent = tr('请手动复制选中的邀请码', 'Copy the selected code manually', '選択した招待コードを手動でコピーしてください');
+            v.status.textContent = tr('请手动复制选中的分享链接', 'Copy the selected link manually', '選択した共有リンクを手動でコピーしてください');
           }
         }, 'primary'));
         v.invite = result.id;
         v.scroll.scrollTop = 0;
       });
     }, 'primary');
-    section.append(modes,direct,relay,generate);
+    section.append(modes,direct,relay,advanced,generate);
     const relayRadio = modes.querySelector('[value="relay"]');
     modes.onchange = () => {
       selectedOrigin = relayRadio.checked ? v.relay.origin : '';
@@ -407,38 +427,80 @@ function createCollaboration({ api, tr, session, newId, notify }) {
     };
     return section;
   }
-  function joinForm(v) {
-    const section = node('section');
-    section.append(node('h3', '', tr('加入协作', 'Join a shared chat', '共同作業に参加')));
-    const input = field(section, tr('邀请码', 'Invitation code', '招待コード'),1024,'textarea');
-    input.placeholder = 'ma-collab-v1.…';
-    const name = field(section, tr('你的名字', 'Your name', '名前'),24);
-    const join = button(tr('加入', 'Join', '参加'), () => {
-      const code = input.value.trim(), nickname = name.value.trim();
-      if (!isCode(code)) {
-        v.status.textContent = tr('请粘贴专用邀请码，不是链接或面板令牌。', 'Paste an invitation code, not a link or panel token.', 'リンクやパネルトークンではなく、招待コードを貼り付けてください。');
-        input.focus(); return;
-      }
-      if (!nickname) { name.value = ''; name.reportValidity(); return; }
-      post(v, 'inspect', {code}, ({origin,mode}) => {
-        const viaRelay = mode === 'relay';
-        if (viaRelay ? !isRelayOrigin(origin) : !origin || (mode && mode !== 'direct') || !/^https?:\/\//i.test(origin)) throw invalid();
-        const prompt = viaRelay ? relayNotice() + ' ' + tr('确认通过以下中继加入并提交名字？',
-          'Join via this relay and share your name?', '次の中継サーバー経由で参加し、名前を送信しますか？') :
-          tr('仅连接可信私网或 VPN。确认直连以下地址并提交名字？',
-            'Use only a trusted private network or VPN. Connect to this address and share your name?',
-            '信頼できるプライベートネットワークまたは VPN のみ。次の接続先に名前を送信しますか？');
-        if (!confirm(prompt + '\n\n' + origin)) return;
-        const body = {code,name:nickname};
+  function inspectShare(v, code, ready) {
+    post(v, 'inspect', {code}, ({origin,mode}) => {
+      const viaRelay = mode === 'relay';
+      if (viaRelay ? !isRelayOrigin(origin) : !origin || (mode && mode !== 'direct') || !/^https?:\/\//i.test(origin)) throw invalid();
+      const notice = viaRelay ? relayNotice() + ' ' + tr('确认通过以下中继加入并提交名字？',
+        'Join via this relay and share your name?', '次の中継サーバー経由で参加し、名前を送信しますか？') :
+        tr('仅连接可信私网或 VPN。确认直连以下地址并提交名字？',
+          'Use only a trusted private network or VPN. Connect to this address and share your name?',
+          '信頼できるプライベートネットワークまたは VPN のみ。次の接続先に名前を送信しますか？');
+      const submit = name => {
+        const body = {code,name};
         if (viaRelay) body.relayOrigin = origin;
         post(v, 'join', body, ({id,check}) => {
           if (!id || !validCheck(check)) throw invalid();
           show({peer:{id,check,origin,state:'pending'}});
         });
+      };
+      ready({origin,notice,submit});
+    });
+  }
+  const joinTitle = () => node('h3', '', tr('加入分享的会话', 'Join a shared chat', '共有された会話に参加'));
+  function guestName(section) {
+    const input = field(section, tr('你的名字', 'Your name', '名前'), 24);
+    input.oninput = () => input.setCustomValidity('');
+    return input;
+  }
+  function readGuestName(input) {
+    // Match the server's nickname rules before leaving the one-use confirmation view.
+    const name = input.value.trim();
+    if (!name) input.value = '';
+    if (/[\[\]\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name)) {
+      input.setCustomValidity(tr('名字不能包含方括号、换行或控制字符。',
+        'Remove square brackets, line breaks and control characters from your name.', '名前に角括弧、改行、制御文字は使えません。'));
+    }
+    return input.reportValidity() ? name : '';
+  }
+  function openShare(v, code) {
+    // A preview or a reload must never consume the invitation. Inspect only on this panel,
+    // then bind the explicit confirmation to that exact credential and displayed destination.
+    if (!isCode(code)) return showError(v, badLink());
+    inspectShare(v, code, ({origin,notice,submit}) => {
+      const section = node('section');
+      section.append(joinTitle(), note(notice), node('bdi','',origin));
+      const name = guestName(section);
+      name.value = tr('访客', 'Guest', 'ゲスト');
+      section.append(button(tr('确认加入', 'Confirm and join', '参加を確認'), () => {
+        const nickname = readGuestName(name);
+        if (nickname) submit(nickname);
+      }, 'primary'));
+      v.content.replaceChildren(section);
+    });
+  }
+  function joinForm(v) {
+    const section = node('section');
+    section.append(joinTitle(), note(tr('手机、远程面板或链接打不开时，可在这里粘贴完整分享链接。',
+      'On mobile, on a remote panel or if the link won’t open, paste the full share link here.',
+      'スマートフォンやリモートパネルなどで開けない場合は、共有リンク全体を貼り付けてください。')));
+    const input = field(section, linkLabel(),1100,'textarea');
+    input.placeholder = 'http://127.0.0.1:4321/#share/…';
+    const name = guestName(section);
+    const join = button(tr('加入', 'Join', '参加'), () => {
+      const code = input.value.trim();
+      if (!isLink(code) && !isCode(code)) {
+        v.status.textContent = badLink();
+        input.focus(); return;
+      }
+      const nickname = readGuestName(name);
+      if (!nickname) return;
+      inspectShare(v, code, ({origin,notice,submit}) => {
+        if (confirm(notice + '\n\n' + origin)) submit(nickname);
       });
     }, 'primary');
-    section.append(join, note(tr('要分享自己的对话，请在会话菜单选择「邀请协作」。',
-      'To share your own chat, choose Invite to collaborate in its menu.', '自分の会話を共有するには、会話メニューから「共同作業に招待」を選択してください。')));
+    section.append(join, note(tr('要分享自己的对话，请在会话菜单选择「分享」。',
+      'To share your own chat, choose Share in its menu.', '自分の会話を共有するには、会話メニューから「共有」を選択してください。')));
     return section;
   }
   function paintDirectory(v, {origin,hosted,joined,relay}) {
@@ -448,7 +510,7 @@ function createCollaboration({ api, tr, session, newId, notify }) {
       connected:relay.connected === true, invalid:relay.invalid === true};
     if (v.invite && !hosted.some(m => m.id === v.invite && m.state === 'invited')) {
       v.invite = v.members = null;
-      v.status.textContent = tr('邀请码已使用或失效', 'Code used or expired', '使用済みまたは期限切れです');
+      v.status.textContent = tr('分享链接已使用或失效', 'Share link used or expired', '共有リンクは使用済みまたは期限切れです');
     }
     if (!v.members) {
       v.members = node('div','collab-directory');
@@ -468,7 +530,7 @@ function createCollaboration({ api, tr, session, newId, notify }) {
     }
     if (v.target) return;
     list.append(node('h3', '', tr('我加入的会话', 'Joined chats', '参加した会話')));
-    if (!joined.length) list.append(note(tr('还没有加入协作会话', 'No joined chats yet', '参加した会話はありません')));
+    if (!joined.length) list.append(note(tr('还没有加入分享的会话', 'No joined chats yet', '参加した会話はありません')));
     for (const peer of joined) {
       const card = node('article');
       card.append(node('h4', '', peer.title || peer.name), note([peer.origin, roleName(peer.role), stateName(peer.state)].join(' · ')),
@@ -617,6 +679,11 @@ function createCollaboration({ api, tr, session, newId, notify }) {
   document.addEventListener('visibilitychange', () => document.hidden ? cancelRead() : refresh());
   window.addEventListener('pagehide', () => { dialog.close(); clearView(); });
   function fromHash() {
+    const share = takeShareFragment();
+    if (share !== undefined) {
+      show({share});
+      return true;
+    }
     const match = /^#collaboration(?:\/([\w-]{1,100}))?$/.exec(location.hash);
     if (!match) return false;
     history.replaceState(history.state, '', location.pathname + location.search);
@@ -625,6 +692,8 @@ function createCollaboration({ api, tr, session, newId, notify }) {
     return true;
   }
   window.addEventListener('hashchange', fromHash);
-  if (!fromHash()) refresh();
+  if (initialShare !== undefined) show({share:initialShare});
+  else if (!fromHash()) refresh();
+  initialShare = undefined;
   return { open:target => show({target}) };
 }
