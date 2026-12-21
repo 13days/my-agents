@@ -61,6 +61,61 @@ test('new tasks share a stable default machine, explicit selections and existing
   assert.equal(store.resolve().machineId, 'mac');
 });
 
+test('removeProject compares the mapped project, keeps other settings and remembers every removed root offline', async t => {
+  const {store,hosts,resolved} = fixture(t);
+  const app = {id:'app',name:'App',paths:{mac:'/Users/test/app/',linux:'/home/test/app'}};
+  const other = {id:'other',name:'Other',paths:{mac:'/Users/other/app'}};
+  const defaults = {mac:'/Users/test/app/'};
+  await store.save({projects:[app,other],defaults});
+  await store.save({defaultMachine:'mac'});
+  hosts.linux = null;
+  resolved.length = 0;
+  for (const snapshot of [{...app,paths:{mac:app.paths.mac}},{...app,name:'Old'}]) {
+    await assert.rejects(store.save({removeProject:snapshot}), {status:409});
+  }
+  await assert.rejects(store.save({removeProject:{machineId:'mac',path:'/Users/test/app'}}), {status:409});
+  assert.deepEqual(store.read().projects,[app,other]);
+  await store.save({removeProject:app});
+  assert.deepEqual(store.read(),{projects:[other],defaults,defaultMachine:'mac',removedDirectories:[
+    {machineId:'mac',path:'/Users/test/app'},{machineId:'linux',path:'/home/test/app'}
+  ]});
+  assert.deepEqual(resolved,[]);
+  assert.throws(()=>store.resolve({workspaceId:'app'}),/不存在/);
+  assert.equal(store.resolve({}, {machineId:'mac',project:'/Users/test/app'}).cwd,'/Users/test/app');
+  await assert.rejects(store.save({projects:[app,other],previousProjects:[app,other]}),{status:409});
+  await store.save({projects:[other,{...app,id:'new',paths:{mac:'/Users/test/app'}}],previousProjects:[other]});
+  assert.deepEqual(store.read().removedDirectories,[{machineId:'linux',path:'/home/test/app'}]);
+});
+
+test('removeProject scopes inferred entries to an exact machine and path and refuses ambiguous writes', async t => {
+  const {store,resolved} = fixture(t);
+  const root = {machineId:'mac',path:'/Users/test/app'};
+  for (const removeProject of [null,{}, {id:'app'}, {...root,path:''}, {...root,path:'\n'}, {...root,machineId:'local'}]) {
+    await assert.rejects(store.save({removeProject}),{status:400});
+  }
+  await assert.rejects(store.save({removeProject:root,projects:[]}),{status:400});
+  await store.save({removeProject:root});
+  await store.save({removeProject:{...root,path:root.path+'//'}});
+  assert.deepEqual(store.view().config.removedDirectories,[root]);
+  assert.deepEqual(resolved,[]);
+  await store.save({projects:[{id:'app',name:'App',paths:{mac:root.path}}]});
+  assert.deepEqual(store.read().removedDirectories || [],[]);
+});
+
+test('a concurrent directory check cannot resurrect a deleted mapping or suppress a shared root', async t => {
+  const {store,hosts}=fixture(t);
+  const app={id:'app',name:'App',paths:{mac:'/Users/test/app'}};
+  const shared={...app,id:'shared',name:'Shared'};
+  await store.save({projects:[app,shared]});
+  let finish;
+  hosts.mac.resolveDir = value => new Promise(resolve=>{finish=()=>resolve(value);});
+  const pending=store.save({projects:[{...app,paths:{mac:'/Users/test/new'}},shared],previousProjects:[app,shared]});
+  await store.save({removeProject:app});
+  finish();
+  await assert.rejects(pending,{status:409});
+  assert.deepEqual(store.read(),{defaults:{},projects:[shared]});
+});
+
 test('a legacy runner verifies manual paths on the selected node and preserves real lookup errors', async () => {
   const { browseHost } = require('../hosts/directories');
   const host = { listDirectories: async () => { throw Error('未知方法：host.listDirectories'); }, resolveDir: async p => p === '~' ? '/home/dev' : Promise.reject(Error('目录不存在')) };

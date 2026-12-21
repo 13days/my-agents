@@ -221,6 +221,7 @@ function userGuideSections() {
     { id: 'directories', title: copy('项目目录和独立工作区', 'Project directories and isolated workspaces', 'プロジェクトのディレクトリと作業ツリー'), lead: copy('一个项目在 Mac 和 Linux 上可以有完全不同的路径。请为每台机器分别设置。', 'The same project may live at completely different paths on Mac and Linux. Configure each machine separately.', '同じプロジェクトでも Mac と Linux のパスは異なります。マシンごとに設定してください。'), steps: [
       copy('在「连接电脑」的机器卡片上选择默认目录。在卡片的「项目文件夹」添加项目，点「浏览」选择目录；在另一台电脑上可关联已有项目。保存时会到对应机器校验目录。', 'Choose the default folder on each computer card. Under Project folders on the card, add a project and browse for its folder. Select the existing project on another computer to link it. Saving validates paths on their respective machines.', 'マシンのカードで既定のディレクトリを選びます。「プロジェクトフォルダー」でプロジェクトを追加し、参照ボタンでフォルダーを選択します。別のマシンでも既存のプロジェクトを選べます。保存時に対応するマシンで検証します。'),
       copy('新对话中选择执行机器和项目。某机器未配置这个项目的路径时，先补配置，不要直接沿用另一台机器的路径。', 'Choose a machine and project for new chats. Configure missing project paths before use; do not reuse another machine’s path.', '新しい会話で実行マシンとプロジェクトを選びます。対象マシンのパスが未設定なら、そのマシン用のパスを追加してください。'),
+      copy('在对话侧栏展开「项目」，点项目旁的「… → 删除项目」。文件、对话和任务会保留。只想解除一台电脑的关联时，在「连接电脑 → 项目文件夹」编辑该项目，选「仅移除此机映射」。', 'Expand Projects in the chat sidebar and choose … → Delete project. Files, chats and tasks are kept. To unlink just one computer, edit the project under Project folders on that computer and choose Unlink this folder only.', '会話のサイドバーで「プロジェクト」を展開し、「… → プロジェクトを削除」を選びます。ファイル、会話、タスクは保持されます。1 台だけ解除する場合は「プロジェクトフォルダー」で編集し、「このマシンの割り当てのみ解除」を選びます。'),
       copy('独立工作区使用 Git worktree，从当前提交创建任务分支。未提交改动、未跟踪文件和依赖不会自动复制；普通文件夹继续使用原目录。', 'Isolated workspaces use Git worktrees and task branches from the current commit. Uncommitted changes, untracked files and dependencies are not copied. Plain folders use their original directory.', '独立した作業ツリーは Git worktree で現在のコミットからブランチを作成します。未コミットの変更、未追跡ファイル、依存関係は自動コピーされません。通常のフォルダーでは元の場所を使用します。'),
       copy('任务完成后审阅改动，再提交、合并和清理 worktree。面板不会自动合并，也不会在任务结束时删除工作成果。', 'Review changes, then commit, merge and clean up the worktree. The panel does not automatically merge or delete task work.', '終了後に変更を確認し、コミット、マージ、作業ツリーの整理を行ってください。パネルは自動マージも成果物の削除もしません。'),
     ], target: 'proxy', infra: 'machines', action: copy('设置项目文件夹', 'Configure project directories', 'プロジェクトフォルダーを設定') },
@@ -1733,6 +1734,7 @@ const sessionVisitHistory = createSessionVisitHistory($('#session-history'), {
 const sessionTagView = createSessionTagView({ api, rt, esc, icon, groups: () => ConversationState.sessionGroups(state.items),
   changed: () => { sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const sessionLibrary = createSessionLibrary({ api, rt, icon, tags:sessionTagView, dragged:()=>draggingSession,
+  saveWorkspaces: async input => applyWorkspaceUpdate(await api('PUT','workspaces',input)),
   anchorPanelMenu, projectOf:item=>conversationSearch.where(item),
   conversations:()=>ConversationState.sessionGroups(state.items.filter(item=>{
     // A provisional draft key can change when its engine acknowledges the first turn.
@@ -1746,7 +1748,6 @@ const sessionLibrary = createSessionLibrary({ api, rt, icon, tags:sessionTagView
   changed:mutated=>{ if (mutated) sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const conversationSearch = createConversationSearch({
   api, rt, esc, icon, engineLabel, sessionTagView, conversations: ConversationState,
-  onProjectsChanged: () => sessionLibrary.refreshProjects(),
   state, renderList, switchType, openNewChat, matchesSessionEngine,
   resetEngineFilter() { if (selectedSessionEngine() !== 'all') setSessionEngine('all'); },
   currentChat: () => splitWorkspace?.activeChat(),
@@ -4460,7 +4461,7 @@ function restoreChatPage(key) {
   globalThis.ChatInsights?.refresh(chatView,$('#chat-messages'));
   updateChatStopControl(chatView);
   if (chatView.settingsOpen) { paintChatModel(chatView); refreshChatModelState(chatView, { fresh: true }); }
-  if (!chatView.sessionId && !$('#chat-machine')?.onchange) loadChatExecution(chatView);
+  if (chatView.workspaceUpdate || (!chatView.sessionId && !$('#chat-machine')?.onchange)) loadChatExecution(chatView,chatView.workspaceUpdate);
   globalThis.ChatTimeline && syncChatTimeline();
   const box=$('#chat-messages');restoreChatPosition(box,cached.position); box.refreshLinks?.(true);
   observeChatLayout(box);
@@ -5033,14 +5034,25 @@ function chatWorkspaceControl(v, existing) {
   const isolated = v.worktreeEnabled !== false;
   return `<div class="chat-workspace-mode" role="group" data-i18n-aria-label="workspace" data-i18n-title="worktreeHint"><button type="button" data-workspace="isolated" aria-pressed="${isolated}" data-i18n="isolated"></button><button type="button" data-workspace="shared" aria-pressed="${!isolated}" data-i18n="shared"></button></div>`;
 }
-async function loadChatExecution(v) {
+function applyWorkspaceUpdate(data) {
+  // Update pickers without reloading transcripts or changing the execution directory.
+  if (!splitFrame) {
+    conversationSearch.updateWorkspaces(data);
+    splitWorkspace?.updateWorkspaces(data);
+  }
+  for (const {view} of chatPageCache.values()) view.workspaceUpdate = data;
+  if (chatView && $('#chat-machine')) loadChatExecution(chatView,data);
+}
+async function loadChatExecution(v, saved) {
   const machine = $('#chat-machine'), project = $('#chat-project-map'); if (!machine || !project) return;
-  const request = machine.loadingProjects = api('GET', 'workspaces');
+  delete v.workspaceUpdate;
+  const request = machine.loadingProjects = saved || api('GET', 'workspaces');
   try {
     const data = await request;
     if (chatView !== v || !machine.isConnected || machine.loadingProjects !== request) return;
     const id = v.machineId === 'local' ? data.selfId : v.machineId || (!v.sessionId && data.config.defaultMachine) || data.selfId; v.machineId = id;
     if (!v.sessionId && !v.cwd) v.cwd = data.machines.find(item => item.id === id)?.defaultDirectory || '';
+    if (v.workspaceId && !data.config.projects.some(p => p.id === v.workspaceId && p.paths[id])) v.workspaceId = '';
     v.workspaceId ||= data.config.projects.find(item => item.paths[id] === (v.worktree?.repository || v.cwd))?.id || '';
     const panel = $('#chat-settings-panel');
     const folder = $('#chat-launch-folder');
@@ -7147,7 +7159,7 @@ async function renderClusterPanel(savedConfig, freshAccess = false) {
     const saveSetting = async (input, propagate = false) => {
       section.pendingSave = true; ++section.loadRevision;
       let saved;
-      try { saved = await api('PUT', 'workspaces', input); toast(rt('已保存', 'Saved', '保存しました')); }
+      try { saved = await api('PUT', 'workspaces', input); applyWorkspaceUpdate(saved); toast(rt('已保存', 'Saved', '保存しました')); }
       catch (error) { if (propagate) throw error; toast(error.message, false); }
       finally { section.pendingSave = false; await renderClusterPanel(saved?.config); }
     };
@@ -7268,7 +7280,8 @@ function openMachineProject(machine, projects, projectId, save) {
     <label>${esc(rt('项目名称', 'Project name', 'プロジェクト名'))}<input name="name" value="${esc(existing?.name || '')}" maxlength="80" required></label>
     ${existing && Object.keys(existing.paths).length > 1 ? `<small>${esc(rt('重命名会同步到使用此项目的电脑。', 'Renaming applies to all computers using this project.', '名前の変更はこのプロジェクトを使用するマシンにも反映されます。'))}</small>` : ''}
     <label>${esc(rt('这台电脑上的目录', 'Folder on this computer', 'このマシン上のディレクトリ'))}<span class="project-path-field"><input name="path" value="${esc(existing?.paths[machine.id] || '')}" required spellcheck="false" placeholder="~/projects/app" ${machine.online ? '' : 'readonly'}><button type="button" class="btn" data-browse ${machine.online ? '' : 'disabled'}>${esc(rt('浏览', 'Browse', '参照'))}</button></span></label>
-    <p role="status" aria-live="polite"></p><footer>${existing ? `<button type="button" class="btn" data-unlink>${esc(rt('移除此机映射', 'Unlink folder', 'このマシンの割り当てを解除'))}</button>` : ''}<button type="button" class="btn" data-cancel>${esc(rt('取消', 'Cancel', 'キャンセル'))}</button><button class="btn primary" type="submit">${esc(rt('保存', 'Save', '保存'))}</button></footer></form>`;
+    ${existing && Object.keys(existing.paths).length > 1 ? `<button type="button" class="btn" data-unlink>${esc(rt('仅移除此机映射', 'Unlink this folder only', 'このマシンの割り当てのみ解除'))}</button>` : ''}
+    <p role="status" aria-live="polite"></p><footer>${existing ? `<button type="button" class="btn danger" data-remove-project>${esc(rt('删除项目', 'Delete project', 'プロジェクトを削除'))}</button>` : ''}<button type="button" class="btn" data-cancel>${esc(rt('取消', 'Cancel', 'キャンセル'))}</button><button class="btn primary" type="submit">${esc(rt('保存', 'Save', '保存'))}</button></footer></form>`;
   const form = dialog.querySelector('form'), fields = form.elements, status = form.querySelector('[role=status]');
   const pick = fields.namedItem('project'), name = fields.namedItem('name'), path = fields.namedItem('path');
   if (pick) pick.onchange = () => {
@@ -7283,27 +7296,35 @@ function openMachineProject(machine, projects, projectId, save) {
     }
   };
   let saving = false;
-  async function persist(remove) {
+  async function persist() {
     if (saving) return;
     const project = existing || available.find(p => p.id === pick?.value);
     const title = name.value.trim();
-    if (!remove && (!title || !path.value.trim())) { status.textContent = rt('请填写项目名称和目录。', 'Enter a name and folder.', 'プロジェクト名とディレクトリを入力してください。'); return; }
-    if (!remove && projects.some(p => p.id !== project?.id && p.name === title)) { status.textContent = rt('该项目名称已存在，请选择已有项目或使用其他名称。', 'Select the existing project or use another name.', '同名のプロジェクトがあります。既存のものを選ぶか別の名前を入力してください。'); return; }
-    const paths = { ...project?.paths };
-    if (remove) delete paths[machine.id]; else paths[machine.id] = path.value.trim();
-    const entry = { id: project?.id || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''), name: remove ? project.name : title, paths };
-    const next = projects.flatMap(p => p.id !== entry.id ? [p] : Object.keys(paths).length ? [entry] : []);
+    if (!title || !path.value.trim()) { status.textContent = rt('请填写项目名称和目录。', 'Enter a name and folder.', 'プロジェクト名とディレクトリを入力してください。'); return; }
+    if (projects.some(p => p.id !== project?.id && p.name === title)) { status.textContent = rt('该项目名称已存在，请选择已有项目或使用其他名称。', 'Select the existing project or use another name.', '同名のプロジェクトがあります。既存のものを選ぶか別の名前を入力してください。'); return; }
+    const paths = { ...project?.paths, [machine.id]:path.value.trim() };
+    const entry = { id: project?.id || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''), name: title, paths };
+    const next = projects.map(p => p.id === entry.id ? entry : p);
     if (!project) next.push(entry);
     saving = true; form.inert = true; status.textContent = rt('正在保存…', 'Saving…', '保存中…');
     try { await save({ projects: next, previousProjects: projects }, entry); dialog.close(); }
     catch (error) { status.textContent = error.message; }
     finally { saving = false; form.inert = false; }
   }
-  form.onsubmit = event => { event.preventDefault(); persist(false); };
-  const unlink = form.querySelector('[data-unlink]');
-  if (unlink) unlink.onclick = () => {
-    if (confirm(rt(`从「${machine.label || machine.id}」移除「${existing.name}」的映射？磁盘文件将保留。`, `Unlink ${existing.name} from ${machine.label || machine.id}? Files stay on disk.`, `「${machine.label || machine.id}」から「${existing.name}」の割り当てを解除しますか？ ディスク上のファイルは保持されます。`))) persist(true);
-  };
+  form.onsubmit = event => { event.preventDefault(); persist(); };
+  const remove = form.querySelector('[data-remove-project]'), unlink = form.querySelector('[data-unlink]');
+  if (remove) remove.onclick = () => sessionLibrary.removeProject(existing,existing.name,{
+    save: async input => { await save(input); dialog.close(); }
+  });
+  if (unlink) unlink.onclick = () => sessionLibrary.removeProject(existing,existing.name,{
+    unlink:machine,
+    save: async () => {
+      const paths = {...existing.paths};
+      delete paths[machine.id];
+      await save({projects:projects.map(p => p === existing ? {...p,paths} : p),previousProjects:projects});
+      dialog.close();
+    }
+  });
   form.querySelector('[data-cancel]').onclick = () => dialog.close();
   dialog.oncancel = event => { if (saving) event.preventDefault(); };
   dialog.onclose = () => dialog.remove();

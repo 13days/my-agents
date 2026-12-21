@@ -1,8 +1,29 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { isDeepStrictEqual } = require('node:util');
 const ID = /^[\w.-]{1,64}$/;
 const fail = message => Object.assign(new Error(message), { status: 400 });
+const conflict = () => Object.assign(new Error('项目配置已在其他面板更新，请刷新后再保存'), { status: 409 });
+const root = value => value.replace(/([^/])\/+$/, '$1');
+const directoryKey = ({ machineId, path }) => machineId + '\0' + root(path);
+
+// Sessions, jobs and browser history can all suggest a removed project again.
+// An explicit mapping always wins, including when two projects share a root.
+function withProjects(config, projects, removed = []) {
+  const next = { ...config, projects };
+  if (!removed.length && !config.removedDirectories?.length) return next;
+  const excluded = new Map();
+  for (const row of [...(config.removedDirectories || []), ...removed]) {
+    excluded.set(directoryKey(row), { machineId: row.machineId, path: root(row.path) });
+  }
+  for (const project of projects) {
+    for (const [machineId, path] of Object.entries(project.paths)) excluded.delete(directoryKey({ machineId, path }));
+  }
+  if (excluded.size) next.removedDirectories = [...excluded.values()];
+  else delete next.removedDirectories;
+  return next;
+}
 
 // Paths belong to execution machines; "local" is only a runtime alias.
 function createWorkspaces({ dir, selfId, machines, hostFor, leaderId = () => '' }) {
@@ -46,6 +67,22 @@ function createWorkspaces({ dir, selfId, machines, hostFor, leaderId = () => '' 
   async function save(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw fail('工作区设置无效');
     const known = new Set(machines().map(item => item.id)), old = read(), ids = new Set();
+    if ('removeProject' in input) {
+      const target = input.removeProject;
+      if (Object.keys(input).length !== 1 || !target || typeof target !== 'object' || Array.isArray(target)) throw fail('请指定要删除的项目');
+      if ('id' in target) {
+        if (typeof target.id !== 'string' || !ID.test(target.id) || !target.name || !target.paths) throw fail('请提供删除前的完整项目映射');
+        const project = old.projects.find(p => p.id === target.id);
+        if (!isDeepStrictEqual(project, target)) throw conflict();
+        const removed = Object.entries(project.paths).map(([machineId, path]) => ({ machineId, path }));
+        return write(withProjects(old, old.projects.filter(p => p !== project), removed));
+      }
+      const { machineId, path: value } = target;
+      if (Object.keys(target).length !== 2 || typeof machineId !== 'string' || !ID.test(machineId) || (machineId === 'local' && selfId() !== 'local')
+        || typeof value !== 'string' || !value.trim() || value.length > 4096 || /[\0\r\n]/.test(value)) throw fail('机器或目录无效');
+      if (old.projects.some(p => Object.hasOwn(p.paths,machineId) && root(p.paths[machineId]) === root(value))) throw conflict();
+      return write(withProjects(old, old.projects, [target]));
+    }
     if ('defaultMachine' in input) {
       const id = input.defaultMachine;
       if (Object.keys(input).length !== 1 || (id !== '' && !known.has(id))) throw fail('请选择已配置的执行机器');
@@ -67,6 +104,7 @@ function createWorkspaces({ dir, selfId, machines, hostFor, leaderId = () => '' 
       return write(latest);
     }
     if (!Array.isArray(input.projects)) throw fail('请提供项目映射');
+    if ('previousProjects' in input && !isDeepStrictEqual(input.previousProjects, old.projects)) throw conflict();
     const defaults = {};
     if (input.defaults) for (const [id, value] of Object.entries(input.defaults)) defaults[id] = await check(id, value, old.defaults[id]);
     const projects = [];
@@ -77,8 +115,8 @@ function createWorkspaces({ dir, selfId, machines, hostFor, leaderId = () => '' 
       projects.push({ id: item.id, name: item.name.trim(), paths });
     }
     const latest = read();
-    if ('previousProjects' in input && JSON.stringify(input.previousProjects) !== JSON.stringify(latest.projects)) throw Object.assign(new Error('项目配置已在其他面板更新，请刷新后再保存'), { status: 409 });
-    return write({ ...latest, ...(input.defaults ? { defaults } : {}), projects });
+    if (!isDeepStrictEqual(old.projects, latest.projects)) throw conflict();
+    return write(withProjects(input.defaults ? { ...latest, defaults } : latest, projects));
   }
   function write(config) {
     const tmp = file + '.' + crypto.randomUUID() + '.tmp';

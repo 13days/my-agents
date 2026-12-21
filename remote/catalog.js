@@ -223,7 +223,8 @@ group('chat', [
   ['clear-pending','POST','chat/:id/clear-pending','清理待接收输入；需断开远端会话时等待关闭回执','ids[]'],
 ]);
 group('workspaces', [
-  ['list','GET','workspaces','已配置的项目、机器和目录。网页新对话还合并 sessions.list 的 repository 或 cwd，并按机器和目录记住选择'],['save','PUT','workspaces','创建或更新项目映射，或更改默认目录。新建项目时使用已有文件夹，提交完整项目列表和 previousProjects','projects[], previousProjects? | directory | defaultMachine'],
+  ['list','GET','workspaces','已配置的项目、机器和目录。网页还合并 sessions.list 的 repository 或 cwd，跳过 config.removedDirectories 中的机器和目录组合'],
+  ['save','PUT','workspaces','创建或更新项目映射，或更改默认目录。删除项单独提交 removeProject。已配置项目需原样传入 workspaces.list 的完整项目对象，会解除其全部映射和基于此项目的访问。自动推荐项传机器和完整路径。保留文件、对话和运行任务，重新配置目录可恢复推荐。','projects[], previousProjects? | directory | defaultMachine | removeProject: {id,name,paths} 或 {machineId,path}','manage'],
   ['browse','GET','workspaces/directories','浏览执行机器文件夹','?machineId, path, hidden, offset'],
   ['check','GET','workspaces/check','在指定机器上核对目录和原会话，超时可经受信节点只读探测，不切换执行机','?machineId, workspaceId, path, sessionId, engine'],
   ['projects','GET','projects','已知的项目目录','','read'],['choose','POST','choose-folder','在面板所在电脑打开目录选择器'],

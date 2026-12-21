@@ -195,6 +195,13 @@ T 恤图标打开「外观」。手机竖屏和窄分屏下，点右上角「…
 
 网页侧栏展开「项目」后可按目录查看对话。项目与全局搜索共用映射，按 `sessions list` 中的机器和仓库根目录（缺失时取工作目录）匹配 `workspaces list`。同一项目的跨机目录可以合并，未映射的目录按机器和完整路径分开。网页不会把自动修复的临时工作区推荐为项目。原对话和任务仍可搜索，显式配置的项目映射优先。展开项目只改变视图，不会改动文件夹归属。
 
+**删除项目**。网页在「对话 → 项目」点项目旁的「… → 删除项目」。远程端使用 `manage` 或 `owner` 凭证，先用 `my-agents remote workspaces list` 核对机器和目录，确认影响范围后执行 `my-agents remote workspaces save --data @request.json`。
+
+- 对已配置项目，把 `config.projects` 中对应的完整对象原样放入 `removeProject`，包括 `id`、`name`、`paths`。会解除该项目在所有机器上的映射，依赖该项目的外部 Agent 访问也会失效。遇到配置冲突先重新读取并核对，不能自动重提。仅解除一台机器时，保留项目并通过 `projects` 和 `previousProjects` 更新映射。
+- 对历史推断出的目录，单独提交 `{"removeProject":{"machineId":"MACHINE_ID","path":"/path/to/project"}}`。集群里使用真实机器 ID，不能使用 `local` 别名。相同路径在其他机器上仍可见。
+
+移除记录按机器和完整目录保存在 `config.removedDirectories`，供侧栏、项目搜索和新对话过滤。文件、历史对话、收藏、运行任务和默认目录均保留。可在新对话中创建项目并选择原目录来恢复显示。新项目使用新的 ID，原来只授权给旧项目的 Agent 需要重新授权。
+
 在自建文件夹点「… → 添加对话」，或在「收藏」点「＋」。选择已有对话后确认，效果等同于 `folders edit` 的 `move`。已在其他文件夹的对话会从原处移出。只有当前面板已加载的对话可以在选择器中查找。
 
 `my-agents remote folders list` 的 `folders` 包含全部文件夹。网页的展开和收起状态保存在当前浏览器中。连到同一面板的其他设备可以独立设置。「收藏」是始终保留的默认文件夹，`defaultFolderId` 指向它。`locations` 将会话 ID 映射到唯一的文件夹 ID。`marks` 为旧客户端提供默认文件夹成员的收藏时间。`folders edit` 使用管理授权。

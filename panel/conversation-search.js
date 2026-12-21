@@ -4,7 +4,7 @@
 function createConversationSearch({
   api, rt, esc, icon, engineLabel, sessionTagView, conversations, state,
   renderList, switchType, openNewChat, matchesSessionEngine, resetEngineFilter,
-  currentChat, cachedViews, openParent, navigate, onProjectsChanged,
+  currentChat, cachedViews, openParent, navigate,
 }) {
   const $ = selector => document.querySelector(selector);
   const monitorStatus = {
@@ -70,7 +70,8 @@ function createConversationSearch({
       const sid = t.sessionId || t.conversationId || t.requestedId;
       const s = byId.get(sid);
       const cwd = t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd;
-      const place = (s && where(s)) || where({ cwd, node: t.jobMeta?.machineId || t.node, messageId:t.messageId, gitBranch:s?.gitBranch });
+      // An excluded session root must not reappear under a job's temporary checkout.
+      const place = s && sessionProjectRoot(s) ? where(s) : where({ cwd, node: t.jobMeta?.machineId || t.machineId || t.node, messageId:t.messageId, gitBranch:s?.gitBranch });
       const monitor = t.kind === 'monitor';
       const [group, ...labels] = monitor && Object.hasOwn(monitorStatus,t.state) ? monitorStatus[t.state] : [];
       const label = monitor && labels.length ? tr(...labels) : stateLabel(t.state);
@@ -84,26 +85,29 @@ function createConversationSearch({
   // Sidebar grouping and the finder use one machine/path lookup. Resolving a
   // folder must not build the full-text search index for chats or background jobs.
   const machineLabels = new Map(), registeredProjects = new Map();
+  let removed = new Set();
   function machineLabel(id) {
     const node = machine(id);
     return machineLabels.get(node) || node;
   }
   function where(item) {
-    const path = launchProjectPath(item.repository || item.worktree?.repository || item.cwd);
+    const path = sessionProjectRoot(item);
     if (!path) return null;
     const node = machine(item.machineId || item.node);
-    const registered = registeredProjects.get(node + '\0' + path);
-    if (!registered && isRepairWorktree(path, item)) return null;
-    return {key:registered ? 'project:' + registered.id : JSON.stringify([node,path]), name:registered?.name || basename(path), path, node};
+    const key = node + '\0' + path, registered = registeredProjects.get(key);
+    if (!registered && (removed.has(key) || isRepairWorktree(path, item))) return null;
+    return {key:registered ? 'project:' + registered.id : JSON.stringify([node,path]), name:registered?.name || basename(path), path, node,
+      removal: workspaces.config && (registered || {machineId:node,path})};
   }
   function updateWorkspaces(data) {
     if (data.config === workspaces.config && data.machines === workspaces.machines && data.selfId === workspaces.selfId) return;
-    const signature = w => JSON.stringify([w.selfId,w.config?.projects,w.machines?.map(m=>[m.id,m.label])]);
+    const signature = w => JSON.stringify([w.selfId,w.config?.projects,w.config?.removedDirectories,w.machines?.map(m=>[m.id,m.label])]);
     const changed = signature(workspaces) !== signature(data);
     workspaces = {...data};
     workspacesAt = Date.now();
     if (!changed) return;
     machineLabels.clear(); registeredProjects.clear();
+    removed = removedProjectKeys(workspaces.config);
     for (const m of workspaces.machines || []) machineLabels.set(m.id,m.label || m.id);
     for (const p of workspaces.config?.projects || []) {
       for (const [id,path] of Object.entries(p.paths || {})) {
@@ -111,10 +115,10 @@ function createConversationSearch({
       }
     }
     if (project) {
-      project = where({cwd:project.path,machineId:project.node}) || project;
+      project = where({cwd:project.path,machineId:project.node});
       syncTrigger();
-      if (state.type==='sessions') renderList();
-    } else onProjectsChanged();
+    }
+    if (state.type==='sessions') renderList();
   }
   function inProject(p) { return !project || (p && (p.key === project.key || (p.node === project.node && p.path === project.path))); }
   function matchesProject(item) { return !project || inProject(where(item)); }

@@ -1682,7 +1682,8 @@ body[data-sidebar-collapsed="true"] #emptyBrowse { display: inline-flex; }
 .project-editor label { display:grid; gap:5px; font-size:0.8125rem; }
 .project-editor input { min-width:0; width:100%; padding:8px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--text); }
 .project-editor footer { justify-content:flex-end; flex-wrap:wrap; }
-.project-editor [data-unlink] { margin-right:auto; }
+.project-editor [data-remove-project] { margin-inline-end:auto; }
+.project-editor [data-unlink] { justify-self:start; }
 .project-editor [role=status]:empty { display:none; }
 .directory-browser.is-loading [role=status]::before { content:""; display:inline-block; width:12px; height:12px; margin-right:7px; vertical-align:-2px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:folder-spin .8s linear infinite; }
 @keyframes folder-spin { to { transform:rotate(360deg); } }
@@ -2018,6 +2019,15 @@ body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.cha
 .library-dialog .panel-select,.library-dialog select { width:100%; }
 .library-dialog .library-delete { color:var(--danger); margin-inline-end:auto; }
 .library-dialog .session-dialog-error:empty { display:none; }
+.project-removal { max-height:90dvh; overflow:auto; overflow-wrap:anywhere; background:var(--panel); border-color:var(--border); }
+.project-removal ul {
+  display:grid; gap:6px; margin:12px 0; padding:10px 12px; list-style:none; border-radius:8px;
+  background:var(--bg); font-size:.8rem; max-height:26dvh; overflow:auto;
+}
+.project-removal li { display:flex; flex-wrap:wrap; gap:2px 10px; }
+.project-removal bdi { flex:1 1 10rem; color:var(--muted); }
+.project-removal p { margin-bottom:0; line-height:1.6; }
+.project-removal .session-dialog-footer { flex-wrap:wrap; }
 .library-section-title {
   display:flex; align-items:center; gap:3px; margin:5px 0 0; min-height:30px;
   padding:3px 8px; color:var(--muted); font-size:.76rem; font-weight:550;
@@ -2056,7 +2066,7 @@ button.library-section-title:is(:hover,:focus-visible) { background:var(--hover)
 .library-picker .session-dialog-footer { margin-top:10px; border-top:1px solid var(--border); padding-top:12px; }
 @media (any-pointer:coarse), (max-width:700px) {
   .library-group-edit { width:44px; height:44px; }
-  .library-group-toggle,.library-folder-menu button,.library-picker .btn,.library-show-more { min-height:44px; }
+  .library-group-toggle,.library-folder-menu button,.library-picker .btn,.project-removal .btn,.library-show-more { min-height:44px; }
   .library-picker form { padding:12px; }
   .library-picker input { font-size:max(16px,.85rem); }
 }

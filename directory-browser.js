@@ -62,6 +62,12 @@ function chooseMachineDirectory(machine, { initial, reset = false } = {}) {
 function launchProjectPath(value) {
   return typeof value === 'string' ? value.replace(/([^/])\/+$/, '$1') : '';
 }
+function sessionProjectRoot(item) {
+  return launchProjectPath(item.repository || item.worktree?.repository || item.cwd);
+}
+function removedProjectKeys(config) {
+  return new Set((config?.removedDirectories || []).map(row => row.machineId + '\0' + launchProjectPath(row.path)));
+}
 // See core/self-heal/fixer.js. Old transcripts may have only the directory.
 // Outside the two standard data directories require a matching branch or message.
 function isRepairWorktree(path, item) {
@@ -88,12 +94,14 @@ function launchProjectHistory(selfId, choice) {
 }
 function launchProjectRows(data, sessions, remembered, current) {
   const machines = new Map(data.machines.map(m => [m.id, m]));
+  const removed = removedProjectKeys(data.config);
   const rows = new Map();
   function add(id, value, count = 0, last = 0, project) {
     const machineId = !id || id === 'local' ? data.selfId : id;
     const machine = machines.get(machineId), path = launchProjectPath(value);
     if (!machine || !path) return;
     const key = machineId + '\0' + path;
+    if (!project && removed.has(key) && !rows.has(key)) return;
     const row = rows.get(key) || { machineId, machine, path, name:path.split(/[\\/]/).filter(Boolean).pop() || path, count:0, last:0 };
     if (project) { row.name = project.name; row.workspaceId = project.id; }
     row.count += count;
@@ -104,7 +112,7 @@ function launchProjectRows(data, sessions, remembered, current) {
     for (const [id, path] of Object.entries(project.paths)) add(id, path, 0, 0, project);
   }
   for (const s of sessions) {
-    const path = s.repository || s.worktree?.repository || s.cwd;
+    const path = sessionProjectRoot(s);
     if (!isRepairWorktree(path, s)) add(s.machineId || s.node, path, 1, s.last);
   }
   for (const row of remembered) add(row.machineId, row.path, row.count, row.last);
@@ -190,10 +198,13 @@ function bindLaunchProjects(panel, v, data, sync) {
     const machine = target();
     openMachineProject(machine, data.config.projects, '', async (input, entry) => {
       const saved = await api('PUT','workspaces',input);
-      if (!active() || target() !== machine) return;
-      data.config = saved.config;
-      const project = data.config.projects.find(p => p.id === entry.id);
-      if (project?.paths[machine.id]) select(machine.id, project.paths[machine.id], project.id);
+      if (active() && target() === machine) {
+        data.config = saved.config;
+        const project = data.config.projects.find(p => p.id === entry.id);
+        if (project?.paths[machine.id]) select(machine.id, project.paths[machine.id], project.id);
+      }
+      if (splitFrame) parent.applyWorkspaceUpdate(saved);
+      else applyWorkspaceUpdate(saved);
     });
   };
   const picker = panel.projects = {

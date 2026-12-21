@@ -1,6 +1,6 @@
 // Folder membership is shared by the panel. Only explicit open/close choices persist in this browser.
 function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow, activeId = null,
-  conversations, projectOf, machineName, engineName, matchesStage, anchorPanelMenu }) {
+  conversations, projectOf, machineName, engineName, matchesStage, anchorPanelMenu, saveWorkspaces }) {
   let catalog = ConversationState.sessionFolderCatalog();
   const expansionKey = 'panel-session-expansion';
   const preferences = new Map(), expanded = new Set(), limits = new Map(), batchSize = 80;
@@ -160,6 +160,12 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       trigger.onclick = () => pickConversation(folder);
       return trigger;
     }
+    return actionMenu(trigger,name,[
+      [addLabel,()=>pickConversation(folder)],
+      [rt('编辑文件夹','Edit folder','フォルダーを編集'),()=>folderDialog({folder})]
+    ]);
+  }
+  function actionMenu(trigger,name,choices) {
     const menu = document.createElement('div');
     menu.className = 'session-menu-actions library-folder-menu';
     menu.popover = 'auto';
@@ -174,11 +180,9 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       menu.style.bottom = above ? innerHeight - rect.top + 4 + 'px' : 'auto';
       menu.style.right = Math.max(8,innerWidth - rect.right) + 'px';
     };
-    for (const [label,action] of [
-      [addLabel,()=>pickConversation(folder)],
-      [rt('编辑文件夹','Edit folder','フォルダーを編集'),()=>folderDialog({folder})]
-    ]) {
+    for (const [label,action,danger] of choices) {
       const choice = button(label);
+      if (danger) choice.className = 'danger';
       choice.onclick = () => { menu.hidePopover(); trigger.focus({preventScroll:true}); action(); };
       menu.append(choice);
     }
@@ -186,6 +190,68 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     const fragment = document.createDocumentFragment();
     fragment.append(trigger,menu);
     return fragment;
+  }
+
+  const deleteLabel = () => rt('删除项目','Delete project','プロジェクトを削除');
+  function projectActions(project,label) {
+    const trigger = button(rt('项目操作','Project actions','プロジェクトの操作')+' · '+label,'more');
+    trigger.className = 'library-group-edit';
+    return actionMenu(trigger,project.name,[
+      [deleteLabel(),()=>removeProject(project.removal,project.name),true]
+    ]);
+  }
+  function removeProject(target,name,{save = saveWorkspaces, unlink} = {}) {
+    const d = document.createElement('dialog');
+    d.className = 'session-dialog library-dialog project-removal';
+    d.setAttribute('aria-labelledby','project-removal-title');
+    d.setAttribute('aria-describedby','project-removal-note');
+    d.innerHTML = '<h3 id="project-removal-title"></h3><ul></ul><p id="project-removal-note"></p><p class="session-dialog-error" role="alert"></p><div class="session-dialog-footer"></div>';
+    d.querySelector('h3').textContent = unlink
+      ? rt('移除「'+name+'」在此电脑的映射？','Unlink “'+name+'” on this computer?','このマシンで「'+name+'」の割り当てを解除しますか？')
+      : rt('删除「'+name+'」？','Delete “'+name+'”?','「'+name+'」を削除しますか？');
+    const paths = unlink ? {[unlink.id]:target.paths[unlink.id]} : target.paths || {[target.machineId]:target.path};
+    for (const [machine,path] of Object.entries(paths)) {
+      const row = document.createElement('li'), value = document.createElement('bdi');
+      value.dir = 'ltr'; value.textContent = path;
+      row.append(unlink?.label || machineName(machine),value);
+      d.querySelector('ul').append(row);
+    }
+    const effect = target.id
+      ? rt('将移除以上目录映射，外部 Agent 将无法再通过此项目访问。','These mappings will be removed. External agents will lose access through this project.','上記の割り当てを解除します。外部 Agent はこのプロジェクト経由でアクセスできなくなります。')
+      : rt('此目录将从项目列表和推荐中移除。','This folder will no longer appear in projects or suggestions.','このフォルダーをプロジェクト一覧と候補から外します。');
+    d.querySelector('p').textContent = unlink
+      ? rt('仅解除此目录的关联。其他电脑的映射、文件和对话都会保留。','Only this folder is unlinked. Other mappings, files and chats are kept.','このフォルダーの割り当てのみ解除します。他のマシンの割り当て、ファイル、会話は保持されます。')
+      : effect + rt('文件、对话和运行中的任务都会保留。可在「新对话」中重新添加。',
+      ' Files, chats and running tasks are kept. Add the project again from New chat.',
+      'ファイル、会話、実行中のタスクは保持されます。「新しい会話」から再追加できます。');
+    const cancel = button(rt('取消','Cancel','キャンセル')), remove = button(unlink ? rt('移除映射','Unlink folder','割り当てを解除') : deleteLabel());
+    cancel.className = 'btn'; cancel.onclick = () => d.close();
+    remove.className = 'btn danger';
+    d.oncancel = event => { if (remove.disabled) event.preventDefault(); };
+    d.onclose = () => d.remove();
+    remove.onclick = async () => {
+      if (remove.disabled) return;
+      const error = d.querySelector('[role=alert]');
+      error.textContent = '';
+      cancel.disabled = remove.disabled = true;
+      try {
+        if (unlink) await save();
+        else {
+          await save({removeProject:target});
+          const key = 'project:' + (target.id || JSON.stringify([target.machineId,target.path]));
+          limits.delete(key); preferences.delete(key); saveExpansion();
+        }
+        d.close();
+        if (save === saveWorkspaces) {
+          (document.querySelector('#list [data-group-key="projects"] > header button') || document.querySelector('#conversation-search-open'))?.focus({preventScroll:true});
+        }
+      } catch (e) {
+        error.textContent = e.message;
+        cancel.disabled = remove.disabled = false;
+        cancel.focus();
+      }
+    };
+    d.lastChild.append(cancel,remove); document.body.append(d); d.showModal(); cancel.focus();
   }
 
   function pickConversation(folder) {
@@ -276,7 +342,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     d.onclose = () => d.remove();
     render(); document.body.append(d); d.showModal(); search.focus();
   }
-  function group({key,label,glyph,count,onOpen,folder,onDrop}) {
+  function group({key,label,glyph,count,onOpen,folder,project,onDrop}) {
     const section = document.createElement('section'), header = document.createElement('div'), body = document.createElement('div');
     section.className = 'library-group'; section.dataset.groupKey = key; header.className = 'library-group-head'; body.className = 'library-group-body';
     const toggle = button(label); toggle.className = 'library-group-toggle';
@@ -285,6 +351,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     title.textContent = label; n.textContent = count; title.className = 'library-group-name'; toggle.append(title,n);
     header.append(toggle);
     if (folder) header.append(folderActions(folder));
+    if (project?.removal) header.append(projectActions(project,label));
     section.append(header,body);
     const draw = () => {
       const open = isOpen(key);
@@ -368,13 +435,12 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
         let label = project.name;
         if (hosts.get(project.name+'\0'+project.node)>1) label = project.path;
         if (names.get(project.name)>1) label += ' · '+machineName(project.node);
-        const section = group({key:id,label,glyph:'folder',count:project.rows.length,
+        const section = group({key:id,label,glyph:'folder',count:project.rows.length,project,
           onOpen:host=>appendRows(host,project.rows,id,makeRow)});
         section.querySelector('.library-group-toggle').title = [project.name,machineName(project.node),project.path].join(' · ');
         return section;
       });
     }
-    section.refreshProjects = draw;
     toggle.onclick = () => toggleGroup(key,draw);
     draw();
     return section;
@@ -430,10 +496,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     if (ordinary.length && (items.length !== ordinary.length || hasProjects)) fragment.append(caption(rt('最近','Recent','最近')));
     return ordinary;
   }
-  function refreshProjects() {
-    document.querySelector('#list > [data-group-key="projects"]')?.refreshProjects();
-  }
-  return { sync, toolbar, layout, refreshProjects, mode:()=>mode, choose:item=>folderDialog({item}) };
+  return { sync, toolbar, layout, removeProject, mode:()=>mode, choose:item=>folderDialog({item}) };
 }
 
 // Recent visits are scoped to this browser tab. Advance the cursor before starting

@@ -220,6 +220,9 @@ test('remote catalog defaults to compact group summary, sessions.find includes u
   assert.ok(Array.isArray(sessionsGroup) && sessionsGroup.every(op => op.name.startsWith('sessions.')));
   const allOps = await cli('catalog', '--all');
   assert.equal(allOps.length, summary.total);
+  const saveWorkspace = allOps.find(op => op.name === 'workspaces.save');
+  assert.equal(saveWorkspace.access,'manage');
+  assert.match(saveWorkspace.input,/removeProject/);
 
   // Non-existent sessionId is rejected with 404 instead of silently creating a new session.
   assert.equal((await call('POST', 'agent-jobs', { sessionId: '11111111-1111-4111-8111-111111111111', prompt: 'hi', messageId: 'miss-0001' })).status, 404);
@@ -284,6 +287,14 @@ test('remote catalog defaults to compact group summary, sessions.find includes u
   assert.equal((await call('GET', resultPath, null, allToken)).data.text, 'final summary reply');
   assert.equal((await call('GET', resultPath, null, token)).status, 404);
   assert.equal((await submit(newJob)).data.jobId, other.data.jobId);
+  const removal = { removeProject: configured[1] };
+  assert.equal((await call('PUT','workspaces',removal,allToken)).status,403);
+  assert.equal((await call('PUT','workspaces',removal,token)).status,403);
+  const removed = await cli('workspaces','save','--data',JSON.stringify(removal));
+  assert.deepEqual(removed.config.projects,[configured[0]]);
+  assert.equal((await call('GET',resultPath,null,allToken)).status,404);
+  assert.equal((await submit(newJob)).status,403);
+  assert.ok(fs.statSync(sibling).isDirectory());
   assert.equal((await configure([])).status, 200);
   assert.deepEqual((await call('GET', 'agent-sessions', null, allToken)).data.items, []);
   assert.equal((await call('GET', 'sessions/' + done.sessionId + '/messages', null, allToken)).status, 403);

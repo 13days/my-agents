@@ -257,6 +257,9 @@ function createSplitWorkspace(app) {
       layout(); save();
     },
     sectionChanged() { if (!app.visible()) { endDrag(); picker?.close(); } layout(); },
+    updateWorkspaces(data) {
+      for (const frame of frames.values()) frame.contentWindow?.applyWorkspaceUpdate?.(data);
+    },
     refresh() {
       for (const [id, frame] of frames) frame.contentWindow?.syncSplitConversation?.(app.item(id), app.routes());
       if (picker?.open && !picker.querySelector('.split-results').contains(document.activeElement)) picker.refresh();
