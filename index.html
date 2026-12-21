@@ -8394,6 +8394,8 @@ function inviteSession(id, row) {
 $('#chat-toolbar').addEventListener('click', e => { if (e.target.closest('#chat-invite')) inviteSession(chatView.sessionId); });
 const collaboration = splitFrame ? parent.collaborationView : (window.collaborationView = createCollaboration({
   api, tr:rt, session:collaborationSession, newId:ConversationState.createChatId, notify:toast,
+  currentSession:() => state.type === 'sessions' && collaborationSession(splitWorkspace?.activeChat()?.id),
+  sessionRows:() => state.type === 'sessions' ? state.items : sessionNavigation?.items,
   copy:copyText, initialShare, takeShareFragment,
 }));
 initialShare = undefined;

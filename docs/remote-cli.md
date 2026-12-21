@@ -229,11 +229,11 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 13 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
 
-`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，访客发言仍须分享方逐条确认。面板「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
+`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，访客发言仍须分享方逐条确认。网页在同一个「分享」窗口选择会话、生成链接、申请加入和管理成员。底部「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
 
 `invite` 返回 `link`、`code`、`id` 和 `expiresAt`。只把 `link` 私发给受邀人。链接默认打开受邀人电脑的本机面板。如端口不是 4321，生成时加 `--guest-port 5555`（`guestPort` 为 1–65535 的整数）。这不会改变原执行机或中继地址。访客可直接点开链接，也可在自己的面板上用下面的 CLI 流程，二选一即可。
 
-`inspect` 和 `join` 的 `code` 字段都接受完整分享链接，也兼容旧版专用码。返回的兼容字段 `code` 与 `link` 共用同一次授权，两者都要保密。以下为分步示例，分别替换占位符。`ID` 是本次邀请或成员 ID，不是会话 ID。不要整段自动执行。
+`inspect` 和 `join` 的 `code` 字段都接受完整分享链接，也兼容旧版专用码。在网页粘贴链接后，点「加入」对应 `inspect`，仅在本机解析地址。核对地址和名字后点「确认加入」才会发起 `join`。更换链接或名字后请重新核对。返回的兼容字段 `code` 与 `link` 共用同一次授权，两者都要保密。以下为分步示例，分别替换占位符。`ID` 是本次邀请或成员 ID，不是会话 ID。不要整段自动执行。
 
 **可选：[自建 WSS 中继](../relay/README.md)**。只有分享方需要接入凭据。仅在原执行面板配置，用受保护的标准输入提供 `{"origin":"wss://relay.example.com","token":"独立接入凭据"}`（示例域名和凭据都要替换）。换地址必须先撤销原中继分享。不要把这个服务用于远程登录 `--relay`。
 

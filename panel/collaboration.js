@@ -2,13 +2,13 @@
 
 // One controller in the top-level panel. Split panes pass a snapshot of the invite target,
 // never a chat connection. Only the local owner API sees codes and talks to other panels.
-function createCollaboration({ api, tr, session, newId, notify, copy, initialShare, takeShareFragment }) {
+function createCollaboration({ api, tr, session, currentSession, sessionRows, newId, notify, copy, initialShare, takeShareFragment }) {
   const nav = document.getElementById('collaboration-open');
   const dialog = node('dialog', 'collaboration-dialog');
   dialog.setAttribute('aria-labelledby', 'collaboration-title');
   document.body.append(dialog);
   const title = () => tr('分享', 'Share', '共有');
-  const inviteTitle = () => tr('分享当前会话', 'Share this chat', 'この会話を共有');
+  const inviteTitle = () => tr('邀请他人', 'Invite someone', '相手を招待');
   const joinTitle = () => tr('加入分享的会话', 'Join a shared chat', '共有された会話に参加');
   const linkLabel = () => tr('分享链接', 'Share link', '共有リンク');
   const badLink = () => tr('分享链接无效，请重新打开完整链接。', 'Invalid share link. Open the complete link again.', '共有リンクが無効です。完全なリンクを開き直してください。');
@@ -73,8 +73,9 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
     el.onclick = action;
     return el;
   }
-  function field(parent, label, maxLength, tag = 'input') {
-    const wrap = node('label', 'collab-field', label), input = node(tag);
+  function field(parent, label, maxLength, tag = 'input', compact = false) {
+    const wrap = node('label', 'collab-field', compact ? null : label), input = node(tag);
+    if (compact) input.ariaLabel = label;
     input.maxLength = maxLength;
     input.autocomplete = 'off';
     input.spellcheck = false;
@@ -151,22 +152,22 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
     v.review?.close();
     v.signature = null;
     v.error.textContent = message;
-    if (v.members && !v.target && !offline) {
+    if (v.members && !offline) {
       // Discard approvals on a failed refresh, not the local join and network drafts.
       v.members.replaceChildren();
+      if (v.invite) v.resetInvite();
       v.content.inert = true;
       return;
     }
     v.content.replaceChildren();
-    if (v.target) v.heading.textContent = inviteTitle();
-    v.composer = v.invite = v.members = v.updateRelay = null;
+    v.composer = v.invite = v.members = v.updateRelay = v.resetInvite = null;
     if (v.peer && !offline) v.content.append(leaveButton(v));
     v.scroll.scrollTop = 0;
   }
   async function refresh() {
     cancelRead();
     const v = view;
-    if (offline || document.hidden || v?.incoming || v?.writing || v?.revoked || (v?.target && !v.ready)) return;
+    if (offline || document.hidden || v?.incoming || v?.writing || v?.revoked) return;
     const controller = reading = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
     const path = v?.peer ? 'read?id=' + encodeURIComponent(v.peer.id) : 'list';
@@ -208,7 +209,7 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       if (['revoke','approve','decide'].includes(action)) {
         v.signature = null;
         v.members.replaceChildren();
-        if (action === 'revoke' && v.invite === body.id) showError(v, '');
+        if (action === 'revoke' && v.invite === body.id) v.resetInvite();
       }
       done?.(result);
       if (current(v) && !v.writing) refresh();
@@ -231,18 +232,18 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
   function show({ target, peer, share } = {}) {
     clearView();
     const incoming = share !== undefined;
-    const heading = node('h2', '', target ? inviteTitle() : incoming ? joinTitle() : title());
+    const heading = node('h2', '', incoming ? joinTitle() : title());
     heading.id = 'collaboration-title';
     const header = node('header');
-    header.append(peer || target || incoming ? navButton(tr('返回', 'Back', '戻る'), () => show(), true) : glyph('collaboration'),
+    header.append(peer || incoming ? navButton(tr('返回', 'Back', '戻る'), () => show({target:currentSession()}), true) : glyph('collaboration'),
       heading, navButton(tr('关闭', 'Close', '閉じる'), dismiss));
-    dialog.dataset.view = peer ? 'chat' : target ? 'invite' : incoming ? 'join' : 'directory';
+    dialog.dataset.view = peer ? 'chat' : incoming ? 'join' : 'directory';
     const status = node('p', 'collab-status'), error = node('p', 'collab-error');
     status.role = 'status';
     error.role = 'alert';
     const content = node('div', 'collab-content');
     const scroll = group('collab-scroll', content);
-    const v = view = {target, peer, incoming, heading, status, error, content, scroll};
+    const v = view = {target, peer, incoming, status, error, content, scroll};
     dialog.append(header, status, error, scroll);
     if (!dialog.open) dialog.showModal();
     header.querySelector('button').focus({preventScroll:true});
@@ -250,7 +251,6 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
     if (offline) return disconnect();
     if (peer && ['pending','revoked'].includes(peer.state)) paintChat(v, peer);
     if (incoming) openShare(v, share);
-    else if (target) prepareInvitation(v);
     else refresh();
   }
   function disconnect() {
@@ -267,29 +267,97 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       tr('连接已断开', 'Offline', '接続が切れました'));
   }
 
-  async function prepareInvitation(v) {
-    const {sessionId:id} = v.target;
-    const get = path => api('GET', path, null, {signal:AbortSignal.timeout(6000)});
-    try {
-      // An IM deep link is only a selector. Resolve it against the panel's own directory.
-      if (!v.target.title) {
-        const row = (await get('sessions')).items.find(item => item.key === id);
+  // Each area owns its controls. Directory polling, validation and link expiry must
+  // never replace an unrelated name, link or relay credential that is being edited.
+  function mountDirectory(v, origin) {
+    const invite = node('section','collab-invite');
+    const picker = node('select'), heading = node('h3','',inviteTitle());
+    const choose = tr('选择会话', 'Choose a chat', '会話を選択');
+    picker.ariaLabel = choose;
+    picker.compactValue = option => option?.value ? tr('更换会话','Change chat','会話を変更') : choose;
+    picker.disabled = true;
+    picker.append(new Option(choose,''));
+    const timing = note(tr('单次链接 · 10 分钟有效','Single use · 10 minutes','1 回限り · 10 分間有効'));
+    const bar = group('collab-heading',heading,timing,picker);
+    const form = group('collab-form');
+    invite.append(bar,form);
+    const connection = inviteConnection(v,origin);
+    const join = joinForm(v);
+    v.members = group('collab-directory');
+    v.content.replaceChildren(invite,join,connection.element,v.members);
+    const get = path => api('GET',path,null,{signal:AbortSignal.timeout(6000)});
+    let workspace;
+    const selfId = async () => (await (workspace ||= get('workspaces'))).selfId;
+    const isLocal = (id,self) => !id || id === 'local' || id === self;
+    const rows = sessionRows();
+    const directory = rows?.length && (!v.target || v.target.title) ? Promise.resolve(rows) : get('sessions').then(data => data.items);
+    const targets = new Map();
+    async function populate() {
+      try {
+        const items = await directory;
         if (!current(v)) return;
-        if (!row) throw new Error(unavailable());
-        v.target = session(id, row);
+        const self = items.some(row => !isLocal(row.machineId)) ? await selfId() : null;
+        if (!current(v)) return;
+        for (const row of items) {
+          if (!row.key || !isLocal(row.machineId,self)) continue;
+          const candidate = session(row.key,row);
+          if (candidate && !candidate.unavailable) targets.set(row.key,candidate);
+        }
+        const options = [new Option(choose,'')];
+        for (const item of targets.values()) options.push(new Option(item.title,item.sessionId));
+        picker.replaceChildren(...options);
+        picker.value = targets.has(v.target?.sessionId) ? v.target.sessionId : '';
+        picker.disabled = !targets.size;
+        if (!targets.size && !v.target) form.replaceChildren(note(unavailable()));
+      } catch (error) {
+        if (current(v) && !v.target) form.replaceChildren(note(error.message));
       }
-      const {machineId, unavailable:blocked} = v.target;
-      if (blocked || (machineId && machineId !== 'local' && machineId !== (await get('workspaces')).selfId)) throw new Error(unavailable());
-      if (!current(v)) return;
-      const mode = await get('sessions/' + encodeURIComponent(id) + '/model-state?view=control');
-      if (mode.mode === 'terminal') throw new Error(unavailable());
-      if (current(v)) { v.ready = true; refresh(); }
-    } catch (error) {
-      if (current(v)) showError(v, error.message);
     }
+    function displayForm() {
+      v.invite = null;
+      bar.hidden = false;
+      form.replaceChildren(inviteForm(v,connection,() => {
+        bar.hidden = true;
+        connection.hide();
+      }));
+    }
+    v.resetInvite = displayForm;
+    async function select(target) {
+      v.target = target;
+      form.replaceChildren();
+      connection.hide();
+      if (!target) return;
+      const loading = note(tr('正在检查会话…','Checking chat…','会話を確認中…'));
+      form.append(loading);
+      const selected = () => current(v) && loading.isConnected;
+      try {
+        const id = target.sessionId;
+        // Resolve an IM selector against the local directory, never another pane.
+        if (!target.title) {
+          const row = (await directory).find(item => item.key === id);
+          if (!selected()) return;
+          if (!row) throw new Error(unavailable());
+          Object.assign(target,session(id,row));
+        }
+        if (!target.title || target.unavailable || (!isLocal(target.machineId) && target.machineId !== await selfId())) throw new Error(unavailable());
+        if (!selected()) return;
+        const mode = await get('sessions/' + encodeURIComponent(id) + '/model-state?view=control');
+        if (!selected()) return;
+        if (!mode || mode.error || mode.mode === 'terminal') throw new Error(unavailable());
+        displayForm();
+      } catch (error) {
+        if (selected()) form.replaceChildren(node('p','collab-note has-error',error.message));
+      }
+    }
+    picker.onchange = () => select(targets.get(picker.value));
+    populate();
+    select(v.target);
   }
   function networkSettings(v) {
-    const {details,section,state} = disclosure('collab-network','config',tr('分享网络', 'Sharing network', '共有ネットワーク'));
+    const {details,section:body,state:summary} = disclosure('collab-network','config',tr('连接设置', 'Connection settings', '接続設定'));
+    const section = node('section','collab-relay'), state = node('span','collab-relay-state');
+    body.append(section);
+    summary.append(state);
     section.append(note(relayName() + ' · ' + relayNotice() + ' ' + tr('连接成功后才会保存。', 'Settings are saved only after a successful connection test.', '接続を確認してから保存します。')));
     const address = field(section,tr('中继地址', 'Relay address', '中継アドレス'), 270);
     Object.assign(address,{type:'url',placeholder:'wss://relay.example.com'});
@@ -343,20 +411,22 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
     section.append(group('collab-row',button(tr('测试连接', 'Test connection', '接続テスト'), () => submit(true)),
       button(tr('保存', 'Save', '保存'), () => submit(false),'primary'),disable),result);
     let dirty = false;
-    v.updateRelay = () => {
-      details.hidden = !v.relay;
+    function update(hasTarget,viaRelay) {
+      section.hidden = state.hidden = !v.relay;
       if (!v.relay) return;
       const {origin,connected,invalid} = v.relay;
       state.textContent = invalid ? tr('配置无效，请停用后重新设置', 'Invalid settings. Disable and configure again.', '設定が無効です。無効化して再設定してください。') :
         !origin ? tr('中继未配置', 'Not configured', '中継未設定') : connected ? tr('中继已连接', 'Connected', '中継接続中') : tr('中继未连接', 'Not connected', '中継未接続');
       state.classList.toggle('has-error',invalid || (!!origin && !connected));
+      state.hidden = !invalid && hasTarget && (!origin || viaRelay);
       disable.hidden = !origin && !invalid;
       // A credential-only draft is bound to the address the user saw, even if another tab saves a different relay.
       if (!dirty && !token.value && address.value !== origin) address.value = origin;
       saved.hidden = !origin || address.value === origin;
-      saved.replaceChildren(tr('已保存：', 'Saved: ', '保存済み：'),node('bdi','',origin));
+      if (saved.hidden) saved.replaceChildren();
+      else saved.replaceChildren(tr('已保存：', 'Saved: ', '保存済み：'),node('bdi','',origin));
       token.placeholder = origin && address.value === origin ? tr('留空可测试已存凭据', 'Leave blank to test the saved token', '空欄で保存済みのトークンをテスト') : '';
-    };
+    }
     address.oninput = () => {
       dirty = true;
       token.value = '';
@@ -364,17 +434,20 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       v.updateRelay();
     };
     token.oninput = () => feedback('');
-    return details;
+    return {details,body,summary,update};
   }
-  function inviteConnection(v, generate, origin) {
-    const {details,section,state} = disclosure('collab-connection','config',tr('连接设置','Connection settings','接続設定'));
+  function inviteConnection(v, origin) {
+    const network = networkSettings(v);
+    const {details,body,summary} = network;
+    const section = node('section','collab-connection'), state = node('span','collab-path');
+    body.prepend(section);
+    summary.prepend(state);
     const directName = tr('IP 直连', 'Direct IP', 'IP 直接接続');
     const modes = options('collab-mode',tr('连接方式', 'Connection', '接続方法'),
       [['direct',directName,'machine'],['relay',relayName(),'proxy']]);
     const direct = node('section'), relay = note('');
     const address = field(direct, tr('直连地址', 'Direct address', '接続先'), 32);
     address.value = origin || '';
-    details.open = !origin;
     address.placeholder = 'http://IPv4:port';
     const port = field(section, tr('对方的本机面板端口', 'Guest’s local panel port', '相手のローカルパネルのポート'), 5);
     Object.assign(port, {inputMode:'numeric',pattern:'[1-9][0-9]{0,4}',value:'4321'});
@@ -384,6 +457,8 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
     const trust = note(tr('仅限可信私网或 VPN 直连。面板不会自动开放端口。',
       'Use a trusted private network or VPN. No ports are opened automatically.',
       '信頼できるプライベートネットワークまたは VPN のみ。ポートは自動で開きません。'));
+    const notice = group('collab-trust',trust,relay);
+    const element = group('collab-route',details,notice);
     const relayRadio = modes.querySelector('[value="relay"]');
     let selectedOrigin = '';
     function summarize() {
@@ -399,7 +474,12 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       summarize();
       v.updateRelay();
     };
+    let generate;
     v.updateRelay = () => {
+      element.hidden = !generate && !v.relay;
+      section.hidden = state.hidden = notice.hidden = !generate;
+      network.update(!!generate,!!selectedOrigin);
+      if (!generate) return;
       const currentOrigin = v.relay?.origin;
       modes.hidden = !currentOrigin && !selectedOrigin;
       relayRadio.parentElement.hidden = !currentOrigin;
@@ -435,13 +515,22 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       if (guestPort !== 4321) route.guestPort = guestPort;
       return route;
     }
-    return {body:group('collab-route',details,trust,relay),read};
+    return {
+      read, element,
+      bind(button) {
+        generate = button;
+        if (!address.value && !selectedOrigin) details.open = true;
+        v.updateRelay();
+      },
+      hide() { generate = null; v.updateRelay(); },
+    };
   }
-  function inviteForm(v, origin) {
-    const section = node('section','collab-invite');
-    v.heading.textContent = inviteTitle();
-    const name = field(section, tr('共享标题', 'Shared title', '共有タイトル'), 100);
+  function inviteForm(v, connection, onCreated) {
+    const section = node('section','collab-editor');
+    const name = field(section, tr('共享标题', 'Shared title', '共有タイトル'), 100, 'input', true);
+    name.parentElement.append(glyph('chat'));
     name.value = v.target.title.slice(0,100);
+    name.placeholder = name.ariaLabel;
     const choices = options('collab-role', tr('分享权限', 'Guest access', '共有権限'), [
       ['view',roleName('view'),'chat',tr('只能查看对话', 'Can only read the chat', '会話の閲覧のみ')],
       ['write',roleName('write'),'collaboration',tr('发言须经你逐条确认', 'You approve each message', '発言ごとに承認が必要')],
@@ -450,6 +539,10 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       '对方可见最近对话正文和后续正文。AI 仍可能引用更早的上下文，请先检查敏感信息。',
       'Guests see recent and future messages. AI may refer to earlier context. Check for sensitive information first.',
       '最近および今後の本文が共有され、AI は以前の内容も参照できます。機密情報を確認してください。')));
+    const approval = node('span','',tr('协作消息须经你逐条确认。','You must approve each guest message.','発言ごとに承認が必要です。'));
+    approval.hidden = true;
+    choices.onchange = () => { approval.hidden = !choices.querySelector('[value="write"]').checked; };
+    privacy.lastChild.append(' ',approval);
     const generate = button(tr('生成分享链接', 'Create share link', '共有リンクを作成'), () => {
       if (!name.reportValidity()) return;
       const route = connection.read();
@@ -457,7 +550,8 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       const role = choices.querySelector('input:checked').value;
       post(v, 'invite', {sessionId:v.target.sessionId,title:name.value.trim(),role,...route}, result => {
         if (!isLink(result.link) || result.link !== `http://127.0.0.1:${route.guestPort || 4321}/#share/${result.code}` || !result.id) throw invalid();
-        v.heading.textContent = tr('分享链接已生成', 'Share link created', '共有リンクを作成しました');
+        onCreated();
+        section.className = 'collab-receipt';
         section.replaceChildren(group('collab-row',node('h3', '', name.value),node('span','collab-badge',roleName(role))));
         const output = field(section, linkLabel(), 1100, 'textarea');
         output.readOnly = true;
@@ -483,9 +577,8 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       });
     }, 'primary');
     generate.prepend(glyph('link'));
-    const connection = inviteConnection(v,generate,origin);
-    section.append(choices,privacy,connection.body,group('collab-actions',
-      note(tr('10 分钟有效 · 仅限一次','Single use · Valid for 10 minutes','10 分間有効 · 1 回限り')),generate));
+    connection.bind(generate);
+    section.append(choices,generate,privacy);
     return section;
   }
   function inspectShare(v, code, ready) {
@@ -508,8 +601,8 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       ready({origin,notice,submit});
     });
   }
-  function guestName(section) {
-    const input = field(section, tr('你的名字', 'Your name', '名前'), 24);
+  function guestName(section, compact = false) {
+    const input = field(section, tr('你的名字', 'Your name', '名前'), 24, 'input', compact);
     input.oninput = () => input.setCustomValidity('');
     return input;
   }
@@ -523,16 +616,20 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
     }
     return input.reportValidity() ? name : '';
   }
+  function destination(origin,notice) {
+    return group('collab-preview',note(notice),group('collab-destination',glyph('link'),node('bdi','',origin)));
+  }
+  const confirmJoin = () => tr('确认加入', 'Confirm and join', '参加を確認');
   function openShare(v, code) {
     // A preview or a reload must never consume the invitation. Inspect only on this panel,
     // then bind the explicit confirmation to that exact credential and displayed destination.
     if (!isCode(code)) return showError(v, badLink());
     inspectShare(v, code, ({origin,notice,submit}) => {
       const section = node('section','collab-guest');
-      section.append(note(notice), group('collab-destination',glyph('link'),node('bdi','',origin)));
+      section.append(destination(origin,notice));
       const name = guestName(section);
       name.value = tr('访客', 'Guest', 'ゲスト');
-      section.append(group('collab-actions',button(tr('确认加入', 'Confirm and join', '参加を確認'), () => {
+      section.append(group('collab-actions',button(confirmJoin(), () => {
         const nickname = readGuestName(name);
         if (nickname) submit(nickname);
       }, 'primary')));
@@ -541,12 +638,19 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
   }
   function joinForm(v) {
     const section = node('section','collab-join');
-    section.ariaLabel = joinTitle();
-    const input = field(section, linkLabel(),1100);
+    section.append(node('h3','',tr('通过链接加入','Join by link','リンクで参加')));
+    const input = field(section,tr('收到的分享链接','Received share link','受け取った共有リンク'),1100,'input',true);
     input.placeholder = tr('粘贴完整分享链接', 'Paste the full share link', '共有リンク全体を貼り付け');
     input.parentElement.append(glyph('link'));
-    const name = guestName(section);
-    name.placeholder = tr('显示给对方', 'Display name', '表示名');
+    const name = guestName(section,true);
+    name.placeholder = name.ariaLabel;
+    const preview = group('collab-confirm');
+    function reset() {
+      preview.replaceChildren();
+      join.hidden = false;
+    }
+    input.oninput = reset;
+    name.addEventListener('input',reset);
     const join = button(tr('加入', 'Join', '参加'), () => {
       const code = input.value.trim();
       if (!isLink(code) && !isCode(code)) {
@@ -556,28 +660,36 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
       const nickname = readGuestName(name);
       if (!nickname) return;
       inspectShare(v, code, ({origin,notice,submit}) => {
-        if (confirm(notice + '\n\n' + origin)) submit(nickname);
+        // Bind this confirmation to the inspected link and the visible name.
+        const same = () => input.value.trim() === code && name.value.trim() === nickname;
+        if (!same()) return;
+        const cancel = button(tr('取消','Cancel','キャンセル'), () => { reset(); join.focus(); });
+        const confirm = button(confirmJoin(), () => {
+          if (!confirm.isConnected || !same()) return reset();
+          reset();
+          input.value = '';
+          submit(nickname);
+        }, 'primary');
+        join.hidden = true;
+        preview.append(destination(origin,notice),group('collab-actions',cancel,confirm));
+        cancel.focus();
       });
-    }, 'primary');
+    });
     join.append(glyph('arrow'));
-    section.append(join);
+    section.append(join,preview);
     return section;
   }
   function paintDirectory(v, {origin,hosted,joined,relay}) {
-    if (v.target && !v.ready) return;
     v.content.inert = false;
     v.relay = relay && {origin:relay.configured && isRelayOrigin(relay.origin) ? relay.origin : '',
       connected:relay.connected === true, invalid:relay.invalid === true};
     if (v.invite && !hosted.some(m => m.id === v.invite && m.state === 'invited')) {
-      v.invite = v.members = null;
+      v.resetInvite();
+      v.signature = null;
       v.status.textContent = tr('分享链接已使用或失效', 'Share link used or expired', '共有リンクは使用済みまたは期限切れです');
     }
-    if (!v.members) {
-      v.members = node('div','collab-directory');
-      if (v.target) v.content.replaceChildren(inviteForm(v,origin),v.members);
-      else v.content.replaceChildren(joinForm(v),v.members,networkSettings(v));
-    }
-    if (!v.invite) v.updateRelay();
+    if (!v.members) mountDirectory(v,origin);
+    v.updateRelay();
     const signature = JSON.stringify([hosted,joined]);
     if (v.signature === signature) return;
     v.signature = signature;
@@ -589,13 +701,6 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
     if (visible.length) {
       list.append(node('h3', '', tr('我分享的会话', 'Shared by me', '自分が共有中')));
       for (const m of visible) list.append(memberCard(v, m));
-    }
-    if (v.target) return;
-    if (!hosted.length && !joined.length) {
-      list.append(group('collab-empty',group('collab-art',glyph('chat'),glyph('chat')),
-        node('h3','',tr('还没有分享记录', 'No shared chats yet', 'まだ共有はありません')),
-        note(tr('在会话菜单选择「分享」，邀请他人加入。', 'Choose Share in a chat’s menu to invite someone.', '会話のメニューから「共有」で相手を招待できます。'))));
-      return;
     }
     if (!joined.length) return;
     list.append(node('h3', '', tr('我加入的会话', 'Joined chats', '参加した会話')));
@@ -736,7 +841,7 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
     if (follow) v.scroll.scrollTop = v.scroll.scrollHeight;
   }
 
-  nav.onclick = () => show();
+  nav.onclick = () => show({target:currentSession()});
   dialog.onkeydown = event => event.stopPropagation();
   function dismiss() {
     dialog.close();
@@ -748,8 +853,7 @@ function createCollaboration({ api, tr, session, newId, notify, copy, initialSha
   window.addEventListener('offline', disconnect);
   window.addEventListener('online', () => {
     offline = false;
-    if (view?.target && !view.ready) prepareInvitation(view);
-    else refresh();
+    refresh();
   });
   document.addEventListener('visibilitychange', () => document.hidden ? cancelRead() : refresh());
   window.addEventListener('pagehide', () => { dialog.close(); clearView(); });

@@ -67,13 +67,96 @@ test('collaboration browser resources belong to the web snapshot and the page', 
   }
 });
 
+test('分享和加入在同一页，切换会话保留加入草稿，迟到的校验不能换回旧目标', options, async t => {
+  let release;
+  const slow = new Promise(resolve => {release = resolve;});
+  const {page,dialog,requests} = await fixture(t,{hash:'#collaboration/first-chat',joined:[shared],
+    relay:{configured:false},handle({action,body},list){
+      if (action === 'invite') {
+        list.hosted = [{...body,id:'one',state:'invited'}];
+        return {code,link,id:'one',expiresAt:Date.now()+600000};
+      }
+      if (action === 'revoke') list.hosted = [];
+    }});
+  await button(dialog,'生成分享链接').waitFor();
+  assert.equal(await button(dialog,'返回').count(),0);
+  assert.equal(await dialog.locator('summary').count(),1);
+  assert.ok(await button(dialog,'加入').isVisible());
+  assert.ok(await button(dialog,'打开').isVisible());
+  const name = dialog.getByLabel('你的名字');
+  await name.fill('Lin');
+  await dialog.getByRole('radio',{name:'协作'}).check();
+  await page.route('**/terminal-chat/model-state*',async r=>{await slow;await r.fulfill({json:{mode:'terminal'}});});
+  const choose = async text => {
+    await dialog.getByRole('button',{name:/选择会话/}).click();
+    await dialog.getByRole('option',{name:text,exact:true}).click();
+  };
+  const started = page.waitForRequest('**/terminal-chat/model-state*');
+  await choose('terminal-chat');
+  await started;
+  await choose('other-chat');
+  await button(dialog,'生成分享链接').waitFor();
+  release();
+  assert.equal(await dialog.getByLabel('共享标题').inputValue(),'other-chat');
+  assert.ok(await dialog.getByRole('radio',{name:'只读'}).isChecked());
+  await button(dialog,'生成分享链接').click();
+  await button(dialog,'复制分享链接').waitFor();
+  assert.equal(await name.inputValue(),'Lin');
+  await button(dialog,'撤销').click();
+  await button(dialog,'生成分享链接').waitFor();
+  assert.equal(await name.inputValue(),'Lin');
+  assert.deepEqual(requests('invite'),[{sessionId:'other-chat',title:'other-chat',role:'view',origin}]);
+  assert.deepEqual(requests('join'),[]);
+});
+
+test('侧栏入口按当前对话预选，未打开会话也能直接选择', options, async t => {
+  const {page,dialog,requests} = await fixture(t,{hash:'#collaboration'});
+  await button(dialog,'加入').waitFor();
+  assert.equal(await button(dialog,'生成分享链接').count(),0);
+  await dialog.getByRole('button',{name:/选择会话/}).click();
+  await dialog.getByRole('option',{name:'other-chat',exact:true}).click();
+  assert.equal(await dialog.getByLabel('共享标题').inputValue(),'other-chat');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-sid="first-chat"]').click();
+  await page.locator('#chat-invite').waitFor();
+  await page.locator('#collaboration-open').click();
+  assert.equal(await dialog.getByLabel('共享标题').inputValue(),'first-chat');
+  assert.ok(await button(dialog,'加入').isVisible());
+  assert.deepEqual(requests('invite'),[]);
+});
+
+test('同页核对只对当前链接生效，切换地址或丢回执不会自动加入',options,async t => {
+  const {dialog,requests} = await fixture(t,{hash:'#collaboration/first-chat',handle({action}){
+    if (action === 'inspect') return {origin};
+    if (action === 'join') return 'offline';
+  }});
+  const input = dialog.getByLabel('收到的分享链接');
+  const confirm = button(dialog,'确认加入');
+  await dialog.getByLabel('共享标题').fill('保留这个标题');
+  await dialog.getByLabel('你的名字').fill('Lin');
+  await input.fill(link);
+  await button(dialog,'加入').click();
+  await confirm.waitFor();
+  await input.fill(link+'2');
+  assert.equal(await confirm.count(),0);
+  assert.deepEqual(requests('join'),[]);
+  await button(dialog,'加入').click();
+  await confirm.click();
+  await dialog.getByText(/结果未知/).waitFor();
+  assert.equal(await input.inputValue(),'');
+  assert.equal(await confirm.count(),0);
+  assert.equal(await dialog.getByLabel('共享标题').inputValue(),'保留这个标题');
+  assert.deepEqual(requests('join'),[{code:link+'2',name:'Lin'}]);
+  assert.deepEqual(requests('invite'),[]);
+});
+
 test('分享只保留一个标题，默认收起已填的连接，改动和校验结果可见', options, async t => {
   const {page,dialog,requests} = await fixture(t,{hash:'#collaboration/first-chat'});
   await page.evaluate(() => applyTheme('paper'));
   const create = button(dialog,'生成分享链接');
   await create.waitFor();
-  assert.equal(await dialog.locator('h2').innerText(),'分享当前会话');
-  assert.equal(await dialog.getByRole('heading',{name:'分享当前会话'}).count(),1);
+  assert.equal(await dialog.locator('h2').innerText(),'分享');
+  assert.equal(await dialog.getByRole('heading',{name:'分享'}).count(),1);
   const route = dialog.locator('details summary'), address = dialog.getByLabel('直连地址');
   assert.ok(await address.isHidden());
   assert.ok((await route.innerText()).includes(origin));
@@ -96,19 +179,18 @@ test('分享只保留一个标题，默认收起已填的连接，改动和校�
   assert.deepEqual(requests('invite'),[]);
 });
 
-test('分享管理在桌面一行加入，窄屏和大字号不溢出，记录在网络设置之前', options, async t => {
+test('分享管理在桌面一行加入，窄屏和大字号不溢出，记录不遮挡连接摘要', options, async t => {
   const {page,dialog,list,requests} = await fixture(t,{hash:'#collaboration',relay:{configured:false}});
-  const linkInput = dialog.getByLabel('分享链接',{exact:true}), name = dialog.getByLabel('你的名字');
+  const linkInput = dialog.getByLabel('收到的分享链接',{exact:true}), name = dialog.getByLabel('你的名字');
   await linkInput.waitFor();
   const boxes = await Promise.all([linkInput,name,button(dialog,'加入')].map(el => el.boundingBox()));
   assert.ok(boxes.every(box => Math.abs(box.y-boxes[0].y) < 2 && Math.abs(box.height-boxes[0].height) < 2));
-  await dialog.getByText('还没有分享记录').waitFor();
+  assert.equal(await dialog.locator('article').count(),0);
   await linkInput.fill(link);
   await name.fill('Lin');
   list.joined = [shared];
   await dialog.locator('article').waitFor();
-  assert.ok((await dialog.locator('article').boundingBox()).y < (await dialog.locator('summary').boundingBox()).y);
-  assert.equal(await dialog.getByText('还没有分享记录').count(),0);
+  assert.ok((await dialog.locator('summary').boundingBox()).y < (await dialog.locator('article').boundingBox()).y);
   await page.setViewportSize({width:320,height:640});
   for (const theme of ['paper','dark','glass']) {
     await page.evaluate(theme => {applyTheme(theme); applyFontScale(150);},theme);
@@ -136,7 +218,7 @@ test('手机生成后只显示一次本次分享，可直接撤销且保留其�
   assert.ok(await dialog.evaluate(d => d.querySelector('.collab-scroll').scrollWidth <= d.clientWidth+1));
   await button(dialog.locator('section').filter({hasText:'复制分享链接'}),'撤销').tap();
   await button(dialog,'生成分享链接').waitFor();
-  assert.equal(await dialog.locator('h2').innerText(),'分享当前会话');
+  assert.equal(await dialog.locator('h2').innerText(),'分享');
   assert.equal(await dialog.locator('textarea[readonly]').count(),0);
   assert.equal(await button(dialog,'撤销').count(),1);
   assert.deepEqual(requests('revoke'),[{id:'new'}]);
@@ -208,7 +290,7 @@ test('点开分享链接先展示真实来源，清理地址；刷新、关闭�
   await page.keyboard.press('Escape');
   await page.locator('#mobile-nav-open').tap();
   await button(page,'分享').tap();
-  assert.equal(await dialog.getByLabel('分享链接',{exact:true}).inputValue(),'');
+  assert.equal(await dialog.getByLabel('收到的分享链接',{exact:true}).inputValue(),'');
   assert.equal(new URL(page.url()).hash,'');
   assert.ok(!page.url().includes('bad-secret'));
   assert.deepEqual(requests('inspect'),[{code},{code:'ma-collab-v1.later'}]);
@@ -235,7 +317,7 @@ test('分享加入可就地更正名字；申请回执未知时不重发', optio
   assert.equal(await join.count(),0);
   await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
   await button(dialog,'返回').click();
-  await dialog.getByLabel('分享链接',{exact:true}).waitFor();
+  await dialog.getByLabel('收到的分享链接',{exact:true}).waitFor();
   assert.deepEqual(requests('join'), [{code,name:'Lin'}]);
 });
 
@@ -267,7 +349,7 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   await dialog.getByRole('radio',{name:'协作'}).check();
   await button(dialog,'生成分享链接').click();
   await button(dialog,'复制分享链接').waitFor();
-  assert.equal(await dialog.getByText('first-chat',{exact:true}).count(),1);
+  assert.equal(await dialog.getByRole('heading',{name:'first-chat',exact:true}).count(),1);
   assert.equal(await button(dialog,'撤销').count(),1);
   await page.evaluate(() => { document.execCommand = action => {
     if (action === 'copy') window.copied = document.activeElement.value;
@@ -309,7 +391,7 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   const create = button(dialog,'生成分享链接');
   await dialog.locator('summary').click();
   list.relay.connected = false;
-  await dialog.getByText(/未连接/).waitFor();
+  await dialog.locator('.collab-trust').getByText(/未连接/).waitFor();
   assert.ok(await create.isDisabled());
   list.relay = {configured:true,origin:relayOrigin,connected:true};
   await dialog.getByText(/重新选择/).waitFor();
@@ -342,7 +424,7 @@ test('browser: relay settings validate fresh credentials, test and save without 
   }});
   const network = dialog.locator('.collab-network'), summary = network.locator('summary');
   await dialog.getByLabel('你的名字').fill('Lin');
-  assert.match(await summary.innerText(),/分享网络.*未配置/s);
+  assert.match(await summary.innerText(),/连接设置.*未配置/s);
   assert.ok(await network.getByLabel('中继地址').isHidden());
   await summary.press('Enter');
   const address = network.getByLabel('中继地址'), credential = network.getByLabel('接入凭据');
@@ -438,7 +520,7 @@ test('browser: narrow relay settings preserve edits across polls and require exp
   assert.equal(await address.inputValue(),newOrigin); // A token-only edit is bound to the address where it was entered.
   assert.equal(await credential.inputValue(),token);
   assert.ok(await network.evaluate(n => [n,...n.querySelectorAll('summary, section, .collab-row')].every(el => el.scrollWidth <= el.clientWidth+1)));
-  assert.ok(await network.evaluate(n => [...n.querySelectorAll('summary, input, button')].every(el => el.offsetHeight >= 44)));
+  assert.ok(await network.evaluate(n => [...n.querySelectorAll('summary, input, button')].filter(el => !el.closest('[hidden]')).every(el => el.offsetHeight >= 44)));
   const prompts = [];
   page.on('dialog', async modal => { prompts.push(modal.message()); if (prompts.length === 1) await modal.dismiss(); else await modal.accept(); });
   const disable = button(network,'Disable relay');
@@ -467,7 +549,7 @@ test('browser: joining via relay confirms the inspected WSS address and metadata
   await network.locator('summary').tap();
   await network.getByLabel('接続トークン').waitFor();
   assert.ok(await network.evaluate(n => n.scrollWidth <= n.clientWidth+1));
-  await dialog.getByLabel('共有リンク').fill(code);
+  await dialog.getByLabel('受け取った共有リンク').fill(code);
   await dialog.getByLabel('名前').fill('Lin');
   const prompts = [];
   page.on('dialog', async modal => { prompts.push(modal.message()); if (prompts.length === 1) await modal.dismiss(); else await modal.accept(); });
@@ -476,13 +558,17 @@ test('browser: joining via relay confirms the inspected WSS address and metadata
   assert.deepEqual(prompts,[]);
   inspected = relayOrigin;
   await button(dialog,'参加').tap();
-  await dialog.locator('.collab-content:not([inert])').waitFor();
+  const preview = dialog.locator('.collab-join');
+  await preview.getByText(relayOrigin,{exact:true}).waitFor();
+  assert.match(await preview.innerText(),/メタデータ/);
+  assert.ok(!(await preview.innerText()).includes(newOrigin));
+  await button(preview,'キャンセル').tap();
   assert.deepEqual(requests('join'),[]);
   await button(dialog,'参加').tap();
+  await button(preview,'参加を確認').tap();
   await dialog.getByText(check,{exact:true}).waitFor();
   assert.deepEqual(requests('inspect'),[{code},{code},{code}]);
-  assert.equal(prompts.length,2);
-  assert.ok(prompts.every(message => message.includes(relayOrigin) && /メタデータ/.test(message) && !message.includes(newOrigin)));
+  assert.deepEqual(prompts,[]);
   assert.deepEqual(requests('join'),[{code,name:'Lin',relayOrigin}]);
 });
 
@@ -498,18 +584,23 @@ test('browser: phone join from navigation requires inspected address confirmatio
   await page.locator('#mobile-nav-open').tap();
   await button(page,'Share').tap();
   assert.ok(await page.locator('#mobile-nav-drawer').isHidden());
-  await dialog.getByLabel('Share link').fill(link);
+  await dialog.getByLabel('Received share link').fill(link);
   await dialog.getByLabel('Your name').fill('Lin');
   const confirmations = [];
   page.on('dialog', async modal => { confirmations.push(modal.message()); if (confirmations.length === 1) await modal.dismiss(); else await modal.accept(); });
   await button(dialog,'Join').tap();
-  await dialog.getByLabel('Your name').waitFor();
+  await dialog.locator('.collab-join').getByText(origin,{exact:true}).waitFor();
+  await dialog.getByLabel('Your name').fill('New name');
+  assert.equal(await button(dialog,'Confirm and join').count(),0);
+  await dialog.getByLabel('Your name').fill('Lin');
   assert.deepEqual(requests('join'),[]);
   await button(dialog,'Join').tap();
+  await dialog.locator('.collab-join').getByText(origin,{exact:true}).waitFor();
+  await button(dialog,'Confirm and join').tap();
   await dialog.getByText(check, {exact:true}).waitFor();
   assert.deepEqual(requests('inspect'),[{code:link},{code:link}]);
   assert.deepEqual(requests('join'),[{code:link,name:'Lin'}]);
-  assert.ok(confirmations.every(message => message.includes(origin)));
+  assert.deepEqual(confirmations,[]);
   assert.ok(!page.url().includes(code));
   assert.ok(!(await dialog.innerText()).includes(injected));
   state = 'active';
