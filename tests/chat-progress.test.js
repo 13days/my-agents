@@ -146,10 +146,12 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
   }
   const taskStatus=(id,state)=>send('status',{kind:'background_task',id:'task-'+id,state});
   await taskStatus('e','failed');
+  assert.equal(await page.locator('.chat-tool-trace + .chat-message-body ~ .chat-activity ~ .reply-commands').count(),1);
   await send('done',{finalText:'最终答复'});
   await row.waitFor({state:'detached'});
   assert.equal(await visibleAnswer(page),'最终答复');
   const summary = page.locator('.reply-commands > summary');
+  assert.equal(await page.locator('.chat-message-body ~ .reply-commands').count(),1);
   assert.equal(await page.locator('.reply-tasks').count(),0);
   assert.match(await summary.innerText(),/后台命令.*3/);
   assert.match(await summary.innerText(),/2 执行中/);
@@ -378,8 +380,18 @@ test('mobile: Codex task details show elapsed time and final output, without exp
   for (const skin of ['paper','dark','light','glass']) {
     await page.evaluate(skin=>applyTheme(skin),skin);
     assert.ok(await group.evaluate(el=>el.clientWidth>=240),'the task list must use the available phone width on '+skin);
-    assert.ok(await summary.evaluate(el=>el.clientHeight<96),'task counts must not wrap character by character');
+    assert.ok(await summary.evaluate(el=>el.clientHeight>=44 && el.clientHeight<96),'keep one touch target with readable counts');
+    assert.equal(await summary.evaluate(el=>getComputedStyle(el).listStyleType),'none');
   }
+  await page.setViewportSize({width:320,height:812});
+  await page.evaluate(()=>applyFontScale(150));
+  assert.ok(await summary.locator(':scope > span').evaluate(el=>el.offsetHeight<=Math.ceil(parseFloat(getComputedStyle(el).lineHeight))),'keep the command count with its label');
+  assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await send('tool',{id:'later',name:'exec',model:'demo-6.3-model',input:{}});
+  const trace=page.locator('.chat-tool-trace > summary');
+  assert.equal(await trace.locator('.chat-tool-model').evaluate(el=>el.getClientRects().length),1,'wrap the model label as a unit');
+  await page.evaluate(()=>applyFontScale(100));
+  assert.ok(await trace.evaluate(el=>el.clientHeight>=44));
   await summary.tap();
   assert.match(await summary.innerText(),/1 已完成/);
   const first=group.locator('details').first();
@@ -413,7 +425,7 @@ test('Codex transcript refresh keeps the exact live command through a change of 
   assert.deepEqual(result,[true,'run tests','failed','completed']);
 });
 
-test('command-only history stays by the tool trace and never counts shells as agents', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+test('command-only history stays below the answer and never counts shells as agents', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
   const {page,errors}=await openLiveTurn(t,'codex');
   await page.evaluate(()=>{
     const subtasks=Array.from({length:28},(_,i)=>({
@@ -425,7 +437,7 @@ test('command-only history stays by the tool trace and never counts shells as ag
     appendChatMessage(document.querySelector('#chat-messages').firstElementChild,'assistant','完成',{role:'assistant',tools,subtasks},'codex',true);
   });
   const article=page.locator('.chat-message.assistant').last();
-  const commands=article.locator('.chat-tool-trace + .reply-commands');
+  const commands=article.locator('.chat-tool-trace + .chat-message-body ~ .reply-commands');
   assert.equal(await article.locator('.reply-tasks').count(),0);
   assert.equal(await commands.count(),1);
   const header=commands.locator(':scope > summary');
@@ -461,7 +473,8 @@ test('live agent and background states stay independent in either source and lan
   assert.match(await agent.innerText(),/检查文档/);
   assert.match(await visibleText(page,'.reply-commands > summary'),/后台命令.*1/);
   assert.ok(await cmd.locator(':scope > summary > span').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
-  assert.equal(await page.locator('.chat-tool-trace + .reply-commands + .chat-message-body').count(),1);
+  assert.equal(await page.locator('.chat-tool-trace + .chat-message-body ~ .chat-activity ~ .reply-commands').count(),1);
+  assert.equal(await page.locator('.chat-message-body ~ .reply-activity').count(),2);
   await agent.locator('summary').first().tap();
   await update('background','failed');
   assert.equal(await cmd.getAttribute('data-state'),'failed');

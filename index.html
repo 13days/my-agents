@@ -6840,7 +6840,7 @@ function paintChatTool(body, tool) {
     trace = document.createElement('details'); trace.className = 'chat-tool-trace';
     const summary = document.createElement('summary'), badge = document.createElement('span');
     badge.className = 'chat-tool-model'; summary.append(document.createTextNode(''), badge);
-    trace.append(summary); trace.tools = new Map(); trace.models = new Map(); article.insertBefore(trace, article.querySelector(':scope > .reply-commands') || body);
+    trace.append(summary); trace.tools = new Map(); trace.models = new Map(); article.insertBefore(trace, body);
   }
   let detail = trace.tools.get(tool.id || tool);
   if (!detail) {

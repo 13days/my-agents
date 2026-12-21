@@ -494,6 +494,11 @@ body:has(.chat-shell) #toBottom { display: none !important; }
 }
 .chat-tool-trace { margin:6px 0; }
 .chat-tool-trace > summary { width:fit-content; max-width:100%; overflow-wrap:anywhere; padding:3px 0; color:var(--muted); cursor:pointer; font-size:.75rem; }
+.chat-tool-trace > summary > .chat-tool-model { display:inline-block; max-width:calc(100% - .55em); }
+@media (pointer:coarse) {
+  .chat-tool-trace { margin-block:0; }
+  .chat-tool-trace > summary { min-height:44px; padding-block:max(3px,calc(22px - .5625rem)); }
+}
 .chat-tool-model { margin-inline-start: .55em; padding-inline-start: .55em; border-inline-start: 1px solid var(--border); color: var(--muted); font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; }
 .chat-tool-trace:not(.chat-tool-mixed) > .chat-tool > summary .chat-tool-model { display: none; }
 .chat-tool-trace > .chat-tool { margin-top:4px; }
