@@ -67,6 +67,61 @@ test('collaboration browser resources belong to the web snapshot and the page', 
   }
 });
 
+test('已加入会话在列表原位展开，收起后停止读取，分享输入始终保留', options, async t => {
+  const {page,dialog,requests,list} = await fixture(t,{hash:'#collaboration/first-chat',joined:[shared],
+    handle({action}) { if (action === 'read') return {...shared,messages:[{role:'assistant',text:'在这里查看'}],requests:[]}; }});
+  const title = dialog.getByLabel('共享标题');
+  await title.fill('正在编辑的标题');
+  await dialog.getByLabel('你的名字').fill('Lin');
+  const row = dialog.locator('article').filter({hasText:shared.title});
+  const open = row.getByRole('button').first();
+  await open.click();
+  await dialog.getByText('在这里查看').waitFor();
+  assert.equal(await button(dialog,'返回').count(),0);
+  assert.equal(await open.getAttribute('aria-expanded'),'true');
+  assert.equal(await title.inputValue(),'正在编辑的标题');
+  assert.equal(await dialog.getByLabel('你的名字').inputValue(),'Lin');
+  const editor = row.getByLabel('协作消息');
+  await editor.fill('下一条');
+  list.hosted.push({...shared,id:'local',title:'另一条邀请',role:'view'});
+  await dialog.getByText('另一条邀请').waitFor();
+  assert.equal(await editor.inputValue(),'下一条');
+  assert.ok(await editor.evaluate(el=>el===document.activeElement));
+  await open.press('Enter');
+  assert.equal(await open.getAttribute('aria-expanded'),'false');
+  assert.equal(await dialog.locator('.collab-thread,.collab-compose').count(),0);
+  const reads = requests('read').length;
+  await page.clock.install();
+  await page.clock.fastForward(5000);
+  assert.equal(requests('read').length,reads);
+  assert.equal(await title.inputValue(),'正在编辑的标题');
+  assert.deepEqual(requests('send'),[]);
+});
+
+test('分享链接、短码与等待审批共用同一张表单，取消后仍能手动粘贴',options,async t=>{
+  const {dialog,requests} = await fixture(t,{hash:'#share/'+code,handle({action},list){
+    if(action==='inspect')return {origin};
+    if(action==='join'){list.joined=[{...shared,state:'pending'}];return {id:shared.id,check};}
+    if(action==='read')return {...shared,state:'pending'};
+  }});
+  await button(dialog,'确认加入').waitFor();
+  assert.equal(await dialog.locator('h2').innerText(),'分享');
+  assert.equal(await button(dialog,'返回').count(),0);
+  assert.ok(await dialog.getByText('邀请他人',{exact:true}).isVisible());
+  const form=dialog.locator('.collab-join');
+  await form.evaluate(n=>n.dataset.kept='yes');
+  await button(form,'取消').click();
+  assert.deepEqual(requests('join'),[]);
+  await form.getByLabel('收到的分享链接').fill(link);
+  await form.getByLabel('你的名字').fill('Lin');
+  await button(form,'加入').click();
+  await button(form,'确认加入').click();
+  await dialog.getByText(check,{exact:true}).waitFor();
+  assert.equal(await form.getAttribute('data-kept'),'yes');
+  assert.equal(await button(dialog,'返回').count(),0);
+  assert.deepEqual(requests('join'),[{code:link,name:'Lin'}]);
+});
+
 test('分享和加入在同一页，切换会话保留加入草稿，迟到的校验不能换回旧目标', options, async t => {
   let release;
   const slow = new Promise(resolve => {release = resolve;});
@@ -82,7 +137,7 @@ test('分享和加入在同一页，切换会话保留加入草稿，迟到的�
   assert.equal(await button(dialog,'返回').count(),0);
   assert.equal(await dialog.locator('summary').count(),1);
   assert.ok(await button(dialog,'加入').isVisible());
-  assert.ok(await button(dialog,'打开').isVisible());
+  assert.ok(await button(dialog,'展开').isVisible());
   const name = dialog.getByLabel('你的名字');
   await name.fill('Lin');
   await dialog.getByRole('radio',{name:'协作'}).check();
@@ -247,7 +302,8 @@ test('browser: the owner reviews the exact original-AI input per request, approv
   await button(dialog,'审核消息').first().waitFor();
   assert.equal(await button(dialog,'审核消息').count(),2);
   await button(dialog,'审核消息').first().press('Enter');
-  const review = page.locator('.collaboration-review[open]');
+  assert.equal(await dialog.locator('dialog').count(),0);
+  const review = dialog.locator('.collaboration-review');
   assert.equal(await review.locator('pre').textContent(),`[协作者 Lin · ${check}]\n${long}`);
   assert.match(await review.innerText(),/工具权限.*用量/);
   assert.equal(await page.locator('dialog[open] :is(img,a)').count(),0);
@@ -316,7 +372,7 @@ test('分享加入可就地更正名字；申请回执未知时不重发', optio
   await dialog.getByText(/提交结果未知/).waitFor();
   assert.equal(await join.count(),0);
   await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')); });
-  await button(dialog,'返回').click();
+  assert.equal(await button(dialog,'返回').count(),0);
   await dialog.getByLabel('收到的分享链接',{exact:true}).waitFor();
   assert.deepEqual(requests('join'), [{code,name:'Lin'}]);
 });
@@ -525,11 +581,21 @@ test('browser: narrow relay settings preserve edits across polls and require exp
   page.on('dialog', async modal => { prompts.push(modal.message()); if (prompts.length === 1) await modal.dismiss(); else await modal.accept(); });
   const disable = button(network,'Disable relay');
   await disable.tap();
+  assert.deepEqual(prompts,[]);
+  const review = network.locator('.collab-disable-confirm');
+  assert.ok((await review.innerText()).includes(relayOrigin));
+  assert.match(await review.innerText(),/all.*relay.*direct.*joined/is);
+  await button(review,'Cancel').tap();
   assert.deepEqual(requests('relay-disable'),[]);
   await disable.tap();
+  list.relay.origin = newOrigin;
+  await review.waitFor({state:'detached'});
+  assert.deepEqual(requests('relay-disable'),[]);
+  await disable.tap();
+  assert.ok((await review.innerText()).includes(newOrigin));
+  await button(review,'Confirm disable').tap();
   await network.locator('summary').filter({hasText:'Not configured'}).waitFor();
-  assert.equal(prompts.length,2);
-  assert.ok(prompts.every(message => message.includes(relayOrigin) && /all.*relay.*direct.*joined/is.test(message)));
+  assert.deepEqual(prompts,[]);
   assert.deepEqual(requests('relay-disable'),[{confirm:true}]);
   assert.ok(await disable.isHidden());
   assert.equal(await dialog.locator('article').count(),2);
@@ -539,9 +605,9 @@ test('browser: narrow relay settings preserve edits across polls and require exp
 test('browser: joining via relay confirms the inspected WSS address and metadata, independent of local settings', options, async t => {
   let inspected = 'ws://relay.example.com';
   const {page,dialog,requests} = await fixture(t,{hash:'#collaboration',lang:'ja',width:375,touch:true,
-    relay:{configured:true,origin:newOrigin,connected:true},handle({action}) {
+    relay:{configured:true,origin:newOrigin,connected:true},handle({action},list) {
       if (action === 'inspect') return {mode:'relay',origin:inspected};
-      if (action === 'join') return {id:shared.id,check};
+      if (action === 'join') { list.joined = [{...shared,origin:relayOrigin,state:'pending'}]; return {id:shared.id,check}; }
       if (action === 'read') return {state:'pending',check};
     }});
   await page.evaluate(() => { applyTheme('light'); applyFontScale(150); });
@@ -610,6 +676,9 @@ test('browser: phone join from navigation requires inspected address confirmatio
   state = 'revoked';
   await dialog.getByText(/revoked/i).waitFor();
   assert.doesNotMatch(await dialog.innerText(),/guest request|onerror/);
+  await button(dialog,'Collapse').tap();
+  assert.ok(await dialog.getByText(/revoked/i).isVisible());
+  await button(dialog,'Expand').tap();
   await button(dialog,'Leave').tap();
   await button(dialog,'Join').waitFor();
   assert.deepEqual(requests('leave'),[{id:shared.id}]);
@@ -626,9 +695,9 @@ test('browser: switching, delayed reads, failed delivery, offline events and clo
     if (action === 'read') return {...other,busy:true,messages:[{role:'user',text:'第二段正文'}],requests:[{id:'r',text:'仅本页',state:'pending'}]};
   }});
   await page.evaluate(() => applyTheme('dark'));
-  const open = title => button(dialog.locator('article').filter({hasText:title}),'打开').click();
+  const open = title => button(dialog.locator('article').filter({hasText:title}),'展开').click();
   await open(shared.title);
-  await button(dialog,'返回').click();
+  assert.equal(await button(dialog,'返回').count(),0);
   await open(other.title);
   await dialog.getByText('第二段正文').waitFor();
   resolveRead({...shared,messages:[{role:'assistant',text:'过时正文'}]});
@@ -663,9 +732,13 @@ test('browser: an open review disappears on remote revocation; idle panels stop 
   const {page, dialog, list, requests} = await fixture(t,{hosted:[{...shared,sessionId:'first-chat',requests:[{id:'remove',state:'pending',text:'即将撤销'}]}]});
   await page.locator('#collaboration-open').click();
   await button(dialog,'审核消息').click();
-  await page.locator('.collaboration-review[open]').waitFor();
+  await dialog.locator('.collaboration-review').waitFor();
+  list.hosted[0].requests.push({id:'next',state:'pending',text:'另一条新消息'});
+  await dialog.getByText('另一条新消息').waitFor();
+  assert.ok(await dialog.locator('.collaboration-review').isVisible());
+  assert.ok(await button(dialog,'取消').evaluate(el => el === document.activeElement));
   list.hosted = [];
-  await page.locator('.collaboration-review[open]').waitFor({state:'detached'});
+  await dialog.locator('.collaboration-review').waitFor({state:'detached'});
   assert.doesNotMatch(await dialog.textContent(),/即将撤销/);
   assert.deepEqual(requests('decide'),[]);
   await page.keyboard.press('Escape');
@@ -683,7 +756,7 @@ test('browser: successful submission updates the request status without replacin
     if (action === 'leave') { list.joined = []; return {ok:true,notified:false}; }
   }});
   await page.locator('#collaboration-open').click();
-  await button(dialog,'打开').click();
+  await button(dialog,'展开').click();
   const editor = dialog.getByLabel('协作消息');
   await editor.fill('请检查');
   await editor.press('Control+Enter');

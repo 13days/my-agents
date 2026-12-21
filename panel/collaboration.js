@@ -9,7 +9,6 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
   document.body.append(dialog);
   const title = () => tr('分享', 'Share', '共有');
   const inviteTitle = () => tr('邀请他人', 'Invite someone', '相手を招待');
-  const joinTitle = () => tr('加入分享的会话', 'Join a shared chat', '共有された会話に参加');
   const linkLabel = () => tr('分享链接', 'Share link', '共有リンク');
   const badLink = () => tr('分享链接无效，请重新打开完整链接。', 'Invalid share link. Open the complete link again.', '共有リンクが無効です。完全なリンクを開き直してください。');
   const unavailable = () => tr('请在原执行面板选择本机已有的托管会话。不能分享草稿、原生终端或远程会话。',
@@ -53,10 +52,10 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     el.innerHTML = icon(type); // Only static panel icons. Guest data always uses textContent.
     return el;
   }
-  function navButton(label, action, back = false) {
-    const el = node('button', 'collab-nav' + (back ? ' collab-back' : ''));
-    Object.assign(el, {type:'button', title:label, ariaLabel:label, onclick:action});
-    if (back) el.append(glyph('arrow'));
+  function closeButton() {
+    const label = tr('关闭', 'Close', '閉じる');
+    const el = node('button', 'collab-nav');
+    Object.assign(el, {type:'button', title:label, ariaLabel:label, onclick:dismiss});
     return el;
   }
   function disclosure(cls, symbol, label) {
@@ -125,14 +124,14 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
   }
   function clearView() {
     cancelRead();
-    view?.review?.close();
+    cancelChatRead(view?.expanded);
     view = null;
     dialog.replaceChildren();
   }
   function current(v) { return view === v && dialog.open; }
   function schedule(delay) {
     clearTimeout(timer);
-    if (offline || document.hidden || view?.incoming || view?.revoked || view?.writing) return;
+    if (offline || document.hidden || view?.writing) return;
     timer = setTimeout(refresh, delay ?? (view ? 2000 : hasShares ? 5000 : 60000));
   }
   function badge(hosted) {
@@ -150,37 +149,39 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
   }
   function showError(v, message) {
     v.review?.close();
+    v.relayConfirm?.close();
     v.signature = null;
     v.error.textContent = message;
+    collapse(v);
     if (v.members && !offline) {
-      // Discard approvals on a failed refresh, not the local join and network drafts.
+      // Discard stale approvals and peer content, keep unrelated local form inputs.
       v.members.replaceChildren();
+      v.joined.replaceChildren();
+      v.rows.clear();
       if (v.invite) v.resetInvite();
       v.content.inert = true;
       return;
     }
     v.content.replaceChildren();
-    v.composer = v.invite = v.members = v.updateRelay = v.resetInvite = null;
-    if (v.peer && !offline) v.content.append(leaveButton(v));
+    v.invite = v.members = v.joined = v.updateRelay = v.resetInvite = null;
     v.scroll.scrollTop = 0;
   }
   async function refresh() {
     cancelRead();
     const v = view;
-    if (offline || document.hidden || v?.incoming || v?.writing || v?.revoked) return;
+    if (offline || document.hidden || v?.writing) return;
     const controller = reading = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
-    const path = v?.peer ? 'read?id=' + encodeURIComponent(v.peer.id) : 'list';
     try {
-      const data = await api('GET', 'collaboration/' + path, null, {signal:controller.signal});
+      const data = await api('GET', 'collaboration/list', null, {signal:controller.signal});
       if (reading !== controller || (v && !current(v))) return;
       if (!data || data.error) throw new Error(data?.error || invalid().message);
-      if (v) v.error.textContent = '';
-      if (v?.peer) paintChat(v, data);
-      else {
-        if (!Array.isArray(data.hosted) || !Array.isArray(data.joined)) throw invalid();
-        badge(data.hosted);
-        if (v) paintDirectory(v, data);
+      if (!Array.isArray(data.hosted) || !Array.isArray(data.joined)) throw invalid();
+      badge(data.hosted);
+      if (v) {
+        v.error.textContent = '';
+        paintDirectory(v, data);
+        if (v.expanded) readChat(v, v.expanded);
       }
     } catch (error) {
       if (reading !== controller) return;
@@ -195,19 +196,25 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     cancelRead();
     v.writing = action;
     v.status.textContent = tr('处理中…', 'Working…', '処理中…');
-    // Keep the next draft editable while awaiting a receipt; the write guard blocks duplicates.
-    if (action === 'send') v.content.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    cancelChatRead(v.expanded);
+    // Leave the guest editor writable without changing the disabled state of unrelated actions.
+    const locked = action === 'send' ? [...v.content.querySelectorAll('button:enabled')] : [];
+    if (action === 'send') locked.forEach(b => { b.disabled = true; });
     else v.content.inert = true;
+    const unlock = () => {
+      v.writing = null;
+      v.content.inert = false;
+      locked.forEach(b => { b.disabled = false; });
+    };
     try {
       const result = await api('POST', 'collaboration/' + action, body, {signal:AbortSignal.timeout(20000)});
       if (!current(v)) return;
       if (!result || result.error || result.ok === false) throw new Error(result?.error || invalid().message);
       v.status.textContent = '';
-      v.writing = null;
-      v.content.inert = false;
-      if (action === 'send') v.content.querySelectorAll('button').forEach(b => { b.disabled = false; });
+      unlock();
       if (['revoke','approve','decide'].includes(action)) {
         v.signature = null;
+        v.review?.close();
         v.members.replaceChildren();
         if (action === 'revoke' && v.invite === body.id) v.resetInvite();
       }
@@ -215,8 +222,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       if (current(v) && !v.writing) refresh();
     } catch (error) {
       if (!current(v)) return;
-      v.content.inert = false;
-      v.writing = null;
+      unlock();
       const uncertain = !['inspect','relay-test'].includes(action) && (error.delivery === 'unknown' || !error.status || error.status >= 500);
       const message = uncertain ? unknown() : error.message;
       if (failed) {
@@ -229,42 +235,35 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       refresh();
     }
   }
-  function show({ target, peer, share } = {}) {
+  function show({ target, share } = {}) {
     clearView();
-    const incoming = share !== undefined;
-    const heading = node('h2', '', incoming ? joinTitle() : title());
+    const heading = node('h2', '', title());
     heading.id = 'collaboration-title';
     const header = node('header');
-    header.append(peer || incoming ? navButton(tr('返回', 'Back', '戻る'), () => show({target:currentSession()}), true) : glyph('collaboration'),
-      heading, navButton(tr('关闭', 'Close', '閉じる'), dismiss));
-    dialog.dataset.view = peer ? 'chat' : incoming ? 'join' : 'directory';
+    header.append(glyph('collaboration'), heading, closeButton());
     const status = node('p', 'collab-status'), error = node('p', 'collab-error');
     status.role = 'status';
     error.role = 'alert';
     const content = node('div', 'collab-content');
     const scroll = group('collab-scroll', content);
-    const v = view = {target, peer, incoming, status, error, content, scroll};
+    const v = view = {target, share, status, error, content, scroll};
     dialog.append(header, status, error, scroll);
     if (!dialog.open) dialog.showModal();
     header.querySelector('button').focus({preventScroll:true});
     content.append(note(tr('正在读取…', 'Loading…', '読み込み中…')));
     if (offline) return disconnect();
-    if (peer && ['pending','revoked'].includes(peer.state)) paintChat(v, peer);
-    if (incoming) openShare(v, share);
-    else refresh();
+    refresh();
   }
   function disconnect() {
     offline = true;
     cancelRead();
     if (!view) return;
-    const {writing} = view;
-    // Detach pending operations as well as reads before clearing the last snapshot.
-    view = {...view, writing:null, revoked:false};
-    view.content.inert = false;
-    if (writing) view.status.textContent = writing === 'inspect' ? '' : unknown();
-    showError(view, view.incoming ? tr('连接已断开。请先在「分享」检查是否已加入，未申请时再重新打开链接。',
-      'Offline. Check Share for an existing request before reopening the link.', 'オフラインです。リンクを開き直す前に共有画面で申請状況を確認してください。') :
-      tr('连接已断开', 'Offline', '接続が切れました'));
+    const {target, writing, status, error, content, scroll} = view;
+    showError(view, tr('连接已断开', 'Offline', '接続が切れました'));
+    // A fresh context invalidates pending responses and drops single-use credentials.
+    view = {target, status, error, content, scroll};
+    content.inert = false;
+    if (writing) status.textContent = writing === 'inspect' ? '' : unknown();
   }
 
   // Each area owns its controls. Directory polling, validation and link expiry must
@@ -284,7 +283,9 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     const connection = inviteConnection(v,origin);
     const join = joinForm(v);
     v.members = group('collab-directory');
-    v.content.replaceChildren(invite,join,connection.element,v.members);
+    v.joined = group('collab-directory');
+    v.rows = new Map();
+    v.content.replaceChildren(invite,join,connection.element,v.members,v.joined);
     const get = path => api('GET',path,null,{signal:AbortSignal.timeout(6000)});
     let workspace;
     const selfId = async () => (await (workspace ||= get('workspaces'))).selfId;
@@ -315,14 +316,15 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     }
     function displayForm() {
       v.invite = null;
-      bar.hidden = false;
-      form.replaceChildren(inviteForm(v,connection,() => {
-        bar.hidden = true;
-        connection.hide();
-      }));
+      form.replaceChildren(inviteForm(v,connection,connection.hide));
     }
     v.resetInvite = displayForm;
     async function select(target) {
+      if (v.invite) {
+        v.invite = null;
+        v.signature = null;
+        refresh();
+      }
       v.target = target;
       form.replaceChildren();
       connection.hide();
@@ -400,18 +402,37 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       },failed);
     }
     const disable = button(tr('停用中继', 'Disable relay', '中継を無効化'), () => {
-      if (!confirm(tr('停用中继并撤销本机发出的全部中继分享？直连分享和已加入的会话不受影响。',
+      const {origin,invalid} = v.relay;
+      const box = group('collab-disable-confirm');
+      const close = () => {
+        box.remove();
+        disable.hidden = false;
+        v.relayConfirm = null;
+      };
+      const cancel = button(tr('取消','Cancel','キャンセル'), () => { close(); disable.focus(); });
+      const accept = button(tr('确认停用','Confirm disable','無効化を確認'), () => {
+        if (!box.isConnected || !v.relayConfirm?.valid()) return;
+        close();
+        post(v, 'relay-disable', {confirm:true}, data => {
+          if (!data.ok) throw invalid();
+          feedback(tr('已停用中继', 'Relay disabled', '中継を無効にしました'));
+        },failed);
+      }, 'danger');
+      box.append(note(tr('停用中继并撤销本机发出的全部中继分享？直连分享和已加入的会话不受影响。',
         'Disable this relay and revoke all relay shares issued by this panel? Direct shares and joined chats are unaffected.',
-        '中継を無効にして、このパネルからの中継共有をすべて取り消しますか？直接共有と参加済みの会話には影響しません。') + '\n\n' + v.relay.origin)) return;
-      post(v, 'relay-disable', {confirm:true}, data => {
-        if (!data.ok) throw invalid();
-        feedback(tr('已停用中继', 'Relay disabled', '中継を無効にしました'));
-      },failed);
+        '中継を無効にして、このパネルからの中継共有をすべて取り消しますか？直接共有と参加済みの会話には影響しません。')),
+        node('bdi','',origin),group('collab-actions',cancel,accept));
+      v.relayConfirm = {close, valid:() => v.relay?.origin === origin && v.relay.invalid === invalid};
+      disable.hidden = true;
+      section.append(box);
+      cancel.focus();
     },'danger');
     section.append(group('collab-row',button(tr('测试连接', 'Test connection', '接続テスト'), () => submit(true)),
       button(tr('保存', 'Save', '保存'), () => submit(false),'primary'),disable),result);
+    details.addEventListener('toggle', () => { if (!details.open) v.relayConfirm?.close(); });
     let dirty = false;
     function update(hasTarget,viaRelay) {
+      if (v.relayConfirm && !v.relayConfirm.valid()) v.relayConfirm.close();
       section.hidden = state.hidden = !v.relay;
       if (!v.relay) return;
       const {origin,connected,invalid} = v.relay;
@@ -419,7 +440,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         !origin ? tr('中继未配置', 'Not configured', '中継未設定') : connected ? tr('中继已连接', 'Connected', '中継接続中') : tr('中继未连接', 'Not connected', '中継未接続');
       state.classList.toggle('has-error',invalid || (!!origin && !connected));
       state.hidden = !invalid && hasTarget && (!origin || viaRelay);
-      disable.hidden = !origin && !invalid;
+      disable.hidden = !!v.relayConfirm || (!origin && !invalid);
       // A credential-only draft is bound to the address the user saw, even if another tab saves a different relay.
       if (!dirty && !token.value && address.value !== origin) address.value = origin;
       saved.hidden = !origin || address.value === origin;
@@ -428,6 +449,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       token.placeholder = origin && address.value === origin ? tr('留空可测试已存凭据', 'Leave blank to test the saved token', '空欄で保存済みのトークンをテスト') : '';
     }
     address.oninput = () => {
+      v.relayConfirm?.close();
       dirty = true;
       token.value = '';
       feedback('');
@@ -595,19 +617,15 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         if (viaRelay) body.relayOrigin = origin;
         post(v, 'join', body, ({id,check}) => {
           if (!id || !validCheck(check)) throw invalid();
-          show({peer:{id,check,origin,state:'pending'}});
+          // The local directory owns this new row. Expand it only after it appears there.
+          v.justJoined = {id,check};
         });
       };
       ready({origin,notice,submit});
     });
   }
-  function guestName(section, compact = false) {
-    const input = field(section, tr('你的名字', 'Your name', '名前'), 24, 'input', compact);
-    input.oninput = () => input.setCustomValidity('');
-    return input;
-  }
   function readGuestName(input) {
-    // Match the server's nickname rules before leaving the one-use confirmation view.
+    // Match the server's nickname rules before submitting a one-use invitation.
     const name = input.value.trim();
     if (!name) input.value = '';
     if (/[\[\]\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name)) {
@@ -620,63 +638,69 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     return group('collab-preview',note(notice),group('collab-destination',glyph('link'),node('bdi','',origin)));
   }
   const confirmJoin = () => tr('确认加入', 'Confirm and join', '参加を確認');
-  function openShare(v, code) {
-    // A preview or a reload must never consume the invitation. Inspect only on this panel,
-    // then bind the explicit confirmation to that exact credential and displayed destination.
-    if (!isCode(code)) return showError(v, badLink());
-    inspectShare(v, code, ({origin,notice,submit}) => {
-      const section = node('section','collab-guest');
-      section.append(destination(origin,notice));
-      const name = guestName(section);
-      name.value = tr('访客', 'Guest', 'ゲスト');
-      section.append(group('collab-actions',button(confirmJoin(), () => {
-        const nickname = readGuestName(name);
-        if (nickname) submit(nickname);
-      }, 'primary')));
-      v.content.replaceChildren(section);
-    });
-  }
   function joinForm(v) {
     const section = node('section','collab-join');
     section.append(node('h3','',tr('通过链接加入','Join by link','リンクで参加')));
     const input = field(section,tr('收到的分享链接','Received share link','受け取った共有リンク'),1100,'input',true);
     input.placeholder = tr('粘贴完整分享链接', 'Paste the full share link', '共有リンク全体を貼り付け');
     input.parentElement.append(glyph('link'));
-    const name = guestName(section,true);
+    const name = field(section,tr('你的名字', 'Your name', '名前'),24,'input',true);
     name.placeholder = name.ariaLabel;
     const preview = group('collab-confirm');
     function reset() {
       preview.replaceChildren();
-      join.hidden = false;
+      input.parentElement.hidden = join.hidden = false;
+      name.parentElement.classList.remove('collab-wide');
     }
     input.oninput = reset;
-    name.addEventListener('input',reset);
+    function inspect(code, fromLink) {
+      const nickname = fromLink ? null : readGuestName(name);
+      if (!fromLink && !nickname) return;
+      inspectShare(v, code, ({origin,notice,submit}) => {
+        // A direct link stays in this callback only, never in the input or browser storage.
+        const same = () => fromLink || (input.value.trim() === code && name.value.trim() === nickname);
+        if (!same()) return;
+        if (fromLink) {
+          input.parentElement.hidden = true;
+          name.parentElement.classList.add('collab-wide');
+        }
+        const cancel = button(tr('取消','Cancel','キャンセル'), () => { reset(); input.focus(); });
+        const confirm = button(confirmJoin(), () => {
+          if (!confirm.isConnected || !same()) return reset();
+          const guest = readGuestName(name);
+          if (!guest) return;
+          reset();
+          input.value = '';
+          submit(guest);
+        }, 'primary');
+        join.hidden = true;
+        preview.append(destination(origin,notice),group('collab-actions',cancel,confirm));
+        if (fromLink) preview.scrollIntoView({block:'nearest'});
+        else cancel.focus();
+      });
+    }
+    name.oninput = () => {
+      name.setCustomValidity('');
+      if (!input.parentElement.hidden) reset();
+    };
     const join = button(tr('加入', 'Join', '参加'), () => {
       const code = input.value.trim();
       if (!isLink(code) && !isCode(code)) {
         v.status.textContent = badLink();
         input.focus(); return;
       }
-      const nickname = readGuestName(name);
-      if (!nickname) return;
-      inspectShare(v, code, ({origin,notice,submit}) => {
-        // Bind this confirmation to the inspected link and the visible name.
-        const same = () => input.value.trim() === code && name.value.trim() === nickname;
-        if (!same()) return;
-        const cancel = button(tr('取消','Cancel','キャンセル'), () => { reset(); join.focus(); });
-        const confirm = button(confirmJoin(), () => {
-          if (!confirm.isConnected || !same()) return reset();
-          reset();
-          input.value = '';
-          submit(nickname);
-        }, 'primary');
-        join.hidden = true;
-        preview.append(destination(origin,notice),group('collab-actions',cancel,confirm));
-        cancel.focus();
-      });
+      inspect(code,false);
     });
-    join.append(glyph('arrow'));
     section.append(join,preview);
+    if (v.share !== undefined) {
+      const code = v.share;
+      v.share = undefined;
+      if (isCode(code)) {
+        name.value = tr('访客', 'Guest', 'ゲスト');
+        inspect(code,true);
+      }
+      else v.status.textContent = badLink();
+    }
     return section;
   }
   function paintDirectory(v, {origin,hosted,joined,relay}) {
@@ -690,26 +714,122 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     }
     if (!v.members) mountDirectory(v,origin);
     v.updateRelay();
-    const signature = JSON.stringify([hosted,joined]);
+    syncJoined(v,joined);
+    const signature = JSON.stringify(hosted);
     if (v.signature === signature) return;
     v.signature = signature;
     const list = v.members;
+    const focused = v.review?.row.contains(document.activeElement) && document.activeElement;
     list.replaceChildren();
-    if (v.review && !v.review.stillPending(hosted)) v.review.close();
     // The link receipt already includes its own revoke action until the guest joins.
     const visible = v.invite ? hosted.filter(m => m.id !== v.invite) : hosted;
     if (visible.length) {
       list.append(node('h3', '', tr('我分享的会话', 'Shared by me', '自分が共有中')));
       for (const m of visible) list.append(memberCard(v, m));
     }
-    if (!joined.length) return;
-    list.append(node('h3', '', tr('我加入的会话', 'Joined chats', '参加した会話')));
+    if (v.review && !v.review.row.isConnected) v.review.close();
+    else if (focused) focused.focus({preventScroll:true});
+  }
+  function syncJoined(v,joined) {
+    const ids = new Set(joined.map(peer => peer.id));
+    for (const [id,row] of v.rows) {
+      if (ids.has(id)) continue;
+      if (v.expanded?.row === row) collapse(v);
+      row.card.remove();
+      v.rows.delete(id);
+    }
+    if (!joined.length) {
+      v.joined.replaceChildren();
+      return;
+    }
+    if (!v.joined.childElementCount) v.joined.append(node('h3','',tr('我加入的会话','Joined chats','参加した会話')));
     for (const peer of joined) {
-      const card = node('article');
-      card.append(group('collab-member',group('collab-person',node('h4', '', peer.title || peer.name),
-        note([peer.origin, roleName(peer.role), stateName(peer.state)].join(' · '))),
-        button(tr('打开', 'Open', '開く'), () => show({peer}))));
-      list.append(card);
+      let row = v.rows.get(peer.id);
+      if (!row) {
+        const card = node('article'), name = node('h4'), meta = note('');
+        const toggle = button('', () => {
+          if (v.expanded?.row === row) collapse(v);
+          else expand(v,row);
+        });
+        toggle.classList.add('collab-toggle');
+        card.append(group('collab-member',group('collab-person',name,meta),toggle));
+        row = {card,name,meta,toggle};
+        v.rows.set(peer.id,row);
+        v.joined.append(card);
+      }
+      row.peer = peer;
+      if (v.expanded?.row !== row) labelRow(row,false);
+      if (v.justJoined?.id === peer.id) {
+        const {check} = v.justJoined;
+        v.justJoined = null;
+        expand(v,row,check);
+        row.card.scrollIntoView({block:'nearest'});
+      }
+    }
+  }
+  function labelRow(row,open,data = row.lastRead || row.peer) {
+    const {peer,name,meta,toggle} = row;
+    const text = data.state === 'revoked' ? stateName(data.state) : data.title || peer.title || peer.name;
+    if (name.textContent !== text) name.textContent = text;
+    const details = [peer.origin,roleName(data.role || peer.role),data.state !== 'revoked' && stateName(data.state),
+      data.busy && tr('AI 正在运行', 'AI is working', 'AI が実行中')].filter(Boolean).join(' · ');
+    if (meta.textContent !== details) meta.textContent = details;
+    if (toggle.ariaExpanded !== String(open)) {
+      toggle.ariaExpanded = String(open);
+      if (open) toggle.setAttribute('aria-controls','collab-expanded');
+      else toggle.removeAttribute('aria-controls');
+      toggle.replaceChildren(open ? tr('收起','Collapse','閉じる') : tr('展开','Expand','展開'), glyph('chevron'));
+    }
+  }
+  function cancelChatRead(chat) {
+    if (!chat?.read) return;
+    chat.read.abort();
+    chat.read = null;
+  }
+  function collapse(v) {
+    const chat = v.expanded;
+    if (!chat) return;
+    v.expanded = null;
+    cancelChatRead(chat);
+    chat.element.remove();
+    labelRow(chat.row,false);
+  }
+  function expand(v,row,check) {
+    collapse(v);
+    const content = node('section','collab-detail'), status = note('');
+    status.role = 'status';
+    const leave = leaveButton(v,row.peer.id);
+    const element = group('collab-expanded',status,content,leave);
+    element.id = 'collab-expanded';
+    const chat = v.expanded = {row,element,content,status,check,leave};
+    row.card.append(element);
+    labelRow(row,true);
+    const state = row.lastRead?.state || row.peer.state;
+    if (state === 'pending' || row.peer.state === 'revoked') paintChat(v,chat,row.peer);
+    else content.append(note(tr('正在读取…', 'Loading…', '読み込み中…')));
+    readChat(v,chat);
+  }
+  // Only the expanded row reads a peer. A slow peer cannot block directory or approval updates.
+  async function readChat(v,chat) {
+    if (chat.read || chat.revoked || v.writing || offline || document.hidden) return;
+    const controller = chat.read = new AbortController();
+    const timeout = setTimeout(() => controller.abort(),12000);
+    const valid = () => current(v) && v.expanded === chat && chat.read === controller;
+    try {
+      const id = chat.row.peer.id;
+      const data = await api('GET','collaboration/read?id='+encodeURIComponent(id),null,{signal:controller.signal});
+      if (!valid() || controller.signal.aborted) return;
+      if (!data || data.error || (data.id && data.id !== id)) throw new Error(data?.error || invalid().message);
+      paintChat(v,chat,data);
+    } catch(error) {
+      if (!valid()) return;
+      chat.signature = chat.composer = null;
+      chat.element.append(chat.leave);
+      chat.content.replaceChildren(node('p','collab-note has-error',controller.signal.aborted ?
+        tr('连接超时','Connection timed out','接続がタイムアウトしました') : error.message));
+    } finally {
+      clearTimeout(timeout);
+      if (chat.read === controller) chat.read = null;
     }
   }
   function revokeButton(v, id, pending = false) {
@@ -730,95 +850,106 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     else member.append(actions);
     if (m.state !== 'active' || m.role !== 'write') return card;
     for (const request of m.requests || []) {
+      if (v.review?.matches(m,request)) {
+        card.append(v.review.row);
+        continue;
+      }
       const row = group('collab-request', note(requestName(request.state)), node('pre','',request.text));
       if (request.state === 'pending' && validCheck(m.check)) {
         row.append(group('collab-row',
-          button(tr('审核消息', 'Review message', '内容を確認'), () => review(v,m,request), 'primary'),
+          button(tr('审核消息', 'Review message', '内容を確認'), () => review(v,m,request,row), 'primary'),
           button(tr('拒绝', 'Reject', '拒否'), () => post(v,'decide',{id:m.id,requestId:request.id,accept:false}))));
       }
       card.append(row);
     }
     return card;
   }
-  function review(v, member, request) {
-    const modal = v.review = node('dialog', 'collaboration-review');
-    const heading = tr('确认交给原 AI', 'Send to the original AI', '元の AI に送信');
-    modal.ariaLabel = heading;
-    modal.stillPending = hosted => hosted.some(m => m.id === member.id && m.state === 'active' && m.role === 'write' &&
-      m.name === member.name && m.check === member.check && m.requests.some(r => r.id === request.id && r.state === 'pending' && r.text === request.text));
-    modal.append(node('h3','',member.title), note(tr('以下完整内容将使用你的原会话工具权限和用量。确认前请逐字检查。',
+  function review(v, member, request, row) {
+    v.review?.close();
+    const previous = [...row.childNodes];
+    const close = focus => {
+      if (v.review !== reviewState) return;
+      v.review = null;
+      row.replaceChildren(...previous);
+      if (focus) row.querySelector('button')?.focus();
+    };
+    const matches = (m,r) => m.id === member.id && m.name === member.name && m.check === member.check &&
+      r.id === request.id && r.state === 'pending' && r.text === request.text;
+    const reviewState = v.review = {close,row,matches};
+    const box = node('section','collaboration-review');
+    const cancel = button(tr('取消', 'Cancel', 'キャンセル'), () => close(true));
+    const confirm = button(tr('确认交给原 AI', 'Send to the original AI', '元の AI に送信'), () => {
+      if (!box.isConnected || v.review !== reviewState) return;
+      close();
+      post(v, 'decide', {id:member.id,requestId:request.id,accept:true});
+    },'primary');
+    box.append(note(tr('以下完整内容将使用你的原会话工具权限和用量。确认前请逐字检查。',
       'This exact input will use your original chat’s tool permissions and quota. Check every line before sending.',
       '以下の全文を元の会話のツール権限と利用枠で送信します。送信前に内容を確認してください。')),
       node('pre','',`[协作者 ${member.name} · ${member.check}]\n${request.text}`),
-      group('collab-row',button(tr('取消', 'Cancel', 'キャンセル'), () => modal.close()), button(heading, () => {
-        if (!modal.open || v.review !== modal) return;
-        modal.close();
-        post(v, 'decide', {id:member.id,requestId:request.id,accept:true});
-      },'primary')));
-    modal.addEventListener('beforetoggle', event => {
-      if (event.newState === 'closed') modal.replaceChildren();
-    });
-    modal.onclose = () => { modal.remove(); if (v.review === modal) v.review = null; };
-    dialog.append(modal);
-    modal.showModal();
+      group('collab-actions',cancel,confirm));
+    row.replaceChildren(box);
+    cancel.focus({preventScroll:true});
+    box.scrollIntoView({block:'nearest'});
   }
 
-  function composer(v) {
+  function composer(v,chat) {
     const box = node('section','collab-compose');
     const input = field(box,tr('协作消息', 'Guest message', '共同作業のメッセージ'),4000,'textarea');
     const submit = () => {
       const text = input.value.trim();
-      if (!text || !input.isConnected || !current(v) || v.writing) return;
+      if (!text || !input.isConnected || !current(v) || v.expanded !== chat || v.writing) return;
       const messageId = newId();
       input.value = '';
-      post(v,'send',{id:v.peer.id,text,messageId}, result => {
+      post(v,'send',{id:chat.row.peer.id,text,messageId}, result => {
         if (!result.ok) throw invalid();
-        v.sentId = messageId;
-        v.status.textContent = requestName('pending');
+        chat.sentId = messageId;
+        chat.status.textContent = requestName('pending');
         input.focus({preventScroll:true});
-      });
+      }, message => { chat.status.textContent = message; });
     };
     input.onkeydown = e => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && !e.repeat) { e.preventDefault(); submit(); }
     };
     box.append(note(tr('最多 4000 字。主人逐条确认后才会交给原 AI。', 'Up to 4,000 characters. Only the owner can forward each message to the original AI.', '最大 4000 文字。オーナーが個別に確認してから元の AI に送信します。')),
-      button(tr('提交给主人', 'Submit for review', '確認を依頼'), submit, 'primary'));
+      group('collab-actions',chat.leave,button(tr('提交给主人', 'Submit for review', '確認を依頼'), submit, 'primary')));
     return box;
   }
-  function leaveButton(v) {
-    return button(tr('离开', 'Leave', '退出'), () => post(v,'leave',{id:v.peer.id}, result => {
-      show();
-      if (result.notified === false) view.status.textContent = tr('已在本机离开，未能通知主人。', 'Left locally. The owner could not be notified.', 'この端末で退出しました。オーナーに通知できませんでした。');
+  function leaveButton(v,id) {
+    return button(tr('离开', 'Leave', '退出'), () => post(v,'leave',{id}, result => {
+      collapse(v);
+      v.rows.get(id)?.card.remove();
+      v.rows.delete(id);
+      if (result.notified === false) v.status.textContent = tr('已在本机离开，未能通知主人。', 'Left locally. The owner could not be notified.', 'この端末で退出しました。オーナーに通知できませんでした。');
     }), 'danger');
   }
-  function paintChat(v, data) {
+  function paintChat(v, chat, data) {
     const {state,role,messages,requests} = data;
     const active = state === 'active';
     if (active && (!Array.isArray(messages) || !Array.isArray(requests))) throw invalid();
     if (!active && !['pending','revoked'].includes(state)) throw invalid();
     const signature = JSON.stringify(data);
-    if (v.signature === signature) return;
-    const first = !v.signature;
-    v.signature = signature;
-    const top = node('section');
-    top.append(group('collab-row',node('h3','',state === 'revoked' ? stateName(state) : data.title || stateName(state)), leaveButton(v)));
+    if (chat.signature === signature) return;
+    chat.signature = signature;
+    // The local directory may still report "active" after the host revoked access.
+    // Keep only the last read's label, never the thread, when the row collapses.
+    chat.row.lastRead = {state,role,title:data.title};
+    labelRow(chat.row,true,data);
     if (!active) {
-      v.composer = null;
+      chat.composer = null;
+      chat.element.append(chat.leave);
+      chat.status.textContent = '';
+      chat.content.replaceChildren();
       if (state === 'pending') {
-        const check = data.check || v.peer.check;
-        if (validCheck(check)) top.append(checkLine(check));
-        top.append(explainCheck());
-      } else {
-        v.revoked = true;
-        v.status.textContent = '';
-      }
-      v.content.replaceChildren(top);
+        const check = data.check || chat.check || chat.row.peer.check;
+        if (validCheck(check)) chat.content.append(checkLine(check));
+        chat.content.append(explainCheck());
+      } else chat.revoked = true;
       return;
     }
-    top.append(note([roleName(role), v.peer.origin, data.busy && tr('AI 正在运行', 'AI is working', 'AI が実行中')].filter(Boolean).join(' · ')));
-    if (v.sentId && requests.some(r => r.id === v.sentId)) {
-      v.sentId = null;
-      v.status.textContent = '';
+    if (chat.sentId && requests.some(r => r.id === chat.sentId)) {
+      chat.sentId = null;
+      chat.status.textContent = '';
     }
     const thread = node('section','collab-thread');
     for (const message of messages) {
@@ -828,17 +959,15 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     if (!messages.length) thread.append(note(tr('暂无对话正文', 'No conversation text yet', '会話はまだありません')));
     if (requests.length) thread.append(node('h3','',tr('我提交的消息', 'My submissions', '自分の送信内容')));
     for (const request of requests) thread.append(group('collab-request',note(requestName(request.state)), node('pre','',request.text)));
-    const follow = first || v.scroll.scrollHeight - v.scroll.scrollTop - v.scroll.clientHeight < 48;
-    // Keep the same editor mounted across polls (including during IME composition).
-    if (v.composer && role === 'write') {
-      v.content.firstChild.replaceWith(top);
-      v.content.children[1].replaceWith(thread);
+    // Never move the sheet or replace an editor during IME composition.
+    if (chat.composer && role === 'write') {
+      chat.content.firstChild.replaceWith(thread);
     } else {
-      v.content.replaceChildren(top,thread);
-      v.composer = role === 'write' ? composer(v) : null;
-      if (v.composer) v.content.append(v.composer);
+      chat.content.replaceChildren(thread);
+      chat.composer = role === 'write' ? composer(v,chat) : null;
+      if (chat.composer) chat.content.append(chat.composer);
+      else chat.element.append(chat.leave);
     }
-    if (follow) v.scroll.scrollTop = v.scroll.scrollHeight;
   }
 
   nav.onclick = () => show({target:currentSession()});
@@ -848,14 +977,23 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     clearView();
     schedule();
   }
-  dialog.oncancel = event => { event.preventDefault(); dismiss(); };
+  dialog.oncancel = event => {
+    event.preventDefault();
+    if (view?.review) view.review.close(true);
+    else if (view?.relayConfirm) view.relayConfirm.close();
+    else dismiss();
+  };
   dialog.onclose = () => { if (!dialog.open && view) dismiss(); };
   window.addEventListener('offline', disconnect);
   window.addEventListener('online', () => {
     offline = false;
     refresh();
   });
-  document.addEventListener('visibilitychange', () => document.hidden ? cancelRead() : refresh());
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return refresh();
+    cancelRead();
+    cancelChatRead(view?.expanded);
+  });
   window.addEventListener('pagehide', () => { dialog.close(); clearView(); });
   function fromHash() {
     const share = takeShareFragment();

@@ -229,7 +229,9 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 13 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
 
-`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，访客发言仍须分享方逐条确认。网页在同一个「分享」窗口选择会话、生成链接、申请加入和管理成员。底部「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
+`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，访客发言仍须分享方逐条确认。网页在同一个「分享」窗口选择会话、生成链接、申请加入和管理成员。「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
+
+网页直接打开分享链接和手动粘贴共用一处确认。申请成功后，在原窗口展开对应记录核对短码。展开时用 `read` 获取正文和状态，收起即停止读取，授权保留。要退出协作请用 `leave`。分享方在对应消息下核对完整输入后决定是否批准，对应 `decide`。
 
 `invite` 返回 `link`、`code`、`id` 和 `expiresAt`。只把 `link` 私发给受邀人。链接默认打开受邀人电脑的本机面板。如端口不是 4321，生成时加 `--guest-port 5555`（`guestPort` 为 1–65535 的整数）。这不会改变原执行机或中继地址。访客可直接点开链接，也可在自己的面板上用下面的 CLI 流程，二选一即可。
 

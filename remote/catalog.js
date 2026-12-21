@@ -162,7 +162,7 @@ group('panel', [
   ['export','GET','export','导出配置包','?scope','owner'], ['import','POST','import','导入配置包','完整的配置包','owner'],
 ]);
 group('collaboration', [
-  ['list','GET','collaboration/list','本机发出的邀请、成员、待确认消息和已加入的协作','','owner'],
+  ['list','GET','collaboration/list','列出本机发出的邀请、成员、待确认消息和已加入的会话，对应网页「分享」窗口的记录','','owner'],
   ['relay-test','POST','collaboration/relay-test','测试自建中继认证，不保存','origin: wss://地址, token?（仅原地址可省，保密）','owner'],
   ['relay-save','POST','collaboration/relay-save','验证并在本机启用自建中继，不改变直连默认值','origin: wss://地址, token（保密，用 --data -）','owner'],
   ['relay-disable','POST','collaboration/relay-disable','撤销本机发出的全部中继分享，停用并删除本机中继配置','confirm: true','owner'],
@@ -172,9 +172,9 @@ group('collaboration', [
   ['approve','POST','collaboration/approve','核对后授权单会话访问七天','id, check','owner'],
   ['revoke','POST','collaboration/revoke','撤销本人签发的邀请或成员授权','id','owner'],
   ['leave','POST','collaboration/leave','在本机移除协作并尝试通知所有者','id','owner'],
-  ['read','GET','collaboration/read','获取已加入会话的授权状态、近期文字和本人发言状态','?id','owner'],
+  ['read','GET','collaboration/read','读取已加入会话的授权状态、近期文字和本人发言状态，网页在对应记录下展开','?id','owner'],
   ['send','POST','collaboration/send','提出协作消息，等待所有者逐条确认；结果未知不要换号重发','id, text（最多 4000 字）, messageId（稳定标识）','owner'],
-  ['decide','POST','collaboration/decide','批准或拒绝发言；批准后使用原会话权限和模型额度','id, requestId, accept: boolean','owner'],
+  ['decide','POST','collaboration/decide','核对协作者身份和完整输入后逐条批准或拒绝发言，批准后使用原会话权限和模型额度','id, requestId, accept: boolean','owner'],
 ]);
 group('access', [
   ['list','GET','agent-access','列出 Agent 授权及历史接入面板 machineIds','?machineId（配对地址目标）, fresh=1（读取主节点）','owner'],
