@@ -60,13 +60,16 @@ async function openLiveTurn(t,engine) {
 
 // A row with content-visibility:auto can have its final DOM before the
 // browser lays it out. Check both without delaying the DOM assertion.
-async function visibleAnswer(page) {
-  const body = page.locator('.assistant .chat-message-body');
-  const text = await body.textContent();
-  assert.ok(text.trim(), 'the CLI answer must be written when the activity ends');
-  await body.waitFor({state:'visible'});
-  await page.waitForFunction(() => document.querySelector('.assistant .chat-message-body')?.innerText.trim());
-  return body.innerText();
+async function visibleText(page, selector) {
+  const row = page.locator(selector);
+  assert.ok((await row.textContent()).trim(), selector + ' must already have content');
+  await row.waitFor({state:'visible'});
+  await page.waitForFunction(s => document.querySelector(s)?.innerText.trim(), selector);
+  return row.innerText();
+}
+
+function visibleAnswer(page) {
+  return visibleText(page, '.assistant .chat-message-body');
 }
 
 test('mobile: 503 clears when the model resumes, before CLI text and without stopping', {skip:!process.env.CHAT_WINDOW_CHROME}, async t => {
@@ -145,7 +148,7 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
   await taskStatus('e','failed');
   await send('done',{finalText:'最终答复'});
   await row.waitFor({state:'detached'});
-  assert.equal(await page.locator('.assistant .chat-message-body').innerText(),'最终答复');
+  assert.equal(await visibleAnswer(page),'最终答复');
   const summary = page.locator('.reply-commands > summary');
   assert.equal(await page.locator('.reply-tasks').count(),0);
   assert.match(await summary.innerText(),/后台命令.*3/);
@@ -369,7 +372,7 @@ test('mobile: Codex task details show elapsed time and final output, without exp
   await task('one','running');await task('two','completed',{durationMs:2000});
   const group=page.locator('.reply-commands'),summary=group.locator(':scope > summary');
   assert.equal(await group.count(),1);
-  assert.match(await summary.innerText(),/1 执行中/);
+  assert.match(await visibleText(page,'.reply-commands > summary'),/1 执行中/);
   assert.equal(await page.locator('.reply-tasks').count(),0);
   assert.doesNotMatch(await summary.innerText(),/private/);
   for (const skin of ['paper','dark','light','glass']) {
@@ -380,6 +383,7 @@ test('mobile: Codex task details show elapsed time and final output, without exp
   await summary.tap();
   assert.match(await summary.innerText(),/1 已完成/);
   const first=group.locator('details').first();
+  await first.waitFor();
   assert.match(await first.innerText(),/[6-9]s/);
   await first.locator('summary').tap();
   await task('one','failed',{durationMs:8000,exitCode:2,detail:'<b>check failed</b>'});
@@ -453,10 +457,9 @@ test('live agent and background states stay independent in either source and lan
   await send('tool',{id:'a',name:'exec',input:{}});
   await update('agent','running');
   const agent=page.locator('.reply-tasks'), cmd=page.locator('.reply-commands');
-  await agent.locator('summary').first().waitFor();
-  assert.match(await agent.innerText(),/子 Agent 1/);
+  assert.match(await visibleText(page,'.reply-tasks > summary'),/子 Agent 1/);
   assert.match(await agent.innerText(),/检查文档/);
-  assert.match(await cmd.innerText(),/后台命令.*1/);
+  assert.match(await visibleText(page,'.reply-commands > summary'),/后台命令.*1/);
   assert.ok(await cmd.locator(':scope > summary > span').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   assert.equal(await page.locator('.chat-tool-trace + .reply-commands + .chat-message-body').count(),1);
   await agent.locator('summary').first().tap();

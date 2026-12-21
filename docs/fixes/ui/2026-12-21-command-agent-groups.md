@@ -19,3 +19,7 @@
 修改前，[页面测试](../../../tests/chat-progress.test.js)与[回复测试](../../../tests/reply-tasks.test.js)复现仅命令时仍出现子任务、命令与 Agent 混算。首版窄屏将数量截断，补了标题宽度和触控检查。修正测试页面的会话挂载、展开事件等待与折叠状态断言。浏览器覆盖历史命令、实时混合、Claude 回放、晚到的完成通知、独立展开、键盘、触屏、明暗与手帐和玻璃主题，以及中英日和窄屏大字。另从历史提取同一轮的活动类型与命令字段，用模拟正文和工具列表回放，核对 28 条命令、0 个子 Agent，展开显示 26 条完成及 2 条失败。未重放业务请求。
 
 配置 Playwright 和 Chrome，运行 `node --test --test-concurrency=2 tests/chat*.test.js tests/{reply-tasks,codex,codex-native,codex-history-incremental,session-history,session-history-recovery,claude-relay-message}.test.js`，220 项全部通过，无跳过。`npm run test:package` 与 `git diff --check` 通过。尚未在生产环境派发新的并行工作。
+
+## 后续处置
+
+- 2026-12-21 · 首次推送后，macOS 的 Node 22、24 浏览器测试在活动行刚出现时读到空的 `innerText`。仅等待元素有尺寸无法保证启用 `content-visibility: auto` 的回复已经绘出文字。原先只在正文上分别检查 DOM 和显示内容。[移动端测试](../../../tests/chat-progress.test.js)现在对两组标题也先检查 DOM，再等待实际绘制文字，仍逐项断言名称、状态和隐私边界。未更改线上渲染逻辑。上面的 220 项回归和包检查再次通过，手机详情、28 条历史命令与混合任务用例另连续运行 5 轮全部通过。
