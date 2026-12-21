@@ -62,6 +62,14 @@ function chooseMachineDirectory(machine, { initial, reset = false } = {}) {
 function launchProjectPath(value) {
   return typeof value === 'string' ? value.replace(/([^/])\/+$/, '$1') : '';
 }
+// See core/self-heal/fixer.js. Old transcripts may have only the directory.
+// Outside the two standard data directories require a matching branch or message.
+function isRepairWorktree(path, item) {
+  const match = /(?:^|[\\/])(?:(\.my-agents|\.claude)[\\/])?selfheal[\\/]([a-f0-9]{8})[\\/]*$/.exec(path);
+  if (!match) return false;
+  const [, home, id] = match;
+  return !!home || item.gitBranch === 'selfheal/' + id || item.messageId === 'selfheal-' + id;
+}
 function launchProjectHistory(selfId, choice) {
   const key = 'panel-chat-projects:' + selfId;
   let rows = [];
@@ -95,7 +103,10 @@ function launchProjectRows(data, sessions, remembered, current) {
   for (const project of data.config.projects) {
     for (const [id, path] of Object.entries(project.paths)) add(id, path, 0, 0, project);
   }
-  for (const s of sessions) add(s.machineId || s.node, s.repository || s.worktree?.repository || s.cwd, 1, s.last);
+  for (const s of sessions) {
+    const path = s.repository || s.worktree?.repository || s.cwd;
+    if (!isRepairWorktree(path, s)) add(s.machineId || s.node, path, 1, s.last);
+  }
   for (const row of remembered) add(row.machineId, row.path, row.count, row.last);
   add(current.machineId, current.cwd);
   return [...rows.values()].sort((a,b) => Number(b.machineId === current.machineId) - Number(a.machineId === current.machineId)

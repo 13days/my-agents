@@ -127,7 +127,7 @@
         group.append(summary,el('div'));
         remember(group, cls + ':' + key);
         group.addEventListener('toggle', () => { if (group.open) group.draw(); });
-        article.insertBefore(group,cls === 'reply-commands' ? body : null);
+        article.append(group);
       }
       group.firstElementChild.firstElementChild.textContent = title;
       return group;
@@ -178,15 +178,12 @@
       };
       panel.refresh();
     }
-    if (commands.length) {
-      const n = commands.length;
-      renderActivity(commands,'reply-commands',tr(`后台命令（${n}）`,`Background commands (${n})`,`バックグラウンドコマンド（${n}）`));
-    }
+    if (commands.length) renderActivity(commands,'reply-commands',tr('后台命令','Background commands','バックグラウンドコマンド'));
     if (agents.length) renderActivity(agents,'reply-tasks',tr('子 Agent','Subagents','サブエージェント'));
 
     function renderActivity(rows,cls,title) {
       const shell = cls === 'reply-commands';
-      const group = section(cls,rows[0].task.key,shell ? title : title+' '+rows.length);
+      const group = section(cls,rows[0].task.key,title+' '+rows.length);
       group.classList.add('reply-activity');
       // Only the current subscription can vouch for live progress. History
       // and launch receipts alone cannot distinguish a slow task from a lost result.

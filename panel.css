@@ -494,6 +494,11 @@ body:has(.chat-shell) #toBottom { display: none !important; }
 }
 .chat-tool-trace { margin:6px 0; }
 .chat-tool-trace > summary { width:fit-content; max-width:100%; overflow-wrap:anywhere; padding:3px 0; color:var(--muted); cursor:pointer; font-size:.75rem; }
+.chat-tool-trace > summary > .chat-tool-model { display:inline-block; max-width:calc(100% - .55em); }
+@media (pointer:coarse) {
+  .chat-tool-trace { margin-block:0; }
+  .chat-tool-trace > summary { min-height:44px; padding-block:max(3px,calc(22px - .5625rem)); }
+}
 .chat-tool-model { margin-inline-start: .55em; padding-inline-start: .55em; border-inline-start: 1px solid var(--border); color: var(--muted); font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; }
 .chat-tool-trace:not(.chat-tool-mixed) > .chat-tool > summary .chat-tool-model { display: none; }
 .chat-tool-trace > .chat-tool { margin-top:4px; }
@@ -2013,6 +2018,48 @@ body[data-section="sessions"] :is(#sectionCrumb,#workspaceScope), #main:has(.cha
 .library-dialog .panel-select,.library-dialog select { width:100%; }
 .library-dialog .library-delete { color:var(--danger); margin-inline-end:auto; }
 .library-dialog .session-dialog-error:empty { display:none; }
+.library-section-title {
+  display:flex; align-items:center; gap:3px; margin:5px 0 0; min-height:30px;
+  padding:3px 8px; color:var(--muted); font-size:.76rem; font-weight:550;
+}
+button.library-section-title { width:100%; }
+button.library-section-title:is(:hover,:focus-visible) { background:var(--hover); color:var(--text); }
+.library-section-title[aria-expanded=true] svg { transform:rotate(90deg); }
+.library-group-head:has(:popover-open) { background:var(--hover); }
+.library-folder-menu[popover] {
+  position:fixed; inset:auto; margin:0; padding:4px; color:var(--text);
+  background:var(--panel); border:1px solid var(--border-strong); border-radius:10px;
+  box-shadow:0 8px 30px #0002; width:max-content; min-width:9rem; max-width:calc(100vw - 16px);
+}
+.library-folder-menu button { cursor:pointer; font-size:.8rem; }
+.library-folder-menu button:is(:hover,:focus-visible) { background:var(--hover); }
+.library-picker { padding:0; width:min(460px,calc(100vw - 24px)); background:var(--panel); }
+.library-picker form { display:flex; flex-direction:column; max-height:85dvh; padding:18px; }
+.library-picker h3 { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:.95rem; }
+.library-picker input { flex:none; min-width:0; font:inherit; font-size:.85rem; }
+.library-options {
+  display:flex; flex-direction:column; gap:3px; overflow:auto; overscroll-behavior:contain;
+  height:min(45dvh,340px); margin:10px -4px 0; padding:3px 4px; color:var(--muted); font-size:.8rem;
+}
+.library-candidate {
+  flex:none; width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 8px;
+  text-align:start; font:inherit; padding:8px 10px; cursor:pointer;
+  color:var(--text); border:0; background:transparent; border-radius:8px;
+}
+.library-candidate > * { grid-column:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.library-candidate small { color:var(--muted); font-size:.72rem; }
+.library-candidate:hover { background:var(--hover); }
+.library-candidate[aria-pressed=true] { background:var(--selected); }
+.library-candidate[aria-pressed=true]::after { content:'✓'; grid-area:1/2/3; align-self:center; color:var(--accent2); }
+.library-picker .library-origin { margin:6px 0 0; overflow-wrap:anywhere; }
+.library-picker .library-origin:empty { display:none; }
+.library-picker .session-dialog-footer { margin-top:10px; border-top:1px solid var(--border); padding-top:12px; }
+@media (any-pointer:coarse), (max-width:700px) {
+  .library-group-edit { width:44px; height:44px; }
+  .library-group-toggle,.library-folder-menu button,.library-picker .btn,.library-show-more { min-height:44px; }
+  .library-picker form { padding:12px; }
+  .library-picker input { font-size:max(16px,.85rem); }
+}
 #list .session-row > .item { min-height:var(--shell-row); padding:4px 10px 4px 15px; border-radius:var(--shell-radius); }
 #list .session-row .nm { font-weight:450; }
 #list .session-row .active .nm { font-weight:600; }

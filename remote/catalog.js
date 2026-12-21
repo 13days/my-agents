@@ -148,7 +148,7 @@ group('access', [
 ]);
 group('sessions', [
   ['find','GET','agent-sessions','按标题、项目、引擎、机器和多个标签查找会话','?q, tag (可重复), engine, machineId, cachedPeers, limit, offset','project'],
-  ['list','GET','sessions','列出会话名称、标签和运行状态，可停止的托管轮次带 stopTarget。新会话以引擎确认的 ID 为准。自动名称取首个有效任务，后续追问保留原名，手动改名优先。等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
+  ['list','GET','sessions','列出会话名称、标签和运行状态，可停止的托管轮次带 stopTarget。网页项目分组以 repository 或 cwd 匹配 workspaces.list 的机器路径，未映射时按机器和目录区分，自动修复工作区不单列为项目。新会话以引擎确认的 ID 为准。自动名称取首个有效任务，后续追问保留原名，手动改名优先。等待模型时附 upstreamWait 及已知的 HTTP 状态码','?q, cachedPeers','read'],
   ['get','GET','sessions/:id','从执行机器读取会话详情，缺少原始记录时返回目录摘要。网页输入框底部可分别打开执行位置、模型和代理浮窗，模型浮窗支持调用记录和筛选。网页支持跨页查找、引用、@ 最近路径、图片标注、任务与上下文诊断；网页直接提交消息，未发送的文字和图片仅在当前浏览器标签页按会话自动保存，CLI 不读取或发送草稿','','read'],
   ['messages','GET','sessions/:id/messages','从会话所在机器读取对话消息、工具调用模型及来源。messages[].tools[].task 可选，记录这条回复启动的子 Agent、后台命令或监控的状态与最近回报。Codex 还会把独立后台活动放在 messages[].subtasks。禁止读取工具输出时任务仅含标识、类型和状态。started 仅确认启动。跨机器历史按 previousSessionId 逐段独立分页。Claude 原生历史包含运行中已接收的插话和本会话的 monitors，以 task.id 匹配监控的 id 查看状态和 expiresAt。checkpoint 为部分记录。view=inputs 只返回用户输入、时间和原消息位置。pending=1 同时读取已排队但未执行的托管输入。网页「我的消息」展开后自动逐页加载','?source=transcript, before, since, limit, view=inputs, pending=1','project'],
   ['model-state','GET','sessions/:id/model-state','读取会话执行方式和最近模型调用，支持单独查询','?view=control|request','owner'],
@@ -165,7 +165,7 @@ group('sessions', [
 ]);
 group('folders', [
   ['list','GET','session-folders','列出全部对话文件夹（含默认收藏）、默认文件夹 ID 和会话归属。分组展开状态由网页在本地保存','','read'],
-  ['edit','POST','session-folders','管理自建文件夹，移动或移出对话；默认收藏常驻','action:create|rename|delete|move|unfile|favorite|remove, id?, name?, sessions[]?'],
+  ['edit','POST','session-folders','管理自建文件夹，移动或移出对话。网页添加已有对话使用 move，一次传同一条对话的根 ID 和各阶段 ID。每条对话只归属一个文件夹，默认收藏常驻','action:create|rename|delete|move|unfile|favorite|remove, id?, name?, sessions[]?'],
 ]);
 group('tags', [['list','GET','session-tags','列出标签、会话绑定和 AI 自动标签状态','','read'],['edit','POST','session-tags','管理标签或启停 AI 话题归类','action (create/rename/delete/attach/detach/configureTopics), id, name, sessions[], enabled (boolean for configureTopics)']]);
 group('search', [['messages','GET','search','跨项目搜索历史问答，空格分隔的关键词需出现在同一条消息中。网页「本次对话」使用已加载的正文和 sessions.messages 分页查找，不受全局搜索结果页限制','?q (必填), engine, before','read']]);
