@@ -1,6 +1,6 @@
 // Folder membership is shared by the panel. Only explicit open/close choices persist in this browser.
 function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, notify, paintRow, activeId = null,
-  conversations, projectOf, machineName, engineName, matchesStage, anchorPanelMenu, saveWorkspaces }) {
+  conversations, projectOf, machineName, engineName, matchesStage, anchorPanelMenu, saveWorkspaces, sharing }) {
   let catalog = ConversationState.sessionFolderCatalog();
   const expansionKey = 'panel-session-expansion';
   const preferences = new Map(), expanded = new Set(), limits = new Map(), batchSize = 80;
@@ -9,7 +9,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     if (localStorage.getItem('panel-session-grouping') === 'tags') mode = 'tags';
     const saved = JSON.parse(localStorage.getItem(expansionKey) || '{}');
     for (const [key, open] of Object.entries(saved)) {
-      if ((key === 'projects' || /^(folder|tag|project):/.test(key)) && typeof open === 'boolean') preferences.set(key, open);
+      if ((key === 'projects' || key === 'shared' || /^(folder|tag|project):/.test(key)) && typeof open === 'boolean') preferences.set(key, open);
     }
   } catch { /* Storage can be unavailable or contain an invalid preference. */ }
   function saveExpansion() {
@@ -385,7 +385,8 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     function append(start,limit) {
       for (const item of items.slice(start,limit)) {
         const row = makeRow(item); body.append(row);
-        if (row.classList.contains('session-row')) paintRow(row.querySelector('[data-sid]'));
+        const session = row.classList.contains('session-row') && row.querySelector('[data-sid]');
+        if (session) paintRow(session);
       }
       if (items.length <= limit) return;
       const more = button(rt('显示更多','Show more','さらに表示'));
@@ -450,6 +451,40 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     heading.className = 'library-section-title'; heading.textContent = label;
     return heading;
   }
+  // Guest grants are deliberately outside the editable folders, local session IDs and drag targets.
+  function appendShared(fragment) {
+    if (!sharing) return;
+    const {rows,manage} = sharing();
+    if (!rows.length) return;
+    const key = 'shared';
+    expanded.add(key);
+    const section = group({key,label:rt('共享','Shared','共有'),glyph:'collaboration',count:rows.length,
+      onOpen:body=>appendRows(body,rows,key,entry=>{
+        const row = document.createElement('div'), open = button(entry.title);
+        row.className = 'session-row';
+        open.className = 'item shared-item';
+        open.replaceChildren();
+        const name = document.createElement('span'), tag = document.createElement('small');
+        name.textContent = entry.title;
+        tag.textContent = entry.label;
+        open.setAttribute('aria-label',entry.title+' · '+entry.label);
+        open.append(name,tag);
+        if (entry.ownerId) open.dataset.sharedOwner = entry.ownerId;
+        open.onclick = entry.open;
+        if (entry.selected) {
+          open.classList.add('active');
+          open.setAttribute('aria-current','true');
+        }
+        row.append(open);
+        return row;
+      })});
+    const more = button(rt('管理共享','Manage sharing','共有を管理'),'more');
+    more.className = 'library-group-edit';
+    more.setAttribute('aria-haspopup','dialog');
+    more.onclick = manage;
+    section.firstChild.append(more);
+    fragment.append(section);
+  }
   function layout(items,fragment,makeRow) {
     const buckets = new Map();
     const add = (id,item) => { if (!buckets.has(id)) buckets.set(id,[]); buckets.get(id).push(item); };
@@ -485,6 +520,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
       fragment.append(group({key,label:folderName(folder),glyph:'folder',count:rows.length,folder,
         onOpen:body=>appendRows(body,rows,key,makeRow),onDrop:item=>edit({action:'move',id:folder.id,sessions:keys(item)})}));
     }
+    appendShared(fragment);
     if (pinned.length) {
       const section = document.createElement('section');
       section.append(caption(rt('置顶','Pinned','固定済み')));

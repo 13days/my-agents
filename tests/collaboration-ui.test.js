@@ -67,39 +67,145 @@ test('collaboration browser resources belong to the web snapshot and the page', 
   }
 });
 
-test('已加入会话在列表原位展开，收起后停止读取，分享输入始终保留', options, async t => {
-  const {page,dialog,requests,list} = await fixture(t,{hash:'#collaboration/first-chat',joined:[shared],
-    handle({action}) { if (action === 'read') return {...shared,messages:[{role:'assistant',text:'在这里查看'}],requests:[]}; }});
-  const title = dialog.getByLabel('共享标题');
-  await title.fill('正在编辑的标题');
-  await dialog.getByLabel('你的名字').fill('Lin');
-  const row = dialog.locator('article').filter({hasText:shared.title});
-  const open = row.getByRole('button').first();
-  await open.click();
-  await dialog.getByText('在这里查看').waitFor();
-  assert.equal(await button(dialog,'返回').count(),0);
-  assert.equal(await open.getAttribute('aria-expanded'),'true');
-  assert.equal(await title.inputValue(),'正在编辑的标题');
-  assert.equal(await dialog.getByLabel('你的名字').inputValue(),'Lin');
-  const editor = row.getByLabel('协作消息');
-  await editor.fill('下一条');
-  list.hosted.push({...shared,id:'local',title:'另一条邀请',role:'view'});
-  await dialog.getByText('另一条邀请').waitFor();
-  assert.equal(await editor.inputValue(),'下一条');
-  assert.ok(await editor.evaluate(el=>el===document.activeElement));
-  await open.press('Enter');
-  assert.equal(await open.getAttribute('aria-expanded'),'false');
-  assert.equal(await dialog.locator('.collab-thread,.collab-compose').count(),0);
-  const reads = requests('read').length;
+const sharedPane = page => page.locator('#render .shared-chat');
+const sharedGroup = page => page.locator('#list [data-group-key="shared"]');
+
+test('共享分组位于文件夹下方，已加入的会话在主栏安全排版，切走即停止读取',options,async t=>{
+  const markdown='### 小结\n\n**第一步**，运行 `example`\n\n```diff\n+ ready\n```\n\n'+injected+'\n\n![pic](/assets/test.png)\n\n```mermaid\nflowchart TD\n```';
+  const {page,dialog,requests}=await fixture(t,{joined:[{...shared,role:'view'}],
+    hosted:[{...shared,sessionId:'first-chat',id:'owned',title:'我的会话'},{...shared,sessionId:'first-chat',id:'another'}],
+    handle({action}){ if(action==='read')return {...shared,role:'view',busy:true,messages:[{role:'assistant',text:markdown}],requests:[]}; }});
+  const group=sharedGroup(page),pane=sharedPane(page);
+  await group.getByText('共享',{exact:true}).waitFor();
+  assert.ok(await group.evaluate(el=>!!el.previousElementSibling?.dataset.groupKey?.startsWith('folder:')));
+  assert.equal(await group.locator('.session-row').count(),2);
+  assert.deepEqual(requests('read'),[]);
+  await group.getByRole('button',{name:/共同讨论/}).press('Enter');
+  await pane.locator('h3').filter({hasText:'小结'}).waitFor();
+  assert.equal(await pane.locator('b').innerText(),'第一步');
+  assert.equal(await pane.locator('pre[data-language=diff] code').textContent(),'+ ready');
+  assert.equal(await pane.locator('a,img,iframe,.mermaid-block,textarea,#chat-send').count(),0);
+  assert.equal(await dialog.count(),0);
+  assert.equal(await page.locator('#chat-toolbar #chat-invite').count(),0);
+  assert.ok(await pane.getByText('AI 正在运行',{exact:true}).isVisible());
+  assert.ok(await group.locator('[aria-current=true]').getByText(shared.title).isVisible());
+  assert.ok(!page.url().includes(shared.id));
+  await page.reload();
+  await pane.locator('h3').filter({hasText:'小结'}).waitFor();
+  await group.locator('.library-group-toggle').click();
+  await page.reload();
+  await pane.locator('h3').filter({hasText:'小结'}).waitFor();
+  assert.equal(await group.locator('.library-group-toggle').getAttribute('aria-expanded'),'false');
+  await group.locator('.library-group-toggle').click();
+  await group.getByText('我的会话',{exact:true}).click();
+  await page.locator('#chat-messages').waitFor();
+  assert.equal(await pane.count(),0);
+  const count=requests('read').length;
   await page.clock.install();
   await page.clock.fastForward(5000);
-  assert.equal(requests('read').length,reads);
-  assert.equal(await title.inputValue(),'正在编辑的标题');
+  assert.equal(requests('read').length,count);
   assert.deepEqual(requests('send'),[]);
 });
 
-test('分享链接、短码与等待审批共用同一张表单，取消后仍能手动粘贴',options,async t=>{
-  const {dialog,requests} = await fixture(t,{hash:'#share/'+code,handle({action},list){
+test('共享与普通会话分开导航，历史恢复和切换语言不误发消息',options,async t=>{
+  const {page,requests}=await fixture(t,{joined:[shared],handle({action}){
+    if(action==='read')return {...shared,messages:[{role:'assistant',text:'共享内容'}],requests:[]};
+  }});
+  const group=sharedGroup(page),pane=sharedPane(page);
+  await page.locator('#list [data-sid="first-chat"]').first().click();
+  await page.locator('#chat-messages').waitFor();
+  await group.locator('.shared-item').click();
+  await pane.getByText('共享内容').waitFor();
+  await page.goBack();
+  await page.locator('#chat-messages').waitFor();
+  assert.match(page.url(),/sessions\/first-chat$/);
+  await page.goForward();
+  await pane.getByText('共享内容').waitFor();
+  await page.evaluate(()=>switchType('guide'));
+  assert.equal(await pane.count(),0);
+  await page.evaluate(()=>switchType('sessions'));
+  await pane.getByText('共享内容').waitFor();
+  await pane.getByLabel('协作消息').fill('换语言');
+  await page.evaluate(()=>setLang('en'));
+  assert.equal(await pane.getByLabel('Guest message').inputValue(),'换语言');
+  await page.locator('#newbtn').click();
+  await page.locator('#chat-prompt').waitFor();
+  assert.equal(await page.evaluate(()=>history.state?.sharedChat),undefined);
+  await page.reload();
+  await page.locator('#chat-prompt').waitFor();
+  assert.equal(await pane.count(),0);
+  assert.deepEqual(requests('send'),[]);
+});
+
+test('共享页刷新时目录失败可恢复，撤销后无正文副本',options,async t=>{
+  let broken=false,revoked=false;
+  const {page,requests}=await fixture(t,{joined:[shared],handle({action}){
+    if(action==='list'&&broken)return {error:'目录暂不可用'};
+    if(action==='read')return revoked?{state:'revoked'}:{...shared,messages:[{role:'assistant',text:'已验证内容'}],requests:[]};
+  }});
+  const pane=sharedPane(page);
+  await sharedGroup(page).locator('.shared-item').click();
+  await pane.getByText('已验证内容').waitFor();
+  broken=true;
+  await page.reload();
+  await pane.getByText('目录暂不可用').waitFor();
+  assert.equal(await pane.locator('textarea').count(),0);
+  broken=false;
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await pane.getByText('已验证内容').waitFor();
+  assert.equal(await pane.locator('.window-expand').count(),0);
+  revoked=true;
+  await pane.getByText('已撤销或过期',{exact:true}).waitFor();
+  assert.equal(await page.getByText('已验证内容').count(),0);
+  await page.locator('#newbtn').click();
+  await page.locator('#chat-prompt').waitFor();
+  assert.match(await sharedGroup(page).innerText(),/已撤销或过期/);
+  assert.deepEqual(requests('send'),[]);
+});
+
+test('共享仅在主栏读取，分屏和列表刷新都不会把已通过的会话变回待核对',options,async t=>{
+  const {page,dialog,requests}=await fixture(t,{joined:[{...shared,state:'pending',title:''}],handle({action}){
+    if(action==='read')return {...shared,messages:[{role:'assistant',text:'共享内容'}],requests:[]};
+  }});
+  const group=sharedGroup(page),pane=sharedPane(page);
+  await group.locator('.shared-item').click();
+  await pane.getByText('共享内容').waitFor();
+  await page.locator('#split-open').click();
+  await page.locator('.split-results button').filter({hasText:'other-chat'}).click();
+  await page.frameLocator('iframe.split-frame').locator('#chat-messages').waitFor();
+  assert.equal(await pane.locator('#chat-messages').count(),0);
+  await group.locator('.library-group-edit').click();
+  await button(dialog,'打开对话').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#newbtn').click();
+  await page.locator('#chat-prompt').waitFor();
+  assert.match(await group.innerText(),/共同讨论\s*协作/);
+  assert.equal(await group.locator('[data-sid],[draggable=true]').count(),0);
+  assert.deepEqual(requests('send'),[]);
+});
+
+test('管理窗口只负责选择，共享输入不因打开管理或刷新目录丢失', options, async t => {
+  const {page,dialog,requests,list} = await fixture(t,{hash:'#collaboration/first-chat',joined:[shared],
+    handle({action}) { if (action === 'read') return {...shared,messages:[{role:'assistant',text:'在这里查看'}],requests:[]}; }});
+  await button(dialog,'打开对话').click();
+  const pane=sharedPane(page);
+  await pane.getByText('在这里查看').waitFor();
+  assert.equal(await dialog.count(),0);
+  const editor = pane.getByLabel('协作消息');
+  await editor.fill('下一条');
+  await page.locator('#collaboration-open').click();
+  await dialog.getByLabel('你的名字').fill('Lin');
+  list.hosted.push({...shared,id:'local',title:'另一条邀请',role:'view'});
+  await dialog.getByText('另一条邀请').waitFor();
+  assert.equal(await dialog.getByLabel('你的名字').inputValue(),'Lin');
+  assert.equal(await dialog.locator('.collab-thread,.collab-compose').count(),0);
+  await page.keyboard.press('Escape');
+  assert.equal(await editor.inputValue(),'下一条');
+  assert.deepEqual(requests('send'),[]);
+});
+
+test('取消预览后可重新粘贴链接，加入后在主栏核对短码',options,async t=>{
+  const {page,dialog,requests} = await fixture(t,{hash:'#share/'+code,handle({action},list){
     if(action==='inspect')return {origin};
     if(action==='join'){list.joined=[{...shared,state:'pending'}];return {id:shared.id,check};}
     if(action==='read')return {...shared,state:'pending'};
@@ -109,15 +215,14 @@ test('分享链接、短码与等待审批共用同一张表单，取消后仍�
   assert.equal(await button(dialog,'返回').count(),0);
   assert.ok(await dialog.getByText('邀请他人',{exact:true}).isVisible());
   const form=dialog.locator('.collab-join');
-  await form.evaluate(n=>n.dataset.kept='yes');
   await button(form,'取消').click();
   assert.deepEqual(requests('join'),[]);
   await form.getByLabel('收到的分享链接').fill(link);
   await form.getByLabel('你的名字').fill('Lin');
   await button(form,'加入').click();
   await button(form,'确认加入').click();
-  await dialog.getByText(check,{exact:true}).waitFor();
-  assert.equal(await form.getAttribute('data-kept'),'yes');
+  await sharedPane(page).getByText(check,{exact:true}).waitFor();
+  assert.equal(await dialog.count(),0);
   assert.equal(await button(dialog,'返回').count(),0);
   assert.deepEqual(requests('join'),[{code:link,name:'Lin'}]);
 });
@@ -137,7 +242,7 @@ test('分享和加入在同一页，切换会话保留加入草稿，迟到的�
   assert.equal(await button(dialog,'返回').count(),0);
   assert.equal(await dialog.locator('summary').count(),1);
   assert.ok(await button(dialog,'加入').isVisible());
-  assert.ok(await button(dialog,'展开').isVisible());
+  assert.ok(await button(dialog,'打开对话').isVisible());
   const name = dialog.getByLabel('你的名字');
   await name.fill('Lin');
   await dialog.getByRole('radio',{name:'协作'}).check();
@@ -804,7 +909,7 @@ test('browser: joining via relay confirms the inspected WSS address and metadata
   assert.deepEqual(requests('join'),[]);
   await button(dialog,'参加').tap();
   await button(preview,'参加を確認').tap();
-  await dialog.getByText(check,{exact:true}).waitFor();
+  await sharedPane(page).getByText(check,{exact:true}).waitFor();
   assert.deepEqual(requests('inspect'),[{code},{code},{code}]);
   assert.deepEqual(prompts,[]);
   assert.deepEqual(requests('join'),[{code,name:'Lin',relayOrigin}]);
@@ -835,24 +940,23 @@ test('browser: phone join from navigation requires inspected address confirmatio
   await button(dialog,'Join').tap();
   await dialog.locator('.collab-join').getByText(origin,{exact:true}).waitFor();
   await button(dialog,'Confirm and join').tap();
-  await dialog.getByText(check, {exact:true}).waitFor();
+  const pane=sharedPane(page);
+  await pane.getByText(check, {exact:true}).waitFor();
   assert.deepEqual(requests('inspect'),[{code:link},{code:link}]);
   assert.deepEqual(requests('join'),[{code:link,name:'Lin'}]);
   assert.deepEqual(confirmations,[]);
   assert.ok(!page.url().includes(code));
-  assert.ok(!(await dialog.innerText()).includes(injected));
+  assert.ok(!(await pane.innerText()).includes(injected));
   state = 'active';
-  await dialog.getByText(injected,{exact:true}).waitFor();
-  assert.equal(await dialog.locator('textarea, img, a').count(),0);
-  assert.ok(await dialog.evaluate(el => [el,...el.querySelectorAll('section,article,pre')].every(n => n.scrollWidth <= n.clientWidth+1)));
+  await pane.getByText(injected,{exact:true}).waitFor();
+  assert.equal(await pane.locator('textarea, img, a').count(),0);
+  assert.ok(await pane.evaluate(el => [el,...el.querySelectorAll('section,article,pre')].every(n => n.scrollWidth <= n.clientWidth+1)));
   state = 'revoked';
-  await dialog.getByText(/revoked/i).waitFor();
-  assert.doesNotMatch(await dialog.innerText(),/guest request|onerror/);
-  await button(dialog,'Collapse').tap();
-  assert.ok(await dialog.getByText(/revoked/i).isVisible());
-  await button(dialog,'Expand').tap();
-  await button(dialog,'Leave').tap();
-  await button(dialog,'Join').waitFor();
+  await pane.getByText(/revoked/i).waitFor();
+  assert.doesNotMatch(await pane.innerText(),/guest request|onerror/);
+  await button(pane,'Leave').tap();
+  await page.locator('#chat-prompt').waitFor();
+  assert.equal(await pane.count(),0);
   assert.deepEqual(requests('leave'),[{id:shared.id}]);
 });
 
@@ -867,34 +971,35 @@ test('browser: switching, delayed reads, failed delivery, offline events and clo
     if (action === 'read') return {...other,busy:true,messages:[{role:'user',text:'第二段正文'}],requests:[{id:'r',text:'仅本页',state:'pending'}]};
   }});
   await page.evaluate(() => applyTheme('dark'));
-  const open = title => button(dialog.locator('article').filter({hasText:title}),'展开').click();
-  await open(shared.title);
-  assert.equal(await button(dialog,'返回').count(),0);
-  await open(other.title);
-  await dialog.getByText('第二段正文').waitFor();
+  const pane=sharedPane(page);
+  await button(dialog.locator('article').filter({hasText:shared.title}),'打开对话').click();
+  await pane.waitFor();
+  assert.equal(await dialog.count(),0);
+  await sharedGroup(page).getByText(other.title,{exact:true}).click();
+  await pane.getByText('第二段正文').waitFor();
   resolveRead({...shared,messages:[{role:'assistant',text:'过时正文'}]});
-  const editor = dialog.getByLabel('协作消息');
+  const editor = pane.getByLabel('协作消息');
   await editor.fill('新消息');
   await editor.press('Enter');
   assert.equal(requests('send').length,0);
-  await button(dialog,'提交给主人').press('Enter');
-  await dialog.getByText(/结果未知.*不要重复/).waitFor();
+  await button(pane,'提交给主人').press('Enter');
+  await pane.getByText(/结果未知.*不要重复/).waitFor();
   const [sent] = requests('send');
   assert.match(sent.messageId,/^[0-9a-f-]{36}$/);
   assert.deepEqual(sent,{id:other.id,text:'新消息',messageId:sent.messageId});
-  await dialog.getByText('第二段正文').waitFor();
+  await pane.getByText('第二段正文').waitFor();
   assert.equal(await editor.inputValue(),'');
-  assert.doesNotMatch(await dialog.innerText(),/过时正文/);
+  assert.doesNotMatch(await pane.innerText(),/过时正文/);
   await editor.fill('不能留在页面');
   failed = true;
-  await dialog.getByText(/read denied/).waitFor();
-  assert.doesNotMatch(await dialog.innerText(),/第二段正文|仅本页/);
-  assert.equal(await dialog.locator('textarea').count(),0);
+  await pane.getByText(/read denied/).waitFor();
+  assert.doesNotMatch(await pane.innerText(),/第二段正文|仅本页/);
+  assert.equal(await pane.locator('textarea').count(),0);
   assert.equal(requests('send').length,1);
   failed = false;
-  await dialog.getByText('第二段正文').waitFor();
+  await pane.getByText('第二段正文').waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event('offline')));
-  assert.doesNotMatch(await dialog.innerText(),/第二段正文|仅本页/);
+  assert.doesNotMatch(await pane.innerText(),/第二段正文|仅本页/);
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   assert.equal(await page.locator('.collaboration-dialog').textContent(),'');
@@ -928,18 +1033,19 @@ test('browser: successful submission updates the request status without replacin
     if (action === 'leave') { list.joined = []; return {ok:true,notified:false}; }
   }});
   await page.locator('#collaboration-open').click();
-  await button(dialog,'展开').click();
-  const editor = dialog.getByLabel('协作消息');
+  await button(dialog,'打开对话').click();
+  const pane=sharedPane(page);
+  const editor = pane.getByLabel('协作消息');
   await editor.fill('请检查');
   await editor.press('Control+Enter');
   await editor.fill('下一条草稿');
-  await dialog.getByText('已交给原 AI').waitFor();
+  await pane.getByText('已交给原 AI').waitFor();
   assert.equal(await editor.inputValue(),'下一条草稿');
   assert.equal(requests('send').length,1);
   lost = true;
-  await dialog.getByText('peer offline').waitFor();
-  await button(dialog,'离开').click();
-  await dialog.getByText(/未能通知主人/).waitFor();
+  await pane.getByText('peer offline').waitFor();
+  await button(pane,'离开').click();
+  await page.locator('#toast').filter({hasText:/未能通知主人/}).waitFor();
   assert.deepEqual(requests('leave'),[{id:shared.id}]);
 });
 

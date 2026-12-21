@@ -993,7 +993,7 @@ function writeRoute(mode = 'push') {
   if (splitFrame) { parent.splitWorkspaceView.sessionChanged(splitFrame, state.current); return; }
   splitWorkspace?.primaryChanged(state.type, state.current);
   const path = routePath();
-  if (location.pathname + location.search !== path) history[mode === 'replace' ? 'replaceState' : 'pushState']({}, '', path);
+  if (location.pathname + location.search !== path || history.state?.sharedChat) history[mode === 'replace' ? 'replaceState' : 'pushState']({}, '', path);
 }
 function readRoute() {
   const parts = location.pathname.split('/').filter(Boolean);
@@ -1034,8 +1034,10 @@ async function restoreRoute() {
     if (target.type === 'im' && target.channel) imSelectedChannel = target.channel;
     state.scope = SCOPED.includes(target.type) ? target.scope : '';
     renderProjOptions();
-    await switchType(target.type, false, target.key);
+    const shared = target.type === 'sessions' && !target.key && history.state?.sharedChat;
+    await switchType(target.type, false, target.key || shared);
     if (revision !== routeRevision) return;
+    if (shared) return openSharedChat(shared, true);
     if (target.key && !CAPS[target.type].dashboard) {
       if (target.type === 'sessions' && target.view === 'replay') await loadReplay(target.key);
       else { state.sessionDetail = target.view === 'detail'; await openItem(target.key); }
@@ -1187,7 +1189,7 @@ async function renderProductPage(type) {
 }
 
 async function switchType(type, updateRoute = true, initialKey = '') {
-  if(updateRoute&&type==='sessions'&&state.type==='sessions'&&$('#chat-messages'))return;
+  if (updateRoute && type==='sessions' && state.type==='sessions' && $('#chat-messages, #render .shared-chat')) return;
   if (isResourceType(type) && !can(state.resourceEngine, 'resources', type)) {
     const compatible=resourceEngines().find(engine=>can(engine.id,'resources',type));
     if(!compatible){toast(ui('当前没有支持此能力的工具','No compatible tool is available', 'この機能に対応するツールがありません'),false);return;}
@@ -1197,7 +1199,11 @@ async function switchType(type, updateRoute = true, initialKey = '') {
   previewSidebar(false);
   if (state.editing && !confirm(t('unsaved'))) return;
   closeExpandedWindow();
-  if(state.type==='sessions' && ($('#chat-messages') || state.items.length)){rememberChatPage();sessionNavigation={items:state.items.slice(),current:chatView.sessionId||($('#chat-messages')?'__draft__':''),keyword:state.keyword,scroll:$('#list').scrollTop,page:{...listPage}};}
+  if(state.type==='sessions' && ($('#chat-messages') || state.items.length || $('#render .shared-chat'))){
+    const shared = globalThis.collaborationView?.selected();
+    rememberChatPage();
+    sessionNavigation={items:state.items.slice(),shared,current:chatView.sessionId||($('#chat-messages')?'__draft__':''),keyword:state.keyword,scroll:$('#list').scrollTop,page:{...listPage}};
+  }
   ++detailRevision;
   routeView = '';
   state.sessionDetail = false;
@@ -1222,12 +1228,13 @@ async function switchType(type, updateRoute = true, initialKey = '') {
   $('#filterbar').style.display = CAPS[type].filter ? 'flex' : 'none';
   $('#delBtn').textContent = type === 'plugins' ? t('uninstall') : t('del');
   localStorage.setItem('panel-section', type);
-  const draft = type === 'sessions' && !initialKey && !(updateRoute && sessionNavigation?.current);
+  const returning = updateRoute && type === 'sessions' && (sessionNavigation?.current || sessionNavigation?.shared);
+  const draft = type === 'sessions' && !initialKey && !returning;
   if (draft && !enginesLoaded && initialEngineLoad) {
     showEmpty(false);
     const revision = detailRevision;
     initialEngineLoad.then(() => { if (state.type === 'sessions' && detailRevision === revision && !state.current) startChatDraft(); });
-  } else showEmpty(!initialKey && !(updateRoute && sessionNavigation?.current));
+  } else showEmpty(!initialKey && !returning);
   if (['connections','capabilities','settings','schedules','policy'].includes(type)) { await renderProductPage(type); return; }
   if (type === 'guide') { renderUserGuide(); return; }
   if (type === 'proxy') { await renderProxyTab(); return; }
@@ -1236,7 +1243,8 @@ async function switchType(type, updateRoute = true, initialKey = '') {
   if (CAPS[type].report) { await openReport(initialKey); return; }
   if (type === 'sessions') {
     if(sessionNavigation){state.items=sessionNavigation.items;state.keyword=sessionNavigation.keyword;$('#search').value=state.keyword;listPage={...sessionNavigation.page};renderList();$('#list').scrollTop=sessionNavigation.scroll;
-      if(updateRoute&&sessionNavigation.current){if(sessionNavigation.current==='__draft__'){state.current=null;if (!restoreChatPage('__draft__')) startChatDraft();}else openSessionChat(sessionNavigation.current);}
+      if(updateRoute && sessionNavigation.shared) openSharedChat(sessionNavigation.shared,true);
+      else if(updateRoute&&sessionNavigation.current){if(sessionNavigation.current==='__draft__'){state.current=null;if (!restoreChatPage('__draft__')) startChatDraft();}else openSessionChat(sessionNavigation.current);}
       startRoutePoll();return;
     }
     startRoutePoll();
@@ -1347,7 +1355,7 @@ function renderList({ revealCurrent = false } = {}) {
   }
   listPage.index = Math.max(0, Math.min(listPage.index, Math.ceil(ordinary.length / LIST_PAGE_SIZE) - 1));
   const start = listPage.index * LIST_PAGE_SIZE, end = Math.min(ordinary.length, start + LIST_PAGE_SIZE);
-  if (!visibleItems.length) { const note = document.createElement('p'); note.className = 'list-empty'; note.textContent = kw || (isSessionList && sessionTagView.filterKey()) ? ui('没有找到匹配的内容', 'No matching results', '一致する結果がありません') : ui('这里还没有内容', 'Nothing here yet', '項目はまだありません'); fragment.append(note); }
+  if (!visibleItems.length && !fragment.querySelector('[data-group-key="shared"]')) { const note = document.createElement('p'); note.className = 'list-empty'; note.textContent = kw || (isSessionList && sessionTagView.filterKey()) ? ui('没有找到匹配的内容', 'No matching results', '一致する結果がありません') : ui('这里还没有内容', 'Nothing here yet', '項目はまだありません'); fragment.append(note); }
   function makeRow(it) {
       const key = it.key || it.name;
       const div = document.createElement('button');
@@ -1742,6 +1750,7 @@ const sessionVisitHistory = createSessionVisitHistory($('#session-history'), {
 const sessionTagView = createSessionTagView({ api, rt, esc, icon, groups: () => ConversationState.sessionGroups(state.items),
   changed: () => { sessionListRevision++; if (state.type === 'sessions') renderList(); } });
 const sessionLibrary = createSessionLibrary({ api, rt, icon, tags:sessionTagView, dragged:()=>draggingSession,
+  sharing:()=>collaboration.library(state.keyword,state.current),
   saveWorkspaces: async input => applyWorkspaceUpdate(await api('PUT','workspaces',input)),
   anchorPanelMenu, projectOf:item=>conversationSearch.where(item),
   conversations:()=>ConversationState.sessionGroups(state.items.filter(item=>{
@@ -2678,12 +2687,13 @@ function previewUrl(value) {
     return url.username || url.password ? null : url;
   } catch { return null; }
 }
-function messageLinks(source, markdown = false, verification = '', sessionId = '', liveVideoId = '') {
+function messageLinks(source, markdown = false, verification = '', sessionId = '', liveVideoId = '', inert = false) {
   const tokens = [];
   const pattern = markdown ? markdownLinks : /(https?:\/\/[^\s<>"'`，。；！？、（）【】]+)/gi;
   const text = String(source ?? '').replace(/\u0000/g, '\uFFFD').replace(pattern, (...match) => {
     let html;
     if (markdown && match[1] !== undefined) html = '<code>' + esc(match[1]) + '</code>';
+    else if (inert) html = esc(match[0]);
     else if (markdown && match[2] !== undefined) {
       const label = match[3], href = match[4].replace(/^<|>$/g,'');
       const media = ConversationState.links.replyFilePath(href);
@@ -2768,8 +2778,9 @@ function markdownImage(label, href, verification, sessionId, media) {
   }
   return media ? mediaLink(label, media, sessionId, true) : esc(label);
 }
-function md(src, sessionId = '', verification = messageVerificationUrl(src), liveVideoId = '') {
-  const inline = value => messageLinks(value, true, verification, sessionId, liveVideoId);
+function md(src, sessionId = '', verification = messageVerificationUrl(src), liveVideoId = '', inert = false, depth = 0) {
+  const inline = value => messageLinks(value, true, verification, sessionId, liveVideoId, inert);
+  if (inert && depth >= 16) return '<p>'+esc(src)+'</p>';
   const lines = src.split(/\r?\n/);
   let html = '', i = 0;
   while (i < lines.length) {
@@ -2786,7 +2797,7 @@ function md(src, sessionId = '', verification = messageVerificationUrl(src), liv
       i++;
       const attrs = language === 'mermaid' ? '' : ` data-language="${language}"${complete ? '' : ' data-incomplete'}`;
       const code = `<pre${attrs}><code>${esc(buf.join('\n'))}</code></pre>`;
-      html += language === 'mermaid' && complete
+      html += !inert && language === 'mermaid' && complete
         ? `<section class="mermaid-block" data-mermaid-pending><div class="mermaid-toolbar"><span class="mermaid-status" data-i18n="diagram">${ui(...panelCopy.diagram)}</span><button type="button" class="mermaid-toggle" data-i18n="viewSource" aria-expanded="false">${ui(...panelCopy.viewSource)}</button></div><div class="mermaid-canvas" data-i18n-aria-label="diagramCanvas" aria-label="${ui(...panelCopy.diagramCanvas)}"></div><div class="mermaid-source">${code}</div></section>`
         : code;
       continue;
@@ -2812,7 +2823,7 @@ function md(src, sessionId = '', verification = messageVerificationUrl(src), liv
     if (/^\s*>/.test(l)) {
       let buf = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      html += `<blockquote>${md(buf.join('\n'), sessionId, verification, liveVideoId)}</blockquote>`;
+      html += `<blockquote>${md(buf.join('\n'), sessionId, verification, liveVideoId, inert, depth+1)}</blockquote>`;
       continue;
     }
     // 列表
@@ -3374,6 +3385,7 @@ async function setLang(code, persist = true) {
   if (state.type === 'sessions') {
     renderList();
     if (box) refreshChatLanguage(chatView, position);
+    else if ($('#render .shared-chat')) collaboration.localize();
     else if (routeView === 'replay' && state.current) await loadReplay(state.current);
     else if (routeView === 'detail' && state.current) {
       state.sessionDetail = true;
@@ -4416,6 +4428,7 @@ function mountChatToolbar() {
   if (actions) paintChatTrail(chatView);
 }
 function rememberChatPage() {
+  globalThis.collaborationView?.closeReader();
   stopChatHistoryFollow();
   if(state.type!=='sessions'||!$('#chat-messages'))return;
   $('#chat-messages')?.timeline?.cancel();
@@ -4989,13 +5002,13 @@ function selectSessionInList(id) {
   if (splitFrame) return;
   const list = $('#list');
   if (list.querySelector('[role="status"]')) return;
-  const matches = new Set(list.querySelectorAll(`[data-sid="${CSS.escape(id.toLowerCase())}"], [data-stages~="${CSS.escape(id)}"]`));
+  const matches = new Set(list.querySelectorAll(`[data-sid="${CSS.escape(id.toLowerCase())}"], [data-stages~="${CSS.escape(id)}"], [data-shared-owner="${CSS.escape(id)}"]`));
   if (!matches.size) { renderList({revealCurrent:true}); return; }
   for (const row of list.querySelectorAll('[aria-current="true"]')) {
     if (matches.has(row)) continue;
     row.classList.remove('active');
     row.removeAttribute('aria-current');
-    paintSessionActivity(row);
+    if (row.dataset.sid) paintSessionActivity(row);
   }
   for (const row of matches) {
     row.classList.add('active');
@@ -8251,6 +8264,9 @@ function installWindowControls(root) {
   const candidates = root.querySelectorAll(expandableSelector);
   for (const node of root.matches(expandableSelector) ? [root, ...candidates] : candidates) {
     if (node.classList.contains('is-expanded-window') || node.windowExpandButton?.isConnected) continue;
+    // Never detach a shared message from the pane that clears it on revocation.
+    const shared = node.closest('.shared-chat');
+    if (shared && (!node.matches('pre') || node.dataset.expandable)) continue;
     node.dataset.expandable = 'true';
     let host = node;
     if (node.matches('pre, textarea')) {
@@ -8258,12 +8274,14 @@ function installWindowControls(root) {
       node.before(host); host.append(node);
     }
     host.classList.add('expandable-window');
-    const button = document.createElement('button'); button.type = 'button'; button.className = 'window-expand';
-    button.textContent = '⛶'; button.title = ui('放大窗口', 'Expand window', 'ウィンドウを拡大'); button.setAttribute('aria-label', button.title);
-    button.onclick = e => { e.stopPropagation(); expandWindow(node, button); };
-    host.append(button);
+    if (!shared) {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'window-expand';
+      button.textContent = '⛶'; button.title = ui('放大窗口', 'Expand window', 'ウィンドウを拡大'); button.setAttribute('aria-label', button.title);
+      button.onclick = e => { e.stopPropagation(); expandWindow(node, button); };
+      host.append(button);
+      node.windowExpandButton = button;
+    }
     if (node.matches('pre')) { const copy = codeCopyButton(node); copy.classList.add('window-copy'); host.append(copy); }
-    node.windowExpandButton = button;
     if (node.matches('pre[data-language]')) {
       host.classList.add('code-window');
       host.dataset.language = node.dataset.language;
@@ -8383,6 +8401,34 @@ const updateView = (() => {
 })();
 
 // ---------- 初始化 ----------
+// A guest grant is never a local session. Only retain its opaque record ID in this history entry.
+async function openSharedChat(id, replace = false) {
+  if (typeof id !== 'string' || !/^[\w-]{1,100}$/.test(id)) return;
+  if (state.type !== 'sessions') {
+    await switchType('sessions',false,id);
+    if (state.type !== 'sessions') return;
+  }
+  if (collaboration.selected() === id) {
+    document.body.dataset.libraryOpen = 'false';
+    syncPanelToggles();
+    return;
+  }
+  ++detailRevision;
+  ++routeRevision;
+  rememberChatPage();
+  openSessionChat.abort?.abort();
+  refreshOpenChat.abort?.abort();
+  closeExpandedWindow();
+  state.current = null;
+  state.sessionDetail = false;
+  routeView = '';
+  chatView = {sessionId:'',cwd:'',messages:[]};
+  history[replace ? 'replaceState' : 'pushState']({sharedChat:id},'',routePath());
+  chatChrome(rt('共享','Shared','共有'),'');
+  $('#chat-toolbar').replaceChildren();
+  collaboration.mountReader(id,$('#render'),title=>{ $('#title').firstChild.textContent = title; });
+  renderList();
+}
 function collaborationSession(id, row = state.items.find(item => item.key === id)) {
   const view = chatView.sessionId === id ? chatView : chatPageCache.get(id)?.view;
   const unavailable = view?.draftId ? 'draft' : view?.switchMachine ? 'switch' :
@@ -8397,6 +8443,10 @@ function inviteSession(id, row) {
 $('#chat-toolbar').addEventListener('click', e => { if (e.target.closest('#chat-invite')) inviteSession(chatView.sessionId); });
 const collaboration = splitFrame ? parent.collaborationView : (window.collaborationView = createCollaboration({
   api, tr:rt, session:collaborationSession, newId:ConversationState.createChatId, notify:toast,
+  openGuest:openSharedChat, leaveGuest:openNewChat,
+  openOwner:id=>{ if (!splitWorkspace?.focusSession(id)) openItem(id); },
+  renderShared:text=>md(text,'','','',true),
+  directoryChanged:()=>{ if (state.type === 'sessions' && !$('#list [role="status"]')) renderList(); },
   currentSession:() => state.type === 'sessions' && collaborationSession(splitWorkspace?.activeChat()?.id),
   sessionRows:() => state.type === 'sessions' ? state.items : sessionNavigation?.items,
   copy:copyText, initialShare, takeShareFragment,

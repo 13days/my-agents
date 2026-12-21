@@ -72,3 +72,24 @@ git diff --check
 ```
 
 本地验证通过，320 项通过，无跳过，打包和差异检查通过。Chrome 模拟十个主题、中英日、四组视口和字号，在线及离线共 240 组未见横向溢出。未用实体手机或生产会话签发邀请。
+
+### 2026-12-21 · 共享会话挤在分享弹窗，Markdown 显示为原文
+
+上次只把「返回」和嵌套页面改成了原行展开，已加入的会话仍依赖管理窗口，正文使用纯文本。旧检查只约束弹窗层次，无法发现[对话侧栏](../../../session-library.js)缺少日常阅读入口。旧进程还会保留更早的返回按钮。另见[分组布局记录](2026-12-21-library-projects.md)。
+
+[共享分组](../../../session-library.js)在文件夹下方展示收到的授权和去重后的发出会话。加入或打开来宾记录时，[主栏](../../../index.html)独立挂载[共享阅读区](../../../panel/collaboration.js)。只排版经过转义的文字，不加载链接、图片、附件或图表，不允许把正文放大到独立窗口。切走取消读取，断开或撤销清空正文，超时的写请求不重放。分享管理保留原有核对与审批。无需修改服务端协议、权限或数据，回退时一并恢复前端、目录说明和测试。
+
+修前[浏览器回归](../../../tests/collaboration-ui.test.js)找不到共享分组和打开对话入口。补测发现目录读取失败一直停在加载中，切换语言后输入提示未同步。现已覆盖重连、撤销、键盘、页面切换、浏览器前进后退、刷新和折叠。另用[双面板回归](../../../tests/collaboration-server.test.js)验证直连与中继，审批后只有原执行机收到输入。
+
+随后复现目录刷新比主栏慢时，已通过的授权又显示待核对，撤销后切走又显示协作。现在同一成员的目录行保留本次页面已读到的最新状态，移除即清掉。此状态只用于显示，每次打开仍需重新读取授权。分屏、管理窗口刷新和切到新对话均已补测。
+
+验证使用 Node 24、Playwright 和 Chrome，设置 `CHAT_WINDOW_CHROME` 后运行以下命令。
+
+```sh
+node --test --test-concurrency=2 tests/collaboration*.test.js tests/{panel-theme,panel-language,panel-updates,split-workspace,remote-cli,session-manager,feishu-gateway,component-update,cluster,cluster-server,cluster-peer,direct-agent-jobs,account-transport,process-isolation,execution-read,rpc-chunks}.test.js tests/{session-library,session-list,session-links,chat-search,chat-projects,chat-launch,chat-code,mermaid-markdown,web-preview-address,chat-navigation-cache,chat-window,chat-history-follow,chat-actions,chat-direct-send,chat-input,session-replay,session-tags}.test.js
+node --test --test-concurrency=2 tests/{frontend-im-receivers,chat-model-picker,session-history,session-rename,session-pins,session-previews,session-directory,session-titles,session-merge,chat-stream}.test.js
+npm run test:package
+git diff --check
+```
+
+本地验证通过。两组回归分别通过 424 和 78 项，无跳过。打包和差异检查通过。Chrome 使用合成数据检查 10 个主题、中英日、四组视口和字号、只读和协作两种模式，共 240 组未见横向溢出。未使用实体手机或生产会话发邀请。
