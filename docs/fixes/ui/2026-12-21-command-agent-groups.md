@@ -28,3 +28,5 @@
 - [页面回归](../../../tests/chat-progress.test.js)修前复现历史和实时位置错误及重复指示符。首次复测发现全屏按钮可插在正文与活动之间，改按相对顺序检查。320px、150% 字号另复现标题和模型名断行，补充检查后修复。启用 Playwright 和 Chrome 运行 `node --test --test-concurrency=2 tests/chat*.test.js tests/{reply-tasks,codex,codex-native,codex-history-incremental,session-history,session-history-recovery,claude-relay-message,panel-theme,panel-language,split-workspace,session-library}.test.js`，242 项通过，无跳过。打包检查通过。浏览器用模拟事件验证，未在实体手机上测试。
 
 - 2026-12-21 · `d371b4e` 的 macOS Node 22 检查在 Claude 重开后读取耗时得到空串。之前只保护了首屏正文和两组活动标题。原生历史刷新会再次替换整条回复，逐帧观察到新记录和 DOM 中均已保留 70 秒，首个渲染帧的可见文字仍为空。[回放测试](../../../tests/chat-progress.test.js)现在在刷新后立即检查原始耗时，分别验证耗时和命令状态的 DOM 与实际显示。与[旧版刷新丢时长](2026-12-18-chat-replay-followup.md)的根因不同。未修改运行时代码。单例连续三次及上述 242 项回归通过。
+
+- 2026-12-21 · 分组和计数不变。列表只有「命令」的原因与修复见[后台命令标题](2026-12-21-command-titles.md)。长环境设置可能超过标题截取长度。

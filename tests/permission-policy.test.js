@@ -78,7 +78,7 @@ test('agent access supports fine-grained scopes, token expiration, and catalog v
 test('limited grants keep task status without raw worker reports in history or replay',()=>{
   const {historyForGrant}=require('../remote/panel');
   const grant={canReadToolOutput:false};
-  const task={id:'shell:3',kind:'background',name:'private name',state:'completed',detail:'private report'};
+  const task={id:'shell:3',kind:'background',name:'private name',commandTitle:'private title',state:'completed',detail:'private report'};
   const history={messages:[{role:'assistant',text:'answer',tools:[{id:'a',name:'exec_command',state:'done',input:{cmd:'private command'},output:'private output',task}],subtasks:[task]}]};
   const view=historyForGrant(history,grant);
   assert.equal(view.messages[0].text,'answer');

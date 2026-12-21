@@ -19,7 +19,7 @@ function codexSkipFor(allowedTop, allowedPayload) {
 const fs = require('fs');
 const { updateJsonLines } = require('../../core/incremental-jsonl');
 const { replyTasks } = require('../../conversation-state');
-const { createActivities, excerpt } = require('./activities');
+const { createActivities, commandFields } = require('./activities');
 const skip = codexSkipFor(new Set(['event_msg','world_state','response_item']), {
   event_msg: new Set(['task_started','item_completed','task_complete','turn_aborted']),
   response_item: new Set(['agent_message','function_call','function_call_output']),
@@ -48,14 +48,21 @@ function observeTurn(threadId, transcriptPath, emit) {
     if (!p.call_id) return;
     if (p.type === 'function_call' && p.name === 'exec_command') {
       if (commands.size >= 128) commands.delete(commands.keys().next().value);
-      try { commands.set(p.call_id,excerpt(JSON.parse(p.arguments)?.cmd,240)); } catch {}
+      try { commands.set(p.call_id,commandFields(JSON.parse(p.arguments)?.cmd)); } catch {}
     } else if (p.type === 'function_call_output' && commands.has(p.call_id)) {
-      const name = commands.get(p.call_id);
+      const fields = commands.get(p.call_id);
       commands.delete(p.call_id);
       const session = replyTasks.shellSession(p.output);
       if (!session) return;
       const id = 'shell:' + session;
-      if (!tasks.lookup(id)) tasks.register(id,{id,kind:'background',name,key:'codex:' + active + ':' + id});
+      const task = tasks.lookup(id);
+      if (!task) tasks.register(id,{id,kind:'background',...fields,key:'codex:' + active + ':' + id});
+      else if (task.state === 'running' && !task.name && fields.name) {
+        // Some writers publish the running snapshot first. Enrich only that
+        // exact shell, without starting a new timer or reviving a finished job.
+        Object.assign(task,fields);
+        tasks.update(id,'running');
+      }
     }
   }
   return (id, expectedTurn) => {

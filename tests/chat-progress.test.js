@@ -432,7 +432,7 @@ test('command-only history stays below the answer and never counts shells as age
   await page.evaluate(()=>{
     const subtasks=Array.from({length:28},(_,i)=>({
       key:'cmd'+i,id:'shell:'+(i+1),kind:'background',state:i<26?'completed':'failed',
-      name:'export TMP_DIR=/private/folder SOME_KEY=hidden\nnode --test test-'+i,
+      name:'export TMP_DIR=/private/folder SOME_KEY=hidden'.padEnd(187,'x')+'; node --test test-'+i,
       detail:'result '+i,durationMs:4500,exitCode:i<26?0:1
     }));
     const tools=[{id:'exec',name:'exec',state:'done',input:{}}];
@@ -453,6 +453,7 @@ test('command-only history stays below the answer and never counts shells as age
   await header.press('Enter');
   await commands.locator('details').first().waitFor();
   assert.equal(await commands.locator('details').count(),28);
+  assert.deepEqual(await commands.locator('details summary > span').allTextContents(),Array(28).fill('node --test'));
   assert.match(await header.innerText(),/26 已完成/);
   assert.match(await header.innerText(),/2 失败/);
   assert.doesNotMatch(await commands.innerText(),/export|hidden/);
@@ -461,6 +462,28 @@ test('command-only history stays below the answer and never counts shells as age
   await commands.locator('details summary').last().tap();
   assert.match(await commands.locator('details').last().innerText(),/result 27/);
   assert.equal(await article.locator('.chat-tool-trace').evaluate(e=>e.open),false);
+  assert.deepEqual(errors,[]);
+});
+
+test('a command with only a shell ID gains its safe name in place when the result arrives', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,send,errors}=await openLiveTurn(t,'codex');
+  const update=(state,name)=>send('status',{kind:'codex_task',task:{key:'cmd',id:'shell:42',kind:'background',state,name}});
+  await update('running','');
+  const group=page.locator('.reply-commands');
+  await group.locator(':scope > summary').tap();
+  const title=group.locator('details summary > span');
+  assert.equal(await title.textContent(),'Shell #42');
+  await title.tap();
+  await update('completed','D=/private/folder; export MY_KEY="fake;secret"; /usr/bin/gh run watch 987 --token hidden');
+  await page.waitForFunction(()=>document.querySelector('.reply-commands')?.dataset.state==='completed');
+  assert.equal(await title.textContent(),'gh run watch');
+  assert.equal(await group.locator('details[open]').count(),1);
+  assert.doesNotMatch((await group.locator('summary').allTextContents()).join(' '),/private|secret|987|token|hidden/);
+  await title.tap();
+  await page.setViewportSize({width:320,height:812});
+  await page.evaluate(()=>applyFontScale(150));
+  assert.ok(await title.evaluate(s=>s.clientWidth>=s.scrollWidth-1 && s.parentElement.clientHeight>=44),'read the whole program and action on a narrow phone');
+  assert.ok(await group.evaluate(g=>g.scrollWidth<=g.clientWidth+1));
   assert.deepEqual(errors,[]);
 });
 

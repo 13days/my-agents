@@ -86,10 +86,11 @@
   function commandLabel(tool, task, tr) {
     const description = text(tool?.input?.description);
     if (description) return description;
-    const source = text(tool?.input?.command || tool?.input?.cmd || task.name);
-    const line = source.split(/\r?\n|&&|;/).map(s=>s.trim()).find(s=>s && !/^(?:export|set|cd|unset)\b/.test(s));
-    const program = line?.match(/^([a-zA-Z][\w.+-]{0,31})(?=\s|$)/)?.[1];
-    return program || tr('命令','Command','コマンド');
+    const title = globalThis.ConversationState.replyTasks.commandTitle;
+    const program = title(tool?.input?.command || tool?.input?.cmd) || title(task.commandTitle) || title(task.name);
+    if (program) return program;
+    const session = /^shell:(\d+)$/.exec(task.id);
+    return session ? 'Shell #'+session[1] : tr('命令','Command','コマンド');
   }
   function replyTasks(body, message, view, tr) {
     const article = body.parentElement;

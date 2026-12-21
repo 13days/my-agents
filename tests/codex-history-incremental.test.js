@@ -107,6 +107,17 @@ test('Codex restores parallel command sessions from world state and finishes onl
   assert.deepEqual(sessions.messages(id).messages,next);
 });
 
+test('Codex derives a safe command title before clipping the stored excerpt',t=>{
+  const {file,id,sessions}=fixture(t);
+  const cmd='export DIR=/long/'+ 'a'.repeat(310)+'; node --test private.js';
+  fs.writeFileSync(file,[user('test'),record('world_state',{state:{command_sessions:{sessions:{7:{session_id:7,status:'Running'}}}}}),
+    record('event_msg',{type:'item_completed',item:{type:'CommandExecution',process_id:'7',command:['/bin/zsh','-lc',cmd],status:'completed',exit_code:0}})
+  ].join('\n')+'\n');
+  const task=sessions.messages(id).messages.at(-1).subtasks[0];
+  assert.equal(task.commandTitle,'node --test');
+  assert.ok(task.name.length<=240);
+});
+
 test('Codex attributes activity, final messages and list results to the spawning reply, never user text', t => {
   const {file,id,sessions}=fixture(t);
   const put=(...rows)=>fs.appendFileSync(file,rows.join('\n')+'\n');

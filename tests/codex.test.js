@@ -353,6 +353,25 @@ test('Codex updates the state of an already announced agent without duplicate la
   assert.ok(events.some(e=>e.kind==='background_task'&&e.id==='child'&&e.state==='running'));
 });
 
+test('Codex labels a running shell even when the matching receipt follows its snapshot',t=>{
+  const {observeTurn}=require('../engines/codex/rollout');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'codex-title-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'thread.jsonl'), states=[];
+  fs.writeFileSync(file,'');
+  const read=observeTurn('test',()=>file,update=>states.push(update.task));
+  const add=(type,payload)=>fs.appendFileSync(file,JSON.stringify({type,payload})+'\n');
+  const cmd='export DIR=/'+'x'.repeat(310)+'; git status --short';
+  add('event_msg',{type:'task_started',turn_id:'turn'});
+  add('response_item',{type:'function_call',name:'exec_command',call_id:'cmd',arguments:JSON.stringify({cmd})});
+  add('world_state',{state:{command_sessions:{sessions:{42:{session_id:42,status:'Running'}}}}});
+  add('response_item',{type:'function_call_output',call_id:'cmd',output:'Process running with session ID 42\nOutput:\n'});
+  read('test');
+  assert.deepEqual(states.map(s=>[s.id,s.state,s.commandTitle]),[['shell:42','running',undefined],['shell:42','running','git status']]);
+  assert.ok(states[1].name.length<=240);
+  assert.equal(states[1].key,states[0].key);
+});
+
 test('Codex rollout observation uses yielded command names, skips oversized lines, and stops on file replacement',t=>{
   const {observeTurn}=require('../engines/codex/rollout');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'codex-tail-'));

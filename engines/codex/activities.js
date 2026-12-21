@@ -10,6 +10,12 @@ function excerpt(value, max = 600) {
     .replace(/(Bearer\s+|(?:token|password|secret|api[_-]?key)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,'$1…'));
 }
 
+function commandFields(source) {
+  const name = excerpt(source,240);
+  const commandTitle = replyTasks.commandTitle(source);
+  return commandTitle ? {name,commandTitle} : {name};
+}
+
 // Both live observation and history use the same task index. Process ids are
 // local to a writer turn, whereas agent reports may arrive many turns later.
 function createActivities(tasks, add) {
@@ -27,8 +33,10 @@ function createActivities(tasks, add) {
     const code = item.exit_code;
     const state = item.status === 'completed' && Number.isInteger(code) && code !== 0 ? 'failed' : item.status;
     const cmd = item.command;
-    if (!task.name && Array.isArray(cmd)) {
-      task.name = excerpt(/^-[a-z]*c$/.test(cmd[1]) ? cmd[2] : cmd.slice(0,12).join(' '),240);
+    if (Array.isArray(cmd) && !task.commandTitle) {
+      const fields = commandFields(/^-[a-z]*c$/.test(cmd[1]) ? cmd[2] : cmd.slice(0,12).join(' '));
+      if (!task.name) task.name = fields.name;
+      if (fields.commandTitle) task.commandTitle = fields.commandTitle;
     }
     if (Number.isInteger(code)) task.exitCode = code;
     if (Number.isSafeInteger(start) && start > 0) task.startedAt = start;
@@ -104,4 +112,4 @@ function collabProgress(emit) {
   };
 }
 
-module.exports = { createActivities, collabProgress, excerpt };
+module.exports = { createActivities, collabProgress, excerpt, commandFields };

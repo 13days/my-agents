@@ -621,6 +621,39 @@
   // pagination, new user messages and late results never change the owning reply.
   const replyTasks = (() => {
     const clean = (value, max = 240) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+    // Only literal action words are safe to show outside the command details.
+    // Never use arbitrary arguments, paths, variable values or stdout as a title.
+    const actions = new Map([
+      ['git', /^(?:diff --check|diff|status|log|show|fetch|pull|push|commit|add|clone|branch|checkout|switch|merge|rebase|rev-parse|worktree)(?= |$)/],
+      ['gh', /^(?:run (?:watch|list|view)|pr (?:list|view|checks|create)|run|pr|issue|release)(?= |$)/],
+      ['node', /^(?:--test|--check)(?= |$)/],
+      ['python', /^-m (?:pytest|unittest|pip|venv|http\.server)(?= |$)/],
+      ['npm', /^(?:run (?:test:package|test|build|lint|dev|start|typecheck)|run|test|build|install|ci|publish|start|dev|lint)(?= |$)/],
+      ['go', /^(?:build|test|run|vet|mod)(?= |$)/],
+      ['cargo', /^(?:build|test|run|check|clippy)(?= |$)/],
+      ['docker', /^(?:build|run|compose|logs|ps|pull|push|exec)(?= |$)/],
+    ]);
+    function commandTitle(source) {
+      if (typeof source !== 'string') return '';
+      // A setup block may be longer than the saved excerpt. Mask quoted text
+      // before looking for separators, including an unfinished final quote.
+      const head = source.slice(0,4096).replace(/\\\r?\n/g,' ')
+        .replace(/'[^']*'?|"(?:\\[\s\S]|[^"\\])*"?|\\[\s\S]|#[^\n]*/g,part=>part.startsWith('#')?'':'?');
+      for (const line of head.split(/\r?\n|&&|[;|]/)) {
+        const words = line.trim().split(/\s+/);
+        let i = 0;
+        while (/^(?:[A-Za-z_]\w*=|(?:env|do|then|exec|command|time|nohup|sudo)$)/.test(words[i])) i++;
+        const name = words[i]?.split('/').pop();
+        if (!name || /^(?:export|unset|set|cd|for|done|if|fi|while|local|declare)$/.test(name)) continue;
+        if (!/^[A-Za-z][\w.+-]{0,31}$/.test(name)) return '';
+        i++;
+        if (name === 'git' && words[i] === '-C') i += 2;
+        const family = /^python3(?:\.\d+)?$/.test(name) ? 'python' : /^(?:pnpm|yarn)$/.test(name) ? 'npm' : name;
+        const op = actions.get(family)?.exec(words.slice(i,i+3).join(' '))?.[0];
+        return op ? name+' '+op : name;
+      }
+      return '';
+    }
     const text = content => Array.isArray(content) ? content.filter(b => b?.type === 'text').map(b => b.text).join('\n') : content;
     const parse = value => {
       if (typeof value !== 'string') return value;
@@ -693,6 +726,10 @@
           if (path) ids.set(path.startsWith('/') ? path : '/root/' + path,task);
         }
         if (!task.activityKey || !task.name) task.name = clean(input.description || input.task_name || input.name || input.subject || input.prompt || input.message || input.content || input.command || input.cmd || input.subagent_type || tool.name);
+        if (task.kind === 'background' && !task.commandTitle) {
+          const title = commandTitle(input.command || input.cmd);
+          if (title) task.commandTitle = title;
+        }
         const data = receipt || parse(text(tool.output));
         if (monitor && Number.isSafeInteger(data?.timeoutMs) && data.timeoutMs > 0) {
           const start = typeof at === 'number' ? at : Date.parse(at);
@@ -866,7 +903,7 @@
       if (copy.task?.state === 'completed' && !copy.task.id) copy.task.state = 'returned';
       return copy.task;
     }
-    return { create, notification, stream, fromTool, outcome, shellSession };
+    return { create, notification, stream, fromTool, outcome, shellSession, commandTitle };
   })();
 
   return { turnOutcome, imageLimits, imageBytes, attachmentBytes, replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, modelProgress, modelPhase, isModelPhase: phase => progressPhases.has(phase), create, apply, labels: phase => translations[phase] || [phase, phase] };

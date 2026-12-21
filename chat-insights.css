@@ -104,3 +104,14 @@
   content:counter(command,decimal-leading-zero); font-variant-numeric:tabular-nums;
   margin-inline-end:.55rem; color:var(--muted);
 }
+@container (max-width:18rem) {
+  .reply-commands details summary {
+    display:grid; grid-template-columns:auto minmax(0,1fr) auto; row-gap:0;
+    padding-block:.25rem; line-height:1.35;
+  }
+  .reply-commands details summary > span { white-space:normal; overflow-wrap:anywhere; }
+  .reply-commands details summary > small {
+    grid-column:2; margin:0; max-width:100%; justify-content:start; text-align:start;
+  }
+  .reply-commands details summary::after { grid-area:1 / 3 / 3; }
+}

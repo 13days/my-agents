@@ -4,6 +4,25 @@ const {replyTasks} = require('../conversation-state');
 const path = require('node:path');
 const root = path.resolve(__dirname,'..');
 
+test('command titles skip shell setup and retain only programs and recognized actions',()=>{
+  const title=replyTasks.commandTitle;
+  for(const [cmd,want] of [
+    ['export SECRET='+ 'x'.repeat(350)+'; set -e; cd /private && node --test tests/unit.js','node --test'],
+    ['export A="fake;secret" B=private\nfor i in 1 2; do node --test --test-name-pattern="token"; done','node --test'],
+    ['A="fake;key" B=2 env COLOR=1 /opt/tools/npm run test:package --secret xxx','npm run test:package'],
+    ['# comment\ncd "repo;name" && git diff --check && echo hidden','git diff --check'],
+    ['D=/tmp/scratch; gh run watch 123 --repo org/repo','gh run watch'],
+    ['set -eu; /usr/bin/python3 -m pytest -q','python3 -m pytest'],
+    ['git -C /private/project status --short','git status'],
+    ['npm run hidden-api-key','npm run'],
+    ['curl -H "Bearer fake" https://example.test','curl'],
+    ['node <<\'JS\'\nconsole.log("secret")\nJS','node'],
+    ['export KEY="private;not-a-program',''],
+    ['export KEY=hidden\ncd /private',''],
+    ['',''],[null,''],
+  ]) assert.equal(title(cmd),want);
+});
+
 test('late notifications update only their launcher; unrelated or user-authored content cannot mark it done', () => {
   const index = replyTasks.create();
   const agent = {id:'call-a',name:'Agent',input:{description:'Review',run_in_background:true},state:'done'};
