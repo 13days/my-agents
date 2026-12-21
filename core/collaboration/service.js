@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const direct = require('./transport');
+const network = require('./relay-client');
 const { createStore } = require('./store');
 
 const TEN_MINUTES = 600000, WEEK = 7 * 86400000;
@@ -49,20 +50,25 @@ function summary({ id, title, role, name, check, state, expiresAt }) {
 }
 const brief = ({ id, text, state }) => ({ id, text, state });
 
-function createCollaboration({ dir, origin, sessions, now = Date.now, transport = direct.createDirectTransport({ now }), invites = direct }) {
+function createCollaboration({ dir, origin, sessions, now = Date.now, transport = direct.createDirectTransport({ now }), invites = network.invites, relayOptions }) {
   const store = createStore(dir, now);
   const hosted = id => store.get('hosted', id);
   const joined = id => store.get('joined', id);
   const save = member => store.put('hosted', member.id, member);
-  const lookup = id => hosted(id)?.key;
+  const relay = network.createRelayClient({ ...relayOptions, store, now, dispatch });
+  const lookup = id => {
+    const member = hosted(id);
+    if (member && member.mode === undefined && !member.route) return member.key;
+  };
 
-  function invite({ sessionId, title, role, origin:address }) {
-    if (!roles.includes(role)) throw invalid();
+  function invite({ sessionId, title, role, origin:address, mode = 'direct' }) {
+    if (!roles.includes(role) || !['direct','relay'].includes(mode)) throw invalid();
+    const connection = mode === 'relay' ? relay.invitation(address) : {};
     const target = sessions.bind(sessionId);
     const id = crypto.randomBytes(16).toString('hex'), key = crypto.randomBytes(32).toString('base64url');
-    const code = invites.encodeInvite({ id, key, origin:address || origin() });
+    const code = invites.encodeInvite({ id, key, origin:address || origin(), ...connection });
     const expiresAt = now() + TEN_MINUTES;
-    save({ id, key, target, title:label(title || '协作会话', 100), role, state:'invited', expiresAt, requests:[] });
+    save({ id, key, target, ...connection, title:label(title || '协作会话', 100), role, state:'invited', expiresAt, requests:[] });
     return { code, id, expiresAt };
   }
   function approve({ id, check }) {
@@ -100,8 +106,8 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
   }
   function list() {
     return {
-      origin:origin(),
-      hosted:store.list('hosted').map(reconcile).map(member => ({ ...summary(member), sessionId:member.target.sessionId,
+      origin:origin(), relay:relay.status(),
+      hosted:store.list('hosted').map(reconcile).map(member => ({ ...summary(member), mode:member.mode, sessionId:member.target.sessionId,
         requests:member.requests.filter(unsettled).map(brief) })),
       joined:store.list('joined').map(member => ({ ...summary(member), origin:member.origin })),
     };
@@ -178,7 +184,9 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
   const receive = box => transport.receive(box, lookup, dispatch);
 
   async function call(peer, data) {
-    const result = await transport.send({ id:peer.id, key:peer.key, origin:peer.origin }, data);
+    const { id, key, origin, mode, route } = peer;
+    const result = mode === 'relay' ? await relay.send({ id, key, origin, route }, data)
+      : await transport.send({ id, key, origin }, data);
     if (result?.error) {
       const status = [400,403,409,410,429].includes(result.status) ? result.status : 502;
       throw fail(status, status === 429 ? '协作发言已达上限，请联系所有者' : '协作请求被拒绝，请核对权限和原会话');
@@ -186,9 +194,13 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     if (!result || typeof result !== 'object') throw fail(502, '协作应答无效');
     return result;
   }
-  const inspect = ({ code }) => ({ origin:invites.decodeInvite(code).origin });
-  async function join({ code, name }) {
-    const peer = invites.decodeInvite(code), { id, origin } = peer;
+  function inspect({ code }) {
+    const { origin, mode } = invites.decodeInvite(code);
+    return mode ? { origin, mode } : { origin };
+  }
+  async function join({ code, name, relayOrigin }) {
+    const peer = invites.decodeInvite(code), { id, origin, mode, route } = peer;
+    if (mode === 'relay' ? relayOrigin !== origin : relayOrigin !== undefined) throw invalid();
     if (joined(id) || hosted(id)) throw fail(409, '不能重复加入或加入本机邀请');
     name = nickname(name);
     const handshake = exchange(id);
@@ -196,7 +208,7 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     if (joined(id) || !roles.includes(result.role)) throw invalid();
     const { key, check } = handshake.finish(result.publicKey);
     // The host may approve while this panel is offline. Enforce the shorter pending deadline there.
-    store.put('joined', id, { id, origin, name, check, key, role:result.role, state:'pending', title:'',
+    store.put('joined', id, { id, origin, mode, route, name, check, key, role:result.role, state:'pending', title:'',
       pendingUntil:now() + TEN_MINUTES, expiresAt:now() + TEN_MINUTES + WEEK });
     return { id, check };
   }
@@ -233,6 +245,7 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     try { await call(peer, { op:'leave' }); return { ok:true, notified:true }; }
     catch { return { ok:true, notified:false }; }
   }
-  return { list, inspect, invite, join, approve, revoke, leave, read, send, decide, receive };
+  return { list, inspect, invite, join, approve, revoke, leave, read, send, decide, receive,
+    relaySave:relay.save, relayTest:relay.test, relayDisable:relay.disable, close:relay.close };
 }
 module.exports = { createCollaboration };

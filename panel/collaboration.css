@@ -50,9 +50,16 @@ body[data-nav-collapsed="true"]:not([data-nav-preview="true"]) > #navrail #colla
 }
 .collab-field textarea { resize:vertical; min-height:4rem; max-height:40dvh; }
 .collab-field textarea[readonly] { font-family:var(--mono); height:7rem; }
+.collab-network { border-block:1px solid var(--border); }
+.collab-network summary { padding:10px 0; font-weight:600; cursor:pointer; }
+.collab-network summary .collab-note { display:inline-block; margin-inline-start:.75em; font-weight:400; }
+.collab-network section { padding-bottom:12px; }
+.collab-network .collab-note:empty { display:none; }
+.collab-network .has-error { color:var(--danger); }
+.collab-network .danger { margin-inline-start:auto; }
 .collaboration-dialog fieldset { border:0; min-width:0; }
 .collaboration-dialog fieldset label {
-  flex:1; justify-content:center; min-height:var(--shell-row); border-radius:var(--shell-radius);
+  flex:1 1 8em; justify-content:center; min-height:var(--shell-row); border-radius:var(--shell-radius);
   padding:6px; border:1px solid var(--border); cursor:pointer;
 }
 .collaboration-dialog label:has(input:checked) { background:var(--selected); border-color:var(--accent); }
@@ -66,7 +73,7 @@ body[data-nav-collapsed="true"]:not([data-nav-preview="true"]) > #navrail #colla
 .collaboration-review { padding:var(--collab-gap); }
 .collaboration-review pre { padding:12px; background:var(--bg); border-radius:var(--shell-radius); }
 @media (max-width:700px), (any-pointer:coarse) {
-  .collaboration-dialog :is(.btn,fieldset label), .session-menu-actions button[aria-haspopup="dialog"] { min-height:44px; }
+  .collaboration-dialog :is(.btn,fieldset label,.collab-network summary,.collab-field input), .session-menu-actions button[aria-haspopup="dialog"] { min-height:44px; }
   .collaboration-dialog .collab-close { width:44px; }
   .collab-field :is(input,textarea) { font-size:max(16px,.875rem); }
 }

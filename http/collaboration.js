@@ -27,7 +27,8 @@ function createCollaborationHandler({ dir, port, bindHost, sessions, sendJSON })
     try { return normalizeOrigin(hint().lanOrigin); } catch { return ''; }
   }
   let service, receiving = 0;
-  return async function handle(req, res, url, grant) {
+  const start = () => service ||= createCollaboration({ dir, origin, sessions });
+  async function handle(req, res, url, grant) {
     res.setHeader('Cache-Control', 'no-store');
     const wire = isWire(req, url);
     const op = match(req.method, url.pathname.slice(5));
@@ -38,17 +39,18 @@ function createCollaborationHandler({ dir, port, bindHost, sessions, sendJSON })
     if (wire) receiving++;
     try {
       const input = req.method === 'GET' ? { id:url.searchParams.get('id') } : await body(req, wire ? 512 * 1024 : 32 * 1024);
-      if (op?.name === 'collaboration.invite' && hint().loopback && (!input.origin || normalizeOrigin(input.origin) !== `http://127.0.0.1:${port}`)) {
+      if (op?.name === 'collaboration.invite' && input.mode !== 'relay' && hint().loopback &&
+          (!input.origin || normalizeOrigin(input.origin) !== `http://127.0.0.1:${port}`)) {
         return sendJSON(res, 409, { error:'本面板仅监听本机，请先确认局域网或 VPN 访问设置' });
       }
-      service ||= createCollaboration({ dir, origin, sessions });
-      const method = wire ? 'receive' : op.name.split('.')[1];
-      return sendJSON(res, 200, await service[method](input));
+      const method = wire ? 'receive' : op.name.split('.')[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      return sendJSON(res, 200, await start()[method](input));
     } catch (error) {
       const status = error.status || 500;
       const message = status === 500 ? '协作处理失败，请核对状态' : error.message;
       return sendJSON(res, status, { error:message, ...(error.delivery && { delivery:error.delivery }) });
     } finally { if (wire) receiving--; }
-  };
+  }
+  return Object.assign(handle, { start, close:() => service?.close() });
 }
 module.exports = { createCollaborationHandler, isWire };

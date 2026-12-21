@@ -216,9 +216,23 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 ## 两套面板协作同一个会话
 
-双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 10 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
+双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 13 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
 
 以下为分步示例，分别替换大写占位符。`ID` 是本次邀请或成员 ID，不是会话 ID。不要整段自动执行。
+
+**可选：[自建 WSS 中继](../relay/README.md)**。只有分享方需要接入凭据。仅在原执行面板配置，用受保护的标准输入提供 `{"origin":"wss://relay.example.com","token":"独立接入凭据"}`（示例域名和凭据都要替换）。换地址必须先撤销原中继分享。不要把这个服务用于远程登录 `--relay`。
+
+```sh
+my-agents remote collaboration relay-test --data -   # 不保存；测试原地址可省略 token
+my-agents remote collaboration relay-save --data -   # 验证成功后保存在本机，须提供 token
+my-agents remote collaboration list                  # 确认 relay.connected 和规范化的 relay.origin
+my-agents remote collaboration invite --mode relay --origin wss://relay.example.com --session-id SESSION_ID --role view
+# 访客在自己面板用 inspect 核对 mode 和 origin；中继邀请须原样传入确认的 relayOrigin。
+my-agents remote collaboration inspect --data -       # {"code":"邀请码"}
+my-agents remote collaboration join --data -          # {"code":"邀请码","name":"显示名","relayOrigin":"wss://relay.example.com"}
+```
+
+只在决定停用时执行 `my-agents remote collaboration relay-disable --confirm true`，这同时撤销本机发出的全部中继邀请和成员并移除接入配置，直连和本人加入的协作保留。中继离线不表示授权已撤销。两种方式后续核对、逐条审批与撤销相同。以下为直连邀请及通用步骤。
 
 ```sh
 # 主人：连接原执行面板。只读用 view；允许提出文字用 write。

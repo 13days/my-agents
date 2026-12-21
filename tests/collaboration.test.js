@@ -49,7 +49,12 @@ function fixture(t) {
 
 test('协作入口仅属于面板所有者，不给配对管理者，wire 不进目录', () => {
   const list = operations.filter(op => op.group === 'collaboration');
-  assert.equal(list.length, 10);
+  assert.equal(list.length, 13);
+  for (const name of ['relay-test','relay-save','relay-disable']) {
+    const op = list.find(op => op.name === 'collaboration.' + name);
+    assert.equal(op.method, 'POST');
+    assert.equal(op.path, 'collaboration/' + name);
+  }
   for (const op of list) {
     assert.equal(op.access, 'owner');
     assert.ok(allowed(op, 'owner'));

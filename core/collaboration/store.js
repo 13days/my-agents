@@ -19,8 +19,17 @@ function createStore(dir, now) {
   const get = (side, id) => state[side].find(row => row.id === id && live(row));
 
   // Synchronous copy-on-write. Do not publish a key rotation or decision until durable.
+  function commit(next) {
+    atomicWriteJson(file, next, { mode:0o600, dirMode:0o700, fsync:true });
+    state = next;
+  }
+  function configure(relay) {
+    // Disabling must revoke every relay capability in the same durable write.
+    const hosted = list('hosted').filter(row => relay || row.mode !== 'relay');
+    commit({ hosted, joined:list('joined'), relay });
+  }
   function put(side, id, row) {
-    const next = { hosted:list('hosted'), joined:list('joined') };
+    const next = { hosted:list('hosted'), joined:list('joined'), relay:state.relay };
     const rows = next[side];
     const index = rows.findIndex(item => item.id === id);
     if (index < 0) {
@@ -28,8 +37,7 @@ function createStore(dir, now) {
     } else if (row) rows[index] = row;
     else rows.splice(index, 1);
     if (rows.length > 32) throw Object.assign(new Error('协作数量已达上限，请先移除旧协作'), { status:429 });
-    atomicWriteJson(file, next, { mode:0o600, dirMode:0o700, fsync:true });
-    state = next;
+    commit(next);
   }
   for (const member of list('hosted')) {
     if (member.requests.some(item => item.state === 'sending')) {
@@ -37,6 +45,6 @@ function createStore(dir, now) {
       put('hosted', member.id, { ...member, requests });
     }
   }
-  return { get, list, put };
+  return { get, list, put, configure, relay:() => state.relay };
 }
 module.exports = { createStore };

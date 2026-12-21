@@ -5087,6 +5087,8 @@ function onListening() {
   console.log(`管理目录: ${CLAUDE_DIR}`);
   if (DATA_DIR !== CLAUDE_DIR) console.log(`数据目录: ${DATA_DIR}`);
   console.log(`Inspector 代理: http://localhost:${PROXY_PORT}`);
+  // Resume an explicitly configured relay without waiting for the owner to open a browser.
+  try { handleCollaboration.start(); } catch { console.warn('协作服务启动失败，请检查本机协作记录'); }
   ensureProxyInstalled();
   feishuGateway.bootstrapRuntime();
   panelUpdates.start();
@@ -5120,6 +5122,7 @@ const stopPanel = async (code = 0, replaceProcess = false) => {
   const forceExit = setTimeout(() => process.exit(code), 8000); forceExit.unref();
   try { server.close(); } catch {}
   try { proxyServer.close(); } catch {}
+  handleCollaboration?.close();
   panelNetwork?.stop();
   panelUpdates?.stop();
   selfHeal?.stop();

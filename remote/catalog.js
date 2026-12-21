@@ -10,12 +10,17 @@ const preferenceFields = {
   model: { type:'string', description:'省略保留，空字符串清除' },
   effort: { type:'string', enum:['','low','medium','high','xhigh'], description:'省略保留，空字符串恢复继承' },
 };
+const relayFields = { origin:{type:'string'}, token:{type:'string',writeOnly:true,minLength:32,maxLength:128} };
 const SCHEMAS = {
+  'collaboration.relay-test': { type:'object', required:['origin'], properties:relayFields },
+  'collaboration.relay-save': { type:'object', required:['origin','token'], properties:relayFields },
+  'collaboration.relay-disable': { type:'object', required:['confirm'], properties:{confirm:{type:'boolean',const:true}} },
   'collaboration.invite': { type:'object', required:['sessionId','role'], properties:{
     sessionId:{type:'string'}, title:{type:'string',maxLength:100}, origin:{type:'string'}, role:{type:'string',enum:['view','write']},
+    mode:{type:'string',enum:['direct','relay'],default:'direct'},
   } },
   'collaboration.inspect': { type:'object', required:['code'], properties:{code:{type:'string'}} },
-  'collaboration.join': { type:'object', required:['code','name'], properties:{code:{type:'string'},name:{type:'string',maxLength:24}} },
+  'collaboration.join': { type:'object', required:['code','name'], properties:{code:{type:'string'},name:{type:'string',maxLength:24},relayOrigin:{type:'string'}} },
   'collaboration.approve': { type:'object', required:['id','check'], properties:{id:{type:'string'},check:{type:'string'}} },
   'collaboration.send': { type:'object', required:['id','messageId','text'], properties:{
     id:{type:'string'}, messageId:{type:'string'}, text:{type:'string',maxLength:4000},
@@ -155,9 +160,12 @@ group('panel', [
 ]);
 group('collaboration', [
   ['list','GET','collaboration/list','本机发出的邀请、成员、待确认消息和已加入的协作','','owner'],
-  ['inspect','POST','collaboration/inspect','离线检查邀请码，核对直连 IP 和端口后再加入','code（保密）','owner'],
-  ['invite','POST','collaboration/invite','分享本机托管会话的近期及后续正文，返回十分钟单次邀请码','sessionId, title?, role: view|write, origin?: 私网或 VPN IPv4:端口','owner'],
-  ['join','POST','collaboration/join','向已确认的邀请地址申请加入，双方另行核对短码','code（保密）, name（最多 24 字）','owner'],
+  ['relay-test','POST','collaboration/relay-test','测试自建中继认证，不保存','origin: wss://地址, token?（仅原地址可省，保密）','owner'],
+  ['relay-save','POST','collaboration/relay-save','验证并在本机启用自建中继，不改变直连默认值','origin: wss://地址, token（保密，用 --data -）','owner'],
+  ['relay-disable','POST','collaboration/relay-disable','撤销本机发出的全部中继分享，停用并删除本机中继配置','confirm: true','owner'],
+  ['inspect','POST','collaboration/inspect','离线检查邀请码，先核对直连地址或中继来源','code（保密）','owner'],
+  ['invite','POST','collaboration/invite','分享本机托管会话的近期及后续正文，返回十分钟单次邀请码','sessionId, title?, role: view|write, mode?: direct|relay, origin?: 私网 IPv4:端口，relay 必填已保存的 WSS 地址','owner'],
+  ['join','POST','collaboration/join','向已确认的邀请地址申请加入，双方另行核对短码','code（保密）, name（最多 24 字）, relayOrigin?（中继必填已核对的地址）','owner'],
   ['approve','POST','collaboration/approve','核对后授权单会话访问七天','id, check','owner'],
   ['revoke','POST','collaboration/revoke','撤销本人签发的邀请或成员授权','id','owner'],
   ['leave','POST','collaboration/leave','在本机移除协作并尝试通知所有者','id','owner'],

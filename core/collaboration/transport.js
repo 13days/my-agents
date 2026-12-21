@@ -41,27 +41,37 @@ function canonical(value, bytes) {
     Buffer.from(value, 'base64url').toString('base64url') === value;
 }
 
-function directPeer(peer) {
-  const { id, key, origin } = peer || {};
+function validatePeer(peer) {
+  const { id, key } = peer || {};
   if (!validId(id) || !canonical(key, 32)) throw failure(400, '协作凭据无效');
-  return { id, key, origin: normalizeOrigin(origin) };
+  return { id, key };
+}
+function directPeer(peer) {
+  return { ...validatePeer(peer), origin:normalizeOrigin(peer.origin) };
 }
 
-// This out-of-band code is a secret, not a URL or an authorization header.
-function encodeInvite(peer) {
-  const { origin, id, key } = directPeer(peer);
-  return INVITE + Buffer.from(JSON.stringify([origin, id, key])).toString('base64url');
-}
-
-function decodeInvite(code) {
-  if (typeof code === 'string' && code.length <= 256 && code.startsWith(INVITE)) {
-    try {
-      const [origin, id, key] = JSON.parse(Buffer.from(code.slice(INVITE.length), 'base64url').toString());
-      const peer = { origin, id, key };
-      if (encodeInvite(peer) === code) return peer;
-    } catch { /* Never return JSON parse diagnostics containing invitation material. */ }
+// Keep the direct three-field format byte-for-byte. A fourth field is a relay
+// route, never the relay operator's credential. Older panels reject it offline.
+function createInviteCodec(relayPeer) {
+  function encodeInvite(peer) {
+    const relay = peer?.mode === 'relay';
+    if (relay && !relayPeer) throw failure(400, '需要支持中继的协作版本');
+    const { origin, id, key, route } = relay ? relayPeer(peer) : directPeer(peer);
+    const fields = relay ? [origin, id, key, route] : [origin, id, key];
+    return INVITE + Buffer.from(JSON.stringify(fields)).toString('base64url');
   }
-  throw failure(400, '协作邀请码无效');
+  function decodeInvite(code) {
+    if (typeof code === 'string' && code.length <= 1024 && code.startsWith(INVITE)) {
+      try {
+        const [origin, id, key, route] = JSON.parse(Buffer.from(code.slice(INVITE.length), 'base64url').toString());
+        const peer = { origin, id, key };
+        if (route !== undefined && relayPeer) Object.assign(peer, { mode:'relay', route });
+        if (encodeInvite(peer) === code) return peer;
+      } catch { /* Never return JSON parse diagnostics containing invitation material. */ }
+    }
+    throw failure(400, '协作邀请码无效');
+  }
+  return { encodeInvite, decodeInvite };
 }
 
 function checkEnvelope(box) {
@@ -157,15 +167,15 @@ async function dispatchOnce(dispatch, id, payload) {
 
 // Inject one long-lived { send, receive } per receiver. A different transport can
 // implement the same contract without gaining session, owner or key-store access.
-function createDirectTransport({ now = Date.now } = {}) {
+function createTransport({ now = Date.now, validate, exchange }) {
   const receipts = new Map();
   let highWater = 0;
 
   async function send(peer, payload) {
-    const target = directPeer(peer);
+    const target = validate(peer);
     const key = Buffer.from(target.key, 'base64url');
     const request = seal(target.id, key, now(), 'request', payload);
-    const reply = await post(target.origin, request);
+    const reply = await exchange(target, request);
     try {
       checkEnvelope(reply);
       if (reply.id !== target.id || Math.abs(reply.at - now()) > SKEW_MS) throw new Error();
@@ -206,4 +216,7 @@ function createDirectTransport({ now = Date.now } = {}) {
   return { send, receive };
 }
 
-module.exports = { createDirectTransport, encodeInvite, decodeInvite, normalizeOrigin };
+function createDirectTransport({ now, exchange = ({ origin }, box) => post(origin, box) } = {}) {
+  return createTransport({ now, validate:directPeer, exchange });
+}
+module.exports = { createDirectTransport, ...createInviteCodec(), normalizeOrigin, createInviteCodec, createTransport, validatePeer, validId };
