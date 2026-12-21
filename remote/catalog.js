@@ -17,7 +17,8 @@ const SCHEMAS = {
   'collaboration.relay-save': { type:'object', required:['origin','token'], properties:relayFields },
   'collaboration.relay-disable': { type:'object', required:['confirm'], properties:{confirm:{type:'boolean',const:true}} },
   'collaboration.invite': { type:'object', required:['sessionId','role'], properties:{
-    sessionId:{type:'string'}, title:{type:'string',maxLength:100}, origin:{type:'string'}, role:{type:'string',enum:['view','write']},
+    sessionId:{type:'string'}, title:{type:'string',maxLength:100}, origin:{type:'string'},
+    role:{type:'string',enum:['view','write'],description:'view 只读，write 允许提出消息，由分享方逐条确认后交给原 AI'},
     mode:{type:'string',enum:['direct','relay'],default:'direct'},
     guestPort:{type:'integer',minimum:1,maximum:65535,default:4321,description:'受邀人本机的面板端口，仅用于生成链接'},
   } },

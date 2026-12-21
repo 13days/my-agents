@@ -229,7 +229,9 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 13 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
 
-`invite` 返回 `link`、`code`、`id` 和 `expiresAt`。只把 `link` 私发给受邀人。链接默认打开受邀人电脑的本机面板；如端口不是 4321，生成时加 `--guest-port 5555`（`guestPort` 为 1–65535 的整数）。这不会改变原执行机或中继地址。访客可直接点开链接，也可在自己的面板上用下面的 CLI 流程，二选一即可。
+`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，访客发言仍须分享方逐条确认。面板「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
+
+`invite` 返回 `link`、`code`、`id` 和 `expiresAt`。只把 `link` 私发给受邀人。链接默认打开受邀人电脑的本机面板。如端口不是 4321，生成时加 `--guest-port 5555`（`guestPort` 为 1–65535 的整数）。这不会改变原执行机或中继地址。访客可直接点开链接，也可在自己的面板上用下面的 CLI 流程，二选一即可。
 
 `inspect` 和 `join` 的 `code` 字段都接受完整分享链接，也兼容旧版专用码。返回的兼容字段 `code` 与 `link` 共用同一次授权，两者都要保密。以下为分步示例，分别替换占位符。`ID` 是本次邀请或成员 ID，不是会话 ID。不要整段自动执行。
 

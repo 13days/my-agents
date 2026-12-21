@@ -67,6 +67,82 @@ test('collaboration browser resources belong to the web snapshot and the page', 
   }
 });
 
+test('分享只保留一个标题，默认收起已填的连接，改动和校验结果可见', options, async t => {
+  const {page,dialog,requests} = await fixture(t,{hash:'#collaboration/first-chat'});
+  await page.evaluate(() => applyTheme('paper'));
+  const create = button(dialog,'生成分享链接');
+  await create.waitFor();
+  assert.equal(await dialog.locator('h2').innerText(),'分享当前会话');
+  assert.equal(await dialog.getByRole('heading',{name:'分享当前会话'}).count(),1);
+  const route = dialog.locator('details summary'), address = dialog.getByLabel('直连地址');
+  assert.ok(await address.isHidden());
+  assert.ok((await route.innerText()).includes(origin));
+  const view = dialog.getByRole('radio',{name:'只读',exact:true});
+  await view.press('ArrowRight');
+  assert.ok(await dialog.getByRole('radio',{name:'协作',exact:true}).isChecked());
+  await route.press('Enter');
+  const port = dialog.getByLabel('对方的本机面板端口');
+  await address.fill('http://10.1.2.6:8765');
+  await port.fill('65536');
+  await route.click();
+  assert.match(await route.innerText(),/10\.1\.2\.6:8765/);
+  await create.click();
+  assert.ok(await port.evaluate(el => document.activeElement === el));
+  await port.fill('4322');
+  await address.fill('  ');
+  await route.click();
+  await create.click();
+  assert.ok(await address.evaluate(el => document.activeElement === el));
+  assert.deepEqual(requests('invite'),[]);
+});
+
+test('分享管理在桌面一行加入，窄屏和大字号不溢出，记录在网络设置之前', options, async t => {
+  const {page,dialog,list,requests} = await fixture(t,{hash:'#collaboration',relay:{configured:false}});
+  const linkInput = dialog.getByLabel('分享链接',{exact:true}), name = dialog.getByLabel('你的名字');
+  await linkInput.waitFor();
+  const boxes = await Promise.all([linkInput,name,button(dialog,'加入')].map(el => el.boundingBox()));
+  assert.ok(boxes.every(box => Math.abs(box.y-boxes[0].y) < 2 && Math.abs(box.height-boxes[0].height) < 2));
+  await dialog.getByText('还没有分享记录').waitFor();
+  await linkInput.fill(link);
+  await name.fill('Lin');
+  list.joined = [shared];
+  await dialog.locator('article').waitFor();
+  assert.ok((await dialog.locator('article').boundingBox()).y < (await dialog.locator('summary').boundingBox()).y);
+  assert.equal(await dialog.getByText('还没有分享记录').count(),0);
+  await page.setViewportSize({width:320,height:640});
+  for (const theme of ['paper','dark','glass']) {
+    await page.evaluate(theme => {applyTheme(theme); applyFontScale(150);},theme);
+    assert.ok(await dialog.evaluate(d => [...d.querySelectorAll('.collab-scroll,section,article,summary')].every(el => el.scrollWidth <= el.clientWidth+1)));
+  }
+  assert.equal(await name.inputValue(),'Lin');
+  assert.equal(await linkInput.inputValue(),link);
+  assert.deepEqual(requests('join'),[]);
+});
+
+test('手机生成后只显示一次本次分享，可直接撤销且保留其他记录', options, async t => {
+  const {page,dialog,requests} = await fixture(t,{hash:'#collaboration/first-chat',width:320,touch:true,
+    hosted:[shared],handle({action,body},list) {
+      if (action === 'invite') {
+        list.hosted.push({...body,state:'invited',id:'new'});
+        return {code,link,id:'new',expiresAt:Date.now()+600000};
+      }
+      if (action === 'revoke') list.hosted = list.hosted.filter(m => m.id !== body.id);
+    }});
+  await page.evaluate(() => {applyTheme('paper');applyFontScale(150);});
+  await button(dialog,'生成分享链接').tap();
+  await button(dialog,'复制分享链接').waitFor();
+  await dialog.locator('article').filter({hasText:shared.title}).waitFor();
+  assert.equal(await dialog.locator('article').count(),1);
+  assert.ok(await dialog.evaluate(d => d.querySelector('.collab-scroll').scrollWidth <= d.clientWidth+1));
+  await button(dialog.locator('section').filter({hasText:'复制分享链接'}),'撤销').tap();
+  await button(dialog,'生成分享链接').waitFor();
+  assert.equal(await dialog.locator('h2').innerText(),'分享当前会话');
+  assert.equal(await dialog.locator('textarea[readonly]').count(),0);
+  assert.equal(await button(dialog,'撤销').count(),1);
+  assert.deepEqual(requests('revoke'),[{id:'new'}]);
+  assert.equal(requests('invite').length,1);
+});
+
 test('browser: the owner reviews the exact original-AI input per request, approves checks and revokes', options, async t => {
   const pending = {...shared, id:'member-1', state:'pending', sessionId:'first-chat', requests:[]};
   const long = injected+'\n'+'a'.repeat(3500)+'\n最后一行';
@@ -184,11 +260,15 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   list.relay = {configured:true,origin:newOrigin,connected:true};
   await menu('first-chat');
   await dialog.getByText(/最近对话正文.*后续正文.*更早的上下文/).waitFor();
+  await dialog.locator('summary').click();
   assert.ok(await dialog.getByRole('radio',{name:'IP 直连'}).isChecked());
   assert.equal(await dialog.getByLabel('直连地址').inputValue(),origin);
   assert.ok(await dialog.getByRole('radio',{name:'只读'}).isChecked());
   await dialog.getByRole('radio',{name:'协作'}).check();
   await button(dialog,'生成分享链接').click();
+  await button(dialog,'复制分享链接').waitFor();
+  assert.equal(await dialog.getByText('first-chat',{exact:true}).count(),1);
+  assert.equal(await button(dialog,'撤销').count(),1);
   await page.evaluate(() => { document.execCommand = action => {
     if (action === 'copy') window.copied = document.activeElement.value;
     return true;
@@ -219,6 +299,7 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   assert.equal(requests('invite').length,1);
   await page.evaluate(() => { applyTheme('dark'); applyFontScale(150); });
   await dialog.getByLabel('共享标题').fill('[分屏] 新标题');
+  await dialog.locator('summary').click();
   await dialog.getByLabel('直连地址').fill('http://10.1.2.5:8888');
   const relay = dialog.getByRole('radio',{name:'自定义中继'});
   await relay.check();
@@ -226,6 +307,7 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   assert.ok(await dialog.getByLabel('直连地址').isHidden());
   assert.ok(await dialog.getByRole('radio',{name:'只读'}).isChecked());
   const create = button(dialog,'生成分享链接');
+  await dialog.locator('summary').click();
   list.relay.connected = false;
   await dialog.getByText(/未连接/).waitFor();
   assert.ok(await create.isDisabled());
@@ -236,6 +318,7 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   list.hosted[0].title = '更新后的标题';
   await dialog.getByText('更新后的标题',{exact:true}).waitFor();
   assert.ok(await create.isDisabled()); // Returning to the previous origin still needs an explicit choice.
+  await dialog.locator('summary').click();
   await dialog.getByRole('radio',{name:'IP 直连'}).check();
   assert.equal(await dialog.getByLabel('直连地址').inputValue(),'http://10.1.2.5:8888');
   await relay.check();
@@ -529,6 +612,7 @@ test('browser: an invitation deep link only prepares the selected session, witho
     if (action === 'list') return {origin:'',hosted:[],joined:[]};
   }});
   assert.equal(await dialog.getByLabel('共享标题').inputValue(),'first-chat');
+  assert.ok(await dialog.getByLabel('直连地址').isVisible());
   assert.equal(await dialog.getByLabel('直连地址').inputValue(),'');
   assert.equal(await dialog.getByRole('radio',{name:'自定义中继'}).count(),0);
   await button(dialog,'生成分享链接').click();

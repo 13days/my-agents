@@ -23,7 +23,7 @@
 [data-skin="paper"] .session-row:has(.item.active) { background:var(--selected); border-radius:8px; }
 [data-skin="paper"] :is(.btn,.agent-input,.panel-select-trigger:not(.composer-picker),#conversation-search-open,.finder-input [data-close]) { border:1.5px solid var(--paper-ink); border-radius:7px 9px 6px 8px; }
 [data-skin="paper"] :is(.btn.primary,.chat-send,#chat-send) { background:#ffe99c; color:var(--paper-ink); border:1.5px solid var(--paper-ink); box-shadow:2px 2px 0 var(--paper-ink); }
-[data-skin="paper"] :is(.machine-card,.channel-setup,.hf-card,.product-tile,.session-dialog,.conversation-finder) { border:2px solid var(--paper-ink); border-radius:12px 9px 14px 8px; background:var(--panel); box-shadow:var(--paper-shadow); }
+[data-skin="paper"] :is(.machine-card,.channel-setup,.hf-card,.product-tile,.session-dialog,.conversation-finder,.collaboration-dialog,.collaboration-review) { border:2px solid var(--paper-ink); border-radius:12px 9px 14px 8px; background:var(--panel); box-shadow:var(--paper-shadow); }
 [data-skin="paper"] .chat-launch-heading .launch-mark { color:var(--paper-ink); transform:rotate(-6deg); }
 [data-skin="paper"] .launch-mark circle:nth-of-type(1) { fill:#deecf5; }
 [data-skin="paper"] .launch-mark circle:nth-of-type(3) { fill:#efe4f7; }

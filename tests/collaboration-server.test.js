@@ -168,9 +168,9 @@ for (const mode of ['direct','relay']) test(`两套面板的浏览器在原会�
     const owner = await open(host, '/' + sessionId);
     assert.ok(await owner.getByRole('radio', { name:'只读' }).isChecked());
     await owner.getByRole('radio', { name:'协作', exact:true }).check();
+    if (await owner.getByLabel('直连地址').isHidden()) await owner.locator('summary').filter({hasText:'连接设置'}).click();
     if (relay) await owner.getByRole('radio', {name:'自定义中继', exact:true}).check();
     else await owner.getByLabel('直连地址').fill(host.base);
-    await owner.locator('summary').filter({hasText:'对方使用其他端口'}).click();
     await owner.getByLabel('对方的本机面板端口').fill(new URL(guest.base).port);
     await click(owner, '生成分享链接');
     const link = await owner.getByLabel('分享链接', {exact:true}).inputValue();

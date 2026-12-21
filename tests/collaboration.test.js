@@ -50,6 +50,12 @@ function fixture(t) {
 test('协作入口仅属于面板所有者，不给配对管理者，wire 不进目录', () => {
   const list = operations.filter(op => op.group === 'collaboration');
   assert.equal(list.length, 13);
+  const invite = list.find(op => op.name === 'collaboration.invite').inputSchema;
+  assert.ok(invite.required.includes('role'));
+  assert.deepEqual(invite.properties.role.enum, ['view','write']);
+  assert.match(invite.properties.role.description,/view.*只读.*write.*逐条确认/);
+  assert.equal(invite.properties.mode.default,'direct');
+  assert.equal(invite.properties.guestPort.default,4321);
   for (const name of ['relay-test','relay-save','relay-disable']) {
     const op = list.find(op => op.name === 'collaboration.' + name);
     assert.equal(op.method, 'POST');
