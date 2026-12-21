@@ -4,7 +4,6 @@
 // never a chat connection. Only the local owner API sees codes and talks to other panels.
 function createCollaboration({ api, tr, session, currentSession, sessionRows, newId, notify, copy,
   openGuest, leaveGuest, openOwner, renderShared, directoryChanged, toolbar, anchorPanelMenu, initialShare, takeShareFragment }) {
-  const nav = document.getElementById('collaboration-open');
   const dialog = node('dialog', 'collaboration-dialog');
   dialog.setAttribute('aria-labelledby', 'collaboration-title');
   document.body.append(dialog);
@@ -191,12 +190,9 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     if (!dialog.open && hasDirectory && count > pending) notify(label);
     hasDirectory = true;
     pending = count;
-    for (const el of [nav, document.getElementById('mobile-nav-open')]) {
-      if (count) el.dataset.pending = count;
-      else delete el.dataset.pending;
-    }
-    nav.title = count ? title() + ' · ' + label : title();
-    nav.ariaLabel = nav.title;
+    const listToggle = document.getElementById('libraryToggle');
+    if (count) listToggle.dataset.pending = count;
+    else delete listToggle.dataset.pending;
   }
   function showError(v, message) {
     v.review?.close();
@@ -293,7 +289,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       refresh();
     }
   }
-  function show({ target, share } = {}) {
+  function show({ target, share, fromLibrary } = {}) {
     clearView();
     const incoming = share !== undefined;
     const heading = node('h2', '', incoming ? tr('加入共享对话','Join a shared chat','共有の会話に参加') : title());
@@ -305,7 +301,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     error.role = 'alert';
     const content = node('div', 'collab-content');
     const scroll = group('collab-scroll', content);
-    const v = view = {target, share, incoming, status, error, content, scroll};
+    const v = view = {target, share, incoming, fromLibrary, status, error, content, scroll};
     content.classList.toggle('collab-incoming',incoming);
     dialog.append(header, status, error, scroll);
     if (!dialog.open) dialog.showModal();
@@ -941,7 +937,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     updateLibrary();
   }
   function updateLibrary() {
-    const signature = JSON.stringify([owned,guests]);
+    const signature = JSON.stringify([owned,guests,pending]);
     if (signature === librarySignature) return;
     librarySignature = signature;
     directoryChanged();
@@ -957,8 +953,8 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       open:()=>openOwner(item.sessionId),
     });
     const terms = keyword.trim().toLowerCase().split(/\s+/);
-    return {rows:rows.filter(row=>terms.every(t=>(row.title+' '+row.label).toLowerCase().includes(t))),
-      manage:()=>show({target:currentSession()})};
+    return {pending,filtered:!!keyword.trim(),rows:rows.filter(row=>terms.every(t=>(row.title+' '+row.label).toLowerCase().includes(t))),
+      manage:()=>show({target:currentSession(),fromLibrary:true})};
   }
   function syncJoined(v,joined) {
     const signature = JSON.stringify(joined);
@@ -1315,10 +1311,12 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     if (offline) chat.offline();
     else if (!row) refresh();
   }
-  nav.onclick = () => show({target:currentSession()});
   dialog.onkeydown = event => event.stopPropagation();
   function dismiss() {
+    // Directory updates can replace the original trigger while the dialog is open.
+    const restore = view?.fromLibrary;
     dialog.close();
+    if (restore) document.querySelector('#list [data-group-key="shared"] .library-group-edit')?.focus({preventScroll:true});
     clearView();
     schedule();
   }

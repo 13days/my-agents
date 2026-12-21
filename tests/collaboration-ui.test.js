@@ -308,7 +308,7 @@ test('管理窗口只负责选择，共享输入不因打开管理或刷新目�
   assert.equal(await dialog.count(),0);
   const editor = pane.getByLabel('协作消息');
   await editor.fill('下一条');
-  await page.locator('#collaboration-open').click();
+  await sharedGroup(page).locator('.library-group-edit').click();
   await dialog.getByLabel('你的名字').fill('Lin');
   list.hosted.push({...shared,id:'local',title:'另一条邀请',role:'view'});
   await dialog.getByText('另一条邀请').waitFor();
@@ -384,7 +384,7 @@ test('分享和加入在同一页，切换会话保留加入草稿，迟到的�
   assert.deepEqual(requests('join'),[]);
 });
 
-test('侧栏入口按当前对话预选，未打开会话也能直接选择', options, async t => {
+test('共享分组按当前对话预选，未打开会话也能直接选择', options, async t => {
   const {page,dialog,requests} = await fixture(t,{hash:'#collaboration'});
   await button(dialog,'加入').waitFor();
   assert.equal(await button(dialog,'生成分享链接').count(),0);
@@ -394,7 +394,7 @@ test('侧栏入口按当前对话预选，未打开会话也能直接选择', op
   await page.keyboard.press('Escape');
   await page.locator('[data-sid="first-chat"]').click();
   await page.locator('#chat-invite').waitFor();
-  await page.locator('#collaboration-open').click();
+  await sharedGroup(page).locator('.library-group-edit').click();
   assert.equal(await dialog.getByLabel('共享标题').inputValue(),'first-chat');
   assert.ok(await button(dialog,'加入').isVisible());
   assert.deepEqual(requests('invite'),[]);
@@ -511,8 +511,8 @@ test('browser: the owner reviews the exact original-AI input per request, approv
     if (action === 'decide') active.requests = active.requests.filter(r => r.id !== body.requestId);
     if (action === 'revoke') list.hosted = list.hosted.filter(m => m.id !== body.id);
   }});
-  const nav = page.locator('#collaboration-open');
-  await page.locator('#collaboration-open[data-pending="3"]').waitFor();
+  const nav = sharedGroup(page).locator('.library-group-edit');
+  await sharedGroup(page).locator('[data-pending="3"]').waitFor();
   await nav.press('Enter');
   const first = dialog.locator('article').filter({hasText:'待核对'});
   await first.getByText(check,{exact:true}).waitFor();
@@ -564,8 +564,8 @@ test('点开分享链接先展示真实来源，清理地址；刷新、关闭�
   await dialog.getByText(/分享链接无效/).waitFor();
   reply({origin});
   await page.keyboard.press('Escape');
-  await page.locator('#mobile-nav-open').tap();
-  await button(page,'分享').tap();
+  await page.locator('#libraryToggle').tap();
+  await button(sharedGroup(page),'管理共享').tap();
   assert.equal(await dialog.getByLabel('收到的分享链接',{exact:true}).inputValue(),'');
   assert.equal(new URL(page.url()).hash,'');
   assert.ok(!page.url().includes('bad-secret'));
@@ -935,7 +935,7 @@ test('browser: relay settings validate fresh credentials, test and save without 
   assert.equal(requests('relay-disable').length,0);
   assert.equal(await page.evaluate(value => [location.href,JSON.stringify(localStorage),JSON.stringify(sessionStorage),document.body.innerHTML].some(s => s.includes(value)),token),false);
   await page.keyboard.press('Escape');
-  await page.locator('#collaboration-open').click();
+  await sharedGroup(page).locator('.library-group-edit').click();
   await summary.click();
   assert.equal(await address.inputValue(),relayOrigin);
   assert.equal(await credential.inputValue(),'');
@@ -1042,7 +1042,10 @@ test('browser: phone join from navigation requires inspected address confirmatio
   }});
   await page.evaluate(() => { applyTheme('paper'); applyFontScale(150); });
   await page.locator('#mobile-nav-open').tap();
-  await button(page,'Share').tap();
+  assert.equal(await button(page.locator('#mobile-nav-drawer'),'Share').count(),0);
+  await page.keyboard.press('Escape');
+  await page.locator('#libraryToggle').tap();
+  await button(sharedGroup(page),'Manage sharing').tap();
   assert.ok(await page.locator('#mobile-nav-drawer').isHidden());
   await dialog.getByLabel('Received share link').fill(link);
   await dialog.getByLabel('Your name').fill('Lin');
@@ -1124,7 +1127,7 @@ test('browser: switching, delayed reads, failed delivery, offline events and clo
 
 test('browser: an open review disappears on remote revocation; idle panels stop polling frequently', options, async t => {
   const {page, dialog, list, requests} = await fixture(t,{hosted:[{...shared,sessionId:'first-chat',requests:[{id:'remove',state:'pending',text:'即将撤销'}]}]});
-  await page.locator('#collaboration-open').click();
+  await sharedGroup(page).locator('.library-group-edit').click();
   await button(dialog,'审核消息').click();
   await dialog.locator('.collaboration-review').waitFor();
   list.hosted[0].requests.push({id:'next',state:'pending',text:'另一条新消息'});
@@ -1149,7 +1152,7 @@ test('browser: successful submission updates the request status without replacin
     if (action === 'read') return lost ? {error:'peer offline'} : {...shared,messages:[],requests:sent ? [{id:sent.messageId,state:'accepted',text:sent.text}] : []};
     if (action === 'leave') { list.joined = []; return {ok:true,notified:false}; }
   }});
-  await page.locator('#collaboration-open').click();
+  await sharedGroup(page).locator('.library-group-edit').click();
   await button(dialog,'打开对话').click();
   const pane=sharedPane(page);
   const editor = pane.getByLabel('协作消息');
@@ -1197,4 +1200,28 @@ test('已加入的协作者可单独开启直发，取消不写入，切换不�
   assert.deepEqual(requests('decide'),[]);
   assert.equal(await button(dialog,'审核消息').count(),1);
   assert.equal(await button(dialog,'允许直发').count(),0);
+});
+
+
+test('分享退出主导航，空列表和按标签模式仍可从共享管理加入，待审数与会话数独立',options,async t=>{
+  const {page,dialog,list,requests}=await fixture(t);
+  await page.locator('[data-sid="first-chat"]').first().waitFor();
+  assert.equal(await page.locator('#collaboration-open').count(),0);
+  const group=sharedGroup(page);
+  for (const mode of ['list','tags']) {
+    await page.locator('[data-library-mode="'+mode+'"]').click();
+    await button(group,'管理共享').press('Enter');
+    await button(dialog,'加入').waitFor();
+    await page.keyboard.press('Escape');
+  }
+  list.hosted=[{...shared,sessionId:'first-chat',requests:[{state:'pending',id:'one',text:'one'},{state:'pending',id:'two',text:'two'}]}];
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await group.locator('[data-pending="2"]').waitFor();
+  await group.locator('.library-group-toggle').click();
+  list.hosted[0].requests=[];
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await group.locator('[data-pending]').waitFor({state:'detached'});
+  assert.equal(await group.locator('.library-group-toggle').getAttribute('aria-expanded'),'false');
+  assert.equal(await group.locator('small').first().textContent(),'1');
+  assert.deepEqual(requests('join'),[]);
 });

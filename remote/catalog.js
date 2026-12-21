@@ -166,7 +166,7 @@ group('panel', [
   ['export','GET','export','导出配置包','?scope','owner'], ['import','POST','import','导入配置包','完整的配置包','owner'],
 ]);
 group('collaboration', [
-  ['list','GET','collaboration/list','列出同集群各执行机的邀请、成员和待确认消息，以及本面板加入的会话。网页在「对话 → 共享」汇总，hosts 提供远端地址、中继状态和不可用标记','','owner'],
+  ['list','GET','collaboration/list','列出同集群各执行机的邀请、成员和待确认消息，以及本面板加入的会话。网页从「对话 → 共享 → …」管理邀请与申请，hosts 提供远端地址、中继状态和不可用标记','','owner'],
   ['relay-test','POST','collaboration/relay-test','测试自建中继认证，不保存','origin: wss://地址, token?（仅原地址可省，保密）','owner'],
   ['relay-save','POST','collaboration/relay-save','验证并在本机启用自建中继，不改变直连默认值','origin: wss://地址, token（保密，用 --data -）','owner'],
   ['relay-disable','POST','collaboration/relay-disable','撤销本机发出的全部中继分享，停用并删除本机中继配置','confirm: true','owner'],

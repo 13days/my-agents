@@ -454,10 +454,10 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
   // Guest grants are deliberately outside the editable folders, local session IDs and drag targets.
   function appendShared(fragment) {
     if (!sharing) return;
-    const {rows,manage} = sharing();
-    if (!rows.length) return;
+    const {rows,manage,pending,filtered} = sharing();
+    if (!rows.length && filtered && !pending) return;
     const key = 'shared';
-    expanded.add(key);
+    if (rows.length) expanded.add(key);
     const section = group({key,label:rt('共享','Shared','共有'),glyph:'collaboration',count:rows.length,
       onOpen:body=>appendRows(body,rows,key,entry=>{
         const row = document.createElement('div'), open = button(entry.title);
@@ -482,6 +482,23 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     more.className = 'library-group-edit';
     more.setAttribute('aria-haspopup','dialog');
     more.onclick = manage;
+    const toggle = section.querySelector('.library-group-toggle');
+    if (!rows.length) {
+      section.dataset.empty = 'true';
+      toggle.removeAttribute('aria-expanded');
+      toggle.setAttribute('aria-haspopup','dialog');
+      toggle.onclick = manage;
+      section.lastChild.hidden = true;
+    }
+    if (pending) {
+      const label = rt(`${pending} 项分享请求待确认`,`${pending} shared chat requests to review`,`共同作業の確認待ち：${pending} 件`);
+      const badge = document.createElement('span');
+      badge.className = 'shared-pending';
+      badge.dataset.pending = badge.textContent = String(pending);
+      badge.title = label;
+      more.setAttribute('aria-description',label);
+      toggle.querySelector('.library-group-name').after(badge);
+    }
     section.firstChild.append(more);
     fragment.append(section);
   }
@@ -489,6 +506,7 @@ function createSessionLibrary({ api, rt, icon, tags, changed, dragged, endDrag, 
     const buckets = new Map();
     const add = (id,item) => { if (!buckets.has(id)) buckets.set(id,[]); buckets.get(id).push(item); };
     if (mode === 'tags') {
+      appendShared(fragment);
       for (const item of items) {
         const labels = tags.forItem(item);
         if (!labels.length) add('',item);

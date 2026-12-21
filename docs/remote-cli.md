@@ -229,7 +229,7 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 14 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
 
-`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，网页批准协作时默认允许直接向原 AI 发指令。CLI 批准时显式指定 `--direct-send true` 才开启直发，省略保留逐条确认。只为可信成员开启直发，对方会使用你的工具权限和模型额度。网页在同一个「分享」窗口选择会话、生成链接、申请加入和管理成员。「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
+`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，网页批准协作时默认允许直接向原 AI 发指令。CLI 批准时显式指定 `--direct-send true` 才开启直发，省略保留逐条确认。只为可信成员开启直发，对方会使用你的工具权限和模型额度。网页从「对话 → 共享 → …」打开「分享」窗口，可选择会话、生成链接、申请加入和管理成员。「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
 
 **跨机分享**可以从同集群任一完整成员的所有者面板发起。先运行 `my-agents remote collaboration list`。本机地址和中继状态见 `origin`、`relay`，其他执行机见 `hosts[]`。对照会话的执行机选择 `machineId`。若 `unavailable:true`，先检查直连和两端版本，记录暂缺不表示已撤销。
 
@@ -239,7 +239,7 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 网页点开链接只显示「加入共享对话」。也可在「分享」中手动粘贴完整链接。受邀方确认申请后，在主栏点「复制核对码」，将 8 位身份核对码通过可信私聊发给邀请人。分享方在同集群任一面板的「分享 → 待你确认」中逐位比较，10 分钟内确认。网页无需填码。CLI 的 `approve --check` 需传这 8 位字符，保留前导零，不附分隔符。不要用它替代 `join` 的 `code`，也不要把邀请链接发到群聊或交给聊天机器人。
 
-批准后可从「对话 → 列表 → 共享」打开。网页把 `list` 中同一会话的多条 `hosted` 邀请合成一个入口，点击打开原会话。对 `joined` 只用成员 ID 调用 `read`，切走停止读取，收起分组保留当前对话。用 `send` 提交协作消息，用 `leave` 退出。逐条确认模式下，分享方在「分享 → 待你确认」中核对完整输入后决定是否批准，对应 `decide`。
+批准后可从「对话 → 共享」打开，列表和按标签视图都支持。网页把 `list` 中同一会话的多条 `hosted` 邀请合成一个入口，点击打开原会话。对 `joined` 只用成员 ID 调用 `read`，切走停止读取，收起分组保留当前对话。用 `send` 提交协作消息，用 `leave` 退出。逐条确认模式下，分享方在「分享 → 待你确认」中核对完整输入后决定是否批准，对应 `decide`。
 
 `invite` 返回 `link`、`code`、`id` 和 `expiresAt`。只把 `link` 私发给受邀人。链接默认打开受邀人电脑的本机面板。如端口不是 4321，生成时加 `--guest-port 5555`（`guestPort` 为 1–65535 的整数）。这不会改变原执行机或中继地址。访客可直接点开链接，也可在自己的面板上用下面的 CLI 流程，二选一即可。
 
