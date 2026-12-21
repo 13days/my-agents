@@ -12,7 +12,7 @@ const preferenceFields = {
 };
 const relayFields = { origin:{type:'string'}, token:{type:'string',writeOnly:true,minLength:32,maxLength:128} };
 const shareHost = {type:'string',description:'同集群的执行机器 ID，按 list.hosts 或 hosted[].machineId 指定，省略表示当前面板'};
-const shareInput = { type:'string', writeOnly:true, maxLength:1100, description:'完整分享链接，兼容旧版专用码' };
+const shareInput = { type:'string', writeOnly:true, maxLength:1100, description:'完整分享链接，兼容旧版专用码，不接受 8 位身份核对码' };
 const SCHEMAS = {
   'collaboration.relay-test': { type:'object', required:['origin'], properties:relayFields },
   'collaboration.relay-save': { type:'object', required:['origin','token'], properties:relayFields },
@@ -169,9 +169,9 @@ group('collaboration', [
   ['relay-save','POST','collaboration/relay-save','验证并在本机启用自建中继，不改变直连默认值','origin: wss://地址, token（保密，用 --data -）','owner'],
   ['relay-disable','POST','collaboration/relay-disable','撤销本机发出的全部中继分享，停用并删除本机中继配置','confirm: true','owner'],
   ['inspect','POST','collaboration/inspect','在本机解析分享链接，返回连接方式和实际地址供确认，不申请加入','code: 分享链接（保密，用 --data -）','owner'],
-  ['invite','POST','collaboration/invite','分享本机或同集群执行机托管的会话，原执行机签发十分钟单次链接 link 和兼容字段 code','machineId?, sessionId, title?, role: view|write, mode?: direct|relay, guestPort?: 对方本机面板端口, origin?: 私网 IPv4:端口，relay 必填已保存的 WSS 地址','owner'],
-  ['join','POST','collaboration/join','确认 inspect 显示的地址和访客名字后申请加入，双方另行核对短码','code: 分享链接（保密，用 --data -）, name（最多 24 字）, relayOrigin?（中继必填已核对的地址）','owner'],
-  ['approve','POST','collaboration/approve','核对后授权单会话访问七天','machineId?, id, check','owner'],
+  ['invite','POST','collaboration/invite','分享本机或同集群执行机托管的会话，原执行机签发十分钟单次链接 link 和兼容字段 code，只私发 link 给受邀人','machineId?, sessionId, title?, role: view|write, mode?: direct|relay, guestPort?: 对方本机面板端口, origin?: 私网 IPv4:端口，relay 必填已保存的 WSS 地址','owner'],
+  ['join','POST','collaboration/join','确认 inspect 显示的地址和访客名字后申请加入，将 8 位身份核对码私发给邀请人','code: 分享链接（保密，用 --data -）, name（最多 24 字）, relayOrigin?（中继必填已核对的地址）','owner'],
+  ['approve','POST','collaboration/approve','在申请后十分钟内核实受邀人私发的 8 位身份核对码，完全一致才授权单会话访问七天','machineId?, id, check','owner'],
   ['revoke','POST','collaboration/revoke','撤销本人签发的邀请或成员授权','machineId?, id','owner'],
   ['leave','POST','collaboration/leave','在本机移除协作并尝试通知所有者','id','owner'],
   ['read','GET','collaboration/read','读取已加入会话的授权状态、近期文字和本人发言状态，网页从「共享」打开，在对话主栏显示','?id','owner'],

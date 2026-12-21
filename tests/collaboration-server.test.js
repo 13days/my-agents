@@ -66,6 +66,17 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   return { dir, base, api, cli, collab, child };
 }
 
+// Exercise the copy action without putting an invitation on the OS clipboard.
+async function copyInvitation(dialog) {
+  const page = dialog.page();
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,
+    value:{writeText:async value=>{window.testLink=value;}}}));
+  await dialog.getByRole('button',{name:'复制分享链接',exact:true}).click();
+  await dialog.getByText('已复制分享链接',{exact:true}).waitFor();
+  assert.equal(await dialog.locator('textarea:visible').count(),0);
+  return page.evaluate(()=>{const result=window.testLink; delete window.testLink; return result;});
+}
+
 test('同集群从任意面板分享，入口退出后仍可核对、逐条审批及撤销', {timeout:75000}, async t => {
   const ids = ['start','executor','other'];
   const members = await Promise.all(ids.map(async id=>({id,label:id,url:'http://127.0.0.1:'+await freePort(),voter:true})));
@@ -102,7 +113,7 @@ test('同集群从任意面板分享，入口退出后仍可核对、逐条审�
       if(await address.isHidden()) await dialog.locator('summary').click();
       await address.fill(host.base);
       await create.click();
-      const link=await dialog.getByLabel('分享链接',{exact:true}).inputValue();
+      const link=await copyInvitation(dialog);
       assert.deepEqual(await guest.collab('inspect',{code:link}),{origin:host.base});
       await dialog.getByRole('button',{name:'撤销',exact:true}).click();
       await create.waitFor();
@@ -248,7 +259,7 @@ for (const mode of ['direct','relay']) test(`两套面板的浏览器在原会�
     else await owner.getByLabel('直连地址').fill(host.base);
     await owner.getByLabel('对方的本机面板端口').fill(new URL(guest.base).port);
     await click(owner, '生成分享链接');
-    const link = await owner.getByLabel('分享链接', {exact:true}).inputValue();
+    const link = await copyInvitation(owner);
     assert.ok(link.startsWith(guest.base + '/#share/ma-collab-v1.'));
     assert.ok(!relay || !link.includes(relay.token));
     const page = await browser.newPage({locale:'zh-CN'});

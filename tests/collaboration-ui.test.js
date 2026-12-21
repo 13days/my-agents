@@ -70,6 +70,121 @@ test('collaboration browser resources belong to the web snapshot and the page', 
 const sharedPane = page => page.locator('#render .shared-chat');
 const sharedGroup = page => page.locator('#list [data-group-key="shared"]');
 
+test('打开邀请时等待来源核验，慢响应不闪现粘贴框，失败后可以改用新链接',options,async t=>{
+  let resolve, started;
+  const slow=new Promise(done=>{resolve=done;});
+  const inspecting=new Promise(done=>{started=done;});
+  const {dialog,requests}=await fixture(t,{hash:'#share/'+code,handle({action}){
+    if(action==='inspect'){started();return slow;}
+  }});
+  await inspecting;
+  const field=dialog.getByLabel('收到的分享链接');
+  const hidden=await field.isHidden();
+  resolve({error:'邀请不可用'});
+  await dialog.getByText('邀请不可用',{exact:true}).waitFor();
+  assert.ok(hidden);
+  assert.ok(await field.isVisible());
+  assert.equal(await field.inputValue(),'');
+  assert.deepEqual(requests('join'),[]);
+});
+
+test('收到链接只展示本次邀请，核对码可以单独复制，批准后自动换成会话',options,async t=>{
+  let approved=false;
+  const {page,dialog,requests}=await fixture(t,{hash:'#share/'+code,hosted:[{...shared,id:'other',state:'pending',title:'另一项审批'}],
+    handle({action},list){
+      if(action==='inspect')return {origin};
+      if(action==='join'){ list.joined=[{...shared,state:'pending',title:''}];return {id:shared.id,check}; }
+      if(action==='read')return approved ? {...shared,messages:[{role:'assistant',text:'进入对话'}],requests:[]} : {...shared,state:'pending',title:''};
+    }});
+  await button(dialog,'确认加入').waitFor();
+  assert.equal(await dialog.locator('h2').innerText(),'加入共享对话');
+  assert.doesNotMatch(await dialog.innerText(),/邀请他人|连接设置|另一项审批|核对码 [0-9A-F]+/);
+  assert.ok(await dialog.getByText(origin,{exact:true}).isVisible());
+  await button(dialog,'确认加入').click();
+  const pane=sharedPane(page);
+  await pane.locator('.shared-wait').waitFor();
+  assert.match(await pane.innerText(),/私发给邀请人/);
+  assert.equal(await pane.locator('.collab-thread,textarea').count(),0);
+  await page.evaluate(()=>{document.execCommand=action=>{if(action==='copy')window.copied=document.activeElement.value;return true;};});
+  await button(pane,'复制核对码').click();
+  assert.equal(await page.evaluate(()=>window.copied),check);
+  assert.deepEqual(requests('approve'),[]);
+  assert.deepEqual(requests('send'),[]);
+  approved=true;
+  await pane.getByText('进入对话').waitFor();
+  assert.doesNotMatch(await pane.innerText(),new RegExp(check));
+  assert.equal(await pane.locator('.shared-bar,.shared-wait').count(),0);
+  await page.locator('#chat-toolbar .shared-access').click();
+  assert.equal(requests('leave').length,0);
+  await page.keyboard.press('Escape');
+  await page.locator('#newbtn').click();
+  assert.equal(await page.locator('.shared-access,.shared-permissions').count(),0);
+});
+
+test('分享管理优先列待办，生成链接后默认不暴露长串，核对码不能用来加入',options,async t=>{
+  const {page,dialog,requests}=await fixture(t,{hash:'#collaboration/first-chat',
+    hosted:[{...shared,sessionId:'other-chat',id:'other'},{...shared,sessionId:'first-chat',state:'pending'}],
+    handle({action,body},list){
+      if(action==='invite'){list.hosted.push({...body,id:'fresh',state:'invited'});return {id:'fresh',code,link,expiresAt:Date.now()+600000};}
+    }});
+  await button(dialog,'已核对，同意加入').waitFor();
+  assert.equal(await dialog.locator('article').first().locator('strong').textContent(),check);
+  assert.match(await dialog.locator('article').first().innerText(),/对方.*核对码/);
+  assert.ok(await dialog.evaluate(d=>d.querySelector('.collab-check').getBoundingClientRect().y<d.querySelector('.collab-invite').getBoundingClientRect().y));
+  await dialog.getByLabel('收到的分享链接').fill(check);
+  await button(dialog,'加入').click();
+  await dialog.getByText(/核对码不能.*加入/).waitFor();
+  assert.deepEqual(requests('inspect'),[]);
+  await button(dialog,'生成分享链接').click();
+  await button(dialog,'复制分享链接').waitFor();
+  assert.ok(await dialog.locator('textarea[readonly]').isHidden());
+  assert.ok(!(await dialog.innerText()).includes(code));
+  await page.evaluate(()=>{document.execCommand=()=>false;});
+  await button(dialog,'复制分享链接').click();
+  await dialog.locator('textarea[readonly]').waitFor();
+  assert.equal(await dialog.locator('textarea[readonly]').inputValue(),link);
+  assert.deepEqual(requests('approve'),[]);
+  assert.deepEqual(requests('join'),[]);
+});
+
+test('等待核对期间复制失败可手选，刷新状态不丢失已选的短码',options,async t=>{
+  const {page,requests}=await fixture(t,{joined:[{...shared,state:'pending'}],handle({action}){
+    if(action==='read')return {...shared,state:'pending',expiresAt:shared.expiresAt,messages:[],requests:[]};
+  }});
+  await page.evaluate(()=>{document.execCommand=()=>false;});
+  await sharedGroup(page).locator('.shared-item').click();
+  const pane=sharedPane(page);
+  await button(pane,'复制核对码').click();
+  await pane.locator('button').filter({hasText:'请手动复制'}).waitFor();
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await pane.locator('.collab-check strong').waitFor();
+  assert.equal(await page.evaluate(()=>getSelection().toString()),check);
+  assert.equal(await pane.locator('.collab-check strong span').count(),2);
+  assert.ok(await pane.locator('.shared-wait time').isVisible());
+  assert.deepEqual(requests('join'),[]);
+  assert.deepEqual(requests('send'),[]);
+});
+
+test('分屏左栏的共享权限在可视范围内，点击权限不离开会话',options,async t=>{
+  const {page,requests}=await fixture(t,{joined:[shared],handle({action}){
+    if(action==='read')return {...shared,messages:[],requests:[]};
+  }});
+  await sharedGroup(page).locator('.shared-item').click();
+  await page.locator('#split-open').click();
+  await page.locator('.split-results button').filter({hasText:'other-chat'}).click();
+  await page.frameLocator('iframe.split-frame').locator('#chat-messages').waitFor();
+  await page.setViewportSize({width:320,height:660});
+  await page.evaluate(()=>applyFontScale(150));
+  await page.locator('.shared-access').click();
+  const pop=page.locator('.shared-permissions');
+  await pop.waitFor();
+  const box=await pop.boundingBox();
+  assert.ok(box.x>=0 && box.x+box.width<=320);
+  assert.deepEqual(requests('leave'),[]);
+  await page.keyboard.press('Escape');
+  await pop.waitFor({state:'hidden'});
+});
+
 test('共享分组位于文件夹下方，已加入的会话在主栏安全排版，切走即停止读取',options,async t=>{
   const markdown='### 小结\n\n**第一步**，运行 `example`\n\n```diff\n+ ready\n```\n\n'+injected+'\n\n![pic](/assets/test.png)\n\n```mermaid\nflowchart TD\n```';
   const {page,dialog,requests}=await fixture(t,{joined:[{...shared,role:'view'}],
@@ -211,9 +326,9 @@ test('取消预览后可重新粘贴链接，加入后在主栏核对短码',opt
     if(action==='read')return {...shared,state:'pending'};
   }});
   await button(dialog,'确认加入').waitFor();
-  assert.equal(await dialog.locator('h2').innerText(),'分享');
+  assert.equal(await dialog.locator('h2').innerText(),'加入共享对话');
   assert.equal(await button(dialog,'返回').count(),0);
-  assert.ok(await dialog.getByText('邀请他人',{exact:true}).isVisible());
+  assert.ok(await dialog.getByText('邀请他人',{exact:true}).isHidden());
   const form=dialog.locator('.collab-join');
   await button(form,'取消').click();
   assert.deepEqual(requests('join'),[]);
@@ -740,6 +855,8 @@ test('browser: invite from session menu, no network changes, manual copy over HT
   await dialog.getByText(newOrigin,{exact:true}).waitFor();
   assert.ok(await dialog.evaluate(n => n.querySelector('.collab-scroll').scrollWidth <= n.clientWidth+1));
   await create.click();
+  await button(dialog,'复制分享链接').click();
+  await dialog.getByText(/手动复制/).waitFor();
   assert.equal(await dialog.locator('textarea[readonly]').inputValue(),link);
   assert.deepEqual(requests('invite')[1],{sessionId:'other-chat',title:'[分屏] 新标题',role:'view',mode:'relay',origin:newOrigin});
   assert.equal(await page.evaluate(value => JSON.stringify(localStorage).includes(value), code),false);

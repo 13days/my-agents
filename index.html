@@ -520,6 +520,8 @@ const ICONS = {im: '<path d="M7 12h10M12 7v10M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4
 ICONS.appearance = '<path d="M8 3.5a4 4 0 0 0 8 0l6 3.3-2.3 5-2.4-1.2v9a1 1 0 0 1-1 1H7.7a1 1 0 0 1-1-1v-9l-2.4 1.2-2.3-5Z"/>';
 ICONS.search = '<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>';
 ICONS.split = '<rect x="2.5" y="4" width="7.5" height="16" rx="2"/><rect x="14" y="4" width="7.5" height="16" rx="2"/>';
+ICONS.copy = '<rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M15.5 5v-.5a2 2 0 0 0-2-2h-9a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2H5"/>';
+ICONS.verified = '<path d="M12 2.5c2.5 1.9 5.2 3 8 3.5v5c0 5.3-4.3 9-8 10.5C8.3 20 4 16.3 4 11V6c2.8-.5 5.5-1.6 8-3.5Z"/><path d="m8.6 11.9 2.2 2.2 4.8-5"/>';
 ICONS.collaboration = '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 5 0 0 1 13 0v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 .7 3.5 2.4 3.5 4.5v1"/>';
 ICONS.heartflow = '<path d="M10 4c.8 6 2 7.2 8 8-6 .8-7.2 2-8 8-.8-6-2-7.2-8-8 6-.8 7.2-2 8-8ZM19 2v5m-2.5-2.5h5"/>';
 ICONS.attachmentImage = '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.4"/><path d="m4 17 5-5 4 4 3-3 5 5"/>';
@@ -4867,7 +4869,7 @@ document.addEventListener('click', e => {
   const select = label.control; if (select?.tagName === 'SELECT' && panelSelects.has(select)) { e.preventDefault(); select.parentElement.querySelector('.panel-select-trigger').focus(); }
 });
 function closePanelMenus(e) {
-  document.querySelectorAll('.panel-select-menu:popover-open, .library-folder-menu:popover-open').forEach(menu => {
+  document.querySelectorAll('.panel-select-menu:popover-open, .library-folder-menu:popover-open, .shared-permissions:popover-open').forEach(menu => {
     if (e?.type === 'scroll') {
       if (menu.contains(e.target)) return;
       // Focusing an offscreen trigger can queue a scroll before open() measures it.
@@ -8443,7 +8445,7 @@ function inviteSession(id, row) {
 $('#chat-toolbar').addEventListener('click', e => { if (e.target.closest('#chat-invite')) inviteSession(chatView.sessionId); });
 const collaboration = splitFrame ? parent.collaborationView : (window.collaborationView = createCollaboration({
   api, tr:rt, session:collaborationSession, newId:ConversationState.createChatId, notify:toast,
-  openGuest:openSharedChat, leaveGuest:openNewChat,
+  openGuest:openSharedChat, leaveGuest:openNewChat, toolbar:$('#chat-toolbar'), anchorPanelMenu,
   openOwner:id=>{ if (!splitWorkspace?.focusSession(id)) openItem(id); },
   renderShared:text=>md(text,'','','',true),
   directoryChanged:()=>{ if (state.type === 'sessions' && !$('#list [role="status"]')) renderList(); },
