@@ -518,7 +518,7 @@ test('browser: the owner reviews the exact original-AI input per request, approv
   await first.getByText(check,{exact:true}).waitFor();
   await button(first,'已核对，同意加入').click();
   await first.waitFor({state:'hidden'});
-  assert.deepEqual(requests('approve'),[{id:'member-1',check}]);
+  assert.deepEqual(requests('approve'),[{id:'member-1',check,directSend:true}]);
   await button(dialog,'审核消息').first().waitFor();
   assert.equal(await button(dialog,'审核消息').count(),2);
   await button(dialog,'审核消息').first().press('Enter');
@@ -631,7 +631,7 @@ test('集群会话原位分享，签发、核对、发言和撤销始终指向�
   assert.deepEqual(requests('invite'),[{machineId,sessionId:'remote-chat',role:'write',title:'remote-chat',origin:remote}]);
   list.hosted[0]={...list.hosted[0],state:'pending',check,name:'Lin'};
   await button(dialog,'已核对，同意加入').tap();
-  assert.deepEqual(requests('approve'),[{machineId,id:'remote',check}]);
+  assert.deepEqual(requests('approve'),[{machineId,id:'remote',check,directSend:true}]);
   await dialog.getByRole('button',{name:/选择会话/}).tap();
   await dialog.getByRole('option',{name:'first-chat',exact:true}).tap();
   await button(dialog,'生成分享链接').waitFor();
@@ -1178,4 +1178,23 @@ test('browser: an invitation deep link only prepares the selected session, witho
   assert.deepEqual(requests('invite'),[]);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.collaboration-dialog').textContent(),'');
+});
+
+test('已加入的协作者可单独开启直发，取消不写入，切换不自动批准旧请求',options,async t=>{
+  const machineId='peer', hosted=[{...shared,machineId,requests:[{id:'old',state:'pending',text:'old message'}]},
+    {...shared,id:'reader',role:'view',name:'Reader'}];
+  const {dialog,requests}=await fixture(t,{hash:'#collaboration',width:375,touch:true,hosted,hosts:[{machineId,label:'Peer',origin}],
+    handle({action,body}){if(action==='delivery')hosted[0].directSend=body.directSend;}});
+  const allow=button(dialog,'允许直发');
+  await allow.tap();
+  await dialog.getByText(/使用你的工具权限和模型额度/).waitFor();
+  await button(dialog,'取消').tap();
+  assert.deepEqual(requests('delivery'),[]);
+  await allow.tap();
+  await button(dialog,'确认开启直发').tap();
+  await button(dialog,'改为逐条确认').waitFor();
+  assert.deepEqual(requests('delivery'),[{id:shared.id,machineId,check,directSend:true}]);
+  assert.deepEqual(requests('decide'),[]);
+  assert.equal(await button(dialog,'审核消息').count(),1);
+  assert.equal(await button(dialog,'允许直发').count(),0);
 });

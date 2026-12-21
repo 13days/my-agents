@@ -142,6 +142,11 @@ test('同集群从任意面板分享，入口退出后仍可核对、逐条审�
   await eventually(async()=> (await guest.collab('read?id='+id)).messages.some(m=>m.role==='assistant' && m.text.includes(text)));
   assert.equal(fs.readFileSync(path.join(host.dir,'inputs'),'utf8').trim().split('\n').length,2);
   assert.ok(!fs.existsSync(path.join(other.dir,'inputs')));
+  await other.cli('collaboration','delivery','--machine-id',machineId,'--id',id,'--check',check,'--direct-send','true');
+  assert.equal((await guest.collab('read?id='+id)).directSend,true);
+  await guest.collab('send',{id,text:'immediate',messageId:'new-direct'});
+  await eventually(async()=> (await guest.collab('read?id='+id)).messages.some(m=>m.role==='assistant' && m.text.includes('immediate')));
+  assert.equal(fs.readFileSync(path.join(host.dir,'inputs'),'utf8').trim().split('\n').length,3);
   await other.collab('revoke',{machineId,id});
   assert.equal((await guest.collab('read?id='+id)).state,'revoked');
   assert.equal((await other.collab('list')).hosted.length,0);
@@ -223,7 +228,7 @@ test('通过 CLI 配置和验证独立 WSS 中继，来宾无需凭据，仅显�
   assert.equal((await guest.collab('leave',{ id })).notified, false);
 });
 
-for (const mode of ['direct','relay']) test(`两套面板的浏览器在原会话内完成邀请、核对、逐条审批、查看回复和撤销（${mode}）`,
+for (const mode of ['direct','relay']) test(`两套面板的浏览器在原会话内完成邀请、核对、直发、切回逐条审批、查看回复和撤销（${mode}）`,
   { skip:!process.env.CHAT_WINDOW_CHROME, timeout:90000 }, async t => {
     const relay = mode === 'relay' && await require('./fixtures/collaboration-relay').relayFixture(t);
     const host = await panel(t, relay?.cert), guest = await panel(t, relay?.cert);
@@ -295,16 +300,24 @@ for (const mode of ['direct','relay']) test(`两套面板的浏览器在原会�
     assert.equal(await main.locator('.collab-thread').count(), 0);
     await click(owner, '已核对，同意加入');
     await main.locator('.collab-message.assistant').filter({ hasText:'first turn' }).waitFor();
-    const text = '第二轮协作';
+    assert.equal((await host.collab('list')).hosted[0].directSend,true);
+    await main.getByLabel('协作消息').fill('direct turn');
+    await click(main,'发送');
+    await main.locator('.collab-message.assistant').filter({hasText:'direct turn'}).waitFor();
+    assert.equal(await main.locator('.collab-request').count(),0);
+    assert.equal(await owner.getByRole('button',{name:'审核消息'}).count(),0);
+    await click(owner,'改为逐条确认');
+    await main.getByRole('button',{name:'提交给主人'}).waitFor();
+    const text = '第三轮协作';
     await main.getByLabel('协作消息').fill(text);
     await click(main, '提交给主人');
     await click(owner, '审核消息');
     assert.equal(await owner.locator('.collaboration-review pre').textContent(), `[协作者 访客 · ${check}]\n${text}`);
     const count = () => fs.readFileSync(path.join(host.dir,'inputs'),'utf8').trim().split('\n').length;
-    assert.equal(count(), 1);
+    assert.equal(count(), 2);
     await click(owner, '确认交给原 AI');
     await main.locator('.collab-message.assistant').filter({ hasText:text }).waitFor();
-    assert.equal(count(), 2);
+    assert.equal(count(), 3);
     assert.ok(!fs.existsSync(path.join(guest.dir,'inputs')));
     await click(owner, '撤销');
     await main.getByText('已撤销或过期', { exact:true }).waitFor();

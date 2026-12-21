@@ -12,6 +12,7 @@ const preferenceFields = {
 };
 const relayFields = { origin:{type:'string'}, token:{type:'string',writeOnly:true,minLength:32,maxLength:128} };
 const shareHost = {type:'string',description:'同集群的执行机器 ID，按 list.hosts 或 hosted[].machineId 指定，省略表示当前面板'};
+const directSend = {type:'boolean',description:'仅 write 成员。true 允许今后的消息直接使用分享方的原会话工具权限和额度，false 逐条确认。不会处理已提交的消息'};
 const shareInput = { type:'string', writeOnly:true, maxLength:1100, description:'完整分享链接，兼容旧版专用码，不接受 8 位身份核对码' };
 const SCHEMAS = {
   'collaboration.relay-test': { type:'object', required:['origin'], properties:relayFields },
@@ -19,14 +20,15 @@ const SCHEMAS = {
   'collaboration.relay-disable': { type:'object', required:['confirm'], properties:{confirm:{type:'boolean',const:true}} },
   'collaboration.invite': { type:'object', required:['sessionId','role'], properties:{
     machineId:shareHost, sessionId:{type:'string'}, title:{type:'string',maxLength:100}, origin:{type:'string'},
-    role:{type:'string',enum:['view','write'],description:'view 只读，write 允许提出消息，由分享方逐条确认后交给原 AI'},
+    role:{type:'string',enum:['view','write'],description:'view 只读，write 允许发言，由分享方批准加入时选择直发或逐条确认'},
     mode:{type:'string',enum:['direct','relay'],default:'direct'},
     guestPort:{type:'integer',minimum:1,maximum:65535,default:4321,description:'受邀人本机的面板端口，仅用于生成链接'},
   } },
   'collaboration.inspect': { type:'object', required:['code'], properties:{code:shareInput} },
   'collaboration.join': { type:'object', required:['code','name'], properties:{code:shareInput,name:{type:'string',maxLength:24},relayOrigin:{type:'string'}} },
   'collaboration.revoke': { type:'object', required:['id'], properties:{machineId:shareHost,id:{type:'string'}} },
-  'collaboration.approve': { type:'object', required:['id','check'], properties:{machineId:shareHost,id:{type:'string'},check:{type:'string'}} },
+  'collaboration.approve': { type:'object', required:['id','check'], properties:{machineId:shareHost,id:{type:'string'},check:{type:'string'},directSend} },
+  'collaboration.delivery': { type:'object', required:['id','check','directSend'], properties:{machineId:shareHost,id:{type:'string'},check:{type:'string'},directSend} },
   'collaboration.send': { type:'object', required:['id','messageId','text'], properties:{
     id:{type:'string'}, messageId:{type:'string'}, text:{type:'string',maxLength:4000},
   } },
@@ -171,11 +173,12 @@ group('collaboration', [
   ['inspect','POST','collaboration/inspect','在本机解析分享链接，返回连接方式和实际地址供确认，不申请加入','code: 分享链接（保密，用 --data -）','owner'],
   ['invite','POST','collaboration/invite','分享本机或同集群执行机托管的会话，原执行机签发十分钟单次链接 link 和兼容字段 code，只私发 link 给受邀人','machineId?, sessionId, title?, role: view|write, mode?: direct|relay, guestPort?: 对方本机面板端口, origin?: 私网 IPv4:端口，relay 必填已保存的 WSS 地址','owner'],
   ['join','POST','collaboration/join','确认 inspect 显示的地址和访客名字后申请加入，将 8 位身份核对码私发给邀请人','code: 分享链接（保密，用 --data -）, name（最多 24 字）, relayOrigin?（中继必填已核对的地址）','owner'],
-  ['approve','POST','collaboration/approve','在申请后十分钟内核实受邀人私发的 8 位身份核对码，完全一致才授权单会话访问七天','machineId?, id, check','owner'],
+  ['approve','POST','collaboration/approve','在申请后十分钟内核实受邀人私发的 8 位身份核对码，完全一致才授权单会话访问七天。网页协作默认直发，CLI 省略 directSend 时逐条确认','machineId?, id, check, directSend?: boolean','owner'],
+  ['delivery','POST','collaboration/delivery','切换已加入协作者的直发权限，仅影响新消息。开启后无需逐条审批，使用原会话的工具权限和模型额度','machineId?, id, check, directSend: boolean','owner'],
   ['revoke','POST','collaboration/revoke','撤销本人签发的邀请或成员授权','machineId?, id','owner'],
   ['leave','POST','collaboration/leave','在本机移除协作并尝试通知所有者','id','owner'],
   ['read','GET','collaboration/read','读取已加入会话的授权状态、近期文字和本人发言状态，网页从「共享」打开，在对话主栏显示','?id','owner'],
-  ['send','POST','collaboration/send','提出协作消息，等待所有者逐条确认；结果未知不要换号重发','id, text（最多 4000 字）, messageId（稳定标识）','owner'],
+  ['send','POST','collaboration/send','按成员授权直接交给原 AI 或待所有者确认。结果未知不要换号重发','id, text（最多 4000 字）, messageId（稳定标识）','owner'],
   ['decide','POST','collaboration/decide','核对协作者身份和完整输入后逐条批准或拒绝发言，批准后使用原会话权限和模型额度','machineId?, id, requestId, accept: boolean','owner'],
 ]);
 group('access', [

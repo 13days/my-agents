@@ -49,12 +49,16 @@ function fixture(t) {
 
 test('协作入口仅属于面板所有者，不给配对管理者，wire 不进目录', () => {
   const list = operations.filter(op => op.group === 'collaboration');
-  assert.equal(list.length, 13);
+  assert.equal(list.length, 14);
   const invite = list.find(op => op.name === 'collaboration.invite').inputSchema;
   assert.ok(invite.required.includes('role'));
   assert.deepEqual(invite.properties.role.enum, ['view','write']);
   assert.match(invite.properties.role.description,/view.*只读.*write.*逐条确认/);
   assert.equal(invite.properties.mode.default,'direct');
+  const policy = list.find(op => op.name === 'collaboration.delivery');
+  assert.equal(policy.method,'POST');
+  assert.deepEqual(policy.inputSchema.required,['id','check','directSend']);
+  assert.equal(policy.inputSchema.properties.directSend.type,'boolean');
   assert.equal(invite.properties.guestPort.default,4321);
   for (const name of ['relay-test','relay-save','relay-disable']) {
     const op = list.find(op => op.name === 'collaboration.' + name);
@@ -277,4 +281,71 @@ test('过期邀请、待确认和已加入者不能再读写，离开同步注�
     } else await g.guest.leave(pair);
     assert.deepEqual((await g.owner.list()).hosted, []);
   }
+});
+
+test('直发只在核对授权后可用，并发与重启去重，不能用访客字段升级权限', async t => {
+  const f=fixture(t), {id,check}=await f.pair();
+  const input={id,messageId,text};
+  await assert.rejects(f.guest.send(input),{status:403});
+  assert.throws(()=>f.owner.approve({id,check,directSend:'true'}));
+  f.owner.approve({id,check,directSend:true});
+  assert.equal((await f.guest.read({id})).directSend,true);
+  await Promise.all([f.guest.send(input),f.guest.send(input)]);
+  assert.equal(f.sent.length,1);
+  assert.equal(f.sent[0][1].prompt,'[协作者 小北 · '+check+']\n'+text);
+  assert.deepEqual(f.owner.list().hosted[0].requests,[]);
+  f.restart();
+  assert.equal((await f.guest.send(input)).state,'accepted');
+  await assert.rejects(f.guest.send({...input,text:'different'}),{status:409});
+  await assert.rejects(f.owner.decide({id,requestId:messageId,accept:true}));
+  assert.equal(f.sent.length,1);
+  f.advance(7*86400000);
+  await assert.rejects(f.guest.send({...input,messageId:'request-expired'}));
+  assert.equal(f.sent.length,1);
+});
+
+test('切换直发仅作用于新消息，读者无权升级，停止直发使准备中的消息失效',async t=>{
+  const f=fixture(t), {id,check}=await f.pair();
+  const enable={id,check,directSend:true};
+  assert.throws(()=>f.owner.delivery(enable));
+  f.owner.approve({id,check});
+  assert.throws(()=>f.owner.delivery({...enable,check:'bad'}));
+  const member=JSON.parse(fs.readFileSync(path.join(f.dir,'guest','collaboration.json'))).joined[0];
+  assert.equal((await f.transport.send(member,{op:'delivery',...enable})).status,400);
+  await f.transport.send(member,{op:'send',directSend:true,messageId,text});
+  assert.equal(f.sent.length,0);
+  f.owner.delivery(enable);
+  assert.equal((await f.guest.read({id})).directSend,true);
+  await f.guest.send({id,text,messageId});
+  assert.equal(f.sent.length,0);
+  let release;
+  f.sessions.submit=async(target,input,validate)=>{await new Promise(r=>{release=r;});validate();f.sent.push(input);};
+  const send=f.guest.send({id,text,messageId:'request-next'});
+  f.owner.delivery({...enable,directSend:false});
+  f.owner.delivery(enable);
+  release();
+  await assert.rejects(send);
+  assert.equal(f.sent.length,0);
+  assert.deepEqual((await f.guest.read({id})).requests.map(r=>r.state),['pending','rejected']);
+  const v=fixture(t),view=await v.pair('view');
+  assert.throws(()=>v.owner.approve({...view,directSend:true}));
+  v.owner.approve(view);
+  assert.throws(()=>v.owner.delivery({...view,directSend:true}));
+});
+
+test('直发丢回执和撤权均不补投，也不复活已撤销成员',async t=>{
+  const f=fixture(t), {id,check}=await f.pair();
+  f.owner.approve({id,check,directSend:true});
+  let count=0;
+  f.sessions.submit=async()=>{count++;throw Error('lost');};
+  await assert.rejects(f.guest.send({id,text,messageId}),{delivery:'unknown'});
+  f.restart();
+  await assert.rejects(f.guest.send({id,text,messageId}),{delivery:'unknown'});
+  assert.equal(count,1);
+  assert.equal((await f.guest.read({id})).requests[0].state,'unknown');
+  f.sessions.accepted=()=>true;
+  assert.equal((await f.guest.read({id})).requests[0].state,'accepted');
+  f.sessions.submit=async(target,input,validate)=>{f.owner.revoke({id});validate();};
+  await assert.rejects(f.guest.send({id,text,messageId:'request-revoke'}));
+  assert.deepEqual(f.owner.list().hosted,[]);
 });

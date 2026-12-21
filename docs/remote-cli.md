@@ -227,19 +227,19 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 ## 分享：两套面板协作同一个会话
 
-双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 13 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
+双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 14 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
 
-`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，访客发言仍须分享方逐条确认。网页在同一个「分享」窗口选择会话、生成链接、申请加入和管理成员。「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
+`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，网页批准协作时默认允许直接向原 AI 发指令。CLI 批准时显式指定 `--direct-send true` 才开启直发，省略保留逐条确认。只为可信成员开启直发，对方会使用你的工具权限和模型额度。网页在同一个「分享」窗口选择会话、生成链接、申请加入和管理成员。「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
 
 **跨机分享**可以从同集群任一完整成员的所有者面板发起。先运行 `my-agents remote collaboration list`。本机地址和中继状态见 `origin`、`relay`，其他执行机见 `hosts[]`。对照会话的执行机选择 `machineId`。若 `unavailable:true`，先检查直连和两端版本，记录暂缺不表示已撤销。
 
 - `invite` 加 `--machine-id MACHINE_ID` 指定原执行机。`--origin` 填访客可达的执行机地址，或配合 `--mode relay` 填该机已保存的中继地址。配置中继仍需登录执行机。
-- `approve`、`decide`、`revoke` 按本次 `list` 的 `hosted[].machineId` 传同一个参数。本机记录省略该字段。换面板后重新读列表。四个命令省略参数都在当前面板处理。
+- `approve`、`delivery`、`decide`、`revoke` 按本次 `list` 的 `hosted[].machineId` 传同一个参数。本机记录省略该字段。换面板后重新读列表。五个命令省略参数都在当前面板处理。
 - `joined` 仅含本机加入的会话，访客继续在加入时的面板操作。签发或审批结果未知时先查执行机的记录，避免重新提交。
 
 网页点开链接只显示「加入共享对话」。也可在「分享」中手动粘贴完整链接。受邀方确认申请后，在主栏点「复制核对码」，将 8 位身份核对码通过可信私聊发给邀请人。分享方在同集群任一面板的「分享 → 待你确认」中逐位比较，10 分钟内确认。网页无需填码。CLI 的 `approve --check` 需传这 8 位字符，保留前导零，不附分隔符。不要用它替代 `join` 的 `code`，也不要把邀请链接发到群聊或交给聊天机器人。
 
-批准后可从「对话 → 列表 → 共享」打开。网页把 `list` 中同一会话的多条 `hosted` 邀请合成一个入口，点击打开原会话。对 `joined` 只用成员 ID 调用 `read`，切走停止读取，收起分组保留当前对话。用 `send` 提交协作消息，用 `leave` 退出。分享方在「分享 → 待你确认」中核对完整输入后决定是否批准，对应 `decide`。
+批准后可从「对话 → 列表 → 共享」打开。网页把 `list` 中同一会话的多条 `hosted` 邀请合成一个入口，点击打开原会话。对 `joined` 只用成员 ID 调用 `read`，切走停止读取，收起分组保留当前对话。用 `send` 提交协作消息，用 `leave` 退出。逐条确认模式下，分享方在「分享 → 待你确认」中核对完整输入后决定是否批准，对应 `decide`。
 
 `invite` 返回 `link`、`code`、`id` 和 `expiresAt`。只把 `link` 私发给受邀人。链接默认打开受邀人电脑的本机面板。如端口不是 4321，生成时加 `--guest-port 5555`（`guestPort` 为 1–65535 的整数）。这不会改变原执行机或中继地址。访客可直接点开链接，也可在自己的面板上用下面的 CLI 流程，二选一即可。
 
@@ -257,11 +257,11 @@ my-agents remote collaboration inspect --data -       # {"code":"完整分享链
 my-agents remote collaboration join --data -          # {"code":"完整分享链接","name":"显示名","relayOrigin":"wss://relay.example.com"}
 ```
 
-只在决定停用时执行 `my-agents remote collaboration relay-disable --confirm true`，这同时撤销本机发出的全部中继邀请和成员并移除接入配置，直连和本人加入的协作保留。中继离线不表示授权已撤销。两种方式后续核对、逐条审批与撤销相同。以下为直连邀请及通用步骤。
+只在决定停用时执行 `my-agents remote collaboration relay-disable --confirm true`，这同时撤销本机发出的全部中继邀请和成员并移除接入配置，直连和本人加入的协作保留。中继离线不表示授权已撤销。两种方式的身份核对、投递方式切换与撤销相同。以下为直连邀请及通用步骤。
 
 ```sh
-# 主人从同集群另一面板操作。执行机就在本机时，省略以下四条主人命令的 --machine-id MACHINE_ID。
-# 只读用 view，允许提出文字用 write。
+# 主人从同集群另一面板操作。执行机就在本机时，省略以下主人命令的 --machine-id MACHINE_ID。
+# 只读用 view，允许发言用 write。
 my-agents remote collaboration invite --machine-id MACHINE_ID --session-id SESSION_ID --role write --title '讨论' --origin 192.168.1.10:4321
 my-agents remote collaboration list
 
@@ -271,13 +271,16 @@ my-agents remote collaboration inspect --data -  # {"code":"完整分享链接"}
 my-agents remote collaboration join --data -     # {"code":"完整分享链接","name":"显示名"}
 
 # 主人：list 查看申请，另行核对双方的 8 位字符串，保留前导零。
-my-agents remote collaboration approve --machine-id MACHINE_ID --id ID --check CHECK
+my-agents remote collaboration approve --machine-id MACHINE_ID --id ID --check CHECK --direct-send true
+
+# 可选。对已加入的 write 成员开启直发。改为 false 可恢复逐条确认。
+my-agents remote collaboration delivery --machine-id MACHINE_ID --id ID --check CHECK --direct-send true
 
 # 访客：查看近期文字和本人提议状态，按条生成并保留唯一的 messageId。
 my-agents remote collaboration read --id ID
 my-agents remote collaboration send --id ID --message-id MESSAGE_ID --text '请补充一段说明'
 
-# 主人：list 核实会话、协作者、核对码及完整正文后逐条批准或拒绝。
+# 仅待审消息需要此步。主人用 list 核实会话、协作者、核对码及完整正文后逐条批准或拒绝。
 my-agents remote collaboration decide --machine-id MACHINE_ID --id ID --request-id REQUEST_ID --accept true
 
 # 结束协作时二选一：主人撤销，或访客离开。
@@ -285,7 +288,7 @@ my-agents remote collaboration revoke --machine-id MACHINE_ID --id ID
 my-agents remote collaboration leave --id ID
 ```
 
-一次性分享链接 10 分钟有效，申请另有 10 分钟核对期，批准后有效 7 天。不要将链接或旧码写入命令历史、日志或聊天机器人。申请回执未知时先用 `list` 核实，不要自动重试。`send` 只提交待审文字（最多 4000 字，`messageId` 为 8–100 位字母、数字、下划线或短横线）。`decide` 的 `REQUEST_ID` 取自 `list` 的 `hosted[].requests[].id`，`--accept false` 表示拒绝。批准后，原 AI 收到 `[协作者 名字 · 核对码]` 加换行和正文，沿用主人的工具权限、额度和既有上下文。结果未知先核对原会话和 `read`，不要换号补投。`leave` 返回 `notified:false` 时仅已在本机离开，需通知主人撤销。见[共享范围和限制](user-guide.md#和另一个-my-agents-用户协作同一条会话)。
+一次性分享链接 10 分钟有效，申请另有 10 分钟核对期，批准后有效 7 天。不要将链接或旧码写入命令历史、日志或聊天机器人。申请回执未知时先用 `list` 核实，不要自动重试。`list` 中的 `hosted[].directSend` 及访客最新的 `read` 表示直发状态。切换只影响新消息，旧待审项仍用 `decide` 处理。只读成员不能开启直发。`send` 按执行机授权直送原 AI 或返回待审状态（最多 4000 字，`messageId` 为 8–100 位字母、数字、下划线或短横线）。`decide` 的 `REQUEST_ID` 取自 `list` 的 `hosted[].requests[].id`，`--accept false` 表示拒绝。实际投递时，原 AI 收到 `[协作者 名字 · 核对码]` 加换行和正文，沿用主人的工具权限、额度和既有上下文。结果未知先核对原会话和 `read`，不要换号补投。`leave` 返回 `notified:false` 时仅已在本机离开，需通知主人撤销。见[共享范围和限制](user-guide.md#和另一个-my-agents-用户协作同一条会话)。
 
 ## 权限与扩展
 

@@ -45,8 +45,8 @@ function exchange(id) {
   };
 }
 
-function summary({ id, title, role, name, check, state, expiresAt }) {
-  return { id, title, role, name, check, state, expiresAt };
+function summary({ id, title, role, name, check, state, expiresAt, directSend }) {
+  return { id, title, role, name, check, state, expiresAt, directSend:role === 'write' && state === 'active' && directSend === true };
 }
 const brief = ({ id, text, state }) => ({ id, text, state });
 
@@ -72,13 +72,14 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     save({ id, key, target, ...connection, title:label(title || '分享的会话', 100), role, state:'invited', expiresAt, requests:[] });
     return { link, code, id, expiresAt };
   }
-  function approve({ id, check }) {
+  function approve({ id, check, directSend = false }) {
     const member = hosted(id);
     if (member?.state !== 'pending' || typeof check !== 'string' || !/^[0-9A-F]{8}$/.test(check) || member.check !== check) {
       throw fail(409, '请先核对双方显示的核对码');
     }
+    if (typeof directSend !== 'boolean' || (directSend && member.role !== 'write')) throw invalid();
     sessions.current(member.target);
-    save({ ...member, state:'active', expiresAt:now() + WEEK });
+    save({ ...member, state:'active', directSend, expiresAt:now() + WEEK });
     return { ok:true };
   }
   function revoke({ id }) {
@@ -90,6 +91,15 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     const member = hosted(id);
     if (!member || member.state !== 'active' || member.role !== 'write') throw fail(403, '当前协作不能发言', 'not_sent');
     return member;
+  }
+  // Owner-only, never accepted from the guest wire. Changing policy must not
+  // replay pending requests or revive a submission that lost its authorization.
+  function delivery({ id, check, directSend }) {
+    const member = writable(id);
+    if (typeof directSend !== 'boolean' || typeof check !== 'string' || !/^[0-9A-F]{8}$/.test(check) || member.check !== check) throw invalid();
+    if (directSend) sessions.current(member.target);
+    if (member.directSend !== directSend) save({ ...member, directSend, policyId:crypto.randomUUID() });
+    return { ok:true, directSend };
   }
   function update(member, request, state) {
     const requests = member.requests.map(item => item === request ? { ...item, state } : item);
@@ -119,12 +129,14 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     const hash = crypto.createHash('sha256').update(JSON.stringify(text)).digest('hex');
     const old = member.requests.find(item => item.id === messageId);
     if (old && old.hash !== hash) throw fail(409, '消息标识已用于其他内容');
-    if (old) return { ok:true, state:old.state };
+    if (old) return { ok:old.state !== 'unknown', state:old.state };
     if (member.requests.length >= 256) throw fail(429, '已达本次协作发言上限，请重新邀请');
     if (member.requests.filter(unsettled).length >= 4) throw fail(429, '请等待所有者处理之前的消息');
     const jobId = sessions.current(member.target);
-    const request = { id:messageId, text, hash, state:'pending', messageId:crypto.randomUUID(), jobId };
+    const directSend = member.directSend === true;
+    const request = { id:messageId, text, hash, state:directSend ? 'sending' : 'pending', messageId:crypto.randomUUID(), jobId };
     save({ ...member, requests:[...member.requests, request] });
+    if (directSend) return deliver(member, request, true);
     return { ok:true, state:'pending' };
   }
   async function decide({ id, requestId, accept }) {
@@ -133,13 +145,24 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     if (!item || item.state !== 'pending') throw fail(409, '此消息不在待确认列表中');
     if (!accept) { update(member, item, 'rejected'); return { ok:true }; }
     if (sessions.current(member.target) !== item.jobId) throw fail(409, '原任务已切换，请拒绝后让协作者重新提交', 'not_sent');
-    const prompt = `[协作者 ${member.name} · ${member.check}]\n${item.text}`;
     update(member, item, 'sending');
-    const validate = () => {
+    await deliver(member, item, false);
+    return { ok:true };
+  }
+  async function deliver(member, item, directSend) {
+    const { id } = member;
+    const prompt = `[协作者 ${member.name} · ${member.check}]\n${item.text}`;
+    const inFlight = () => {
       const current = writable(id);
       const request = current.requests.find(row => row.messageId === item.messageId);
       if (request?.state !== 'sending') throw fail(409, '审批已失效', 'not_sent');
       return { current, request };
+    };
+    const validate = () => {
+      const { current } = inFlight();
+      if (directSend && (current.directSend !== true || current.policyId !== member.policyId)) {
+        throw fail(403, '直发授权已变更', 'not_sent');
+      }
     };
     let state = 'accepted';
     try {
@@ -149,16 +172,16 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     }
     // A concurrent revoke/leave must never be undone by a late delivery receipt.
     if (hosted(id)) {
-      const { current, request } = validate();
+      const { current, request } = inFlight();
       update(current, request, state);
     }
     if (state === 'unknown') throw fail(503, '投递结果未知，请核对原会话，不要重发', 'unknown');
     if (state === 'rejected') throw fail(409, '原会话不可用，消息未投递', 'not_sent');
-    return { ok:true };
+    return { ok:true, state };
   }
 
   // This is the entire peer protocol. No RPC names, paths, task IDs or owner methods from the peer.
-  function dispatch(id, data) {
+  async function dispatch(id, data) {
     try {
       const member = hosted(id);
       if (!member) throw expired();
@@ -170,14 +193,15 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
       }
       if (member.state === 'invited') throw fail(403, '请先加入协作');
       if (data?.op === 'leave') return revoke({ id });
-      if (data?.op === 'send') return propose(id, data);
+      if (data?.op === 'send') return await propose(id, data);
       if (data?.op !== 'read') throw invalid();
       if (member.state === 'pending') return { state:'pending', expiresAt:member.expiresAt };
       if (member.state !== 'active' || !roles.includes(member.role)) throw fail(403, '协作授权无效');
       const { messages, busy } = sessions.read(member.target);
       const requests = reconcile(member).requests.filter(item => item.text).map(brief);
-      return { state:'active', title:member.title, expiresAt:member.expiresAt, messages, requests, busy };
+      return { state:'active', directSend:member.directSend === true, title:member.title, expiresAt:member.expiresAt, messages, requests, busy };
     } catch (error) {
+      if (data?.op === 'send' && error.delivery === 'unknown') return { ok:false, state:'unknown' };
       if (!error.status) throw error;
       return { status:error.status, error:'协作请求未获准' };
     }
@@ -227,8 +251,9 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     if (result.state !== 'active' || !Number.isSafeInteger(result.expiresAt) || !Array.isArray(result.messages) || !Array.isArray(result.requests)) throw invalid();
     const title = label(result.title, 100), expiresAt = Math.min(result.expiresAt, peer.expiresAt);
     if (expiresAt <= now()) return revoked();
-    const active = { ...peer, title, state:'active', expiresAt };
-    if (peer.state !== 'active' || peer.title !== title || peer.expiresAt !== expiresAt) store.put('joined', id, active);
+    const directSend = peer.role === 'write' && result.directSend === true;
+    const active = { ...peer, title, state:'active', expiresAt, directSend };
+    if (peer.directSend !== directSend || peer.state !== 'active' || peer.title !== title || peer.expiresAt !== expiresAt) store.put('joined', id, active);
     const messages = result.messages.filter(m => ['user','assistant'].includes(m?.role) && typeof m.text === 'string').map(({ role, text }) => ({ role, text }));
     return { ...summary(active), messages, requests:result.requests.map(brief), busy:!!result.busy };
   }
@@ -236,8 +261,9 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     const peer = joined(id);
     if (!peer || peer.role !== 'write') throw fail(403, '当前协作不能发言');
     const result = await call(peer, { op:'send', ...message(text, messageId) });
-    if (result.ok !== true) throw fail(502, '提交结果未知，请刷新核对', 'unknown');
-    return { ok:true };
+    if (result.ok !== true || !['pending','sending','accepted','rejected'].includes(result.state)) throw fail(502, '提交结果未知，请刷新核对', 'unknown');
+    if (result.state === 'rejected') throw fail(409, '消息已被拒绝', 'not_sent');
+    return { ok:true, state:result.state };
   }
   async function leave({ id }) {
     const peer = joined(id);
@@ -246,7 +272,7 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     try { await call(peer, { op:'leave' }); return { ok:true, notified:true }; }
     catch { return { ok:true, notified:false }; }
   }
-  return { list, inspect, invite, join, approve, revoke, leave, read, send, decide, receive,
+  return { list, inspect, invite, join, approve, delivery, revoke, leave, read, send, decide, receive,
     relaySave:relay.save, relayTest:relay.test, relayDisable:relay.disable, close:relay.close };
 }
 module.exports = { createCollaboration };

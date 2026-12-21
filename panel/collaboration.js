@@ -24,6 +24,9 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
   const sameInvite = (a,b) => a?.id === b.id && a?.machineId === b.machineId;
   const unknown = () => tr('提交结果未知，请核对记录，不要重复提交。', 'Delivery unknown. Check the history; do not resend.', '送信結果は不明です。履歴を確認し、再送しないでください。');
   const roleName = role => role === 'write' ? tr('协作', 'Collaborate', '共同編集') : tr('只读', 'Read only', '閲覧のみ');
+  const directWarning = () => tr('加入后可直接向 AI 发指令，使用你的工具权限和模型额度。仅限可信成员。',
+    'Guests can instruct AI directly using your tools and quota. Only allow people you trust.',
+    '参加者はあなたのツール権限と利用枠で AI に直接指示できます。信頼できる相手だけに許可してください。');
   const relayName = () => tr('自定义中继', 'Custom relay', 'カスタム中継');
   const relayNotice = () => tr('中继可见连接元数据。', 'The relay can see connection metadata.', '中継サーバーには接続メタデータが見えます。');
   const isRelayOrigin = value => typeof value === 'string' && /^wss:\/\/[a-z0-9.-]{1,253}(?::[1-9]\d{0,4})?\/?$/i.test(value) && URL.canParse(value);
@@ -267,7 +270,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       if (!current(v)) return;
       v.status.textContent = '';
       unlock();
-      if (['revoke','approve','decide'].includes(action)) {
+      if (['revoke','approve','delivery','decide'].includes(action)) {
         v.signature = null;
         v.review?.close();
         v.queue.replaceChildren();
@@ -695,13 +698,13 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     name.placeholder = name.ariaLabel;
     const choices = options('collab-role', tr('分享权限', 'Guest access', '共有権限'), [
       ['view',roleName('view'),'chat',tr('只能查看对话', 'Can only read the chat', '会話の閲覧のみ')],
-      ['write',roleName('write'),'collaboration',tr('发言须经你逐条确认', 'You approve each message', '発言ごとに承認が必要')],
+      ['write',roleName('write'),'collaboration',directWarning()],
     ]);
     const privacy = group('collab-privacy',glyph('details'),note(tr(
       '对方可见最近对话正文和后续正文。AI 仍可能引用更早的上下文，请先检查敏感信息。',
       'Guests see recent and future messages. AI may refer to earlier context. Check for sensitive information first.',
       '最近および今後の本文が共有され、AI は以前の内容も参照できます。機密情報を確認してください。')));
-    const approval = node('span','',tr('协作消息须经你逐条确认。','You must approve each guest message.','発言ごとに承認が必要です。'));
+    const approval = node('span','',directWarning());
     approval.hidden = true;
     choices.onchange = () => { approval.hidden = !choices.querySelector('[value="write"]').checked; };
     privacy.lastChild.append(' ',approval);
@@ -994,8 +997,9 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         'Compare the code sent privately by the guest. Approve only if all 8 characters match. Access lasts 7 days.',
         '相手から個別に届いた確認コードと 8 桁すべて一致する場合のみ承認してください。有効期間は 7 日です。'));
       card.append(prompt);
+      if (m.role === 'write') card.append(note(directWarning()));
       actions.append(checkLine(m.check));
-      actions.append(button(tr('已核对，同意加入', 'Codes match, approve', '照合して参加を承認'), () => post(v,'approve',{...onHost(m.machineId),id:m.id,check:m.check}), 'primary'));
+      actions.append(button(tr('已核对，同意加入', 'Codes match, approve', '照合して参加を承認'), () => post(v,'approve',{...onHost(m.machineId),id:m.id,check:m.check,...(m.role === 'write' ? {directSend:true} : {})}), 'primary'));
     }
     if (m.state === 'pending') {
       actions.classList.add('collab-decision');
@@ -1006,6 +1010,22 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       member.append(actions);
     }
     if (m.state !== 'active' || m.role !== 'write') return card;
+    if (validCheck(m.check)) {
+      const direct = m.directSend === true;
+      const label = direct ? tr('改为逐条确认','Review each message','個別承認に変更') : tr('允许直发','Allow direct sending','直接送信を許可');
+      person.lastChild.append(' · ',direct ? tr('直接发送','Direct','直接送信') : tr('逐条确认','Review required','個別承認'));
+      const change = () => post(v,'delivery',{...onHost(m.machineId),id:m.id,check:m.check,directSend:!direct});
+      const toggle = button(label, () => {
+        if (direct) return change();
+        const cancel = button(tr('取消','Cancel','キャンセル'),()=>{details.remove();toggle.hidden=false;toggle.focus();});
+        const details = group('collab-request',note(directWarning()),group('collab-row',cancel,
+          button(tr('确认开启直发','Enable direct sending','直接送信を有効にする'),change,'primary')));
+        toggle.hidden=true;
+        member.after(details);
+        cancel.focus();
+      });
+      actions.prepend(toggle);
+    }
     for (const request of m.requests || []) {
       if (v.review?.matches(m,request)) {
         card.append(v.review.row);
@@ -1081,7 +1101,8 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     function showAccess(role,expiresAt) {
       mode.textContent = roleName(role);
       access.title = access.ariaLabel = sharedLabel()+' · '+mode.textContent;
-      explanation.textContent = role === 'write' ?
+      explanation.textContent = chat.directSend ?
+        tr('消息直接交给原会话的 AI，无需逐条确认。','Messages go straight to the original AI without review.','メッセージは承認なしで元の AI に直接届きます。') : role === 'write' ?
         tr('你可以提交消息，分享人逐条确认后交给 AI。','The owner reviews each message before sending it to AI.','メッセージは共有者の承認後に AI に届きます。') :
         tr('你可以阅读最近及后续对话，无法发言。','You can read recent and new messages, but cannot post.','最近と今後の会話を閲覧できます。発言はできません。');
       until.textContent = expiry(expiresAt);
@@ -1189,7 +1210,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         }
         if (chat.state === 'revoked') return;
         sent = body.messageId;
-        status.textContent = requestName('pending');
+        status.textContent = requestName(result.state || (chat.directSend ? 'sending' : 'pending'));
       } catch (error) {
         if (current() && (action==='leave' || chat.state!=='revoked')) status.textContent = writeError(action,error);
       } finally {
@@ -1210,8 +1231,8 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     function localizeEditor(box) {
       const input = box.querySelector('textarea');
       input.ariaLabel = tr('协作消息','Guest message','共同作業のメッセージ');
-      input.placeholder = tr('写下消息，分享人确认后交给 AI','The owner reviews each message before forwarding it to AI','オーナーの承認後に AI へ送信します');
-      box.querySelector('button').textContent = tr('提交给主人','Submit for review','確認を依頼');
+      input.placeholder = chat.directSend ? tr('直接发送给 AI','Message AI directly','AI に直接送信') : tr('写下消息，分享人确认后交给 AI','The owner reviews each message before forwarding it to AI','オーナーの承認後に AI へ送信します');
+      box.querySelector('button').textContent = chat.directSend ? tr('发送','Send','送信') : tr('提交给主人','Submit for review','確認を依頼');
     }
     function compose() {
       const box = node('section','collab-compose');
@@ -1261,6 +1282,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         leave.textContent = tr('取消申请','Cancel request','申請を取り消す');
         scroll.append(waiting(check,leave,data.expiresAt));
       } else {
+        chat.directSend = role === 'write' && data.directSend === true;
         showAccess(role,data.expiresAt);
         if (sent && requests.some(r=>r.id===sent)) { sent = null; status.textContent = ''; }
         const thread = group('chat-transcript collab-thread');
@@ -1274,11 +1296,15 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         }
         if (data.busy) thread.append(node('span','shared-busy',tr('AI 正在运行','AI is working','AI が実行中')));
         if (!messages.length && !data.busy) thread.append(note(tr('暂无对话正文','No conversation text yet','会話はまだありません')));
-        if (requests.length) thread.append(node('h3','',tr('我提交的消息','My submissions','自分の送信内容')));
-        for (const request of requests) thread.append(group('collab-request',note(requestName(request.state)),node('div','shared-text',request.text)));
+        const visible = chat.directSend ? requests.filter(r=>r.state !== 'accepted') : requests;
+        if (visible.length) thread.append(node('h3','',tr('我提交的消息','My submissions','自分の送信内容')));
+        for (const request of visible) thread.append(group('collab-request',note(requestName(request.state)),node('div','shared-text',request.text)));
         const atEnd = !signature || follow;
         scroll.replaceChildren(thread);
-        if (role === 'write') composer ||= compose();
+        if (role === 'write') {
+          if (!composer) composer = compose();
+          else localizeEditor(composer);
+        }
         else { composer?.remove(); composer = null; }
         if (atEnd) requestAnimationFrame(()=>{ if(current() && thread.isConnected) scroll.scrollTop=scroll.scrollHeight; });
       }

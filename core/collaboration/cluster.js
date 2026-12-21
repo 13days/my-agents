@@ -3,7 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { createAccountTransport } = require('../account-transport');
 
-const actions = new Set(['list','invite','approve','decide','revoke']);
+const actions = new Set(['list','invite','approve','delivery','decide','revoke']);
 const failure = (status,message,delivery = 'not_sent') => Object.assign(Error(message),{status,delivery});
 const denied = () => failure(403,'仅允许同一集群的完整成员直接管理执行机的分享');
 const unavailable = () => failure(503,'执行机暂时无法直连或尚未升级，未改道或重发');

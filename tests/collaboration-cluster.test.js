@@ -106,9 +106,9 @@ test('配置的成员 ID 即使叫 local 也不会让远程邀请在入口签发
   assert.deepEqual(writes.map(w=>w.node),['local','entry']);
 });
 
-test('CLI 只有针对主人发出分享的四个写操作支持可选的执行机',()=>{
+test('CLI 只有针对主人发出分享的五个写操作支持可选的执行机',()=>{
   const writes=operations.filter(o=>o.group==='collaboration' && o.inputSchema?.properties?.machineId);
-  assert.deepEqual(writes.map(o=>o.name).sort(),['approve','decide','invite','revoke'].map(n=>'collaboration.'+n));
+  assert.deepEqual(writes.map(o=>o.name).sort(),['approve','decide','delivery','invite','revoke'].map(n=>'collaboration.'+n));
   for (const op of writes) {
     assert.equal(op.access,'owner');
     assert.ok(!op.inputSchema.required.includes('machineId'));
