@@ -139,10 +139,7 @@ applyFontScale(savedFontScale);
     <button type="button" id="session-more" class="session-tool" popovertarget="session-actions" data-i18n-aria-label="sessionActions" data-i18n-title="sessionActions" data-icon="more"></button>
     <div id="session-actions" popover="auto" role="group" data-i18n-aria-label="sessionActions"></div>
     <div id="displayPanel" popover="auto" role="group" aria-labelledby="displayLabel">
-      <section class="theme-section">
-        <div class="theme-heading"><strong id="themeLabel">主题</strong><span id="themeCurrent"></span></div>
-        <div id="themeGallery" role="radiogroup" aria-labelledby="themeLabel"></div>
-      </section>
+      <div class="display-row" id="themeRow"><label for="themeSel" id="themeLabel">主题</label><select id="themeSel"></select></div>
       <div class="display-row"><span id="fontScaleLabel">全局字号</span><div id="fontScaleControls" role="group" aria-labelledby="fontScaleLabel">
         <button type="button" id="fontSmaller" aria-label="缩小字号">−</button><output id="fontScaleValue" aria-live="polite">100%</output><button type="button" id="fontLarger" aria-label="放大字号">＋</button>
       </div></div>
@@ -3136,35 +3133,34 @@ function statsHTML(d) {
 if (['today','tasks'].includes(localStorage.getItem('panel-section'))) localStorage.setItem('panel-section','sessions');
 // ---------- 语言切换 ----------
 const wallpaper = window.createPanelWallpaper?.(ui);
+function themePreview(theme) {
+  const sample = document.createElement('span');
+  sample.className = 'theme-sample';
+  sample.setAttribute('aria-hidden', 'true');
+  const schemes = !theme.preview && theme.scheme === 'system' ? ['light','dark'] : [theme.scheme];
+  for (const scheme of schemes) {
+    const pane = document.createElement('span');
+    pane.className = 'theme-mini';
+    pane.dataset.scheme = scheme;
+    const preview = theme.preview || themes.find(item => item.id === scheme)?.preview;
+    preview?.forEach((color, i) => pane.style.setProperty(['--canvas','--rail','--ink','--tint'][i], color));
+    sample.append(pane);
+  }
+  return sample;
+}
 function syncThemeControl() {
-  const gallery = $('#themeGallery');
+  const select = $('#themeSel');
   $('#themeLabel').textContent = ui('主题', 'Theme', 'テーマ');
-  themes.forEach((theme, index) => {
-    let tile = gallery.children[index];
-    if (!tile) {
-      tile = document.createElement('label');
-      tile.className = 'theme-tile';
-      tile.innerHTML = '<input type="radio" name="appearance-theme"><span class="theme-sample" aria-hidden="true"></span><span class="theme-name"></span>';
-      tile.firstElementChild.value = theme.id;
-      const sample = tile.querySelector('.theme-sample');
-      const schemes = !theme.preview && theme.scheme === 'system' ? ['light','dark'] : [theme.scheme];
-      for (const scheme of schemes) {
-        const pane = document.createElement('span');
-        pane.className = 'theme-mini';
-        pane.dataset.scheme = scheme;
-        pane.innerHTML = '<i></i><i></i><i></i>';
-        const preview = theme.preview || themes.find(item => item.id === scheme)?.preview;
-        preview?.forEach((color, i) => pane.style.setProperty(['--canvas','--rail','--ink','--tint'][i], color));
-        sample.append(pane);
-      }
-      gallery.append(tile);
-    }
-    const label = theme.label[lang] ?? theme.label.en ?? theme.label.zh ?? Object.values(theme.label)[0];
-    tile.lastElementChild.textContent = label;
-    const selected = theme.id === (themePreference ?? defaultTheme?.id);
-    tile.firstElementChild.checked = selected;
-    if (selected) $('#themeCurrent').textContent = label;
-  });
+  if (select.lang !== lang) {
+    select.lang = lang;
+    select.replaceChildren(...themes.map(theme => {
+      const label = theme.label[lang] ?? theme.label.en ?? theme.label.zh ?? Object.values(theme.label)[0];
+      const option = new Option(label, theme.id);
+      option.panelPreview = themePreview(theme);
+      return option;
+    }));
+  }
+  select.value = themePreference ?? defaultTheme?.id ?? '';
 }
 function syncFontControl() {
   $('#fontScaleValue').value = fontScale + '%';
@@ -3218,7 +3214,7 @@ new ResizeObserver(() => {
 $('#displayPanel').addEventListener('beforetoggle', event => {
   if (event.newState === 'open') positionToolbarPopover(event.target, sessionMore.offsetWidth ? sessionMore : $('#displayToggle'));
 });
-$('#themeGallery').onchange = event => {
+$('#themeSel').onchange = event => {
   applyTheme(event.target.value);
   syncThemeControl();
   try { if (themePreference) localStorage.setItem('panel-theme', themePreference); else localStorage.removeItem('panel-theme'); } catch {}
@@ -4737,10 +4733,11 @@ function enhancePanelSelect(select) {
     const full = selected?.textContent || ui('请选择', 'Select', '選択してください');
     trigger.disabled = select.disabled;
     text.textContent = select.compactValue?.(selected) || full;
+    if (selected?.panelPreview) text.prepend(selected.panelPreview.cloneNode(true));
     const count = select.selectedOptions[0]?.dataset.count; currentCount.hidden = count === undefined; currentCount.textContent = count === undefined ? '' : Number(count).toLocaleString(document.documentElement.lang);
     trigger.title = selected?.title || select.title || full;
     const name = label();
-    trigger.setAttribute('aria-label', select.compactValue ? name + ' · ' + full : name); menu.setAttribute('aria-label', name);
+    trigger.setAttribute('aria-label', select.compactValue || selected?.panelPreview ? name + ' · ' + full : name); menu.setAttribute('aria-label', name);
     const next = JSON.stringify(Array.from(select.options, o => [o.textContent, o.value, o.disabled, o.selected, o.parentElement?.disabled, o.parentElement?.label, o.dataset.count]));
     if (next === signature) return; signature = next;
     const focusedIndex = Array.from(menu.querySelectorAll('button')).indexOf(document.activeElement);
@@ -4765,6 +4762,10 @@ function enhancePanelSelect(select) {
       button.disabled = select.disabled || option.disabled || !!option.parentElement.disabled;
       const check = document.createElement('span'); check.className = 'panel-select-check'; check.setAttribute('aria-hidden', 'true'); check.textContent = option.selected ? '✓' : '';
       const name = document.createElement('span'); name.textContent = option.textContent; button.append(check, name); button.title = option.title || option.textContent;
+      if (option.panelPreview) {
+        name.prepend(option.panelPreview.cloneNode(true));
+        button.setAttribute('aria-label', option.textContent);
+      }
       if (option.dataset.count !== undefined) {
         const count = document.createElement('span'); count.className = 'panel-select-option-count'; count.textContent = Number(option.dataset.count).toLocaleString(document.documentElement.lang); button.append(count);
         button.setAttribute('aria-label', option.textContent + ' · ' + count.textContent);
@@ -4792,7 +4793,7 @@ function enhancePanelSelect(select) {
     menu.style.width = width + 'px';
     const below = innerHeight - r.bottom - gap - padding, above = r.top - gap - padding;
     const up = below < Math.min(220, menu.scrollHeight) && above > below;
-    menu.style.maxHeight = Math.max(60, Math.min(320, up ? above : below)) + 'px';
+    menu.style.maxHeight = 'min(var(--panel-menu-height, 320px), ' + Math.max(60, up ? above : below) + 'px)';
     menu.style.left = Math.max(padding, Math.min(r.left, innerWidth - width - padding)) + 'px';
     menu.style.top = (up ? Math.max(padding, r.top - gap - menu.getBoundingClientRect().height) : r.bottom + gap) + 'px';
     const options = Array.from(menu.querySelectorAll('button:not(:disabled):not([hidden])'));

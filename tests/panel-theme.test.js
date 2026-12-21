@@ -40,7 +40,37 @@ test('browser: appearance stays recognizable and search moves between the toolba
   const appearance = await glyph(trigger);
   assert.equal(appearance[1], 'true');
   await trigger.press('Enter');
-  await menu.locator('#themeGallery').waitFor();
+  await menu.waitFor();
+  const row = menu.locator('#themeRow'), picker = row.locator('.panel-select-trigger');
+  assert.equal(await picker.count(), 1, 'theme selection should occupy one dropdown row');
+  const choices = row.getByRole('listbox');
+  const catalog = JSON.parse(embedded(panel));
+  assert.ok((await row.boundingBox()).height <= 48);
+  assert.equal(await menu.getByRole('radio').count(), 0);
+  assert.equal(await picker.innerText(), '跟随系统');
+  assert.equal(await picker.locator('.theme-mini').count(), 2);
+  await picker.press('ArrowDown');
+  assert.equal(await choices.getByRole('option').count(), catalog.length);
+  assert.equal(await choices.locator('.theme-sample').count(), catalog.length);
+  assert.ok(await choices.evaluate(el => el.scrollHeight <= el.clientHeight + 1 || el.clientHeight >= 460),
+    'use available height before scrolling longer theme lists');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Escape');
+  assert.ok(await choices.isHidden());
+  assert.ok(await picker.evaluate(el => document.activeElement === el));
+  assert.equal(await picker.innerText(), '跟随系统');
+  await picker.press('Enter');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  const last = catalog.at(-1);
+  assert.equal(await picker.innerText(), last.label.zh ?? last.label.en ?? Object.values(last.label)[0]);
+  assert.equal(await page.evaluate(() => localStorage.getItem('panel-theme')), last.id);
+  if (last.preview) assert.equal(await picker.locator('.theme-mini').evaluate(el => el.style.getPropertyValue('--tint')), last.preview[3]);
+  await picker.press('Enter');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => localStorage.getItem('panel-theme')), null);
+  assert.ok(await menu.isVisible());
   await page.keyboard.press('Escape');
   await menu.waitFor({state:'hidden'});
   await page.evaluate(() => { chatView.sessionId='saved'; renderChat(); });
@@ -78,8 +108,9 @@ test('browser: appearance stays recognizable and search moves between the toolba
   await page.setViewportSize({width:375,height:820});
   await search.waitFor();
   await actions.waitFor({state:'hidden',timeout:1800});
-  for (const [lang,label,width,theme] of [['zh','外观',375,'paper'],['en','Appearance',320,'dark'],['ja','外観',600,'glass']]) {
-    await page.setViewportSize({width,height:820});
+  for (const [lang,label,width,theme] of [['zh','外观',375,'paper'],['en','Appearance',320,'dark'],['ja','外観',320,'paper'],['ja','外観',600,'glass']]) {
+    const height = width === 320 ? 450 : 820;
+    await page.setViewportSize({width,height});
     await page.evaluate(async language => { applyFontScale(150); await setLang(language); }, lang);
     assert.ok(await trigger.isHidden());
     await more.tap();
@@ -88,7 +119,19 @@ test('browser: appearance stays recognizable and search moves between the toolba
     assert.equal(await menuSearch.count(),await search.isVisible() ? 0 : 1);
     assert.ok((await entry.boundingBox()).height >= 44);
     await entry.tap();
-    await menu.locator('input[value="' + theme + '"]').tap();
+    const item = catalog.find(item => item.id === theme);
+    assert.ok((await picker.boundingBox()).height >= 44);
+    await picker.tap();
+    const option = choices.getByRole('option', {name:item.label[lang], exact:true});
+    assert.ok((await option.boundingBox()).height >= 44);
+    const box = await choices.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= width);
+    assert.ok(box.y >= 0 && box.y + box.height <= height);
+    if (height === 450) assert.ok(await choices.evaluate(el => el.scrollHeight > el.clientHeight));
+    await option.tap();
+    assert.ok(await choices.isHidden());
+    assert.equal(await picker.innerText(), item.label[lang]);
+    assert.ok(await picker.locator('.panel-select-value').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     assert.equal(await page.locator('html').getAttribute('data-skin'), theme);
     const rect = await menu.boundingBox();
     assert.ok(rect.x >= 0 && rect.x + rect.width <= width);
@@ -97,8 +140,11 @@ test('browser: appearance stays recognizable and search moves between the toolba
   await page.setViewportSize({width:1440,height:840});
   await page.locator('.tab[data-type="settings"]').click();
   await page.locator('.product-tile[popovertarget="displayPanel"]').press('Enter');
-  await menu.locator('#themeGallery').waitFor();
-  assert.equal(await menu.locator('input:checked').inputValue(), 'glass');
+  await picker.waitFor();
+  assert.equal(await row.locator('select').inputValue(), 'glass');
+  await picker.click();
+  assert.equal(await choices.locator('[aria-selected=true]').count(), 1);
+  assert.match(await choices.locator('[aria-selected=true]').innerText(), /リキッドグラス/);
   assert.deepEqual(errors, []);
 });
 
@@ -168,7 +214,7 @@ test('palette themes provide localized names and readable foregrounds', () => {
   }
 });
 
-test('gallery accepts four colors and keeps themes with invalid previews selectable', t => {
+test('theme selector accepts four colors and keeps themes with invalid previews selectable', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-gallery-'));
   t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
   const colors = ['#eff8fa', '#e4f3f5', '#223344', '#126679'];
@@ -246,14 +292,14 @@ test('split panes leave wallpaper storage, decoding and motion listeners to the 
   assert.equal(createWallpaper(), null);
 });
 
-test('dark gallery colors match the workspace', () => {
+test('dark preview colors match the workspace', () => {
   const css = fs.readFileSync(path.join(root, 'themes/dark.css'), 'utf8');
   const { preview } = JSON.parse(fs.readFileSync(path.join(root, 'themes/dark.json'), 'utf8'));
   const colors = Object.fromEntries(Array.from(css.matchAll(/--([\w-]+):\s*(#[\da-f]{6})\b/gi), ([,name,value]) => [name,value]));
   assert.deepEqual(preview, ['bg','panel','text','accent'].map(name => colors[name]));
 });
 
-test('orca gallery colors match the workspace', () => {
+test('orca preview colors match the workspace', () => {
   const css = fs.readFileSync(path.join(root, 'themes/orca.css'), 'utf8');
   const { preview } = JSON.parse(fs.readFileSync(path.join(root, 'themes/orca.json'), 'utf8'));
   const colors = Object.fromEntries(Array.from(css.matchAll(/--([\w-]+):\s*(#[\da-f]{6})\b/gi), ([,name,value]) => [name,value]));

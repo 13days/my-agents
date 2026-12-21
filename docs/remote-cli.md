@@ -164,7 +164,7 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 例如 `my-agents remote catalog tags`，再运行 `my-agents remote describe tags.edit`。GET 命令把命名参数作为查询条件，其他命令作为 JSON 字段。复杂对象或数组可通过 `--data @request.json` 或 `--data -` 传入。写操作中的查询参数用 `--query engine=codex`。JSON 默认输出到 stdout，流式订阅使用原生 SSE。
 
-`remote panel views` 返回可打开的网页路径，包括远程接入下的 `im.feishu`、`im.wecom`、`im.agents` 和 `im.devices`。这些路径可与 `whoami` 的面板地址组合。运行 `my-agents remote panel themes` 可查看该面板实际安装的主题、各语言名称和明暗模式。`palette: true` 表示该主题使用公共配色规则。可选字段 `preview` 按顺序提供背景、侧栏、文字和强调色。网页「外观 → 主题」画廊中，点击缩略图即可切换，也可以用 Tab 聚焦当前主题后按方向键选择。选择「跟随系统」可恢复自动切换。
+`remote panel views` 返回可打开的网页路径，包括远程接入下的 `im.feishu`、`im.wecom`、`im.agents` 和 `im.devices`。这些路径可与 `whoami` 的面板地址组合。运行 `my-agents remote panel themes` 可查看该面板实际安装的主题、各语言名称和明暗模式。`palette: true` 表示该主题使用公共配色规则。可选字段 `preview` 按顺序提供背景、侧栏、文字和强调色。网页「外观 → 主题」下拉框显示当前名称和配色预览。展开后点选主题，或按方向键移动、回车确认、Esc 取消。选择「跟随系统」可恢复自动切换。
 
 读取最新消息时可传 `pending=1`，通过 `queuedInputs` 查看尚未开始执行的托管输入。即使历史记录返回 `unchanged: true`，队列也可能变化。按消息 ID 区分重复提问，刷新时无需重新发送。
 

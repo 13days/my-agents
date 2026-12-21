@@ -30,7 +30,7 @@
 
 - 名称支持按语言逐步翻译。缺少当前语言时，菜单依次尝试英文、中文和已有的第一个名称。
 - `scheme` 可取 `light`、`dark` 或 `system`。系统明暗改变时，图表和主题同时更新。
-- 可用 `"preview": ["#eff8fa", "#e4f3f5", "#223344", "#126679"]` 指定画廊缩略图的背景、侧栏、文字和强调色。只接受四个六位十六进制颜色。省略或格式错误时按 `scheme` 显示浅色、深色或明暗对分的预览，浏览器只需加载已选主题的样式。
+- 可用 `"preview": ["#eff8fa", "#e4f3f5", "#223344", "#126679"]` 指定主题下拉框预览图的背景、侧栏、文字和强调色。只接受四个六位十六进制颜色。省略或格式错误时按 `scheme` 显示浅色、深色或明暗对分的预览，浏览器只需加载已选主题的样式。
 - `order` 控制菜单顺序，默认 100。仅复用基础配色的选项可声明 `"baseOnly": true` 并省略 CSS。内置的默认选项声明 `"default": true`。
 - 声明 `"palette": true` 后，按钮、选中项、菜单和代码块会使用公共配色规则。参考 `cloud.css` 定义主按钮文字 `--accent-ink`、选中项背景 `--selected` 和行内代码文字 `--annotation`。运行 `node --test tests/panel-theme.test.js` 检查三语名称和常用文字的颜色对比度。
 - 颜色和材质使用 `--bg`、`--panel`、`--text`、`--muted`、`--accent`、`--border` 等公共变量。导航、列表、工具栏、提问、回复和输入框分别使用 `--surface-nav`、`--surface-library`、`--surface-toolbar`、`--surface-question`、`--surface-reply` 和 `--surface-composer`，支持纯色和渐变。装饰效果可参考同目录的玻璃和手绘主题，透明材质按系统的「减少透明度」偏好降级。
