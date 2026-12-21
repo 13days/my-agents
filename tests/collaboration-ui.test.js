@@ -17,12 +17,12 @@ const options = { skip:!process.env.CHAT_WINDOW_CHROME };
 const button = (node, name) => node.getByRole('button', { name, exact:true });
 
 // The real panel runs with an entirely synthetic same-origin server, including in split iframes.
-async function fixture(t, { hash='', width=1440, touch=false, lang='zh', hosted=[], joined=[], relay, handle } = {}) {
+async function fixture(t, { hash='', width=1440, touch=false, lang='zh', hosted=[], joined=[], relay, hosts, handle } = {}) {
   const browser = await require('playwright').chromium.launch({ executablePath:process.env.CHAT_WINDOW_CHROME });
   t.after(() => browser.close());
   const page = await browser.newPage({ locale:lang, viewport:{width,height:840}, hasTouch:touch });
   page.setDefaultTimeout(5000);
-  const calls = [], errors = [], list = { origin, hosted, joined, relay };
+  const calls = [], errors = [], list = { origin, hosted, joined, relay, hosts };
   const items = ['first-chat','other-chat','remote-chat','terminal-chat'].map(key => ({ key, name:key, engine:'claude', machineId:key === 'remote-chat' ? 'peer' : 'host' }));
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', async route => {
@@ -377,7 +377,106 @@ test('分享加入可就地更正名字；申请回执未知时不重发', optio
   assert.deepEqual(requests('join'), [{code,name:'Lin'}]);
 });
 
-test('跨机分享标出执行面板，只提供不带凭据的会话入口，保留加入表单', options, async t => {
+test('集群会话原位分享，签发、核对、发言和撤销始终指向对应执行机', options, async t=>{
+  const machineId='peer', remote='http://10.2.3.4:5678';
+  const host={machineId,label:'Mac',origin:remote,relay:{configured:true,origin:relayOrigin,connected:true}};
+  const {dialog,page,requests,list}=await fixture(t,{hash:'#collaboration/remote-chat',width:375,touch:true,hosts:[host],
+    relay:{configured:true,origin:newOrigin,connected:true},handle({action,body},list){
+      if(action==='invite'){
+        list.hosted=[{...body,state:'invited',id:'remote'}];
+        return {link,code,id:'remote',expiresAt:Date.now()+600000};
+      }
+      if(action==='approve')list.hosted[0]={...list.hosted[0],state:'active',requests:[{id:'q',text:'ok',state:'pending'}]};
+      if(action==='decide')list.hosted[0].requests=[];
+      if(action==='revoke')list.hosted=[];
+    }});
+  await page.evaluate(()=>applyTheme('paper'));
+  await button(dialog,'生成分享链接').waitFor();
+  assert.equal(await dialog.getByRole('link').count(),0);
+  assert.equal(await dialog.getByLabel('共享标题').inputValue(),'remote-chat');
+  assert.match(await dialog.locator('.collab-invite').innerText(),/Mac/);
+  const title=await dialog.locator('.collab-heading h3').boundingBox();
+  const picker=await dialog.getByRole('button',{name:/选择会话/}).boundingBox();
+  assert.ok(picker.y < title.y+title.height,'窄屏的会话选择器和标题并排');
+  await dialog.locator('summary').tap();
+  assert.equal(await dialog.getByLabel('直连地址').inputValue(),remote);
+  assert.ok(await dialog.getByLabel('接入凭据').isHidden());
+  await dialog.getByRole('radio',{name:'自定义中继'}).check();
+  await dialog.getByText(relayOrigin,{exact:true}).waitFor();
+  assert.ok(!(await dialog.innerText()).includes(newOrigin));
+  await dialog.getByRole('radio',{name:'IP 直连'}).check();
+  await dialog.getByRole('radio',{name:'协作',exact:true}).check();
+  await button(dialog,'生成分享链接').tap();
+  await button(dialog,'复制分享链接').waitFor();
+  assert.deepEqual(requests('invite'),[{machineId,sessionId:'remote-chat',role:'write',title:'remote-chat',origin:remote}]);
+  list.hosted[0]={...list.hosted[0],state:'pending',check,name:'Lin'};
+  await button(dialog,'已核对，同意加入').tap();
+  assert.deepEqual(requests('approve'),[{machineId,id:'remote',check}]);
+  await dialog.getByRole('button',{name:/选择会话/}).tap();
+  await dialog.getByRole('option',{name:'first-chat',exact:true}).tap();
+  await button(dialog,'生成分享链接').waitFor();
+  assert.equal(await dialog.getByLabel('直连地址').inputValue(),origin);
+  await button(dialog,'审核消息').tap();
+  await button(dialog,'确认交给原 AI').tap();
+  await button(dialog,'撤销').tap();
+  assert.deepEqual(requests('decide'),[{machineId,id:'remote',requestId:'q',accept:true}]);
+  assert.deepEqual(requests('revoke'),[{machineId,id:'remote'}]);
+  assert.equal(await button(dialog,'返回').count(),0);
+});
+
+test('集群列表可选远程会话，离线禁止改走本机，重连后按执行机已存中继签发',options,async t=>{
+  const host={machineId:'peer',label:'Mac',origin,relay:{configured:true,origin:relayOrigin,connected:true}};
+  const {dialog,requests,list}=await fixture(t,{hash:'#collaboration',hosts:[host],handle({action,body},list){
+    if(action==='invite'){
+      list.hosted=[{...body,state:'invited',id:'remote'}];
+      return {link,code,id:'remote',expiresAt:Date.now()+600000};
+    }
+    if(action==='revoke')list.hosted=[];
+  }});
+  await dialog.getByRole('button',{name:/选择会话/}).click();
+  await dialog.getByRole('option',{name:/remote-chat/}).click();
+  await button(dialog,'生成分享链接').waitFor();
+  await dialog.locator('summary').click();
+  await dialog.getByRole('radio',{name:'自定义中继'}).check();
+  list.hosts=[{machineId:'peer',label:'Mac',unavailable:true}];
+  await dialog.getByText(/Mac.*暂时无法/).first().waitFor();
+  assert.ok(await button(dialog,'生成分享链接').isDisabled());
+  assert.equal(requests('invite').length,0);
+  list.hosts=[host];
+  await dialog.locator('.collab-invite button.primary:enabled').waitFor();
+  await button(dialog,'生成分享链接').click();
+  await button(dialog,'复制分享链接').waitFor();
+  assert.deepEqual(requests('invite'),[{machineId:'peer',sessionId:'remote-chat',title:'remote-chat',role:'view',mode:'relay',origin:relayOrigin}]);
+  await button(dialog,'撤销').click();
+  assert.deepEqual(requests('revoke'),[{machineId:'peer',id:'remote'}]);
+});
+
+test('初次离线恢复后读取执行机地址，短暂缺失的远端记录不会让同名本地邀请覆盖回执',options,async t=>{
+  const host={machineId:'peer',label:'Mac'}, remote='http://10.2.3.4:5678';
+  const local={...shared,title:'本地邀请',state:'invited'};
+  const {dialog,requests,list}=await fixture(t,{hash:'#collaboration/remote-chat',hosts:[{...host,unavailable:true}],
+    hosted:[local],handle({action,body},list){
+      if(action==='invite'){
+        list.hosted.push({...body,state:'invited',id:local.id});
+        return {link,code,id:local.id,expiresAt:Date.now()+600000};
+      }
+    }});
+  await dialog.getByText(/Mac.*暂时无法/).first().waitFor();
+  list.hosts=[{...host,origin:remote}];
+  await button(dialog,'生成分享链接').waitFor();
+  assert.equal(await dialog.getByLabel('直连地址').inputValue(),remote);
+  await button(dialog,'生成分享链接').click();
+  await button(dialog,'复制分享链接').waitFor();
+  await dialog.getByText('本地邀请',{exact:true}).waitFor();
+  list.hosts=[{...host,unavailable:true}];
+  list.hosted=[];
+  await dialog.getByText(/Mac.*暂时无法/).first().waitFor();
+  assert.equal(await button(dialog,'复制分享链接').count(),1);
+  assert.doesNotMatch(await dialog.innerText(),/已使用或失效/);
+  assert.equal(requests('invite').length,1);
+});
+
+test('旧版跨机分享标出执行面板，只提供不带凭据的会话入口，保留加入表单', options, async t => {
   const {page,dialog,requests} = await fixture(t,{width:375,touch:true});
   const member = {id:'peer',label:'Mac',url:'https://computer.test:4321',online:true};
   await page.route('**/api/cluster?*',r=>r.fulfill({json:{nodeId:'host',members:[member]}}));

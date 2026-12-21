@@ -74,6 +74,7 @@ body[data-nav-collapsed="true"]:not([data-nav-preview="true"]) > #navrail #colla
 
 /* Peer actions share a single sheet. The selected session and the guest draft are independent. */
 .collab-heading { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; }
+.collab-info { display:flex; align-items:center; flex-wrap:wrap; gap:1px 10px; flex:1 1 8rem; min-width:0; }
 .collab-heading h3 { flex:none; }
 .collab-heading .panel-select { margin-inline-start:auto; width:auto; max-width:100%; }
 .collaboration-dialog .collab-heading .panel-select .panel-select-trigger {
@@ -187,9 +188,6 @@ body[data-nav-collapsed="true"]:not([data-nav-preview="true"]) > #navrail #colla
   .collab-editor .collab-options label { padding-inline:6px; }
   .collab-join:has(.collab-confirm:not(:empty)) .collab-field:last-of-type:not(.collab-wide) { grid-column:1/-1; }
   .collab-heading { gap:2px 7px; }
-}
-@container share (max-width:19rem) {
-  .collab-heading .collab-note { flex-basis:100%; order:1; }
 }
 @container share (max-width:23rem) {
   .collaboration-dialog summary { grid-template-columns:auto minmax(0,1fr) auto; row-gap:1px; }

@@ -54,3 +54,21 @@ npm run test:package
 [新增浏览器测试](../../../tests/collaboration-ui.test.js)在上一提交均失败。首轮模拟接口漏匹配语言查询参数，修正后在旧版重现三项失败，在新版验证管理入口、离线与异常地址、晚到响应、改选本机和加入输入保留。没有用真实会话签发邀请。
 
 本地验证通过。上述命令加 `tests/cluster.test.js` 共 270 项通过，无跳过。打包、差异检查通过。Chrome 长标题和长机器名在十个主题、三种语言、四组视口与字号、在线及离线共 240 组未见横向溢出。另以三个面板只读返回的机器归属及控制模式在隔离浏览器中核对执行机识别和目标选择。未使用实体手机或在生产环境测试访客登录。
+
+### 2026-12-21 · 同集群会话在当前面板生成、审核和撤销分享
+
+上一版把「只有执行机可以签发」也用来限制用户从哪里发起操作。下拉列表只收本机会话，管理接口只能调用本机服务，测试也只验证能否跳转。隔离集群中从另一面板打开托管会话，修前既找不到生成按钮，也无法通过 CLI 指定执行机。
+
+[分享窗口](../../../panel/collaboration.js)按机器隔离直连地址和中继选择。邀请、审核和撤销按执行机和记录 ID 匹配。[所有者接口](../../../http/collaboration.js)通过[现有集群的直连通道](../../../core/collaboration/cluster.js)请求原执行机处理，只汇总发出记录。原机继续校验会话、代次和权限，保留[投递前复核](../access/2026-12-20-collaboration-guard.md)。失联时标明记录不全，写请求不改道、不重放。回退需一并恢复界面、目录、服务入口和直连处理。数据格式不变，已签发授权不会随回退失效，仍需在原执行机撤销。
+
+首轮补测发现，首次离线时重新连接不会填入地址，窄屏的选择器独占一行。另有复用同一集群令牌但集群 ID 不同、成员名与本机别名相同的边界问题。修复后由[界面回归](../../../tests/collaboration-ui.test.js)和[集群回归](../../../tests/collaboration-cluster.test.js)约束地址恢复、同名记录、旧连接、见证节点、旧版本、执行后丢回执、权限范围和窄屏排版。[多进程回归](../../../tests/collaboration-server.test.js)在三个集群守护和一个独立访客中，通过网页和 CLI 跨机签发，关闭入口后在第三台核对、审批及撤销，重复发言只交给原会话一次。
+
+使用 Node 24、Playwright、Chrome 和 `CHAT_WINDOW_CHROME` 运行以下回归。
+
+```sh
+node --test --test-concurrency=2 tests/collaboration*.test.js tests/{panel-theme,panel-language,panel-updates,split-workspace,remote-cli,session-manager,feishu-gateway,component-update,cluster,cluster-server,cluster-peer,direct-agent-jobs,account-transport,process-isolation,execution-read,rpc-chunks}.test.js
+npm run test:package
+git diff --check
+```
+
+本地验证通过，320 项通过，无跳过，打包和差异检查通过。Chrome 模拟十个主题、中英日、四组视口和字号，在线及离线共 240 组未见横向溢出。未用实体手机或生产会话签发邀请。

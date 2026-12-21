@@ -2341,6 +2341,7 @@ const manager = createSessionManager({
 const { createCollaborationHandler, isWire: isCollaborationWire } = require('./http/collaboration');
 const handleCollaboration = HISTORY_WORKER ? null : createCollaborationHandler({
   dir:DATA_DIR, port:PORT, bindHost:BIND_HOST, sendJSON,
+  config:clusterConfig, peer:id => clusterNetwork?.peer(id),
   sessions:require('./core/collaboration/session').createSessionBridge({
     manager, runs:runStore, self:machineId,
     available({ sessionId:id, engine }) {
@@ -4820,6 +4821,7 @@ if (clusterConfig?.clusterId && clusterConfig?.nodeId && clusterConfig?.token &&
     if (!self || self.witness || !clusterConfig.members.some(m => m.id === id && !m.witness)) return;
     const oldRuntime = registry.node(id); if (oldRuntime?.info.transport === 'cluster' && oldRuntime.peer !== peer) { registry.removeNode(id); clusterRuntimePending.delete(id); }
     execution.bind(id,peer,executionHandlers());
+    handleCollaboration?.bindPeer(id,peer);
     require('./node/agent').serveNode({ peer, directExecution:true, admitWork, reports: reportHandlers, toolbox: input => historyWorker.read('toolbox', input), runtime: executionRuntime, executorProxy, ownerId: id, host: { ...registry.node('local').host, lanOrigin: () => require('./node/connection-hint').connectionHint({ port: PORT, bindHost: BIND_HOST }).lanOrigin || '', projects: () => knownProjects().filter(dir => fs.existsSync(dir)) }, engines: [...registry.node('local').engines.values()], id: clusterConfig.nodeId, label: self?.label, history: { list: listPanelSessions, media:localMedia, document:localSessionDocument, messages: machineHistoryPage, links: localSessionLinks, search: input => historyWorker.read('search', input), previews: items => historyWorker.read('sessionPreviews', items), userPage: input => historyWorker.read('sessionUserPage', input) }, beforeOpen: async id => {
       if (id && (manager.current(id)?.job.closed === false || manager.preparing().some(item => item.requestedId && manager.resolveId(item.requestedId) === manager.resolveId(id)))) throw Error('此会话已经由本机托管，请等待原连接结束');
     } });

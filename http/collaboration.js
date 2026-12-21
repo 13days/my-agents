@@ -21,13 +21,22 @@ async function body(req, limit) {
   throw Object.assign(new Error('需要有效的 JSON 对象'), { status:400 });
 }
 
-function createCollaborationHandler({ dir, port, bindHost, sessions, sendJSON }) {
+function createCollaborationHandler({ dir, port, bindHost, sessions, sendJSON, config, peer }) {
   const hint = () => connectionHint({ port, bindHost });
   function origin() {
     try { return normalizeOrigin(hint().lanOrigin); } catch { return ''; }
   }
   let service, receiving = 0;
   const start = () => service ||= createCollaboration({ dir, origin, sessions });
+  function local(method,input) {
+    if (method === 'invite' && input.mode !== 'relay' && hint().loopback &&
+        (!input.origin || normalizeOrigin(input.origin) !== `http://127.0.0.1:${port}`)) {
+      throw Object.assign(Error('执行面板仅监听本机，请先确认局域网或 VPN 访问设置'),{status:409,delivery:'not_sent'});
+    }
+    return start()[method](input);
+  }
+  const cluster = config?.clusterId && config.nodeId && config.token && Array.isArray(config.members) ?
+    require('../core/collaboration/cluster').createClusterSharing({config,peer,local}) : null;
   async function handle(req, res, url, grant) {
     res.setHeader('Cache-Control', 'no-store');
     const wire = isWire(req, url);
@@ -39,18 +48,18 @@ function createCollaborationHandler({ dir, port, bindHost, sessions, sendJSON })
     if (wire) receiving++;
     try {
       const input = req.method === 'GET' ? { id:url.searchParams.get('id') } : await body(req, wire ? 512 * 1024 : 32 * 1024);
-      if (op?.name === 'collaboration.invite' && input.mode !== 'relay' && hint().loopback &&
-          (!input.origin || normalizeOrigin(input.origin) !== `http://127.0.0.1:${port}`)) {
-        return sendJSON(res, 409, { error:'本面板仅监听本机，请先确认局域网或 VPN 访问设置' });
+      if (wire) return sendJSON(res, 200, await start().receive(input));
+      const method = op.name.split('.')[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      if (!cluster && input.machineId !== undefined && input.machineId !== 'local') {
+        return sendJSON(res, 403, { error:'目标不属于当前集群', delivery:'not_sent' });
       }
-      const method = wire ? 'receive' : op.name.split('.')[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-      return sendJSON(res, 200, await start()[method](input));
+      return sendJSON(res, 200, await (cluster ? cluster.owner(method,input) : local(method,input)));
     } catch (error) {
       const status = error.status || 500;
       const message = status === 500 ? '协作处理失败，请核对状态' : error.message;
       return sendJSON(res, status, { error:message, ...(error.delivery && { delivery:error.delivery }) });
     } finally { if (wire) receiving--; }
   }
-  return Object.assign(handle, { start, close:() => service?.close() });
+  return Object.assign(handle, { start, bindPeer:cluster?.bind, close:() => service?.close() });
 }
 module.exports = { createCollaborationHandler, isWire };

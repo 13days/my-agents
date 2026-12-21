@@ -14,7 +14,7 @@
 | `data/` | 存储、历史、索引与迁移 | [Claude 活跃统计滞后](data/2026-12-20-claude-live-usage.md) · [Codex 续接历史线程内存耗尽](data/2026-12-18-codex-history-heap.md) |
 | `access/` | 身份认证、授权与隔离 | [协作撤权和投递前复核](access/2026-12-20-collaboration-guard.md) · [共享标题误用名字限制](access/2026-12-20-collaboration-label.md) · [共享账号交换重复接收](access/2026-12-20-account-delivery.md) · [配对入口 502、ECONNREFUSED 只报最后一项](access/2026-12-18-paired-discovery-errors.md) |
 | `ops/` | 安装、配置、部署、升级与回滚 | [中继配置不可用阻断直连协作](ops/2026-12-21-collaboration-relay-profile.md) |
-| `ui/` | 分享界面 | [分享全程同窗、跨机分享定位执行面板、原位展开与审核、地址核对、窄屏与邀请去重](ui/2026-12-21-share-dialog.md) · [加入前就地更正名字](ui/2026-12-21-share-guest-name.md) · [协作初始化混入更新窗口测试](ui/2026-12-20-collaboration-init.md) |
+| `ui/` | 分享界面 | [同集群原位分享、执行机签发、断线与回执、分享全程同窗、原位展开与审核、地址核对、窄屏与邀请去重](ui/2026-12-21-share-dialog.md) · [加入前就地更正名字](ui/2026-12-21-share-guest-name.md) · [协作初始化混入更新窗口测试](ui/2026-12-20-collaboration-init.md) |
 | `self-heal/` | 故障识别、自愈代理、验证与审批 | [Node TAP 汇总误报 fix_failed](self-heal/2026-12-19-test-summary.md) · [旧修复经验难检索](self-heal/2026-12-18-fix-history.md) |
 
 自愈代理修复的业务问题也按业务根因分类；只有自愈机制本身的问题才归 `self-heal/`。历史案例记录当时的方案，以当前代码和测试为准。

@@ -231,7 +231,11 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 `invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，访客发言仍须分享方逐条确认。网页在同一个「分享」窗口选择会话、生成链接、申请加入和管理成员。「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
 
-跨机时，网页会显示执行机器。可用的「打开 … 面板」入口仅预选原会话，不含登录凭据，不创建邀请。CLI 请连接原执行面板并使用该面板的所有者权限调用 `collaboration invite`。
+**跨机分享**可以从同集群任一完整成员的所有者面板发起。先运行 `my-agents remote collaboration list`。本机地址和中继状态见 `origin`、`relay`，其他执行机见 `hosts[]`。对照会话的执行机选择 `machineId`。若 `unavailable:true`，先检查直连和两端版本，记录暂缺不表示已撤销。
+
+- `invite` 加 `--machine-id MACHINE_ID` 指定原执行机。`--origin` 填访客可达的执行机地址，或配合 `--mode relay` 填该机已保存的中继地址。配置中继仍需登录执行机。
+- `approve`、`decide`、`revoke` 按本次 `list` 的 `hosted[].machineId` 传同一个参数。本机记录省略该字段。换面板后重新读列表。四个命令省略参数都在当前面板处理。
+- `joined` 仅含本机加入的会话，访客继续在加入时的面板操作。签发或审批结果未知时先查执行机的记录，避免重新提交。
 
 网页直接打开分享链接和手动粘贴共用一处确认。申请成功后，在原窗口展开对应记录核对短码。展开时用 `read` 获取正文和状态，收起即停止读取，授权保留。要退出协作请用 `leave`。分享方在对应消息下核对完整输入后决定是否批准，对应 `decide`。
 
@@ -254,8 +258,9 @@ my-agents remote collaboration join --data -          # {"code":"完整分享链
 只在决定停用时执行 `my-agents remote collaboration relay-disable --confirm true`，这同时撤销本机发出的全部中继邀请和成员并移除接入配置，直连和本人加入的协作保留。中继离线不表示授权已撤销。两种方式后续核对、逐条审批与撤销相同。以下为直连邀请及通用步骤。
 
 ```sh
-# 主人：连接原执行面板。只读用 view；允许提出文字用 write。
-my-agents remote collaboration invite --session-id SESSION_ID --role write --title '讨论' --origin 192.168.1.10:4321
+# 主人从同集群另一面板操作。执行机就在本机时，省略以下四条主人命令的 --machine-id MACHINE_ID。
+# 只读用 view，允许提出文字用 write。
+my-agents remote collaboration invite --machine-id MACHINE_ID --session-id SESSION_ID --role write --title '讨论' --origin 192.168.1.10:4321
 my-agents remote collaboration list
 
 # 访客：从受保护的标准输入提供 JSON，inspect 只在本面板解析，不连接对方。
@@ -264,17 +269,17 @@ my-agents remote collaboration inspect --data -  # {"code":"完整分享链接"}
 my-agents remote collaboration join --data -     # {"code":"完整分享链接","name":"显示名"}
 
 # 主人：list 查看申请，另行核对双方的 8 位字符串，保留前导零。
-my-agents remote collaboration approve --id ID --check CHECK
+my-agents remote collaboration approve --machine-id MACHINE_ID --id ID --check CHECK
 
 # 访客：查看近期文字和本人提议状态，按条生成并保留唯一的 messageId。
 my-agents remote collaboration read --id ID
 my-agents remote collaboration send --id ID --message-id MESSAGE_ID --text '请补充一段说明'
 
 # 主人：list 核实会话、协作者、核对码及完整正文后逐条批准或拒绝。
-my-agents remote collaboration decide --id ID --request-id REQUEST_ID --accept true
+my-agents remote collaboration decide --machine-id MACHINE_ID --id ID --request-id REQUEST_ID --accept true
 
 # 结束协作时二选一：主人撤销，或访客离开。
-my-agents remote collaboration revoke --id ID
+my-agents remote collaboration revoke --machine-id MACHINE_ID --id ID
 my-agents remote collaboration leave --id ID
 ```
 

@@ -15,9 +15,12 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     if (reason === 'draft') return tr('首条消息送达后，就可以分享这条会话。','Share this chat once the first message is delivered.','最初のメッセージが届くと共有できます。');
     if (reason === 'switch') return tr('正在切换执行机器，请在切换完成后再分享。','Wait for the computer switch to finish before sharing.','実行先の切り替えが完了してから共有してください。');
     if (reason === 'terminal') return tr('这条会话由终端控制。请选择面板托管的会话。','This chat runs in a terminal. Choose a panel-managed chat.','この会話はターミナルが管理しています。パネルで管理中の会話を選んでください。');
-    if (reason === 'empty') return tr('本机还没有可分享的会话。','No chats to share on this computer yet.','この端末にはまだ共有できる会話がありません。');
+    if (reason === 'empty') return tr('还没有可分享的会话。','No chats to share yet.','共有できる会話がありません。');
     return tr('未找到这条会话，请重新选择。','Chat not found. Choose another chat.','会話が見つかりません。選び直してください。');
   }
+  const hostOffline = label => tr(`「${label}」暂时无法连接，请确认执行机在线且已更新。`,`Cannot reach ${label}. Check that it is online and up to date.`,`「${label}」に接続できません。接続と更新状況を確認してください。`);
+  const onHost = machineId => machineId ? {machineId} : {};
+  const sameInvite = (a,b) => a?.id === b.id && a?.machineId === b.machineId;
   const unknown = () => tr('提交结果未知，请核对记录，不要重复提交。', 'Delivery unknown. Check the history; do not resend.', '送信結果は不明です。履歴を確認し、再送しないでください。');
   const roleName = role => role === 'write' ? tr('协作', 'Collaborate', '共同編集') : tr('只读', 'Read only', '閲覧のみ');
   const relayName = () => tr('自定义中继', 'Custom relay', 'カスタム中継');
@@ -220,14 +223,14 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         v.signature = null;
         v.review?.close();
         v.members.replaceChildren();
-        if (action === 'revoke' && v.invite === body.id) v.resetInvite();
+        if (action === 'revoke' && sameInvite(v.invite,body)) v.resetInvite();
       }
       done?.(result);
       if (current(v) && !v.writing) refresh();
     } catch (error) {
       if (!current(v)) return;
       unlock();
-      const uncertain = !['inspect','relay-test'].includes(action) && (error.delivery === 'unknown' || !error.status || error.status >= 500);
+      const uncertain = error.delivery !== 'not_sent' && !['inspect','relay-test'].includes(action) && (error.delivery === 'unknown' || !error.status || error.status >= 500);
       const message = uncertain ? unknown() : error.message;
       if (failed) {
         v.status.textContent = '';
@@ -299,7 +302,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
   }
   // Each area owns its controls. Directory polling, validation and link expiry must
   // never replace an unrelated name, link or relay credential that is being edited.
-  function mountDirectory(v, origin) {
+  function mountDirectory(v) {
     const invite = node('section','collab-invite');
     const picker = node('select'), heading = node('h3','',inviteTitle());
     const choose = tr('选择会话', 'Choose a chat', '会話を選択');
@@ -307,11 +310,12 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     picker.compactValue = option => option?.value ? tr('更换会话','Change chat','会話を変更') : choose;
     picker.disabled = true;
     picker.append(new Option(choose,''));
-    const timing = note(tr('单次链接 · 10 分钟有效','Single use · 10 minutes','1 回限り · 10 分間有効'));
-    const bar = group('collab-heading',heading,timing,picker);
+    const lifetime = tr('单次链接 · 10 分钟有效','Single use · 10 minutes','1 回限り · 10 分間有効');
+    const timing = note(lifetime);
+    const bar = group('collab-heading',group('collab-info',heading,timing),picker);
     const form = group('collab-form');
     invite.append(bar,form);
-    const connection = inviteConnection(v,origin);
+    const connection = inviteConnection(v);
     const join = joinForm(v);
     v.members = group('collab-directory');
     v.joined = group('collab-directory');
@@ -331,12 +335,15 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         const self = items.some(row => !isLocal(row.machineId)) ? (await workspaces()).selfId : null;
         if (!current(v)) return;
         for (const row of items) {
-          if (!row.key || !isLocal(row.machineId,self)) continue;
+          if (!row.key || (!isLocal(row.machineId,self) && !v.hosts.has(row.machineId))) continue;
           const candidate = session(row.key,row);
           if (candidate && !candidate.unavailable) targets.set(row.key,candidate);
         }
         const options = [new Option(choose,'')];
-        for (const item of targets.values()) options.push(new Option(item.title,item.sessionId));
+        for (const item of targets.values()) {
+          const label = v.hosts.get(item.machineId)?.label;
+          options.push(new Option(label ? item.title + ' · ' + label : item.title,item.sessionId));
+        }
         picker.replaceChildren(...options);
         picker.value = targets.has(v.target?.sessionId) ? v.target.sessionId : '';
         picker.disabled = !targets.size;
@@ -352,6 +359,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     }
     v.resetInvite = displayForm;
     async function select(target) {
+      v.resumeCheck = null;
       if (v.invite) {
         v.invite = null;
         v.signature = null;
@@ -359,9 +367,10 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       }
       v.target = target;
       form.replaceChildren();
+      timing.textContent = lifetime;
       timing.hidden = !!target;
       connection.hide();
-      if (!target) return;
+      if (!target) return connection.useHost();
       const loading = note(tr('正在检查会话…','Checking chat…','会話を確認中…'));
       form.append(loading);
       const selected = () => current(v) && loading.isConnected;
@@ -375,7 +384,18 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
           Object.assign(target,session(id,row));
         }
         if (!target.title || target.unavailable) return form.replaceChildren(note(unavailable(target.unavailable)));
-        if (!isLocal(target.machineId)) {
+        if (v.hosts.has(target.machineId)) {
+          connection.useHost(target.machineId);
+          timing.textContent = (v.hosts.get(target.machineId).label || target.machineId) + ' · ' + lifetime;
+          if (v.hosts.get(target.machineId).unavailable) {
+            loading.remove();
+            v.resumeCheck = () => select(target);
+            return;
+          }
+        } else {
+          connection.useHost();
+        }
+        if (!v.hostId && !isLocal(target.machineId)) {
           const spaces = await workspaces();
           if (!selected()) return;
           if (target.machineId !== spaces.selfId) {
@@ -475,8 +495,8 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     let dirty = false;
     function update(hasTarget,viaRelay) {
       if (v.relayConfirm && !v.relayConfirm.valid()) v.relayConfirm.close();
-      section.hidden = state.hidden = !v.relay;
-      if (!v.relay) return;
+      section.hidden = state.hidden = !!v.hostId || !v.relay;
+      if (section.hidden) return;
       const {origin,connected,invalid} = v.relay;
       state.textContent = invalid ? tr('配置无效，请停用后重新设置', 'Invalid settings. Disable and configure again.', '設定が無効です。無効化して再設定してください。') :
         !origin ? tr('中继未配置', 'Not configured', '中継未設定') : connected ? tr('中继已连接', 'Connected', '中継接続中') : tr('中继未连接', 'Not connected', '中継未接続');
@@ -500,7 +520,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     token.oninput = () => feedback('');
     return {details,body,summary,update};
   }
-  function inviteConnection(v, origin) {
+  function inviteConnection(v) {
     const network = networkSettings(v);
     const {details,body,summary} = network;
     const section = node('section','collab-connection'), state = node('span','collab-path');
@@ -511,7 +531,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       [['direct',directName,'machine'],['relay',relayName(),'proxy']]);
     const direct = node('section'), relay = note('');
     const address = field(direct, tr('直连地址', 'Direct address', '接続先'), 32);
-    address.value = origin || '';
+    address.value = v.local.origin || '';
     address.placeholder = 'http://IPv4:port';
     const port = field(section, tr('对方的本机面板端口', 'Guest’s local panel port', '相手のローカルパネルのポート'), 5);
     Object.assign(port, {inputMode:'numeric',pattern:'[1-9][0-9]{0,4}',value:'4321'});
@@ -531,7 +551,8 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       state.replaceChildren(selectedOrigin ? relayName() : directName, host ? ' · ' : '',node('bdi','',host),extra);
     }
     summarize();
-    address.oninput = summarize;
+    const addresses = new Map();
+    address.oninput = () => { addresses.set(v.hostId,address.value); summarize(); };
     port.oninput = () => { port.setCustomValidity(''); summarize(); };
     modes.onchange = () => {
       selectedOrigin = relayRadio.checked ? v.relay.origin : '';
@@ -540,10 +561,18 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     };
     let generate;
     v.updateRelay = () => {
-      element.hidden = !generate && !v.relay;
+      const host = v.hostId ? v.hosts.get(v.hostId) : v.local;
+      v.error.textContent = !host || host.unavailable ? hostOffline(host?.label || v.hostId) : '';
+      v.relay = host?.relay;
+      element.hidden = !generate && (!!v.hostId || !v.relay);
       section.hidden = state.hidden = notice.hidden = !generate;
       network.update(!!generate,!!selectedOrigin);
       if (!generate) return;
+      if (!host || host.unavailable) {
+        element.hidden = true;
+        generate.disabled = true;
+        return;
+      }
       const currentOrigin = v.relay?.origin;
       modes.hidden = !currentOrigin && !selectedOrigin;
       relayRadio.parentElement.hidden = !currentOrigin;
@@ -581,6 +610,18 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     }
     return {
       read, element,
+      useHost(machineId) {
+        if (machineId !== v.hostId) {
+          v.relayConfirm?.close();
+          v.hostId = machineId;
+          modes.querySelector('[value="direct"]').checked = true;
+          selectedOrigin = '';
+        }
+        const host = machineId ? v.hosts.get(machineId) : v.local;
+        address.value = addresses.get(machineId) ?? host?.origin ?? '';
+        summarize();
+        v.updateRelay();
+      },
       bind(button) {
         generate = button;
         if (!address.value && !selectedOrigin) details.open = true;
@@ -612,7 +653,8 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       const route = connection.read();
       if (!route) return;
       const role = choices.querySelector('input:checked').value;
-      post(v, 'invite', {sessionId:v.target.sessionId,title:name.value.trim(),role,...route}, result => {
+      const host = onHost(v.hostId);
+      post(v, 'invite', {...host,sessionId:v.target.sessionId,title:name.value.trim(),role,...route}, result => {
         if (!isLink(result.link) || result.link !== `http://127.0.0.1:${route.guestPort || 4321}/#share/${result.code}` || !result.id) throw invalid();
         onCreated();
         section.className = 'collab-receipt';
@@ -634,8 +676,8 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
         section.append(note(tr('仅限一次，请私发给对方。链接会在对方的电脑上打开本机 my-agents 面板。',
           'Send privately. Open this single-use link on the guest’s computer running my-agents to reach their own panel.',
           '個別に送信してください。1 回限りのリンクを相手の my-agents が起動中のパソコンで開きます。')),
-          group('collab-actions',note(expiry(result.expiresAt)),revokeButton(v,result.id),copyLink));
-        v.invite = result.id;
+          group('collab-actions',note(expiry(result.expiresAt)),revokeButton(v,{...host,id:result.id}),copyLink));
+        v.invite = {...host,id:result.id,expiresAt:result.expiresAt};
         v.scroll.scrollTop = 0;
         copyLink.focus({preventScroll:true});
       });
@@ -745,29 +787,42 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     }
     return section;
   }
-  function paintDirectory(v, {origin,hosted,joined,relay}) {
-    v.content.inert = false;
-    v.relay = relay && {origin:relay.configured && isRelayOrigin(relay.origin) ? relay.origin : '',
+  function relayStatus(relay) {
+    return relay && {origin:relay.configured && isRelayOrigin(relay.origin) ? relay.origin : '',
       connected:relay.connected === true, invalid:relay.invalid === true};
-    if (v.invite && !hosted.some(m => m.id === v.invite && m.state === 'invited')) {
+  }
+  function paintDirectory(v, {origin,hosted,joined,relay,hosts=[]}) {
+    v.content.inert = false;
+    v.local = {origin,relay:relayStatus(relay)};
+    v.hosts = new Map(hosts.map(h => [h.machineId,{...h,relay:relayStatus(h.relay)}]));
+    const missing = hosts.filter(h=>h.unavailable).map(h=>h.label || h.machineId);
+    const owner = v.invite?.machineId && v.hosts.get(v.invite.machineId);
+    const reachable = !v.invite?.machineId || (owner && !owner.unavailable);
+    if (v.invite && (v.invite.expiresAt <= Date.now() ||
+        (reachable && !hosted.some(m => sameInvite(v.invite,m) && m.state === 'invited')))) {
       v.resetInvite();
       v.signature = null;
       v.status.textContent = tr('分享链接已使用或失效', 'Share link used or expired', '共有リンクは使用済みまたは期限切れです');
     }
-    if (!v.members) mountDirectory(v,origin);
+    if (!v.members) mountDirectory(v);
+    if (v.resumeCheck && v.hosts.has(v.hostId) && !v.hosts.get(v.hostId).unavailable) v.resumeCheck();
     v.updateRelay();
     syncJoined(v,joined);
-    const signature = JSON.stringify(hosted);
+    const signature = JSON.stringify([hosted,missing]);
     if (v.signature === signature) return;
     v.signature = signature;
     const list = v.members;
     const focused = v.review?.row.contains(document.activeElement) && document.activeElement;
     list.replaceChildren();
     // The link receipt already includes its own revoke action until the guest joins.
-    const visible = v.invite ? hosted.filter(m => m.id !== v.invite) : hosted;
+    const visible = v.invite ? hosted.filter(m => !sameInvite(v.invite,m)) : hosted;
     if (visible.length) {
       list.append(node('h3', '', tr('我分享的会话', 'Shared by me', '自分が共有中')));
       for (const m of visible) list.append(memberCard(v, m));
+    }
+    if (missing.length) {
+      const labels = missing.join(', ');
+      list.append(note(tr(`未能读取分享记录 · ${labels}`,`Sharing history unavailable · ${labels}`,`共有履歴を取得できません · ${labels}`)));
     }
     if (v.review && !v.review.row.isConnected) v.review.close();
     else if (focused) focused.focus({preventScroll:true});
@@ -874,20 +929,20 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       if (chat.read === controller) chat.read = null;
     }
   }
-  function revokeButton(v, id, pending = false) {
-    return button(pending ? tr('拒绝加入', 'Decline', '参加を拒否') : tr('撤销', 'Revoke', '取り消す'),
-      () => post(v,'revoke',{id}), 'danger');
+  function revokeButton(v, {id,machineId,state}) {
+    return button(state === 'pending' ? tr('拒绝加入', 'Decline', '参加を拒否') : tr('撤销', 'Revoke', '取り消す'),
+      () => post(v,'revoke',{...onHost(machineId),id}), 'danger');
   }
   function memberCard(v, m) {
     const card = node('article'), actions = group('collab-row');
     const member = group('collab-member',group('collab-person',node('h4', '', m.title),
-      note([m.name, m.mode === 'relay' && relayName(), roleName(m.role), stateName(m.state), expiry(m.expiresAt)].filter(Boolean).join(' · '))));
+      note([m.name, v.hosts.get(m.machineId)?.label, m.mode === 'relay' && relayName(), roleName(m.role), stateName(m.state), expiry(m.expiresAt)].filter(Boolean).join(' · '))));
     card.append(member);
     if (m.state === 'pending' && validCheck(m.check)) {
       card.append(checkLine(m.check), explainCheck());
-      actions.append(button(tr('已核对，同意加入', 'Codes match, approve', '照合して参加を承認'), () => post(v,'approve',{id:m.id,check:m.check}), 'primary'));
+      actions.append(button(tr('已核对，同意加入', 'Codes match, approve', '照合して参加を承認'), () => post(v,'approve',{...onHost(m.machineId),id:m.id,check:m.check}), 'primary'));
     }
-    actions.append(revokeButton(v,m.id,m.state === 'pending'));
+    actions.append(revokeButton(v,m));
     if (m.state === 'pending') card.append(actions);
     else member.append(actions);
     if (m.state !== 'active' || m.role !== 'write') return card;
@@ -900,7 +955,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       if (request.state === 'pending' && validCheck(m.check)) {
         row.append(group('collab-row',
           button(tr('审核消息', 'Review message', '内容を確認'), () => review(v,m,request,row), 'primary'),
-          button(tr('拒绝', 'Reject', '拒否'), () => post(v,'decide',{id:m.id,requestId:request.id,accept:false}))));
+          button(tr('拒绝', 'Reject', '拒否'), () => post(v,'decide',{...onHost(m.machineId),id:m.id,requestId:request.id,accept:false}))));
       }
       card.append(row);
     }
@@ -915,7 +970,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       row.replaceChildren(...previous);
       if (focus) row.querySelector('button')?.focus();
     };
-    const matches = (m,r) => m.id === member.id && m.name === member.name && m.check === member.check &&
+    const matches = (m,r) => sameInvite(member,m) && m.name === member.name && m.check === member.check &&
       r.id === request.id && r.state === 'pending' && r.text === request.text;
     const reviewState = v.review = {close,row,matches};
     const box = node('section','collaboration-review');
@@ -923,7 +978,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     const confirm = button(tr('确认交给原 AI', 'Send to the original AI', '元の AI に送信'), () => {
       if (!box.isConnected || v.review !== reviewState) return;
       close();
-      post(v, 'decide', {id:member.id,requestId:request.id,accept:true});
+      post(v, 'decide', {...onHost(member.machineId),id:member.id,requestId:request.id,accept:true});
     },'primary');
     box.append(note(tr('以下完整内容将使用你的原会话工具权限和用量。确认前请逐字检查。',
       'This exact input will use your original chat’s tool permissions and quota. Check every line before sending.',

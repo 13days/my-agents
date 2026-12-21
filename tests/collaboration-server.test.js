@@ -22,7 +22,7 @@ async function eventually(check) {
   }
   assert.fail('等待独立面板响应超时');
 }
-async function panel(t, ca) {
+async function panel(t, ca, cluster) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'collab-server-')));
   const fake = path.join(dir,'fake-claude'), script = path.resolve(__dirname,'../server.js');
   fs.writeFileSync(fake, `#!/usr/bin/env node
@@ -33,11 +33,16 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   require('node:fs').appendFileSync(process.env.HOME + '/inputs', line + '\\n');
   console.log(JSON.stringify({type:'result', subtype:'success', num_turns:1, result:'fixture reply: ' + JSON.stringify(input.message.content)}));
 });\n`, { mode:0o755 });
-  const port = await freePort(), base = 'http://127.0.0.1:' + port;
+  const port = cluster ? new URL(cluster.members.find(m => m.id === cluster.nodeId).url).port : await freePort();
+  const base = 'http://127.0.0.1:' + port;
   const env = { PATH:process.env.PATH, HOME:dir, TMPDIR:os.tmpdir(), MY_AGENTS_HOME:path.join(dir,'state'), CLAUDE_CLI:fake,
     CLAUDE_DIR:path.join(dir,'claude'), CLAUDE_CONFIG_DIR:path.join(dir,'claude'), CODEX_HOME:path.join(dir,'codex'), AGENTS_HOME:path.join(dir,'agents'),
     MY_AGENTS_NO_PROXY_SETUP:'1', MY_AGENTS_BACKGROUND_SERVICE:'0', MY_AGENTS_BIND:'127.0.0.1', PORT:port, PROXY_PORT:await freePort(), MY_AGENTS_PANEL_URL:base };
   if (ca) env.NODE_EXTRA_CA_CERTS = ca;
+  if (cluster) {
+    fs.mkdirSync(env.MY_AGENTS_HOME,{recursive:true});
+    fs.writeFileSync(path.join(env.MY_AGENTS_HOME,'panel-cluster.json'),JSON.stringify(cluster));
+  }
   const child = spawn(process.execPath, [script], { env, stdio:'ignore' });
   t.after(async () => {
     if (child.exitCode === null && !child.signalCode) {
@@ -58,8 +63,78 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   await eventually(async () => (await api('health').catch(() => null))?.ready);
   const cli = async (...args) => JSON.parse((await promisify(execFile)(process.execPath, [script, 'remote', ...args], { env, timeout:15000 })).stdout);
   const collab = (...args) => api('collaboration/' + args.shift(), ...args);
-  return { dir, base, api, cli, collab };
+  return { dir, base, api, cli, collab, child };
 }
+
+test('同集群从任意面板分享，入口退出后仍可核对、逐条审批及撤销', {timeout:75000}, async t => {
+  const ids = ['start','executor','other'];
+  const members = await Promise.all(ids.map(async id=>({id,label:id,url:'http://127.0.0.1:'+await freePort(),voter:true})));
+  const [entry,host,other] = await Promise.all(ids.map(nodeId=>panel(t,null,{members,nodeId,token:'isolated-test-only',clusterId:'share-test'})));
+  const guest = await panel(t);
+  await eventually(async()=> (await Promise.all([entry,host,other].map(p=>p.api('cluster')))).every(s=>s.hasQuorum && s.members.every(m=>m.runtimeConnected)));
+  const machineId='executor';
+  const task=await host.api('agent-jobs',{machineId,prompt:'initial',cwd:host.dir,engine:'claude',messageId:'share-init'},202);
+  const {sessionId,state}=await host.cli('wait',task.jobId,'--timeout','12');
+  assert.equal(state,'completed');
+  const invite={machineId,sessionId,role:'write',origin:host.base,title:'协作项目'};
+  const directory=await entry.collab('list');
+  assert.ok(directory.hosts?.some(h=>h.machineId===machineId && !h.unavailable));
+  const { code:pair }=await entry.api('agent-access/pair',{name:'管理者',role:'manage'},201);
+  const { token }=await entry.api('agent-access/redeem',{code:pair});
+  await entry.collab('invite',invite,403,{authorization:'Bearer '+token});
+  await entry.collab('list',null,403,{authorization:'Bearer '+token});
+  await entry.collab('invite',{...invite,machineId:'unknown'},403);
+  await entry.collab('invite',{...invite,machineId:'other',origin:other.base},409);
+  await entry.collab('invite',{...invite,origin:entry.base},409);
+  await entry.collab('relay-disable',{machineId,confirm:true},403);
+  if (process.env.CHAT_WINDOW_CHROME) {
+    const browser=await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
+    try {
+      const page=await browser.newPage({locale:'zh-CN'});
+      page.setDefaultTimeout(10000);
+      await page.route('**/*',r=>new URL(r.request().url()).origin===entry.base ? r.continue() : r.abort());
+      await page.goto(entry.base+'/#collaboration/'+sessionId);
+      const dialog=page.locator('.collaboration-dialog[open]');
+      const create=dialog.getByRole('button',{name:'生成分享链接'});
+      await create.waitFor();
+      assert.match(await dialog.locator('.collab-invite').innerText(),/executor/);
+      const address=dialog.getByLabel('直连地址');
+      if(await address.isHidden()) await dialog.locator('summary').click();
+      await address.fill(host.base);
+      await create.click();
+      const link=await dialog.getByLabel('分享链接',{exact:true}).inputValue();
+      assert.deepEqual(await guest.collab('inspect',{code:link}),{origin:host.base});
+      await dialog.getByRole('button',{name:'撤销',exact:true}).click();
+      await create.waitFor();
+      assert.deepEqual((await host.collab('list')).hosted,[]);
+    } finally { await browser.close(); }
+  }
+  const {link,id}=await entry.cli('collaboration','invite','--machine-id',machineId,'--session-id',sessionId,
+    '--role','write','--origin',host.base,'--title',invite.title);
+  assert.deepEqual(await guest.collab('inspect',{code:link}),{origin:host.base});
+  assert.equal((await host.collab('list')).hosted.filter(m=>m.id===id).length,1);
+  assert.ok(!fs.existsSync(path.join(entry.dir,'state','collaboration.json')));
+  const exit=once(entry.child,'exit');
+  entry.child.kill('SIGTERM'); await exit;
+  const {check}=await guest.collab('join',{code:link,name:'Lin'});
+  const row=(await other.collab('list')).hosted.find(m=>m.id===id);
+  assert.equal(row.machineId,machineId);
+  assert.equal(row.check,check);
+  await other.collab('approve',{machineId,id,check});
+  assert.equal((await guest.collab('read?id='+id)).state,'active');
+  const text='from another panel', requestId='same-request';
+  await Promise.all([1,2].map(()=>guest.collab('send',{id,messageId:requestId,text})));
+  assert.equal((await other.collab('list')).hosted.find(m=>m.id===id).requests.length,1);
+  const approve={id,machineId,requestId,accept:true};
+  await other.collab('decide',approve);
+  await host.collab('decide',approve,409);
+  await eventually(async()=> (await guest.collab('read?id='+id)).messages.some(m=>m.role==='assistant' && m.text.includes(text)));
+  assert.equal(fs.readFileSync(path.join(host.dir,'inputs'),'utf8').trim().split('\n').length,2);
+  assert.ok(!fs.existsSync(path.join(other.dir,'inputs')));
+  await other.collab('revoke',{machineId,id});
+  assert.equal((await guest.collab('read?id='+id)).state,'revoked');
+  assert.equal((await other.collab('list')).hosted.length,0);
+});
 
 test('两个独立执行守护通过 IP 协作，批准前不执行，批准后在原会话续聊，撤销立即拒绝', { timeout:60000 }, async t => {
   const host = await panel(t), guest = await panel(t);
