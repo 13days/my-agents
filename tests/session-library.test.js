@@ -55,7 +55,7 @@ test('folder and tag choices survive reloads independently, including an active 
   assert.equal(await open('folder:work'),'true');
 });
 
-async function launchLibrary(t) {
+async function launchLibrary(t, extra=[], tasks=[]) {
   const root=path.resolve(__dirname,'..');
   const html=require('../http/panel-themes').loadPanelThemes(path.join(root,'themes')).render(require('node:fs').readFileSync(path.join(root,'index.html'),'utf8'));
   const browser=await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
@@ -70,7 +70,8 @@ async function launchLibrary(t) {
     {key:'child',name:'继续调试',cwd:'/b/app',machineId:'linux',previousSessionId:'root',last:30},
     {key:'root',name:'排查构建',cwd:'/a/app',machineId:'mac',last:20},
     {key:'tools',name:'工具发布',cwd:'/a/tools',machineId:'linux',last:15},
-    {key:'plain',name:'无目录会话',last:10}
+    {key:'plain',name:'无目录会话',last:10},
+    ...extra
   ].map(row=>({engine:'codex',...row}));
   const folders={revision:1,folders:[{id:'mine',name:'产品研发'}],locations:{chat:'mine',root:'favorites'}};
   let reject=false;
@@ -80,6 +81,7 @@ async function launchLibrary(t) {
     if(p==='/api/engines') return route.fulfill({json:{engines:[{id:'codex',label:'Codex',capabilities:{}}],default:'codex'}});
     if(p==='/api/workspaces') return route.fulfill({json:{selfId:'mac',config:{projects:[{id:'app',name:'跨端应用',paths:{mac:'/a/app',linux:'/b/app'}}]},machines:[{id:'mac',label:'Mac',online:true},{id:'linux',label:'Linux',online:true}]}});
     if(p==='/api/sessions') return route.fulfill({json:{items,sessionFavorites:folders}});
+    if(p==='/api/tasks') return route.fulfill({json:{items:tasks,monitors:[]}});
     if(p==='/api/session-folders' && req.method()==='POST') {
       const input=req.postDataJSON(); writes.push(input);
       if(reject) return route.fulfill({status:400,json:{error:'目标文件夹不存在'}});
@@ -92,7 +94,7 @@ async function launchLibrary(t) {
     return route.abort();
   });
   async function ready() {
-    await page.waitForFunction(()=>state.items.length===6 && chatView.machineId==='mac');
+    await page.waitForFunction(n=>state.items.length===n && chatView.machineId==='mac',items.length);
     await page.evaluate(()=>applyTheme('paper'));
   }
   await page.goto('http://panel.test/sessions');
@@ -124,6 +126,37 @@ test('projects expand above recent chats and respect mapped roots, stages and ma
   assert.equal(await page.locator('#libraryCount').textContent(),'5 项');
   assert.deepEqual(writes,[]);
   assert.deepEqual(errors,[]);
+});
+
+test('repair worktrees stay searchable as chats and tasks but never become suggested projects', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,writes}=await launchLibrary(t,[
+    {key:'fix',name:'诊断连接',machineId:'linux',cwd:'/home/.my-agents/selfheal/1234abcd',gitBranch:'selfheal/1234abcd'},
+    {key:'legacy',name:'检查历史',machineId:'mac',cwd:'/home/.claude/selfheal/2234abcd'},
+    {key:'custom',name:'检查配置',machineId:'mac',cwd:'/custom/selfheal/3234abcd',gitBranch:'selfheal/3234abcd'},
+    {key:'real',name:'产品设计',machineId:'mac',cwd:'/repos/4234abcd'},
+  ],[
+    {id:'extra',messageId:'selfheal-5234abcd',prompt:'校验网络',state:'completed',jobMeta:{cwd:'/custom/selfheal/5234abcd'}},
+    {id:'normal',prompt:'测试',state:'completed',jobMeta:{cwd:'/repos/task-project'}},
+  ]);
+  const projects=page.locator('[data-group-key="projects"]');
+  await projects.locator('header button').click();
+  await projects.getByRole('button',{name:'4234abcd'}).waitFor();
+  assert.doesNotMatch(await projects.innerText(),/[123]234abcd/);
+  assert.equal(await page.locator('#list > .session-row [data-sid="fix"]').count(),1);
+  await page.keyboard.press('Control+k');
+  const finder=page.locator('.conversation-finder[open]'), options=finder.getByRole('option');
+  await finder.getByRole('button',{name:'项目',exact:true}).click();
+  await options.filter({hasText:'task-project'}).waitFor();
+  assert.doesNotMatch(await finder.innerText(),/[1235]234abcd/);
+  assert.match(await finder.innerText(),/4234abcd/);
+  await finder.getByRole('button',{name:'对话',exact:true}).click();
+  await finder.locator('input').fill('1234abcd');
+  await options.filter({hasText:'诊断连接'}).waitFor();
+  await finder.getByRole('button',{name:'任务',exact:true}).click();
+  await finder.locator('input').fill('5234abcd');
+  await options.filter({hasText:'校验网络'}).waitFor();
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(writes,[]);
 });
 
 test('folder menu adds an existing conversation, confirms moves and leaves rename separate', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{

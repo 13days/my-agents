@@ -97,3 +97,21 @@ test('project choices combine repository roots and selections without mixing mac
   assert.equal(rows[1].workspaceId,'app');
   assert.equal(ctx.launchProjectHistory('another').length,0);
 });
+
+test('automatic project suggestions skip repair worktrees without hiding real hex names or explicit projects', () => {
+  const ctx = {};
+  require('node:vm').runInNewContext(read('directory-browser.js'),ctx);
+  const mapped = '/data/.my-agents/selfheal/00000001';
+  const data = {selfId:'local', machines:[{id:'local'}], config:{projects:[
+    {id:'known',name:'Registered',paths:{local:mapped}},
+  ]}};
+  const sessions = [
+    {cwd:'/data/.my-agents/selfheal/11111111/'},
+    {repository:'/data/.claude/selfheal/22222222',cwd:'/data/.claude/selfheal/22222222'},
+    {cwd:'/custom/selfheal/abcd1234',gitBranch:'selfheal/abcd1234'},
+    {cwd:mapped}, {cwd:'/code/abcd1234'}, {cwd:'/code/selfheal/deadbeef',gitBranch:'main'},
+    {cwd:'/code/.claude/selfheal/docs'}, {cwd:'/tmp/tree',worktree:{repository:'/code/app'}},
+  ];
+  const rows = ctx.launchProjectRows(data,sessions,[],{machineId:'local'});
+  assert.deepEqual(Array.from(rows,r=>r.name).sort(), ['Registered','abcd1234','app','deadbeef','docs']);
+});

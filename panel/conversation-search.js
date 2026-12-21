@@ -69,11 +69,12 @@ function createConversationSearch({
     const taskEntries = tasks.map(t => {
       const sid = t.sessionId || t.conversationId || t.requestedId;
       const s = byId.get(sid);
-      const place = (s && where(s)) || where({ cwd: t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd, node: t.jobMeta?.machineId || t.node });
+      const cwd = t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd;
+      const place = (s && where(s)) || where({ cwd, node: t.jobMeta?.machineId || t.node, messageId:t.messageId, gitBranch:s?.gitBranch });
       const monitor = t.kind === 'monitor';
       const [group, ...labels] = monitor && Object.hasOwn(monitorStatus,t.state) ? monitorStatus[t.state] : [];
       const label = monitor && labels.length ? tr(...labels) : stateLabel(t.state);
-      const haystack = [t.prompt, t.error, t.reason, t.sessionTitle, s?.name, place?.name, place?.path, t.engine, t.node, label,
+      const haystack = [t.prompt, t.error, t.reason, t.sessionTitle, s?.name, place?.name, place?.path || cwd, t.engine, t.node, label,
         ...(monitor ? [t.id, sid, t.description, machineLabel(t.machineId), monitorTitle(), '盯盘 monitor'] : [])].filter(Boolean).join(' ').toLowerCase();
       return { task: t, sid, place, haystack, monitor, label, group: monitor ? group : stateGroup(t.state) };
     });
@@ -92,6 +93,7 @@ function createConversationSearch({
     if (!path) return null;
     const node = machine(item.machineId || item.node);
     const registered = registeredProjects.get(node + '\0' + path);
+    if (!registered && isRepairWorktree(path, item)) return null;
     return {key:registered ? 'project:' + registered.id : JSON.stringify([node,path]), name:registered?.name || basename(path), path, node};
   }
   function updateWorkspaces(data) {

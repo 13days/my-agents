@@ -19,3 +19,5 @@
 [浏览器回归](../../../tests/session-library.test.js)先复现缺少项目入口和点击「…」直接弹出编辑框。覆盖映射合并、同名隔离、跨机接续去重、刷新、筛选、超过 80 项后分批显示、添加、确认移入、失败后重试及收藏。使用合成目录检查手帐、玻璃和深色主题、320 和 375 像素、150% 字号、中英日、键盘和触屏。未对真实会话执行移动，未用实体手机验证。
 
 首次全量回归中，发送状态在没有侧栏行的隔离环境求值了不可用的绘制回调。已改为只对每个实际匹配的会话行调用。配置 Playwright 和 Chrome 后，运行 `node --test --test-concurrency=2 tests/{session-library,frontend-im-receivers,panel-theme,chat-model-picker,chat-launch,chat-search,chat-projects}.test.js`，31 项通过。打包检查通过。
+
+后续发现自动修复的临时工作区也会进入项目列表。目录来源的识别与回归见[自愈工作区编号](2026-12-21-repair-worktree-projects.md)。
