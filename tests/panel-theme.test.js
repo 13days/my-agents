@@ -124,7 +124,7 @@ test('appearance preferences restore the color scheme and load only the chosen s
   assert.deepEqual(dataset, { skin: 'glass', theme: 'light' });
   assert.equal(attributes.get('href'), '/themes/glass.css');
   media.matches = true;
-  for (const [skin, theme] of Object.entries({ cloud:'light', obsidian:'dark', celadon:'light', aurora:'dark' })) {
+  for (const [skin, theme] of Object.entries({ cloud:'light', obsidian:'dark', celadon:'light', aurora:'dark', orca:'dark' })) {
     context.applyTheme(skin);
     assert.deepEqual(dataset, { skin, theme, palette:'' });
     assert.equal(attributes.get('href'), '/themes/' + skin + '.css');
@@ -161,7 +161,7 @@ test('palette themes provide localized names and readable foregrounds', () => {
     const colors = Object.fromEntries(Array.from(css.matchAll(/--([\w-]+):\s*#([\da-f]{6})\b/gi),
       ([,name,hex]) => [name, luminance(hex)]));
     for (const [fg,bg] of [['text','bg'], ['muted','bg'], ['faint','panel'], ['accent-ink','accent'],
-      ['accent2','selected'], ['annotation','code-bg'], ...(id === 'dark' ? [['muted','surface-library'], ['text','surface-reply'], ['text','surface-question'], ['faint','surface-composer'], ['muted','surface-nav']] : [])]) {
+      ['accent2','selected'], ['annotation','code-bg'], ...((id === 'dark' || id === 'orca') ? [['muted','surface-library'], ['text','surface-reply'], ['text','surface-question'], ['faint','surface-composer'], ['muted','surface-nav']] : [])]) {
       const a = colors[fg], b = colors[bg];
       assert.ok((Math.max(a,b) + .05) / (Math.min(a,b) + .05) >= 4.5, id + ' ' + fg + ' on ' + bg);
     }
@@ -251,4 +251,11 @@ test('dark gallery colors match the workspace', () => {
   const { preview } = JSON.parse(fs.readFileSync(path.join(root, 'themes/dark.json'), 'utf8'));
   const colors = Object.fromEntries(Array.from(css.matchAll(/--([\w-]+):\s*(#[\da-f]{6})\b/gi), ([,name,value]) => [name,value]));
   assert.deepEqual(preview, ['bg','panel','text','accent'].map(name => colors[name]));
+});
+
+test('orca gallery colors match the workspace', () => {
+  const css = fs.readFileSync(path.join(root, 'themes/orca.css'), 'utf8');
+  const { preview } = JSON.parse(fs.readFileSync(path.join(root, 'themes/orca.json'), 'utf8'));
+  const colors = Object.fromEntries(Array.from(css.matchAll(/--([\w-]+):\s*(#[\da-f]{6})\b/gi), ([,name,value]) => [name,value]));
+  assert.deepEqual(preview, ['bg','surface-library','text','accent'].map(name => colors[name]));
 });

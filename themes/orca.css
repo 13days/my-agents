@@ -1,0 +1,151 @@
+/* Orca dark chat slate (#282c34), pill code chips, lifted user bubbles and soft note blue. */
+:root[data-skin="orca"] {
+  --bg:#282c34; --bg2:#22262e; --panel:#2e323b; --panel2:#373b43; --code-bg:#363840;
+  --text:#eaebec; --muted:#9d9fa4; --faint:#9b9ea3; --border:#393d46; --border-strong:#46484f;
+  --accent:#7cb3fa; --accent2:#a6ccfc; --accent-ink:#141a24; --annotation:#dfdfe0;
+  --green:#86efac; --danger:#ff6568; --orange:#e2c08d;
+  --filter-active:#3a3f48; --hover:#32363f; --selected:#314259;
+  --surface-nav:#1c1f25; --surface-library:#21252c; --surface-toolbar:#242830;
+  --surface-reply:#282c34; --surface-question:#373b43; --surface-composer:#30343c;
+  --highlight:inset 0 1px #ffffff08; --lift:0 12px 32px #0a0c1099;
+}
+
+/* Transcript: open replies on the canvas, distinct rounded user bubbles. */
+[data-skin="orca"] .chat-message { box-shadow:none; }
+[data-skin="orca"] :is(.chat-message.assistant,.bubble.assistant) {
+  background:transparent; border-color:transparent; border-radius:10px;
+}
+[data-skin="orca"][data-wallpaper] :is(.chat-message.assistant,.bubble.assistant) {
+  background:color-mix(in srgb,var(--bg) 84%,transparent); border-color:var(--border);
+}
+[data-skin="orca"] :is(.chat-message.assistant,.bubble.assistant) :is(strong,b) {
+  color:#ffffff; font-weight:600;
+}
+[data-skin="orca"] :is(.chat-message.user,.bubble.user) {
+  background:var(--surface-question); border-color:#444851; border-radius:14px; color:#ffffff;
+}
+[data-skin="orca"] .chat-message-label { color:var(--muted); }
+[data-skin="orca"] .ca-actions button { color:var(--faint); }
+[data-skin="orca"] .ca-actions button:is(:hover,:focus-visible) { color:var(--text); }
+[data-skin="orca"] .chat-message > .window-expand {
+  background:transparent; border-color:transparent; color:var(--faint);
+}
+[data-skin="orca"] .chat-message > .window-expand:is(:hover,:focus-visible) {
+  background:var(--hover); border-color:var(--border-strong); color:var(--text);
+}
+
+/* Links, inline code chips and fenced code blocks follow Orca's native chat markdown tokens. */
+[data-skin="orca"] #render a {
+  color:var(--accent);
+  text-decoration-color:color-mix(in srgb,currentColor 42%,transparent);
+  text-underline-offset:.25em;
+}
+[data-skin="orca"] #render :is(.chat-message-body,.mdbody,.prompt-prose) code:not(pre code),
+[data-skin="orca"] #render code {
+  padding:.08em .34em; border:1px solid var(--border-strong); border-radius:6px;
+  background:var(--code-bg); color:var(--annotation);
+}
+[data-skin="orca"] #render a code {
+  color:inherit; border-color:color-mix(in srgb,currentColor 32%,transparent);
+}
+[data-skin="orca"] #render .code-window {
+  background:#30343c; border-color:#3e424c; border-radius:10px;
+}
+[data-skin="orca"] #render .code-window > pre[data-language] { border-top-color:#3c404a; }
+[data-skin="orca"] #render pre:not([data-language]) {
+  background:#30343c; border-color:#3e424c;
+}
+[data-skin="orca"] #render pre code { border:0; border-radius:0; background:transparent; color:var(--annotation); }
+[data-skin="orca"] pre[data-language] {
+  --syntax-keyword:#cfa0f7; --syntax-string:#98d38d; --syntax-name:#7cb3fa;
+  --syntax-literal:#e2c08d; --syntax-note:#8e94a0; --syntax-removed:#ff6568;
+}
+
+/* Tool traces, activity indicators and stage separators. */
+[data-skin="orca"] .chat-tool-trace > summary { color:var(--muted); }
+[data-skin="orca"] .chat-tool-trace > summary:hover,
+[data-skin="orca"] .chat-tool-trace[open] > summary { color:var(--text); }
+[data-skin="orca"] .chat-tool { background:var(--panel); border-color:var(--border); }
+[data-skin="orca"] .chat-tool summary { color:var(--text); }
+[data-skin="orca"] .chat-tool[data-state="error"] summary { color:var(--danger); }
+[data-skin="orca"] #render .chat-tool pre { background:var(--bg2); border-color:var(--border); color:var(--text); }
+[data-skin="orca"] .chat-activity-dots i { background:var(--accent); }
+[data-skin="orca"] .chat-stage-label {
+  color:var(--accent); border-bottom-color:color-mix(in srgb,var(--accent) 42%,var(--bg));
+}
+
+/* Composer and chrome: replace default indigo fallbacks with Orca slate and note blue. */
+[data-skin="orca"] ::selection {
+  background:color-mix(in srgb,#4493f8 38%,transparent); color:#ffffff;
+}
+[data-skin="orca"] :is(.chat-dock,.chat-top,.chat-settings) { background:var(--surface-toolbar); }
+[data-skin="orca"] .composer-line {
+  background:var(--surface-composer); border-color:#3e424c; border-radius:12px; box-shadow:none;
+}
+[data-skin="orca"] .composer-line:focus-within {
+  border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 24%,transparent);
+}
+[data-skin="orca"] :is(#chat-prompt,#search)::placeholder { color:var(--faint); opacity:1; }
+[data-skin="orca"] .btn {
+  background:var(--panel2); border-color:var(--border-strong); color:var(--text); box-shadow:none;
+}
+[data-skin="orca"] .btn:hover:not(:disabled) { background:#404550; border-color:#555a66; }
+[data-skin="orca"] :is(.btn.primary,.hf .primary,.library-header #newbtn) {
+  background:var(--accent); border-color:transparent; color:var(--accent-ink); box-shadow:none;
+}
+[data-skin="orca"] :is(.btn.primary,.hf .primary,.library-header #newbtn):hover:not(:disabled) {
+  background:var(--accent2); border-color:transparent;
+}
+[data-skin="orca"] :is(#search,#projSel,.panel-select-trigger) {
+  background:var(--surface-composer); border-color:var(--border-strong); color:var(--text);
+}
+[data-skin="orca"] .panel-select-trigger:hover { background:var(--panel2); border-color:#555a66; }
+[data-skin="orca"] :is(#search,#projSel):focus {
+  border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-glow);
+}
+[data-skin="orca"] :focus-visible { outline-color:var(--accent); }
+[data-skin="orca"] .tab:focus-visible { box-shadow:inset 0 0 0 1px var(--accent); }
+[data-skin="orca"] .item.active::before { background:var(--accent); }
+[data-skin="orca"] :is(.chart,.machine-card,.cluster-summary,.panel-layers,.cluster-diagnostics,.runtime-advanced,.gateway-status.chart) {
+  background:var(--panel); border-color:var(--border); box-shadow:none;
+}
+[data-skin="orca"] .gateway-journey { background:var(--bg2); }
+[data-skin="orca"] :is(.session-dialog,#route-dialog,#modal .box,.route-connect,#toast,#tip) {
+  color:var(--text); background:var(--panel); border-color:var(--border-strong);
+}
+[data-skin="orca"] :is(.view-heading h1,.view-heading h2,.cards .card .v) {
+  color:var(--text); background:none; -webkit-text-fill-color:currentColor;
+}
+[data-skin="orca"] #render :is(li,th,blockquote) { color:var(--text); }
+[data-skin="orca"] #render th { background:var(--panel); color:var(--muted); }
+[data-skin="orca"] #render blockquote {
+  background:var(--panel); border-color:var(--accent); color:var(--muted);
+}
+[data-skin="orca"] :is(#filterbar,.engine-filter,.range,.resource-engine-switch) {
+  background:var(--bg2); border-color:var(--border);
+}
+[data-skin="orca"] :is(.fbtn.active,.engine-filter button[aria-pressed="true"],.resource-engine-switch button[aria-pressed="true"]) {
+  background:var(--filter-active); color:var(--text); box-shadow:none;
+}
+[data-skin="orca"] :is(.view-icon,.empty-icon,.gateway-step,.engine-emblem.claude,.tag.engine-tag.claude) {
+  background:var(--selected); border-color:color-mix(in srgb,var(--accent) 28%,var(--border)); color:var(--accent); box-shadow:none;
+}
+[data-skin="orca"] :is(.engine-tabs > button[aria-pressed="true"],.item.capture-item.active) {
+  background:var(--selected); border-color:var(--accent); box-shadow:none;
+}
+[data-skin="orca"] .bars .b { background:linear-gradient(180deg,#7cb3fa,#7cb3fa33); }
+[data-skin="orca"] .bars .b:hover,
+[data-skin="orca"] .bars .b:has(.lbl) {
+  background:linear-gradient(180deg,#a6ccfc,#7cb3fa55); box-shadow:none;
+}
+[data-skin="orca"] .hbar-track > * { background:linear-gradient(90deg,#4493f8,#7cb3fa) !important; }
+[data-skin="orca"] .range :is(button[aria-pressed="true"],.active) {
+  background:var(--selected) !important; color:var(--accent2) !important;
+}
+[data-skin="orca"] :is(.hf-tabs .active,.hf-list-item.selected) {
+  border-color:var(--accent); color:var(--accent2); background:var(--selected);
+}
+[data-skin="orca"] .hf-target { color:var(--accent2); }
+[data-skin="orca"] mark.capture-search-hit {
+  background:var(--accent); color:var(--accent-ink); outline:none;
+}

@@ -1,0 +1,11 @@
+{
+  "label": {
+    "zh": "鲸夜",
+    "en": "Orca Night",
+    "ja": "鯨夜"
+  },
+  "scheme": "dark",
+  "preview": ["#282c34", "#21252c", "#eaebec", "#7cb3fa"],
+  "order": 90,
+  "palette": true
+}
