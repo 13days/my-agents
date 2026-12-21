@@ -225,14 +225,16 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
   await reply.waitFor();
   assert.match(await visibleAnswer(page),/^initial\s+extra$/);
   await page.waitForFunction(()=>chatView.followRevision==='latest');
-  assert.match(await page.locator('.assistant .chat-message-meta').innerText(),/1分10秒/);
+  // Following the native revision replaces the whole article after the first paint.
+  assert.equal(await page.evaluate(()=>chatView.messages.at(-1).durationMs),70000);
+  assert.match(await visibleText(page,'.assistant .chat-message-meta'),/1分10秒/);
   assert.equal(await page.locator('.chat-tool').count(),2);
-  assert.match(await page.locator('.reply-commands > summary').innerText(),/执行中/);
+  assert.match(await visibleText(page,'.reply-commands > summary'),/执行中/);
   await page.evaluate(()=>pushData('status',{kind:'background_task',id:'work',toolId:'a',state:'completed'}));
   await page.waitForFunction(()=>document.querySelector('.reply-commands')?.dataset.state==='completed');
   await page.locator('.reply-commands > summary').tap();
   await page.locator('.reply-commands details').first().waitFor();
-  assert.match(await page.locator('.reply-commands > summary').innerText(),/已完成/);
+  assert.match(await visibleText(page,'.reply-commands > summary'),/已完成/);
   assert.equal(await reply.count(),1);
   assert.deepEqual(errors,[]);
 });
