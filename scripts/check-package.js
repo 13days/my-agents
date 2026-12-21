@@ -87,6 +87,11 @@ async function freePort() {
         if (!engines.engines.some(engine => engine.id === 'deepseek') || !wecom.config || !Array.isArray(folders.directories)) {
           throw Error('Packaged engine, WeCom or directory browser unavailable');
         }
+        const collaboration = await read('/api/collaboration/list');
+        assert.deepEqual(collaboration.hosted, []);
+        assert.deepEqual(collaboration.joined, []);
+        assert.deepEqual(collaboration.relay, { configured:false, connected:false, origin:'' });
+        assert.ok(!fs.existsSync(path.join(cwd, 'relay/server.js')), 'standalone relay is not part of the panel runtime');
         const favorites = await read('/api/session-folders');
         if (!favorites.folders?.some(f => f.id === favorites.defaultFolderId) || !favorites.locations) throw Error('Packaged session folders unavailable');
         if (!Array.isArray(sessionTags.tags) || sessionTags.automation?.enabled !== false) throw Error('Packaged session tags unavailable');
@@ -103,8 +108,11 @@ async function freePort() {
           ['panel/conversation-search.js', 'function createConversationSearch('],
           ['panel/split-workspace.js', 'function createSplitWorkspace('],
           ['panel/session-tags.js', 'function createSessionTagView('],
+          ['panel/collaboration.js', 'function createCollaboration('],
+          ['panel/collaboration.css', '.collaboration-dialog'],
         ]) {
-          assert.ok(html.includes('src="/' + file + '"'), file);
+          const attr = file.endsWith('.css') ? 'href' : 'src';
+          assert.ok(html.includes(`${attr}="/${file}"`), file);
           const response = await fetch(base + '/' + file);
           assert.equal(response.status, 200);
           const body = await response.text();

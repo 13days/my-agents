@@ -2,6 +2,7 @@
 // The daemon also imports conversation-state.js and feishu-help.js.
 const files = new Set([
   'panel/split-workspace.js', 'panel/session-tags.js', 'panel/conversation-search.js',
+  'panel/collaboration.js', 'panel/collaboration.css',
   'remote/access-ui.js', 'toolbox-ui.mjs', 'panel-wallpaper.js', 'reports-ui.js',
   'session-library.js', 'schedules-ui.js', 'directory-browser.js', 'heartflow-ui.js',
   'health-ui.js', 'feishu-help.js', 'wecom-ui.js', 'conversation-state.js',

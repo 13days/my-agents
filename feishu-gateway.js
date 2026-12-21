@@ -1008,6 +1008,14 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     if (command === 'pair') { await pair(msg, arg); return; }
     if (!allowed(msg)) { if (msg.chatType === 'p2p') await send(msg, { text: '此账号尚未配对。请在「远程接入 → 飞书 / Lark」生成配对码，再发送 /pair 配对码。' }); return; }
     const key = scope(msg), binding = state.bindings[key];
+    if (command === 'collab' || /^\/(?:分享会话|加入协作)(?:\s|$)/.test(text)) {
+      if (msg.chatType !== 'p2p' || msg.senderId !== config.allowedUserIds[0]) return send(msg, { text:'请由机器人主人在私聊中打开协作会话。' });
+      const share = text === '/分享会话' && binding?.id;
+      const target = share ? binding.machineId || nodeOf(binding) : panel.machineId?.();
+      const url = panel.collaborationUrl?.(target);
+      const link = url ? `${url}/#collaboration${share ? '/' + encodeURIComponent(binding.id) : ''}` : '请在对应面板打开「协作会话」。';
+      return send(msg, { text:`协作会话（需登录本人面板）\n${link}\n请只在面板内填写邀请码，不要发送到机器人或群聊。` });
+    }
     const engines = catalog();
     if (command === 'panel') {
       const urls = panel.panelUrls?.() || [];
@@ -1203,6 +1211,11 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     if ((senderType && senderType !== 'user') || msg.senderId === channel?.botIdentity?.openId) { inFlight.delete(msg.messageId); return; }
     const needsMention = msg.chatType === 'group' && (msg.mentionAll || (!msg.mentionedBot &&
       (msg.mentions?.length > 0 || !allowed(msg) || !await onlyHuman(msg.chatId))));
+    // An invitation is never a prompt or an IM pairing code. Strip it before
+    // the inbox and replicated pending queue see even the raw SDK content.
+    if ([msg.content, msg.raw?.message?.content, msg.raw?.event?.message?.content].some(value => typeof value === 'string' && value.includes('ma-collab-v1.'))) {
+      msg = { ...msg, content:'/加入协作', raw:undefined, resources:[] };
+    }
     const pairingMessage = msg.chatType === 'p2p' && /^\/pair(?:\s|$)/i.test(commandText(msg, channel?.botIdentity));
     const access = config.disabledUserIds.includes(msg.senderId) ? 'disabled_user' : needsMention ? 'needs_mention' : pairingMessage ? 'pairing' : !userAllowed ? 'blocked_user' : !allowed(msg) ? 'blocked_group' : 'allowed';
     if (!replay) try {

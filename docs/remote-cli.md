@@ -218,6 +218,53 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 旧指令 `favorite` 和 `move` 的空目标 `id:""` 都会把对话移到默认文件夹。`remove` 只移出该文件夹的成员。按 ID 执行 `rename` 和 `delete` 只适用于自建文件夹。
 
 
+## 两套面板协作同一个会话
+
+双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 13 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
+
+以下为分步示例，分别替换大写占位符。`ID` 是本次邀请或成员 ID，不是会话 ID。不要整段自动执行。
+
+**可选：[自建 WSS 中继](../relay/README.md)**。只有分享方需要接入凭据。仅在原执行面板配置，用受保护的标准输入提供 `{"origin":"wss://relay.example.com","token":"独立接入凭据"}`（示例域名和凭据都要替换）。换地址必须先撤销原中继分享。不要把这个服务用于远程登录 `--relay`。
+
+```sh
+my-agents remote collaboration relay-test --data -   # 不保存；测试原地址可省略 token
+my-agents remote collaboration relay-save --data -   # 验证成功后保存在本机，须提供 token
+my-agents remote collaboration list                  # 确认 relay.connected 和规范化的 relay.origin
+my-agents remote collaboration invite --mode relay --origin wss://relay.example.com --session-id SESSION_ID --role view
+# 访客在自己面板用 inspect 核对 mode 和 origin；中继邀请须原样传入确认的 relayOrigin。
+my-agents remote collaboration inspect --data -       # {"code":"邀请码"}
+my-agents remote collaboration join --data -          # {"code":"邀请码","name":"显示名","relayOrigin":"wss://relay.example.com"}
+```
+
+只在决定停用时执行 `my-agents remote collaboration relay-disable --confirm true`，这同时撤销本机发出的全部中继邀请和成员并移除接入配置，直连和本人加入的协作保留。中继离线不表示授权已撤销。两种方式后续核对、逐条审批与撤销相同。以下为直连邀请及通用步骤。
+
+```sh
+# 主人：连接原执行面板。只读用 view；允许提出文字用 write。
+my-agents remote collaboration invite --session-id SESSION_ID --role write --title '讨论' --origin 192.168.1.10:4321
+my-agents remote collaboration list
+
+# 访客：从受保护的标准输入提供 JSON，inspect 只在本面板解析，不连接对方。
+my-agents remote collaboration inspect --data -  # {"code":"邀请码"}
+# 人工确认私网或 VPN 的 IPv4 地址与端口后再申请。
+my-agents remote collaboration join --data -     # {"code":"邀请码","name":"显示名"}
+
+# 主人：list 查看申请，另行核对双方的 8 位字符串，保留前导零。
+my-agents remote collaboration approve --id ID --check CHECK
+
+# 访客：查看近期文字和本人提议状态，按条生成并保留唯一的 messageId。
+my-agents remote collaboration read --id ID
+my-agents remote collaboration send --id ID --message-id MESSAGE_ID --text '请补充一段说明'
+
+# 主人：list 核实会话、协作者、核对码及完整正文后逐条批准或拒绝。
+my-agents remote collaboration decide --id ID --request-id REQUEST_ID --accept true
+
+# 结束协作时二选一：主人撤销，或访客离开。
+my-agents remote collaboration revoke --id ID
+my-agents remote collaboration leave --id ID
+```
+
+一次性邀请码 10 分钟有效，申请另有 10 分钟核对期，批准后有效 7 天。邀请码只私发给受邀人，避免写入命令历史、日志或聊天机器人。`send` 只提交待审文字（最多 4000 字，`messageId` 为 8–100 位字母、数字、下划线或短横线）。`decide` 的 `REQUEST_ID` 取自 `list` 的 `hosted[].requests[].id`，`--accept false` 表示拒绝。批准后，原 AI 收到 `[协作者 名字 · 核对码]` 加换行和正文，沿用主人的工具权限、额度和既有上下文。结果未知先核对原会话和 `read`，不要换号补投。`leave` 返回 `notified:false` 时仅已在本机离开，需通知主人撤销。见[共享范围和限制](user-guide.md#和另一个-my-agents-用户协作同一条会话)。
+
 ## 权限与扩展
 
 - **只读**可以查看全局对话、消息、任务和用量，适合可以读取历史的调用方。

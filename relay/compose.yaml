@@ -1,0 +1,33 @@
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      RELAY_BIND: 0.0.0.0
+      RELAY_TOKEN: ${RELAY_TOKEN:?Set a dedicated relay token in .env}
+      RELAY_MAX_CONNECTIONS: ${RELAY_MAX_CONNECTIONS:-256}
+      RELAY_RATE: ${RELAY_RATE:-100}
+    networks: [backend]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?Set the relay hostname in .env}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - config:/config
+    networks: [default, backend]
+    depends_on: [relay]
+networks:
+  backend:
+    internal: true
+volumes:
+  certificates:
+  config:

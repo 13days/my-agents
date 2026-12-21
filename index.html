@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/chat-window.css">
 <link rel="stylesheet" href="/chat-actions.css">
 <link rel="stylesheet" href="/chat-insights.css">
+<link rel="stylesheet" href="/panel/collaboration.css">
 <link rel="stylesheet" id="skinStyles" blocking="render">
 <script type="application/json" id="panelThemes">[]</script>
 <script>
@@ -58,6 +59,7 @@ applyFontScale(savedFontScale);
 <button type="button" class="tab" data-type="sessions" title="对话"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg><span class="nav-label">对话</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="heartflow" title="助理 (Beta)" data-icon="heartflow"><span class="nav-label">助理 (Beta)</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="capabilities" title="工具箱"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M10 12v3h4v-3"/></svg><span class="nav-label">工具箱</span></button>
+<button type="button" id="collaboration-open" data-icon="collaboration" aria-haspopup="dialog" data-i18n-title="collaboration" data-i18n-aria-label="collaboration"><span class="nav-label" data-i18n="collaboration"></span></button>
 <div class="nav-group-label" data-nav-group="连接">连接</div>
 <button type="button" class="tab" data-type="im" title="远程接入"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 12h10M12 7v10M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z"/></svg><span class="nav-label">远程接入</span><span class="cnt"></span></button>
 <button type="button" class="tab" data-type="proxy" title="电脑与 AI 账号"><svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M12 10v4"/></svg><span class="nav-label">电脑与 AI 账号</span><span class="cnt"></span></button>
@@ -305,6 +307,7 @@ function renderUserGuide() {
 <script src="/panel/split-workspace.js"></script>
 <script src="/panel/session-tags.js"></script>
 <script src="/panel/conversation-search.js"></script>
+<script src="/panel/collaboration.js"></script>
 <script src="/panel-wallpaper.js"></script>
 <script src="/session-library.js"></script>
 <script src="/chat-timeline.js"></script>
@@ -508,6 +511,7 @@ const ICONS = {im: '<path d="M7 12h10M12 7v10M4 4h5v5H4zM15 4h5v5h-5zM4 15h5v5H4
 ICONS.appearance = '<path d="M8 3.5a4 4 0 0 0 8 0l6 3.3-2.3 5-2.4-1.2v9a1 1 0 0 1-1 1H7.7a1 1 0 0 1-1-1v-9l-2.4 1.2-2.3-5Z"/>';
 ICONS.search = '<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>';
 ICONS.split = '<rect x="2.5" y="4" width="7.5" height="16" rx="2"/><rect x="14" y="4" width="7.5" height="16" rx="2"/>';
+ICONS.collaboration = '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1a6.5 5 0 0 1 13 0v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 .7 3.5 2.4 3.5 4.5v1"/>';
 ICONS.heartflow = '<path d="M10 4c.8 6 2 7.2 8 8-6 .8-7.2 2-8 8-.8-6-2-7.2-8-8 6-.8 7.2-2 8-8ZM19 2v5m-2.5-2.5h5"/>';
 ICONS.attachmentImage = '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.4"/><path d="m4 17 5-5 4 4 3-3 5 5"/>';
 ICONS.folderPlus = '<path d="M3 8V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Z"/><path d="M9 13h6m-3-3v6"/>';
@@ -1405,6 +1409,7 @@ function renderList({ revealCurrent = false } = {}) {
           ['pin', it.pinnedAt ? rt('取消置顶', 'Unpin', '固定を解除') : rt('置顶', 'Pin', '固定')],
           ['folder', rt('移到文件夹…','Move to folder…','フォルダーに移動…')],
           ['tags', rt('编辑标签', 'Edit tags', 'タグを編集')],
+          ['invite', ui(...panelCopy.inviteSession)],
           ['sep'],
           ['duplicate', rt('创建会话副本', 'Duplicate session', '会話の複製を作成')],
           ['merge', rt('合并其他会话', 'Merge another session', '別の会話を統合')],
@@ -1416,10 +1421,12 @@ function renderList({ revealCurrent = false } = {}) {
           if (action === 'sep') { const sep = document.createElement('div'); sep.className = 'session-menu-sep'; actions.append(sep); continue; }
           const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
           if (action === 'delete') button.className = 'danger';
+          if (action === 'invite') button.setAttribute('aria-haspopup', 'dialog');
           button.onclick = () => {
             menu.open = false;
             if (action === 'pin') setSessionPin(it, !it.pinnedAt);
             else if (action === 'folder') sessionLibrary.choose(it);
+            else if (action === 'invite') inviteSession(key, it);
             else if (action === 'tags') {
               const view = chatView.sessionId === key ? chatView : chatPageCache.get(key)?.view;
               const starting = view?.optimisticItem === it && !view.run?.metaSeen ? view.run?.ready : null;
@@ -2538,7 +2545,7 @@ mobileDrawer.addEventListener('click', event => {
   if (event.clientX < r.left || event.clientX >= r.right || event.clientY < r.top || event.clientY >= r.bottom) closeMobileNavigation();
 });
 navMenu.addEventListener('click', event => {
-  if (mobileDrawer.open && event.target.closest('.tab,#updates-open')) closeMobileNavigation();
+  if (mobileDrawer.open && event.target.closest('.tab,#updates-open,#collaboration-open')) closeMobileNavigation();
 }, true);
 function previewNavigation(show) {
   clearTimeout(navCloseTimer);
@@ -3170,7 +3177,7 @@ sessionActions.addEventListener('beforetoggle', event => {
   positionToolbarPopover(sessionActions, sessionMore);
   sessionActions.replaceChildren();
   // Mirror only controls that overflowed. Keep the active pane's handlers and translated labels.
-  for (const selector of ['#workspace-search', '#chat-detail', '#chat-links > summary', '#split-open', '#displayToggle']) {
+  for (const selector of ['#workspace-search', '#chat-detail', '#chat-invite', '#chat-links > summary', '#split-open', '#displayToggle']) {
     const source = $('#toolbar ' + selector);
     if (!source || source.closest('[hidden]') || source.offsetWidth > 0 || (splitFrame && source.id === 'displayToggle')) continue;
     const button = document.createElement('button');
@@ -3239,6 +3246,8 @@ const panelCopy = {
   hideSource: ['收起源码', 'Hide source', 'ソースを閉じる'],
   engine: ['引擎', 'Engine', 'エンジン'],
   sessionActions: ['更多操作', 'More actions', 'その他の操作'],
+  collaboration: ['协作会话', 'Shared chats', '共同作業'],
+  inviteSession: ['邀请协作', 'Invite to collaborate', '共同作業に招待'],
   appearance: ['外观', 'Appearance', '外観'],
   appearanceHint: ['主题、背景、字号与语言', 'Theme, wallpaper, text size and language', 'テーマ、背景、文字サイズ、言語'],
   details: ['详情', 'Details', '詳細'],
@@ -4389,7 +4398,8 @@ function paintChatTrail(v) {
   };
 }
 function chatDetailButton() {
-  return `<button type="button" class="session-tool" id="chat-detail" data-i18n-title="details" data-i18n-aria-label="details">${icon('details')}<span data-i18n="details"></span></button>`;
+  return `<button type="button" class="session-tool" id="chat-detail" data-i18n-title="details" data-i18n-aria-label="details">${icon('details')}<span data-i18n="details"></span></button>
+    <button type="button" class="session-tool" id="chat-invite" aria-haspopup="dialog" data-i18n-title="inviteSession" data-i18n-aria-label="inviteSession">${icon('collaboration')}<span data-i18n="inviteSession"></span></button>`;
 }
 function mountChatToolbar() {
   if (sessionActions.matches(':popover-open')) sessionActions.hidePopover();
@@ -8340,6 +8350,20 @@ const updateView = (() => {
 })();
 
 // ---------- 初始化 ----------
+function collaborationSession(id, row = state.items.find(item => item.key === id)) {
+  const view = chatView.sessionId === id ? chatView : chatPageCache.get(id)?.view;
+  if (id && (view || row)) return { sessionId:id, title:row?.name || (view === chatView && $('#title').firstChild.textContent) || id,
+    machineId:row?.machineId || view?.machineId, unavailable:!!view && (!!view.draftId || view.switchMachine || chatModelMode(view) === 'terminal') };
+}
+function inviteSession(id, row) {
+  const session = collaborationSession(id, row);
+  if (session) collaboration.open(session);
+}
+$('#chat-toolbar').addEventListener('click', e => { if (e.target.closest('#chat-invite')) inviteSession(chatView.sessionId); });
+const collaboration = splitFrame ? parent.collaborationView : (window.collaborationView = createCollaboration({
+  api, tr:rt, session:collaborationSession, newId:ConversationState.createChatId, notify:toast,
+}));
+
 // Paint the navigation before any network request can hold up the first frame.
 installPanelSelects();
 new MutationObserver(updateBrowserTitle).observe($('#title').firstChild, { characterData: true });

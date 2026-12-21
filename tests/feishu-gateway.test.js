@@ -39,6 +39,34 @@ async function fixture(t) {
   return { gateway, panel, calls, sent, updated, rows, dir, msg, pair, options, channel, handlers, policies, reactions, advance: value => { clock += value; } };
 }
 
+test('collaboration commands open an owner-only private view; pasted invitations never enter AI or the local inbox', async t => {
+  const f = await fixture(t);
+  f.panel.collaborationUrl = machine => machine === 'worker' ? 'http://10.0.0.2:4321' : 'http://10.0.0.1:4321';
+  f.panel.machineId = () => 'worker';
+  await f.gateway.receive(f.msg('/collab'));
+  assert.doesNotMatch(JSON.stringify(f.sent.at(-1)), /#collaboration/);
+  await f.pair();
+  await f.gateway.receive(f.msg('/new'));
+  f.panel.machineId = () => 'receiver';
+  await f.gateway.receive(f.msg('/分享会话'));
+  assert.match(JSON.stringify(f.sent.at(-1).content), /10\.0\.0\.2:4321\/#collaboration\/[\w-]+/);
+  for (const command of ['/collab', '/加入协作']) {
+    await f.gateway.receive(f.msg(command));
+    assert.match(JSON.stringify(f.sent.at(-1).content), /10\.0\.0\.1:4321\/#collaboration\b/);
+  }
+  await f.pair('ou_other');
+  await f.gateway.receive(f.msg('/collab', { senderId:'ou_other' }));
+  assert.doesNotMatch(JSON.stringify(f.sent.at(-1)), /#collaboration/);
+  const pasted = 'ma-collab-v1.sensitive-placeholder';
+  await f.gateway.receive(f.msg('/加入协作 ' + pasted, { raw:{ message:{ content:pasted } } }));
+  await f.gateway.receive(f.msg(pasted));
+  await f.gateway.receive(f.msg('/分享会话', { chatType:'group', chatId:'oc_group', mentionedBot:true }));
+  assert.doesNotMatch(JSON.stringify(f.sent.at(-1)), /#collaboration/);
+  assert.ok(!JSON.stringify(await f.gateway.messages({ limit:20 })).includes(pasted));
+  assert.ok(!JSON.stringify(f.sent).includes(pasted));
+  assert.equal(f.calls.length, 0);
+});
+
 test('a rejected preflight updates the original Feishu card without polling or resending', async t => {
   const f = await fixture(t); await f.pair();
   let polls = 0;

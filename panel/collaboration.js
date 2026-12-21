@@ -1,0 +1,630 @@
+'use strict';
+
+// One controller in the top-level panel. Split panes pass a snapshot of the invite target,
+// never a chat connection. Only the local owner API sees codes and talks to other panels.
+function createCollaboration({ api, tr, session, newId, notify }) {
+  const nav = document.getElementById('collaboration-open');
+  const dialog = node('dialog', 'collaboration-dialog');
+  dialog.setAttribute('aria-labelledby', 'collaboration-title');
+  document.body.append(dialog);
+  const title = () => tr('协作会话', 'Shared chats', '共同作業');
+  const unavailable = () => tr('请在原执行面板选择本机已有的托管会话。不能分享草稿、原生终端或远程会话。',
+    'Choose an existing managed chat on its original panel. Drafts, native terminals and remote chats cannot be shared.',
+    '実行元のパネルで管理中の会話を選んでください。下書き、外部端末、リモート会話は共有できません。');
+  const unknown = () => tr('提交结果未知，请核对记录，不要重复提交。', 'Delivery unknown. Check the history; do not resend.', '送信結果は不明です。履歴を確認し、再送しないでください。');
+  const roleName = role => role === 'write' ? tr('协作', 'Collaborate', '共同編集') : tr('只读', 'Read only', '閲覧のみ');
+  const relayName = () => tr('自定义中继', 'Custom relay', 'カスタム中継');
+  const relayNotice = () => tr('中继可见连接元数据。', 'The relay can see connection metadata.', '中継サーバーには接続メタデータが見えます。');
+  const isRelayOrigin = value => typeof value === 'string' && /^wss:\/\/[a-z0-9.-]{1,253}(?::[1-9]\d{0,4})?\/?$/i.test(value) && URL.canParse(value);
+  const invalid = () => new Error(tr('协作数据不可用', 'Sharing data unavailable', '共有データが利用できません'));
+  const isCode = value => typeof value === 'string' && /^ma-collab-v1\.[\w-]+$/.test(value);
+  const validCheck = value => typeof value === 'string' && /^[0-9A-F]{8}$/.test(value);
+  const stateName = state => ({
+    invited:tr('等待使用邀请码', 'Invitation issued', '招待中'),
+    pending:tr('待核对', 'Verify code', '照合待ち'),
+    active:tr('已加入', 'Active', '参加中'),
+    revoked:tr('已撤销或过期', 'Revoked or expired', '取り消し済み・期限切れ'),
+  })[state];
+  const requestName = state => ({
+    pending:tr('待主人确认', 'Awaiting owner review', 'オーナーの確認待ち'),
+    sending:tr('正在交给原 AI', 'Sending to the original AI', '元の AI に送信中'),
+    accepted:tr('已交给原 AI', 'Sent to the original AI', '元の AI に送信済み'),
+    rejected:tr('已拒绝', 'Rejected', '拒否済み'),
+    unknown:unknown(),
+  })[state];
+  function node(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  function group(cls, ...children) {
+    const el = node('div', cls);
+    el.append(...children);
+    return el;
+  }
+  function button(label, action, style = '') {
+    const el = node('button', 'btn ' + style, label);
+    el.type = 'button';
+    el.onclick = action;
+    return el;
+  }
+  function field(parent, label, maxLength, tag = 'input') {
+    const wrap = node('label', 'collab-field', label), input = node(tag);
+    input.maxLength = maxLength;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.required = true;
+    wrap.append(input);
+    parent.append(wrap);
+    return input;
+  }
+  function options(name, label, items) {
+    const choices = node('fieldset', 'collab-row');
+    choices.ariaLabel = label;
+    for (const [value, text] of items) {
+      const wrap = node('label'), radio = node('input');
+      Object.assign(radio, {type:'radio',name,value,checked:!choices.childElementCount});
+      wrap.append(radio, text);
+      choices.append(wrap);
+    }
+    return choices;
+  }
+  function note(text) { return node('p', 'collab-note', text); }
+  function expiry(time) {
+    if (!time) return '';
+    return tr('到期：', 'Expires: ', '有効期限：') + new Date(time).toLocaleString(document.documentElement.lang);
+  }
+  function checkLine(check) {
+    return group('collab-row collab-check', tr('核对码', 'Check code', '照合コード'), node('strong', '', check));
+  }
+  function explainCheck() {
+    return note(tr('请通过可信渠道核对双方的 8 位短码。10 分钟内确认，加入后有效 7 天。',
+      'Compare all 8 characters over a trusted channel within 10 minutes. Access lasts 7 days after approval.',
+      '信頼できる手段で 10 分以内に双方の 8 桁を照合してください。承認後 7 日間有効です。'));
+  }
+
+  // A view owns its DOM, drafts and outstanding reads. Changing views invalidates even a
+  // late success. A POST is never replayed, including when its response is lost.
+  let view, timer, reading, hasShares = false, pending = 0, offline = !navigator.onLine;
+  function cancelRead() {
+    clearTimeout(timer);
+    reading?.abort();
+    reading = null;
+  }
+  function clearView() {
+    cancelRead();
+    view?.review?.close();
+    view = null;
+    dialog.replaceChildren();
+  }
+  function current(v) { return view === v && dialog.open; }
+  function schedule(delay) {
+    clearTimeout(timer);
+    if (offline || document.hidden || view?.revoked || view?.writing) return;
+    timer = setTimeout(refresh, delay ?? (view ? 2000 : hasShares ? 5000 : 60000));
+  }
+  function badge(hosted) {
+    hasShares = !!hosted.length;
+    const count = hosted.reduce((total, m) => total + Number(m.state === 'pending') + (m.requests || []).filter(r => r.state === 'pending').length, 0);
+    const label = tr(`${count} 项协作请求待确认`, `${count} shared chat requests to review`, `共同作業の確認待ち：${count} 件`);
+    if (!dialog.open && count > pending) notify(label);
+    pending = count;
+    for (const el of [nav, document.getElementById('mobile-nav-open')]) {
+      if (count) el.dataset.pending = count;
+      else delete el.dataset.pending;
+    }
+    nav.title = count ? title() + ' · ' + label : title();
+    nav.ariaLabel = nav.title;
+  }
+  function showError(v, message) {
+    v.review?.close();
+    v.signature = null;
+    v.error.textContent = message;
+    if (v.members && !v.target && !offline) {
+      // Discard approvals on a failed refresh, not the local join and network drafts.
+      v.members.replaceChildren();
+      v.content.inert = true;
+      return;
+    }
+    v.content.replaceChildren();
+    v.composer = v.invite = v.members = v.updateRelay = null;
+    if (v.peer && !offline) v.content.append(leaveButton(v));
+    v.scroll.scrollTop = 0;
+  }
+  async function refresh() {
+    cancelRead();
+    const v = view;
+    if (offline || document.hidden || v?.writing || v?.revoked || (v?.target && !v.ready)) return;
+    const controller = reading = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    const path = v?.peer ? 'read?id=' + encodeURIComponent(v.peer.id) : 'list';
+    try {
+      const data = await api('GET', 'collaboration/' + path, null, {signal:controller.signal});
+      if (reading !== controller || (v && !current(v))) return;
+      if (!data || data.error) throw new Error(data?.error || invalid().message);
+      if (v) v.error.textContent = '';
+      if (v?.peer) paintChat(v, data);
+      else {
+        if (!Array.isArray(data.hosted) || !Array.isArray(data.joined)) throw invalid();
+        badge(data.hosted);
+        if (v) paintDirectory(v, data);
+      }
+    } catch (error) {
+      if (reading !== controller) return;
+      if (v && current(v)) showError(v, controller.signal.aborted ? tr('连接超时', 'Connection timed out', '接続がタイムアウトしました') : error.message);
+    } finally {
+      clearTimeout(timeout);
+      if (reading === controller) { reading = null; schedule(); }
+    }
+  }
+  async function post(v, action, body, done, failed) {
+    if (!current(v) || v.writing || offline) return;
+    cancelRead();
+    v.writing = action;
+    v.status.textContent = tr('处理中…', 'Working…', '処理中…');
+    // Keep the next draft editable while awaiting a receipt; the write guard blocks duplicates.
+    if (action === 'send') v.content.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    else v.content.inert = true;
+    try {
+      const result = await api('POST', 'collaboration/' + action, body, {signal:AbortSignal.timeout(20000)});
+      if (!current(v)) return;
+      if (!result || result.error || result.ok === false) throw new Error(result?.error || invalid().message);
+      v.status.textContent = '';
+      v.writing = null;
+      v.content.inert = false;
+      if (action === 'send') v.content.querySelectorAll('button').forEach(b => { b.disabled = false; });
+      if (['revoke','approve','decide'].includes(action)) {
+        v.signature = null;
+        v.members.replaceChildren();
+        if (action === 'revoke' && v.invite === body.id) showError(v, '');
+      }
+      done?.(result);
+      if (current(v) && !v.writing) refresh();
+    } catch (error) {
+      if (!current(v)) return;
+      v.content.inert = false;
+      v.writing = null;
+      const uncertain = !['inspect','relay-test'].includes(action) && (error.delivery === 'unknown' || !error.status || error.status >= 500);
+      const message = uncertain ? unknown() : error.message;
+      if (failed) {
+        v.status.textContent = '';
+        failed(message);
+      } else {
+        v.status.textContent = message;
+        showError(v, '');
+      }
+      refresh();
+    }
+  }
+  function show({ target, peer } = {}) {
+    clearView();
+    const heading = node('h2', '', title());
+    heading.id = 'collaboration-title';
+    const close = button('×', dismiss, 'collab-close');
+    close.ariaLabel = tr('关闭', 'Close', '閉じる');
+    const header = node('header', 'collab-row');
+    if (peer || target) header.append(button(tr('返回', 'Back', '戻る'), () => show()));
+    header.append(heading, close);
+    const status = node('p', 'collab-status'), error = node('p', 'collab-error');
+    status.role = 'status';
+    error.role = 'alert';
+    const content = node('div', 'collab-content');
+    const scroll = group('collab-scroll', content);
+    const v = view = {target, peer, status, error, content, scroll};
+    dialog.append(header, status, error, scroll);
+    if (!dialog.open) dialog.showModal();
+    header.querySelector('button').focus({preventScroll:true});
+    content.append(note(tr('正在读取…', 'Loading…', '読み込み中…')));
+    if (offline) return disconnect();
+    if (peer && ['pending','revoked'].includes(peer.state)) paintChat(v, peer);
+    if (target) prepareInvitation(v);
+    else refresh();
+  }
+  function disconnect() {
+    offline = true;
+    cancelRead();
+    if (!view) return;
+    const {writing} = view;
+    // Detach pending operations as well as reads before clearing the last snapshot.
+    view = {...view, writing:null, revoked:false};
+    view.content.inert = false;
+    if (writing) view.status.textContent = writing === 'inspect' ? '' : unknown();
+    showError(view, tr('连接已断开', 'Offline', '接続が切れました'));
+  }
+
+  async function prepareInvitation(v) {
+    const {sessionId:id} = v.target;
+    const get = path => api('GET', path, null, {signal:AbortSignal.timeout(6000)});
+    try {
+      // An IM deep link is only a selector. Resolve it against the panel's own directory.
+      if (!v.target.title) {
+        const row = (await get('sessions')).items.find(item => item.key === id);
+        if (!current(v)) return;
+        if (!row) throw new Error(unavailable());
+        v.target = session(id, row);
+      }
+      const {machineId, unavailable:blocked} = v.target;
+      if (blocked || (machineId && machineId !== 'local' && machineId !== (await get('workspaces')).selfId)) throw new Error(unavailable());
+      if (!current(v)) return;
+      const mode = await get('sessions/' + encodeURIComponent(id) + '/model-state?view=control');
+      if (mode.mode === 'terminal') throw new Error(unavailable());
+      if (current(v)) { v.ready = true; refresh(); }
+    } catch (error) {
+      if (current(v)) showError(v, error.message);
+    }
+  }
+  function networkSettings(v) {
+    const details = node('details','collab-network');
+    const summary = node('summary','',tr('协作网络', 'Sharing network', '共有ネットワーク'));
+    const state = node('span','collab-note');
+    summary.append(state);
+    const section = node('section');
+    details.append(summary,section);
+    section.append(note(relayName() + ' · ' + relayNotice() + ' ' + tr('连接成功后才会保存。', 'Settings are saved only after a successful connection test.', '接続を確認してから保存します。')));
+    const address = field(section,tr('中继地址', 'Relay address', '中継アドレス'), 270);
+    Object.assign(address,{type:'url',placeholder:'wss://relay.example.com'});
+    const saved = note('');
+    section.append(saved);
+    const token = field(section,tr('接入凭据', 'Access token', '接続トークン'),128);
+    Object.assign(token,{type:'password',autocomplete:'new-password',pattern:'[A-Za-z0-9_\\-]{32,128}'});
+    section.append(note(tr('32–128 位字母、数字、下划线或短横线。保存或更换地址须填写新凭据。',
+      'Use 32–128 letters, digits, underscores or hyphens. Enter a new token to save or change the address.',
+      '半角英数字、_、- で 32～128 文字。保存やアドレス変更には新しいトークンが必要です。')));
+    const result = note('');
+    result.role = 'status';
+    function feedback(text, error = false) {
+      result.textContent = text;
+      result.classList.toggle('has-error',error);
+    }
+    function failed(message) {
+      feedback(token.value ? message.replaceAll(token.value,'…') : message,true);
+    }
+    function submit(test) {
+      const origin = address.value.trim();
+      address.setCustomValidity(isRelayOrigin(origin) ? '' : tr('请填写 wss://域名或 IPv4，可带端口，不带路径。',
+        'Use wss:// with a domain or IPv4 address, optional port and no path.', 'wss:// にドメインまたは IPv4 と任意のポートを指定してください。パスは不要です。'));
+      if (!address.reportValidity()) return;
+      token.required = !test || origin !== v.relay.origin;
+      if (!token.reportValidity()) return;
+      const body = {origin};
+      if (token.value) body.token = token.value;
+      feedback('');
+      post(v, test ? 'relay-test' : 'relay-save', body, data => {
+        if (!data.ok) throw invalid();
+        if (test) {
+          if (!Number.isFinite(data.latencyMs)) throw invalid();
+          feedback(tr('测试成功', 'Test passed', '接続テスト成功') + ` · ${data.latencyMs} ms`);
+        } else {
+          token.value = '';
+          dirty = false;
+          feedback(tr('已保存', 'Saved', '保存しました'));
+        }
+      },failed);
+    }
+    const disable = button(tr('停用中继', 'Disable relay', '中継を無効化'), () => {
+      if (!confirm(tr('停用中继并撤销本机发出的全部中继分享？直连分享和已加入的会话不受影响。',
+        'Disable this relay and revoke all relay shares issued by this panel? Direct shares and joined chats are unaffected.',
+        '中継を無効にして、このパネルからの中継共有をすべて取り消しますか？直接共有と参加済みの会話には影響しません。') + '\n\n' + v.relay.origin)) return;
+      post(v, 'relay-disable', {confirm:true}, data => {
+        if (!data.ok) throw invalid();
+        feedback(tr('已停用中继', 'Relay disabled', '中継を無効にしました'));
+      },failed);
+    },'danger');
+    section.append(group('collab-row',button(tr('测试连接', 'Test connection', '接続テスト'), () => submit(true)),
+      button(tr('保存', 'Save', '保存'), () => submit(false),'primary'),disable),result);
+    let dirty = false;
+    v.updateRelay = () => {
+      details.hidden = !v.relay;
+      if (!v.relay) return;
+      const {origin,connected,invalid} = v.relay;
+      state.textContent = invalid ? tr('配置无效，请停用后重新设置', 'Invalid settings. Disable and configure again.', '設定が無効です。無効化して再設定してください。') :
+        !origin ? tr('未配置', 'Not configured', '未設定') : connected ? tr('已连接', 'Connected', '接続中') : tr('未连接', 'Not connected', '未接続');
+      disable.hidden = !origin && !invalid;
+      // A credential-only draft is bound to the address the user saw, even if another tab saves a different relay.
+      if (!dirty && !token.value && address.value !== origin) address.value = origin;
+      saved.hidden = !origin || address.value === origin;
+      saved.replaceChildren(tr('已保存：', 'Saved: ', '保存済み：'),node('bdi','',origin));
+      token.placeholder = origin && address.value === origin ? tr('留空可测试已存凭据', 'Leave blank to test the saved token', '空欄で保存済みのトークンをテスト') : '';
+    };
+    address.oninput = () => {
+      dirty = true;
+      token.value = '';
+      feedback('');
+      v.updateRelay();
+    };
+    token.oninput = () => feedback('');
+    return details;
+  }
+  function inviteForm(v, origin) {
+    const section = node('section');
+    section.append(node('h3', '', tr('邀请协作', 'Invite to collaborate', '共同作業に招待')),
+      note(tr('仅限原执行面板的本机托管会话。对方将看到最近对话正文和后续正文，AI 仍可引用更早的上下文。请先检查敏感信息。',
+        'Only chats managed on this panel can be shared. Guests see recent and future conversation text. AI may still refer to earlier context. Check for sensitive information first.',
+        '実行元のパネルで管理中の会話のみ共有できます。最近および今後の本文が共有され、AI は以前の内容も参照できます。機密情報を確認してください。')));
+    const name = field(section, tr('共享标题', 'Shared title', '共有タイトル'), 100);
+    name.value = v.target.title.slice(0,100);
+    const choices = options('collab-role', tr('协作权限', 'Guest access', '共有権限'), [['view',roleName('view')],['write',roleName('write')]]);
+    section.append(choices, note(tr('协作消息须由你逐条确认后才交给原 AI。', 'You must approve each guest message before it reaches the original AI.', 'メッセージごとに確認してから元の AI に渡します。')));
+    const modes = options('collab-mode',tr('连接方式', 'Connection', '接続方法'),
+      [['direct',tr('IP 直连', 'Direct IP', 'IP 直接接続')],['relay',relayName()]]);
+    const direct = node('section'), relay = note('');
+    const address = field(direct, tr('直连地址', 'Direct address', '接続先'), 32);
+    address.value = origin || '';
+    address.placeholder = 'http://IPv4:port';
+    direct.append(note(tr('仅用可信私网或 VPN 的 IPv4:端口直连。面板不会自动开放网络。',
+      'Use a trusted private network or VPN only (IPv4:port). This does not open network access.',
+      '信頼できるプライベートネットワークまたは VPN の IPv4:ポートのみ。ネットワークは自動で公開されません。')));
+    let selectedOrigin;
+    const generate = button(tr('生成邀请码', 'Create invitation code', '招待コードを作成'), () => {
+      if (!name.reportValidity() || (!selectedOrigin && !address.reportValidity())) return;
+      const role = choices.querySelector('input:checked').value;
+      const route = selectedOrigin ? {mode:'relay',origin:selectedOrigin} : {origin:address.value.trim()};
+      post(v, 'invite', {sessionId:v.target.sessionId,title:name.value.trim(),role,...route}, result => {
+        if (!isCode(result.code) || !result.id) throw invalid();
+        section.replaceChildren(node('h3', '', name.value + ' · ' + roleName(role)),
+          note(tr('邀请码 10 分钟有效，仅私发给受邀人。请对方在自己的面板打开「协作会话」粘贴，不是登录链接。',
+            'Send this code privately. It expires in 10 minutes. Paste it into Shared chats on the guest’s panel. It is not a login link.',
+            '10 分間有効です。招待相手のみに送り、相手のパネルの「共同作業」に貼り付けてください。ログインリンクではありません。')));
+        const output = field(section, tr('邀请码', 'Invitation code', '招待コード'),1024,'textarea');
+        output.readOnly = true;
+        output.value = result.code;
+        section.append(note(expiry(result.expiresAt)), button(tr('复制邀请码', 'Copy invitation code', '招待コードをコピー'), async () => {
+          try {
+            await navigator.clipboard.writeText(output.value);
+            if (output.isConnected) v.status.textContent = tr('已复制', 'Copied', 'コピーしました');
+          } catch {
+            if (!output.isConnected) return;
+            output.focus(); output.select();
+            v.status.textContent = tr('请手动复制选中的邀请码', 'Copy the selected code manually', '選択した招待コードを手動でコピーしてください');
+          }
+        }, 'primary'));
+        v.invite = result.id;
+        v.scroll.scrollTop = 0;
+      });
+    }, 'primary');
+    section.append(modes,direct,relay,generate);
+    const relayRadio = modes.querySelector('[value="relay"]');
+    modes.onchange = () => {
+      selectedOrigin = relayRadio.checked ? v.relay.origin : '';
+      v.updateRelay();
+    };
+    v.updateRelay = () => {
+      const currentOrigin = v.relay?.origin;
+      modes.hidden = !currentOrigin && !selectedOrigin;
+      relayRadio.parentElement.hidden = !currentOrigin;
+      direct.hidden = !!selectedOrigin;
+      relay.hidden = !selectedOrigin;
+      const changed = selectedOrigin && (!relayRadio.checked || selectedOrigin !== currentOrigin);
+      generate.disabled = !!selectedOrigin && (changed || !v.relay.connected);
+      // Never silently switch an outstanding invitation to another relay or to direct IP.
+      if (changed) {
+        relayRadio.checked = false;
+        relay.textContent = tr('中继设置已变化，请重新选择连接方式。', 'Relay settings changed. Choose a connection again.', '中継設定が変更されました。接続方法を選び直してください。');
+      } else if (selectedOrigin) {
+        relay.replaceChildren(node('bdi','',selectedOrigin), ' · ', v.relay.connected ? relayNotice() : tr('中继未连接', 'Relay not connected', '中継は未接続です'));
+      }
+    };
+    return section;
+  }
+  function joinForm(v) {
+    const section = node('section');
+    section.append(node('h3', '', tr('加入协作', 'Join a shared chat', '共同作業に参加')));
+    const input = field(section, tr('邀请码', 'Invitation code', '招待コード'),1024,'textarea');
+    input.placeholder = 'ma-collab-v1.…';
+    const name = field(section, tr('你的名字', 'Your name', '名前'),24);
+    const join = button(tr('加入', 'Join', '参加'), () => {
+      const code = input.value.trim(), nickname = name.value.trim();
+      if (!isCode(code)) {
+        v.status.textContent = tr('请粘贴专用邀请码，不是链接或面板令牌。', 'Paste an invitation code, not a link or panel token.', 'リンクやパネルトークンではなく、招待コードを貼り付けてください。');
+        input.focus(); return;
+      }
+      if (!nickname) { name.value = ''; name.reportValidity(); return; }
+      post(v, 'inspect', {code}, ({origin,mode}) => {
+        const viaRelay = mode === 'relay';
+        if (viaRelay ? !isRelayOrigin(origin) : !origin || (mode && mode !== 'direct') || !/^https?:\/\//i.test(origin)) throw invalid();
+        const prompt = viaRelay ? relayNotice() + ' ' + tr('确认通过以下中继加入并提交名字？',
+          'Join via this relay and share your name?', '次の中継サーバー経由で参加し、名前を送信しますか？') :
+          tr('仅连接可信私网或 VPN。确认直连以下地址并提交名字？',
+            'Use only a trusted private network or VPN. Connect to this address and share your name?',
+            '信頼できるプライベートネットワークまたは VPN のみ。次の接続先に名前を送信しますか？');
+        if (!confirm(prompt + '\n\n' + origin)) return;
+        const body = {code,name:nickname};
+        if (viaRelay) body.relayOrigin = origin;
+        post(v, 'join', body, ({id,check}) => {
+          if (!id || !validCheck(check)) throw invalid();
+          show({peer:{id,check,origin,state:'pending'}});
+        });
+      });
+    }, 'primary');
+    section.append(join, note(tr('要分享自己的对话，请在会话菜单选择「邀请协作」。',
+      'To share your own chat, choose Invite to collaborate in its menu.', '自分の会話を共有するには、会話メニューから「共同作業に招待」を選択してください。')));
+    return section;
+  }
+  function paintDirectory(v, {origin,hosted,joined,relay}) {
+    if (v.target && !v.ready) return;
+    v.content.inert = false;
+    v.relay = relay && {origin:relay.configured && isRelayOrigin(relay.origin) ? relay.origin : '',
+      connected:relay.connected === true, invalid:relay.invalid === true};
+    if (v.invite && !hosted.some(m => m.id === v.invite && m.state === 'invited')) {
+      v.invite = v.members = null;
+      v.status.textContent = tr('邀请码已使用或失效', 'Code used or expired', '使用済みまたは期限切れです');
+    }
+    if (!v.members) {
+      v.members = node('div','collab-directory');
+      if (v.target) v.content.replaceChildren(inviteForm(v,origin),v.members);
+      else v.content.replaceChildren(joinForm(v),networkSettings(v),v.members);
+    }
+    if (!v.invite) v.updateRelay();
+    const signature = JSON.stringify([hosted,joined]);
+    if (v.signature === signature) return;
+    v.signature = signature;
+    const list = v.members;
+    list.replaceChildren();
+    if (v.review && !v.review.stillPending(hosted)) v.review.close();
+    if (hosted.length) {
+      list.append(node('h3', '', tr('我分享的会话', 'Shared by me', '自分が共有中')));
+      for (const m of hosted) list.append(memberCard(v, m));
+    }
+    if (v.target) return;
+    list.append(node('h3', '', tr('我加入的会话', 'Joined chats', '参加した会話')));
+    if (!joined.length) list.append(note(tr('还没有加入协作会话', 'No joined chats yet', '参加した会話はありません')));
+    for (const peer of joined) {
+      const card = node('article');
+      card.append(node('h4', '', peer.title || peer.name), note([peer.origin, roleName(peer.role), stateName(peer.state)].join(' · ')),
+        button(tr('打开', 'Open', '開く'), () => show({peer})));
+      list.append(card);
+    }
+  }
+  function memberCard(v, m) {
+    const card = node('article'), actions = group('collab-row');
+    card.append(node('h4', '', m.title), note([m.name, m.mode === 'relay' && relayName(), roleName(m.role), stateName(m.state), expiry(m.expiresAt)].filter(Boolean).join(' · ')));
+    if (m.state === 'pending' && validCheck(m.check)) {
+      card.append(checkLine(m.check), explainCheck());
+      actions.append(button(tr('已核对，同意加入', 'Codes match, approve', '照合して参加を承認'), () => post(v,'approve',{id:m.id,check:m.check}), 'primary'));
+    }
+    actions.append(button(m.state === 'pending' ? tr('拒绝加入', 'Decline', '参加を拒否') : tr('撤销', 'Revoke', '取り消す'),
+      () => post(v,'revoke',{id:m.id}), 'danger'));
+    card.append(actions);
+    if (m.state !== 'active' || m.role !== 'write') return card;
+    for (const request of m.requests || []) {
+      const row = group('collab-request', note(requestName(request.state)), node('pre','',request.text));
+      if (request.state === 'pending' && validCheck(m.check)) {
+        row.append(group('collab-row',
+          button(tr('审核消息', 'Review message', '内容を確認'), () => review(v,m,request), 'primary'),
+          button(tr('拒绝', 'Reject', '拒否'), () => post(v,'decide',{id:m.id,requestId:request.id,accept:false}))));
+      }
+      card.append(row);
+    }
+    return card;
+  }
+  function review(v, member, request) {
+    const modal = v.review = node('dialog', 'collaboration-review');
+    const heading = tr('确认交给原 AI', 'Send to the original AI', '元の AI に送信');
+    modal.ariaLabel = heading;
+    modal.stillPending = hosted => hosted.some(m => m.id === member.id && m.state === 'active' && m.role === 'write' &&
+      m.name === member.name && m.check === member.check && m.requests.some(r => r.id === request.id && r.state === 'pending' && r.text === request.text));
+    modal.append(node('h3','',member.title), note(tr('以下完整内容将使用你的原会话工具权限和用量。确认前请逐字检查。',
+      'This exact input will use your original chat’s tool permissions and quota. Check every line before sending.',
+      '以下の全文を元の会話のツール権限と利用枠で送信します。送信前に内容を確認してください。')),
+      node('pre','',`[协作者 ${member.name} · ${member.check}]\n${request.text}`),
+      group('collab-row',button(tr('取消', 'Cancel', 'キャンセル'), () => modal.close()), button(heading, () => {
+        if (!modal.open || v.review !== modal) return;
+        modal.close();
+        post(v, 'decide', {id:member.id,requestId:request.id,accept:true});
+      },'primary')));
+    modal.addEventListener('beforetoggle', event => {
+      if (event.newState === 'closed') modal.replaceChildren();
+    });
+    modal.onclose = () => { modal.remove(); if (v.review === modal) v.review = null; };
+    dialog.append(modal);
+    modal.showModal();
+  }
+
+  function composer(v) {
+    const box = node('section','collab-compose');
+    const input = field(box,tr('协作消息', 'Guest message', '共同作業のメッセージ'),4000,'textarea');
+    const submit = () => {
+      const text = input.value.trim();
+      if (!text || !input.isConnected || !current(v) || v.writing) return;
+      const messageId = newId();
+      input.value = '';
+      post(v,'send',{id:v.peer.id,text,messageId}, result => {
+        if (!result.ok) throw invalid();
+        v.sentId = messageId;
+        v.status.textContent = requestName('pending');
+        input.focus({preventScroll:true});
+      });
+    };
+    input.onkeydown = e => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && !e.repeat) { e.preventDefault(); submit(); }
+    };
+    box.append(note(tr('最多 4000 字。主人逐条确认后才会交给原 AI。', 'Up to 4,000 characters. Only the owner can forward each message to the original AI.', '最大 4000 文字。オーナーが個別に確認してから元の AI に送信します。')),
+      button(tr('提交给主人', 'Submit for review', '確認を依頼'), submit, 'primary'));
+    return box;
+  }
+  function leaveButton(v) {
+    return button(tr('离开', 'Leave', '退出'), () => post(v,'leave',{id:v.peer.id}, result => {
+      show();
+      if (result.notified === false) view.status.textContent = tr('已在本机离开，未能通知主人。', 'Left locally. The owner could not be notified.', 'この端末で退出しました。オーナーに通知できませんでした。');
+    }), 'danger');
+  }
+  function paintChat(v, data) {
+    const {state,role,messages,requests} = data;
+    const active = state === 'active';
+    if (active && (!Array.isArray(messages) || !Array.isArray(requests))) throw invalid();
+    if (!active && !['pending','revoked'].includes(state)) throw invalid();
+    const signature = JSON.stringify(data);
+    if (v.signature === signature) return;
+    const first = !v.signature;
+    v.signature = signature;
+    const top = node('section');
+    top.append(group('collab-row',node('h3','',state === 'revoked' ? stateName(state) : data.title || stateName(state)), leaveButton(v)));
+    if (!active) {
+      v.composer = null;
+      if (state === 'pending') {
+        const check = data.check || v.peer.check;
+        if (validCheck(check)) top.append(checkLine(check));
+        top.append(explainCheck());
+      } else {
+        v.revoked = true;
+        v.status.textContent = '';
+      }
+      v.content.replaceChildren(top);
+      return;
+    }
+    top.append(note([roleName(role), v.peer.origin, data.busy && tr('AI 正在运行', 'AI is working', 'AI が実行中')].filter(Boolean).join(' · ')));
+    if (v.sentId && requests.some(r => r.id === v.sentId)) {
+      v.sentId = null;
+      v.status.textContent = '';
+    }
+    const thread = node('section','collab-thread');
+    for (const message of messages) {
+      if (!['user','assistant'].includes(message.role) || typeof message.text !== 'string') continue;
+      thread.append(group('collab-message '+message.role, note(message.role === 'user' ? tr('用户', 'User', 'ユーザー') : 'AI'), node('pre','',message.text)));
+    }
+    if (!messages.length) thread.append(note(tr('暂无对话正文', 'No conversation text yet', '会話はまだありません')));
+    if (requests.length) thread.append(node('h3','',tr('我提交的消息', 'My submissions', '自分の送信内容')));
+    for (const request of requests) thread.append(group('collab-request',note(requestName(request.state)), node('pre','',request.text)));
+    const follow = first || v.scroll.scrollHeight - v.scroll.scrollTop - v.scroll.clientHeight < 48;
+    // Keep the same editor mounted across polls (including during IME composition).
+    if (v.composer && role === 'write') {
+      v.content.firstChild.replaceWith(top);
+      v.content.children[1].replaceWith(thread);
+    } else {
+      v.content.replaceChildren(top,thread);
+      v.composer = role === 'write' ? composer(v) : null;
+      if (v.composer) v.content.append(v.composer);
+    }
+    if (follow) v.scroll.scrollTop = v.scroll.scrollHeight;
+  }
+
+  nav.onclick = () => show();
+  dialog.onkeydown = event => event.stopPropagation();
+  function dismiss() {
+    dialog.close();
+    clearView();
+    schedule();
+  }
+  dialog.oncancel = event => { event.preventDefault(); dismiss(); };
+  dialog.onclose = () => { if (!dialog.open && view) dismiss(); };
+  window.addEventListener('offline', disconnect);
+  window.addEventListener('online', () => {
+    offline = false;
+    if (view?.target && !view.ready) prepareInvitation(view);
+    else refresh();
+  });
+  document.addEventListener('visibilitychange', () => document.hidden ? cancelRead() : refresh());
+  window.addEventListener('pagehide', () => { dialog.close(); clearView(); });
+  function fromHash() {
+    const match = /^#collaboration(?:\/([\w-]{1,100}))?$/.exec(location.hash);
+    if (!match) return false;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    const id = match[1];
+    show({target:id && (session(id) || {sessionId:id})});
+    return true;
+  }
+  window.addEventListener('hashchange', fromHash);
+  if (!fromHash()) refresh();
+  return { open:target => show({target}) };
+}
