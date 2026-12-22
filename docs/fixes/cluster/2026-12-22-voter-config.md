@@ -28,3 +28,8 @@
 - 复核四成员表和新机身份后，在新机私密目录单独备份集群文件，按字节校验。源码目录、用户服务和两个监听端口均无冲突。通过已验证的 SSH 分发仅含生产主线的 Git 包，核对完整提交与原三台运行版本一致（`222825d9`），安装锁定依赖并验证 IM SDK，工作树干净。未修改已有 CLI 授权。
 - [默认安装命令](../../../node/service-cli.js)会立即启动服务，但旧进程的[成员握手](../../../node/cluster-peer.js)会拒绝尚未加载的第四个成员。因此使用同一 `linuxUnit` 生成器安装完整面板单元，绑定指定内网地址，只让用户级 systemd 重读单元。未启动、未启用自动启动、未重启原服务。若激活前撤销，先确认单元仍是本次安装的内容且无进程，再移除该单元并重读，保留源码、数据和备份。
 - 新机隔离运行 `node --test --test-concurrency=1 tests/service-cli.test.js tests/cluster-cli.test.js tests/cluster-peer.test.js tests/cluster-server.test.js`，24 项通过，包括[服务模板](../../../tests/service-cli.test.js)和[回环真实进程启动](../../../tests/cluster-server.test.js)。另开 SSH 会话核实 `systemd-analyze --user verify`、服务来源、数据目录、监听参数和备份一致性；状态 `loaded / disabled / inactive`，无正式进程。原三台启动时间与协调者不变，多数派健康。正式联网与第四票仍待协调激活。
+
+### 2026-12-22 · 新机补装 Codex CLI、升级 Claude Code
+
+- 新机原有 Claude Code 来自用户可写的 npm 全局目录，缺少 Codex CLI。核实没有活跃的这两类进程，备份旧包和命令软链并用 `tar --compare` 校验。按[安装手册](../../agent-install.md)核对官方最新稳定版并锁定安装版本，Claude Code 由 `2.1.250` 升至 `2.1.355`，新装 Codex CLI `0.179.0`。未改服务、集群配置或账号授权。回退前需再次检查占用、当前版本和命令归属，只对本次变更的包操作，不覆盖用户后续改动。
+- 新 SSH 会话与用户服务 PATH 下分别检查 `--version`；使用生产代码的 [Claude](../../../engines/claude/cli.js) 和 [Codex](../../../engines/codex/cli.js) 解析器核对绝对路径和版本，离线运行 `claude --help` 与 `codex exec --help` 均成功。未做模型调用或登录验证。新机到三个原面板的 TCP 端口均可达；这不代表集群握手或投票已生效。
