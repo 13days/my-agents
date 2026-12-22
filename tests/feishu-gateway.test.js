@@ -1731,6 +1731,33 @@ test('a message accepted but not yet handed to an engine is replayed after a res
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).pending, {}, 'handed over messages leave the queue');
 });
 
+test('reconnect rejects stale chat and thread history before inbox, notifications and execution even on a new receiver', async t => {
+  const f = await fixture(t); await f.pair();
+  const threadId = 'omt_history';
+  await f.gateway.receive(f.msg('/new', { threadId }));
+  await f.gateway.stop();
+  f.advance(40 * 60_000);
+  const end = f.options.now(), listed = [];
+  const item = (id, time) => ({ message_id:'om_' + id, chat_id:'oc_private', thread_id:threadId, msg_type:'text',
+    create_time:time, sender:{id:'ou_owner',sender_type:'user'}, body:{content:JSON.stringify({text:id})} });
+  f.channel.botIdentity = { name:'Test bot', openId:'ou_bot' };
+  f.channel.rawClient = { im:{v1:{message:{list:async ({params}) => {
+    listed.push(params.container_id_type);
+    return {data:{items:[
+      item('yesterday', String(end - 18 * 3600_000)), item('outside', end - 30 * 60_000 - 1),
+      item('unknown', undefined), item('invalid', 'bad'), item('future', end + 60_000),
+      item('missed', String(end - 1000)),
+    ]}};
+  }}}}};
+  const restored = createFeishuGateway(f.options); t.after(() => restored.stop());
+  await restored.start();
+  for (let i=0; i<100 && !f.calls.some(c=>c.prompt==='missed'); i++) await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(listed.sort(), ['chat','thread']);
+  assert.deepEqual(f.calls.map(c=>c.prompt), ['missed']);
+  assert.equal(f.sent.filter(s=>JSON.stringify(s.content).includes('重新连接期间')).length, 1);
+  assert.deepEqual((await restored.messages({chatId:'oc_private'})).items.filter(x=>x.messageId.startsWith('om_')).map(x=>x.messageId), ['om_missed']);
+});
+
 test('messages sent while the bot was disconnected are fetched and answered after reconnecting', async t => {
   const f = await fixture(t); await f.pair();
   await f.gateway.receive(f.msg('/new'));
@@ -1738,13 +1765,15 @@ test('messages sent while the bot was disconnected are fetched and answered afte
   f.channel.botIdentity = { name: 'Test bot', openId: 'ou_bot' };
   const listed = [];
   f.channel.rawClient = { im: { v1: { message: { list: async request => { listed.push(request.params); return { data: { items: request.params.container_id === 'oc_private' ? [
-    { message_id: 'om_missed_1', chat_id: 'oc_private', msg_type: 'text', create_time: String(Date.now()), sender: { id: 'ou_owner', id_type: 'open_id', sender_type: 'user' }, body: { content: JSON.stringify({ text: 'Sent while offline' }) } },
+    { message_id: 'om_before_gap', chat_id: 'oc_private', msg_type: 'text', create_time: String(f.options.now() - 6000), sender: { id: 'ou_owner', sender_type: 'user' }, body: { content: JSON.stringify({ text: 'Before disconnect' }) } },
+    { message_id: 'om_missed_1', chat_id: 'oc_private', msg_type: 'text', create_time: String(f.options.now()), sender: { id: 'ou_owner', id_type: 'open_id', sender_type: 'user' }, body: { content: JSON.stringify({ text: 'Sent while offline' }) } },
     { message_id: 'om_bot_reply', chat_id: 'oc_private', msg_type: 'text', create_time: String(Date.now()), sender: { id: 'cli_test_app', sender_type: 'app' }, body: { content: JSON.stringify({ text: 'bot text' }) } },
   ] : [] } }; } } } } };
   const restored = createFeishuGateway(f.options); t.after(() => restored.stop());
   await restored.start();
   for (let i = 0; i < 100 && !f.calls.some(c => c.prompt === 'Sent while offline'); i++) await new Promise(r => setTimeout(r, 10));
   assert.ok(f.calls.some(c => c.prompt === 'Sent while offline'), 'missed message handled');
+  assert.ok(!f.calls.some(c => c.prompt === 'Before disconnect'), 'a short gap does not fetch the whole half hour');
   assert.ok(!f.calls.some(c => c.prompt === 'bot text'), 'bot messages are ignored');
   assert.ok(f.sent.some(s => JSON.stringify(s.content).includes('重新连接期间')));
   assert.equal(listed[0].container_id_type, 'chat');

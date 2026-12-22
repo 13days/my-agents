@@ -1413,7 +1413,10 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
   async function catchUp(ownsConnection) {
     const client = channel?.rawClient, bot = channel?.botIdentity, since = state.lastEventAt;
     if (!client?.im?.v1?.message?.list || !bot?.openId || !since) return;
-    const start = Math.max(since, now() - 30 * 60 * 1000) - 5000;
+    // A thread listing can return its entire history despite start_time. A new
+    // receiver may have no local inbox entry, so enforce the gap before receive().
+    const end = now(), start = Math.max(since - 5000, end - 30 * 60 * 1000);
+    if (!Number.isSafeInteger(start) || start > end) return;
     const recent = (await inbox.messages(config.appId, { limit: 100 })).items.filter(item => Date.parse(item.receivedAt) > now() - 7 * 86400000 && ['allowed', 'needs_mention'].includes(item.access));
     const containers = new Map();
     for (const item of recent) {
@@ -1424,10 +1427,12 @@ function createFeishuGateway({ dir, panel, runtime, imProcess, channelFactory = 
     if (!normalize || !ownsConnection()) return;
     for (const container of [...containers.values()].slice(0, 30)) {
       let result;
-      try { result = await client.im.v1.message.list({ params: { container_id_type: container.type, container_id: container.id, start_time: String(Math.floor(start / 1000)), sort_type: 'ByCreateTimeAsc', page_size: 50 } }); }
+      try { result = await client.im.v1.message.list({ params: { container_id_type: container.type, container_id: container.id, start_time: String(Math.floor(start / 1000)), end_time: String(Math.floor(end / 1000) + 1), sort_type: 'ByCreateTimeAsc', page_size: 50 } }); }
       catch (error) { catchUpError = errorText(error); continue; }
       for (const item of result?.data?.items || []) {
         if (item.sender?.sender_type !== 'user' || item.deleted || !item.sender?.id) continue;
+        const created = Number(item.create_time);
+        if (!/^\d+$/.test(String(item.create_time)) || !Number.isSafeInteger(created) || created < start || created > end) continue;
         const raw = { sender: { sender_id: { open_id: item.sender.id }, sender_type: 'user' }, message: { message_id: item.message_id, root_id: item.root_id, parent_id: item.parent_id, thread_id: item.thread_id, chat_id: item.chat_id, chat_type: container.chatType, message_type: item.msg_type, content: item.body?.content || '', create_time: item.create_time, mentions: (item.mentions || []).map(m => ({ key: m.key, id: { open_id: m.id }, name: m.name })) } };
         let msg;
         try { msg = await normalize(raw, { botIdentity: bot, includeRaw: true }); } catch { continue; }
