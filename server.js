@@ -66,7 +66,7 @@ const { createToolbox, readToolbox } = require('./core/toolbox');
 const { createRegistry } = require('./core/registry');
 const { createSessionManager } = require('./core/session-manager');
 const { createLocalHost } = require('./hosts/local');
-const { createClaudeEngine, accountRouteEnv } = require('./engines/claude');
+const { createClaudeEngine, accountRouteEnv, validContextWindows } = require('./engines/claude');
 const { createCodexEngine } = require('./engines/codex');
 const { createUpstreams } = require('./core/upstreams');
 const { createCodexProxy, codexProviderConfig, codexCredentials, RELAY_TOKEN_ENV, extractResponses, isCodexPath } = require('./engines/codex/proxy');
@@ -1877,6 +1877,7 @@ registry.register(createClaudeEngine({
   toolbox: { list: listClaudeTools, get: (kind, key, scope, lang) =>
     scope && kind === 'commands' && /^[bp]!/.test(key) ? null : readClaudeTool(kind, key, scope, lang) },
   accounts: accountRouter, nativeSessions: claudeNativeSessions, policyHooks,
+  contextWindows: () => readPanelConfig().claudeContextWindows,
   transcripts: { path: transcriptPathFor, messages: id => sessionMessages(id, { limit: 0 })?.messages || [] },
   nativeBusy: id => accountRouter.sessions().items.some(item => item.id === id && item.running) || require('./core/native-turn-state').nativeTurnLive(transcriptPathFor(id)),
 }));
@@ -4312,6 +4313,9 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PUT') {
         let cfg;
         try { cfg = JSON.parse(await readBody(req) || '{}'); } catch (e) { return sendJSON(res, 400, { error: T(lang, 'errJson') + e.message }); }
+        if (cfg?.claudeContextWindows !== undefined && !validContextWindows(cfg.claudeContextWindows)) {
+          return sendJSON(res, 400, { error: 'claudeContextWindows 需按自定义模型 ID 指定 64000–1000000 之间的整数 token 数' });
+        }
         writePanelConfig({ ...readPanelConfig(), ...cfg });
         _budgetNotifiedDay = ''; // 改预算后重置当日提醒
         return sendJSON(res, 200, { ok: true });

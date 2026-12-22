@@ -1,4 +1,4 @@
-const { validModelId } = require('../../core/model-id');
+const { validModelId, isClaudeModel } = require('../../core/model-id');
 const { toolboxCapabilities } = require('../../core/toolbox');
 const { resolveClaude, claudeEnvironment } = require('./cli');
 const { openClaudeSession } = require('./session');
@@ -13,9 +13,24 @@ async function accountRouteEnv(accounts, { sessionId, accountId }) {
   return { ...(accounts.clientEnv() || {}), ...await accounts.modelEnvForSession(sessionId) };
 }
 
+function validContextWindows(windows) {
+  return !!windows && typeof windows === 'object' && !Array.isArray(windows) &&
+    Object.entries(windows).every(([id, size]) => validModelId('claude', id) && !isClaudeModel(id) &&
+      !/^fable\b|[\[\]]/i.test(id) && Number.isSafeInteger(size) && size >= 64000 && size <= 1000000);
+}
+
+// Match the proxy's launch-time choice. An account preference takes precedence
+// over the model map for automatic selection, never for an explicit --model.
+function routedContextWindow(windows, accounts, sessionId, model, useAccountModel) {
+  if (!validContextWindows(windows) || !Object.hasOwn(windows, model)) return;
+  const target = accounts?.configuredTarget?.(sessionId, model);
+  const routed = (useAccountModel && target?.preferredModel) || target?.model;
+  if (routed === model) return String(windows[model]);
+}
+
 // Claude Code engine adapter. Panel-specific services (account routing,
 // transcript lookup) are injected so the adapter also runs inside a remote node.
-function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nativeBusy = null, nativeSessions = null, policyHooks = null, timeoutMs = Number(process.env.CCP_CHAT_TIMEOUT_MS || 0), env = process.env } = {}) {
+function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nativeBusy = null, nativeSessions = null, policyHooks = null, contextWindows = null, timeoutMs = Number(process.env.CCP_CHAT_TIMEOUT_MS || 0), env = process.env } = {}) {
   const handovers = new Map();
   async function openActual({ host, sessionId, resume, cwd, model, effort, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
     // Enabled proxy accounts route through the panel (per-account usage); otherwise the CLI's own login is used.
@@ -30,7 +45,15 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
     const info = resolveClaude({ env });
     const base = { ...env };
     // A routed session must reach the panel proxy, not a cloud provider configured in the shell.
-    if (clientEnv.ANTHROPIC_BASE_URL) { delete base.CLAUDE_CODE_OAUTH_TOKEN; for (const key of PROVIDER_SWITCHES) delete base[key]; }
+    if (clientEnv.ANTHROPIC_BASE_URL) {
+      delete base.CLAUDE_CODE_OAUTH_TOKEN;
+      for (const key of PROVIDER_SWITCHES) delete base[key];
+      // Only hint the child process: --settings would override explicit CLI settings.
+      if (model && base.CLAUDE_CODE_MAX_CONTEXT_TOKENS == null && clientEnv.CLAUDE_CODE_MAX_CONTEXT_TOKENS == null) {
+        const size = routedContextWindow(contextWindows?.(), accounts, sessionId, model, useAccountModel);
+        if (size) base.CLAUDE_CODE_MAX_CONTEXT_TOKENS = size;
+      }
+    }
     const session = openClaudeSession({
       host, cli: info.path, env: claudeEnvironment({ ...base, ...clientEnv, PWD: cwd }, info), cwd, sessionId, resume, model, effort,
       settingsEnv: clientEnv.ANTHROPIC_BASE_URL ? { ...clientEnv, ...Object.fromEntries(PROVIDER_SWITCHES.map(key => [key, ''])) } : null,
@@ -82,4 +105,4 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
     },
   };
 }
-module.exports = { createClaudeEngine, accountRouteEnv };
+module.exports = { createClaudeEngine, accountRouteEnv, validContextWindows };

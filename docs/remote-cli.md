@@ -326,6 +326,10 @@ my-agents remote proxy defaults
 
 `model` 和 `effort` 至少传一项，省略的字段保持原值。传 `--data '{"engine":"claude","accountId":"ACCOUNT_ID","effort":""}'` 可单独清除该账号的推理强度。`remote accounts claude` 和 `remote accounts codex` 返回 `preferredModel` 与 `preferredEffort`，`proxy defaults` 的 `efforts` 按引擎列出默认强度。未指定会话档位时，故障切换会重新读取备用账号的偏好。
 
+当网关自定义模型的实际上下文大于 Claude Code 识别值时，可用管理权限在**执行机面板**上先运行 `my-agents remote panel settings`，再用 `my-agents remote panel configure --data '{"claudeContextWindows":{"custom-model":300000}}'` 设置窗口。请换成已核实容量的真实模型 ID。此字段整表替换，先合并要保留的其他条目；传 `{"claudeContextWindows":{}}` 清除。仅接受 64000–1000000 的整数 token 数，不支持通配符、Claude 模型别名和 `[1m]` 后缀。各执行机独立配置，不随入口面板转发。
+
+窗口不等于压缩触发点。仅当新启动的托管代理进程所用模型 ID 与预计路由目标一致时生效，自动选择优先核对账号首选。已有窗口环境变量和 CLI 设置优先；不改 Codex、独立终端或仍在运行的进程。账号切换和故障转移不重算进程环境，请按可能使用的出口核实可用容量。
+
 Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine claude --accountId <accountId>` 设置首选代理（Harness 使用 `--engine deepseek`）。下一次模型请求优先走所选账号。Claude Code 请求在兼容代理上等待时，切换首选账号可立即改走新代理，已开始返回数据的连接会断开以便 CLI 重试。使用 `remote proxy sessions` 查看实际请求账号与备用路由。
 
 `remote sessions list` 中的 `running` 表示集群目前观察到该会话在运行。管理这一轮的面板收到上游重试事件时，会附上 `upstreamWait`，知道状态码时可读 `upstreamWait.httpStatus`。网页在输入框旁显示同一状态。该轮继续输出或结束后，等待提示随下一次状态同步清除。

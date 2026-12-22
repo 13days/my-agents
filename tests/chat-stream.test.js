@@ -13,8 +13,9 @@ function fakeHost() {
   const spawned = [];
   return {
     spawned,
-    spawn(cmd, args) {
+    spawn(cmd, args, options) {
       const child = new EventEmitter();
+      child.env = options.env;
       child.stdout = new PassThrough(); child.stderr = new PassThrough();
       child.writes = [];
       child.stdin = { destroyed: false, writableEnded: false, on() {}, write: data => child.writes.push(JSON.parse(data)), end() { this.writableEnded = true; } };
@@ -25,6 +26,54 @@ function fakeHost() {
     },
   };
 }
+
+test('Claude context window follows only a matching routed CLI launch, not the next model', async () => {
+  const { createClaudeEngine } = require('../engines/claude');
+  const key = 'CLAUDE_CODE_MAX_CONTEXT_TOKENS', model = 'custom-large';
+  const env = { CLAUDE_CLI: '/bin/claude' }, route = { ANTHROPIC_BASE_URL: 'http://localhost:1234' };
+  let windows = { [model]: 300000 }, target = { preferredModel: model, model: 'wildcard-target' };
+  const accounts = {
+    clientEnv: () => route, modelEnvForSession: async () => ({}),
+    configuredTarget: (id, requested) => target || { model: requested },
+  };
+  const transcripts = { path: () => null, messages: () => [] };
+  const engine = createClaudeEngine({ env, accounts, transcripts, contextWindows: () => windows });
+  async function launch(options = {}, adapter = engine) {
+    const host = fakeHost();
+    await adapter.open({ host, cwd: '/tmp', sessionId: 'session', model, emit() {}, onIdle() {}, onClosed() {}, ...options });
+    const [child] = host.spawned;
+    child.emit('close', 0);
+    return child;
+  }
+  const automatic = await launch({ useAccountModel: true });
+  assert.equal(automatic.env[key], '300000');
+  assert.equal(automatic.args[automatic.args.indexOf('--model') + 1], model);
+  const settings = JSON.parse(automatic.args[automatic.args.indexOf('--settings') + 1]);
+  assert.equal(settings.env.ANTHROPIC_BASE_URL, route.ANTHROPIC_BASE_URL);
+  assert.equal(settings.env[key], undefined, 'do not override user/managed settings with --settings');
+  assert.equal((await launch()).env[key], undefined, 'explicit ID is remapped by the account');
+  target = { preferredModel: 'smaller', model };
+  assert.equal((await launch({ useAccountModel: true })).env[key], undefined);
+  assert.equal((await launch({ routeEnv: route, resume: true })).env[key], '300000');
+  target = null;
+  const unknown = createClaudeEngine({ env, transcripts, contextWindows: () => windows });
+  assert.equal((await launch({ routeEnv: route }, unknown)).env[key], undefined, 'no known target');
+  for (const other of ['', 'custom-large-v2', 'other', 'opus']) assert.equal((await launch({ model: other })).env[key], undefined);
+  assert.equal((await launch({}, unknown)).env[key], undefined);
+  assert.equal(env[key], undefined);
+  assert.equal(route[key], undefined);
+  windows = { [model]: 250000 };
+  assert.equal((await launch()).env[key], '250000');
+  assert.equal(automatic.env[key], '300000');
+  assert.equal((await launch({ routeEnv: { ...route, [key]: '220000' } })).env[key], '220000');
+  env[key] = '210000';
+  assert.equal((await launch()).env[key], '210000');
+  delete env[key];
+  for (const bad of [undefined, {}, { [model]: '300000' }, { [model]: -1 }, { [model]: 1e10 }]) {
+    windows = bad;
+    assert.equal((await launch()).env[key], undefined);
+  }
+});
 
 // Exercise the actual CLI stdout handler without starting the panel or a paid request.
 function streamHarness(history = null, options = {}) {

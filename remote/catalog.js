@@ -157,7 +157,7 @@ group('panel', [
   ['health','GET','health','运行版本、各服务进程和代次、集群与任务状态','','read'],
   ['restart-component','POST','health/restart','按代次独立重启本机组件，不停止执行服务；忙碌或状态未知时拒绝','component, generation','owner'],
   ['clean','POST','health/clean','执行磁盘清理，工作区只报告、不删除'],
-  ['settings','GET','panel-config','读取面板偏好'], ['configure','PUT','panel-config','更新面板偏好','JSON 配置对象'],
+  ['settings','GET','panel-config','读取本机面板偏好，包括 claudeContextWindows'], ['configure','PUT','panel-config','更新本机面板偏好','JSON 配置对象；可选 claudeContextWindows 整表替换，键为代理自定义模型 ID，值为 64000–1000000 的整数 token 数，{} 清除'],
   ['views','GET','agent-views','网页工作区和交互视图链接（含远程接入下的飞书、企业微信、外部 Agent 和「浏览器打开」，以及按工具区分账号、终端和用量的接入页、支持中文、英文、日文即时切换并保留当前输入和运行状态的对话视图（新对话与续聊共用项目和引擎面包屑及输入工具栏，可选机器、目录、模型和代理账号，Codex 与 Claude Code 可在模型旁或模型浮窗选择推理强度，窄屏通过「更多操作」打开详情、产物、分屏和外观设置，同步历史或加载更早消息时保持阅读位置）、按浏览器保存选择的主题下拉框和自选背景图（在「外观」预览配色并切换主题、上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
   ['themes','GET','themes','列出面板主题、多语言名称、明暗模式、可选的预览色 preview 和公共配色标记 palette','','read'],
   ['network','GET','panel-network','读取当前面板的局域网监听、重启能力及任务阻塞状态（单机可用）','','owner'],

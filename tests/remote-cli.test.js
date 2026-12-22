@@ -75,6 +75,18 @@ test('installed client pairs, submits once, resumes a journal and loses access a
   assert.ok(ready,'isolated panel started');
   const cli=async(...args)=>JSON.parse((await exec(process.execPath,[script,'remote',...args],{env,timeout:15000})).stdout);
   assert.equal((await cli('whoami')).role,'owner');
+  await t.test('panel preferences validate per-model Claude windows before saving', async () => {
+    const op = await cli('describe','panel.configure');
+    assert.equal(op.access,'manage');
+    assert.match(op.input,/claudeContextWindows/);
+    const windows = { 'custom-model': 300000 };
+    assert.equal((await cli('panel','configure','--data',JSON.stringify({claudeContextWindows:windows}))).ok,true);
+    for (const invalid of [null, [], {'*':300000}, {opus:300000}, {'custom[1m]':300000}, {'custom-model':'300000'}, {m:1}, {m:1e9}, {m:200000.5}]) {
+      assert.equal((await call('PUT','panel-config',{claudeContextWindows:invalid})).status,400);
+    }
+    assert.deepEqual((await cli('panel','settings')).claudeContextWindows,windows);
+    assert.equal((await call('PUT','panel-config',{claudeContextWindows:{}})).status,200);
+  });
   await t.test('proxy preferences expose effort independently of model discovery', async () => {
     const op = await cli('describe','proxy.account-model');
     assert.equal(op.access,'manage');
