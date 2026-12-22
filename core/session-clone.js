@@ -3,7 +3,10 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
+// Cross-machine exports still travel as one RPC value. Local copies only
+// need to bound the largest individual JSON record.
 const MAX_RAW_CLONE_BYTES = 32 * 1024 * 1024;
+const MAX_RECORD_BYTES = 32 * 1024 * 1024;
 const CLAUDE_DROP_TYPES = new Set(['queue-operation', 'custom-title', 'agent-name', 'last-prompt']);
 
 const encodeClaudeProject = cwd => String(cwd || '').replace(/[\/.]/g, '-');
@@ -26,22 +29,30 @@ function forkError(message = '无法精确定位已完成的回复，请刷新�
 
 // A panel reply can span multiple records (including tool calls). Require one
 // unambiguous native endpoint, never approximate by date or clone the whole file.
-function replyPrefix(raw, engine, forkAt) {
+async function replyBoundary(lines, engine, forkAt) {
   const { messageTimestamp } = require('../message-timing');
   const { codexRecord, codexAssistantText, codexUserText } = require('../engines/codex/sessions');
   const { noResponseMarker } = require('../engines/claude/result');
   if (!forkAt?.text?.trim()) throw forkError();
-  const lines = raw.split('\n');
-  const matches = [];
-  let chunks = [], end = -1, stamp, complete = false;
-  function finish() {
-    if (complete && end >= 0 && stamp === forkAt.timestamp && chunks.join('\n\n') === forkAt.text) matches.push(end);
-    chunks = []; end = -1; stamp = undefined; complete = false;
+  let i = 0;
+  let match = -1, matchedChars = 0, end = -1, stamp, complete = false;
+  function addText(text) {
+    if (matchedChars < 0) return;
+    const part = matchedChars ? '\n\n' + text : text;
+    matchedChars = forkAt.text.startsWith(part, matchedChars) ? matchedChars + part.length : -1;
   }
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].trim()) continue;
+  function finish() {
+    if (complete && end >= 0 && stamp === forkAt.timestamp && matchedChars === forkAt.text.length) {
+      if (match >= 0) throw forkError();
+      match = end;
+    }
+    matchedChars = 0; end = -1; stamp = undefined; complete = false;
+  }
+  for await (const line of lines) {
+    i++;
+    if (!line.trim()) continue;
     let row;
-    try { row = JSON.parse(lines[i]); } catch { throw forkError(); }
+    try { row = JSON.parse(line); } catch { throw forkError(); }
     if (engine === 'claude') {
       if (row.isSidechain || row.isMeta) continue;
       const content = row.message?.content;
@@ -50,7 +61,7 @@ function replyPrefix(raw, engine, forkAt) {
       const text = content.filter(b => b.type === 'text' && b.text).map(b => b.text).join('\n\n');
       const tool = content.some(b => b.type === 'tool_use');
       if (!text && !tool) continue;
-      if (text) chunks.push(text);
+      if (text) addText(text);
       complete = !!text && !tool && !row.isApiErrorMessage && row.message.stop_reason !== 'tool_use';
       stamp = messageTimestamp(row.timestamp) || stamp;
       end = i;
@@ -69,15 +80,15 @@ function replyPrefix(raw, engine, forkAt) {
       if (p.role !== 'assistant') continue;
       const text = codexAssistantText(p.content);
       if (!text) continue;
-      chunks.push(text);
+      addText(text);
       stamp = messageTimestamp(ts || p.timestamp) || stamp;
       complete = p.phase !== 'commentary';
       end = i;
     }
   }
   finish();
-  if (matches.length !== 1) throw forkError();
-  return lines.slice(0, matches[0] + 1).join('\n');
+  if (match < 0) throw forkError();
+  return match;
 }
 
 function createSessionFork({ validLinkSession, sessionHistoryLocation, sessionMessages, sessionEngine,
@@ -128,61 +139,142 @@ function createSessionFork({ validLinkSession, sessionHistoryLocation, sessionMe
   return { local, execute };
 }
 
-function cloneClaudeTranscriptText(rawText, { sourceId = '', newId = crypto.randomUUID(), targetCwd = '' } = {}) {
-  const text = typeof rawText === 'string' ? rawText : '';
-  const lines = text.split('\n');
-  const out = [];
-  let droppedCount = 0;
-  let sourceCwd = '';
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+// File clones and small, in-memory transfers must rewrite identical records.
+function transcriptWriter(engine, { sourceId = '', newId = crypto.randomUUID(), targetCwd = '', now = new Date() }, emit) {
+  const iso = new Date(now).toISOString();
+  let sourceCwd = '', provider = '', lineCount = 0, droppedCount = 0, rewroteMeta = false;
+  function append(line) {
+    if (!line.trim()) return;
     let obj;
-    try { obj = JSON.parse(trimmed); } catch { continue; }
-    if (!obj || typeof obj !== 'object') continue;
-    if (!sourceCwd && typeof obj.cwd === 'string' && obj.cwd) sourceCwd = obj.cwd;
-    if (CLAUDE_DROP_TYPES.has(obj.type)) {
-      droppedCount++;
-      continue;
+    try { obj = JSON.parse(line); } catch { throw forkError('会话记录不完整，无法安全复制，请刷新后重试'); }
+    if (!obj || typeof obj !== 'object') throw forkError('会话记录格式无效，无法安全复制');
+    if (engine === 'claude') {
+      if (!sourceCwd && typeof obj.cwd === 'string' && obj.cwd) sourceCwd = obj.cwd;
+      if (CLAUDE_DROP_TYPES.has(obj.type)) {
+        droppedCount++;
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(obj, 'sessionId')) {
+        obj.sessionId = newId;
+      }
+      if (targetCwd && typeof obj.cwd === 'string' && obj.cwd) {
+        obj.cwd = targetCwd;
+      }
+    } else if (obj.type === 'session_meta' && obj.payload && typeof obj.payload === 'object') {
+      if (!sourceCwd && typeof obj.payload.cwd === 'string') sourceCwd = obj.payload.cwd;
+      if (!provider && typeof obj.payload.model_provider === 'string') provider = obj.payload.model_provider;
+      obj.timestamp = iso;
+      obj.payload = {
+        ...obj.payload,
+        id: newId,
+        ...(Object.prototype.hasOwnProperty.call(obj.payload, 'session_id') ? { session_id: newId } : {}),
+        forked_from_id: sourceId || obj.payload.id || undefined,
+        timestamp: iso,
+        ...(targetCwd ? { cwd: targetCwd } : {}),
+      };
+      rewroteMeta = true;
+    } else if (!obj.payload && obj.id && 'instructions' in obj) {
+      if (!sourceCwd && typeof obj.cwd === 'string') sourceCwd = obj.cwd;
+      obj = { ...obj, id: newId, forked_from_id: sourceId || obj.id, timestamp: iso, ...(targetCwd ? { cwd: targetCwd } : {}) };
+      rewroteMeta = true;
+    } else if (obj.type === 'turn_context' && obj.payload && typeof obj.payload === 'object') {
+      if (!sourceCwd && typeof obj.payload.cwd === 'string') sourceCwd = obj.payload.cwd;
+      if (targetCwd && typeof obj.payload.cwd === 'string') obj.payload = { ...obj.payload, cwd: targetCwd };
     }
-    if (Object.prototype.hasOwnProperty.call(obj, 'sessionId')) {
-      obj.sessionId = newId;
-    }
-    if (targetCwd && typeof obj.cwd === 'string' && obj.cwd) {
-      obj.cwd = targetCwd;
-    }
-    out.push(JSON.stringify(obj));
+    lineCount++;
+    return emit(JSON.stringify(obj) + '\n');
   }
-  if (!out.length) {
-    throw Object.assign(new Error('源 Claude 会话记录为空或无法解析'), { status: 400 });
+  function finish() {
+    if (engine === 'codex' && !rewroteMeta) throw forkError('源 Codex 会话文件缺少有效的 session_meta 记录', 400);
+    if (!lineCount) throw forkError('源 Claude 会话记录为空或无法解析', 400);
+    return { lineCount, sourceId, newId, sourceCwd, cwd:targetCwd || sourceCwd,
+      ...(engine === 'claude' ? { droppedCount } : { provider }) };
   }
-  return {
-    content: out.join('\n') + '\n',
-    lineCount: out.length,
-    droppedCount,
-    sourceId,
-    newId,
-    sourceCwd,
-    cwd: targetCwd || sourceCwd,
-  };
+  return { append, finish };
 }
 
-function cloneClaudeTranscriptFile({ forkAt, sourcePath, projectsDir, sourceId = '', newId = crypto.randomUUID(), targetCwd = '' } = {}) {
+function cloneText(engine, rawText, options) {
+  const out = [];
+  const writer = transcriptWriter(engine, options, line => out.push(line));
+  for (const line of (typeof rawText === 'string' ? rawText : '').split('\n')) writer.append(line);
+  return { ...writer.finish(), content:out.join('') };
+}
+const cloneClaudeTranscriptText = (text, options = {}) => cloneText('claude', text, options);
+const cloneCodexRolloutText = (text, options = {}) => cloneText('codex', text, options);
+
+// Pin both passes to one descriptor and a fixed byte range. Split bytes before
+// decoding so a multi-byte character at a chunk boundary is never corrupted.
+async function* transcriptLines(file, size) {
+  let parts = [], length = 0;
+  for (let pos = 0; pos < size;) {
+    const buffer = Buffer.allocUnsafe(Math.min(256 * 1024, size - pos));
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, pos);
+    if (!bytesRead) throw forkError('复制时源会话发生变化，请刷新后重试');
+    pos += bytesRead;
+    const chunk = buffer.subarray(0, bytesRead);
+    let offset = 0;
+    while (offset < bytesRead) {
+      const nl = chunk.indexOf(10, offset);
+      const part = buffer.subarray(offset, nl < 0 ? bytesRead : nl);
+      length += part.length;
+      if (length > MAX_RECORD_BYTES) throw forkError('单条会话记录超过 32 MB，无法安全复制', 413);
+      parts.push(part);
+      if (nl < 0) break;
+      yield (parts.length === 1 ? part : Buffer.concat(parts, length)).toString('utf8');
+      parts = []; length = 0; offset = nl + 1;
+    }
+  }
+  if (length) yield Buffer.concat(parts, length).toString('utf8');
+}
+
+async function copyTranscript(engine, sourcePath, destPath, options, forkAt) {
+  const source = await fs.promises.open(sourcePath, 'r');
+  const tmp = destPath + '.' + crypto.randomUUID() + '.tmp';
+  let output, created = false;
+  try {
+    if (path.resolve(destPath) === path.resolve(sourcePath)) throw forkError('副本不能覆盖源会话');
+    const stat = await source.stat();
+    if (!stat.isFile()) throw forkError('源会话不是普通文件', 400);
+    const lines = () => transcriptLines(source, stat.size);
+    const limit = forkAt === undefined ? Infinity : await replyBoundary(lines(), engine, forkAt);
+    await fs.promises.mkdir(path.dirname(destPath), { recursive:true });
+    output = await fs.promises.open(tmp, 'wx', 0o600);
+    created = true;
+    let batch = '';
+    async function flush() {
+      await output.writeFile(batch);
+      batch = '';
+    }
+    const writer = transcriptWriter(engine, options, line => { batch += line; });
+    let count = 0;
+    for await (const line of lines()) {
+      writer.append(line);
+      if (batch.length >= 256 * 1024) await flush();
+      if (++count === limit) break;
+    }
+    const built = writer.finish();
+    if (batch) await flush();
+    await output.close();
+    output = null;
+    const after = await fs.promises.stat(sourcePath);
+    if (after.ino !== stat.ino || after.dev !== stat.dev || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) throw forkError('复制时源会话发生变化，请刷新后重试');
+    await fs.promises.rename(tmp, destPath);
+    created = false;
+    return built;
+  } finally {
+    await output?.close().catch(() => {});
+    if (created) await fs.promises.unlink(tmp).catch(() => {});
+    await source.close();
+  }
+}
+
+async function cloneClaudeTranscriptFile({ forkAt, sourcePath, projectsDir, sourceId = '', newId = crypto.randomUUID(), targetCwd = '' } = {}) {
   if (!sourcePath || !fs.existsSync(sourcePath)) {
     throw Object.assign(new Error('未找到源 Claude 会话文件'), { status: 404 });
   }
-  const stat = fs.statSync(sourcePath);
-  if (stat.size > MAX_RAW_CLONE_BYTES) {
-    throw Object.assign(new Error(`源会话文件过大（${Math.round(stat.size / (1024 * 1024))}MB），超过安全拷贝上限`), { status: 413 });
-  }
-  const raw = fs.readFileSync(sourcePath, 'utf8');
-  const prefix = forkAt === undefined ? raw : replyPrefix(raw, 'claude', forkAt);
-  const built = cloneClaudeTranscriptText(prefix, { sourceId, newId, targetCwd });
-  const destCwd = built.cwd;
-  const useSameDir = !targetCwd || targetCwd === built.sourceCwd || !projectsDir;
-  const destDir = useSameDir ? path.dirname(sourcePath) : path.join(projectsDir, encodeClaudeProject(destCwd));
+  const destDir = targetCwd && projectsDir ? path.join(projectsDir, encodeClaudeProject(targetCwd)) : path.dirname(sourcePath);
   const destPath = path.join(destDir, `${newId}.jsonl`);
-  writeFileAtomic(destPath, built.content, 0o600);
+  const built = await copyTranscript('claude', sourcePath, destPath, { sourceId, newId, targetCwd }, forkAt);
   return {
     ok: true,
     engine: 'claude',
@@ -192,7 +284,7 @@ function cloneClaudeTranscriptFile({ forkAt, sourcePath, projectsDir, sourceId =
     sessionId: newId,
     sourceId,
     path: destPath,
-    cwd: destCwd,
+    cwd: built.cwd,
     lineCount: built.lineCount,
     droppedCount: built.droppedCount,
   };
@@ -224,57 +316,6 @@ function importClaudeTranscriptText({ rawText, projectsDir, sourceId = '', newId
   };
 }
 
-function cloneCodexRolloutText(rawText, { sourceId = '', newId = crypto.randomUUID(), targetCwd = '', now = new Date() } = {}) {
-  const text = typeof rawText === 'string' ? rawText : '';
-  const lines = text.split('\n');
-  const out = [];
-  const iso = now instanceof Date ? now.toISOString() : new Date(now).toISOString();
-  let sourceCwd = '';
-  let provider = '';
-  let rewroteMeta = false;
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let obj;
-    try { obj = JSON.parse(trimmed); } catch { continue; }
-    if (!obj || typeof obj !== 'object') continue;
-    if (obj.type === 'session_meta' && obj.payload && typeof obj.payload === 'object') {
-      if (!sourceCwd && typeof obj.payload.cwd === 'string') sourceCwd = obj.payload.cwd;
-      if (!provider && typeof obj.payload.model_provider === 'string') provider = obj.payload.model_provider;
-      obj.timestamp = iso;
-      obj.payload = {
-        ...obj.payload,
-        id: newId,
-        ...(Object.prototype.hasOwnProperty.call(obj.payload, 'session_id') ? { session_id: newId } : {}),
-        forked_from_id: sourceId || obj.payload.id || undefined,
-        timestamp: iso,
-        ...(targetCwd ? { cwd: targetCwd } : {}),
-      };
-      rewroteMeta = true;
-    } else if (!obj.payload && obj.id && 'instructions' in obj) {
-      if (!sourceCwd && typeof obj.cwd === 'string') sourceCwd = obj.cwd;
-      obj = { ...obj, id: newId, forked_from_id: sourceId || obj.id, timestamp: iso, ...(targetCwd ? { cwd: targetCwd } : {}) };
-      rewroteMeta = true;
-    } else if (obj.type === 'turn_context' && obj.payload && typeof obj.payload === 'object') {
-      if (!sourceCwd && typeof obj.payload.cwd === 'string') sourceCwd = obj.payload.cwd;
-      if (targetCwd && typeof obj.payload.cwd === 'string') obj.payload = { ...obj.payload, cwd: targetCwd };
-    }
-    out.push(JSON.stringify(obj));
-  }
-  if (!out.length || !rewroteMeta) {
-    throw Object.assign(new Error('源 Codex 会话文件缺少有效的 session_meta 记录'), { status: 400 });
-  }
-  return {
-    content: out.join('\n') + '\n',
-    lineCount: out.length,
-    sourceId,
-    newId,
-    sourceCwd,
-    cwd: targetCwd || sourceCwd,
-    provider,
-  };
-}
-
 function codexRolloutPath(sessionsDir, newId, now = new Date()) {
   const d = now instanceof Date ? now : new Date(now);
   const pad = n => String(n).padStart(2, '0');
@@ -287,19 +328,12 @@ function codexRolloutPath(sessionsDir, newId, now = new Date()) {
   return path.join(sessionsDir, yyyy, mm, dd, `rollout-${yyyy}-${mm}-${dd}T${hh}-${mi}-${ss}-${newId}.jsonl`);
 }
 
-function cloneCodexRolloutFile({ forkAt, sourcePath, sessionsDir, sourceId = '', newId = crypto.randomUUID(), targetCwd = '', now = new Date() } = {}) {
+async function cloneCodexRolloutFile({ forkAt, sourcePath, sessionsDir, sourceId = '', newId = crypto.randomUUID(), targetCwd = '', now = new Date() } = {}) {
   if (!sourcePath || !fs.existsSync(sourcePath)) {
     throw Object.assign(new Error('未找到源 Codex 会话文件'), { status: 404 });
   }
-  const stat = fs.statSync(sourcePath);
-  if (stat.size > MAX_RAW_CLONE_BYTES) {
-    throw Object.assign(new Error(`源 Codex 会话文件过大（${Math.round(stat.size / (1024 * 1024))}MB），超过安全拷贝上限`), { status: 413 });
-  }
-  const raw = fs.readFileSync(sourcePath, 'utf8');
-  const prefix = forkAt === undefined ? raw : replyPrefix(raw, 'codex', forkAt);
-  const built = cloneCodexRolloutText(prefix, { sourceId, newId, targetCwd, now });
   const destPath = codexRolloutPath(sessionsDir, newId, now);
-  writeFileAtomic(destPath, built.content, 0o600);
+  const built = await copyTranscript('codex', sourcePath, destPath, { sourceId, newId, targetCwd, now }, forkAt);
   return {
     ok: true,
     engine: 'codex',

@@ -198,7 +198,7 @@ group('sessions', [
   ['merge','POST','sessions/:id/merge','将源会话的新增上下文增量合入目标会话（不重复）','sourceId, note?, messageId?, maxChars?, full?'],
   ['fork','POST','sessions/:id/fork','在源机器从已完成回复创建原生分支（零基消息索引，不自动发送，无法精确定位时拒绝）','forkAt:{index,timestamp?,digest?}, title?','owner'],
   ['duplicate-preview','GET','sessions/:id/duplicate-preview','预览基于当前会话创建独立副本的拷贝方式（Claude/Codex 优先原生工程拷贝，跨引擎降级摘要迁移）与历史规模','?engine?, machineId?, maxChars?','read'],
-  ['duplicate','POST','sessions/:id/duplicate','创建独立会话副本：Claude/Codex 同引擎默认底层工程拷贝（零 LLM 调用、保留完整历史），填写 note 时可在副本内直接接续首条指令','title?, note?, engine?, machineId?, cwd?, model?, maxChars?, messageId?'],
+  ['duplicate','POST','sessions/:id/duplicate','创建独立会话副本：Claude/Codex 在原机可复制大型会话（保留历史、复制不调用模型），Claude 跨机器迁移上限 32 MB，填写 note 时可在副本内直接接续首条指令','title?, note?, engine?, machineId?, cwd?, model?, maxChars?, messageId?'],
   ['replay','GET','sessions/:id/replay','从执行机器读取逐轮执行轨迹、系统提示词原文、按原始消息归组的 Codex 指令内容块（含块名与技能清单）、系统提醒（SR）、技能正文、模型输出、工具调用、返回及跨机器的 Inspector 抓包索引，网页支持折叠轮次和按轮号跳转'],
   ['rename','PATCH','sessions/:id','重命名对话；接续阶段沿用手动名称','title'], ['delete','DELETE','sessions/:id','删除会话'],
   ['pin','PUT','sessions/:id/pin','置顶或取消','pinned:boolean'], ['favorite','PUT','sessions/:id/favorite','移入或移出默认收藏文件夹','favorite:boolean'],

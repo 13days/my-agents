@@ -17,7 +17,7 @@ const {
   cloneCodexSession,
 } = require('../core/session-clone');
 
-test('cloneClaudeTranscriptFile rewrites sessionId, drops transient records, and preserves conversation chain', () => {
+test('cloneClaudeTranscriptFile rewrites sessionId, drops transient records, and preserves conversation chain', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-clone-claude-'));
   try {
     const projectsDir = path.join(dir, 'projects');
@@ -36,7 +36,7 @@ test('cloneClaudeTranscriptFile rewrites sessionId, drops transient records, and
     ];
     fs.writeFileSync(srcPath, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 
-    const res = cloneClaudeTranscriptFile({ sourcePath: srcPath, projectsDir, sourceId: srcId, newId });
+    const res = await cloneClaudeTranscriptFile({ sourcePath: srcPath, projectsDir, sourceId: srcId, newId });
     assert.equal(res.ok, true);
     assert.equal(res.engine, 'claude');
     assert.equal(res.method, 'native-jsonl');
@@ -82,7 +82,7 @@ test('importClaudeTranscriptText supports cross-machine clone with optional targ
   }
 });
 
-test('cloneCodexRolloutFile rewrites session_meta id and forked_from_id while preserving provider and turns', () => {
+test('cloneCodexRolloutFile rewrites session_meta id and forked_from_id while preserving provider and turns', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-clone-codex-'));
   try {
     const sessionsDir = path.join(dir, 'sessions');
@@ -96,7 +96,7 @@ test('cloneCodexRolloutFile rewrites session_meta id and forked_from_id while pr
     ];
     fs.writeFileSync(srcPath, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 
-    const res = cloneCodexRolloutFile({ sourcePath: srcPath, sessionsDir, sourceId: srcId, newId });
+    const res = await cloneCodexRolloutFile({ sourcePath: srcPath, sessionsDir, sourceId: srcId, newId });
     assert.equal(res.ok, true);
     assert.equal(res.engine, 'codex');
     assert.equal(res.method, 'native-codex-rollout');
@@ -207,4 +207,49 @@ test('cloneCodexSession falls back to rollout file clone when app-server fork fa
 
 test('cloneClaudeTranscriptText throws on empty input', () => {
   assert.throws(() => cloneClaudeTranscriptText(''), /为空/);
+});
+
+test('native copies stream transcripts above the raw transfer limit and retain the final UTF-8 record', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'large-clone-'));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  const sourcePath = path.join(dir,'source.jsonl');
+  const row = JSON.stringify({type:'user',sessionId:'old',cwd:'/project',message:{content:'中'.repeat(90000)}})+'\n';
+  fs.writeFileSync(sourcePath, JSON.stringify({type:'session_meta',payload:{id:'old',model_provider:'panel'}})+'\n');
+  for (let i=0;i<128;i++) fs.appendFileSync(sourcePath,row);
+  fs.appendFileSync(sourcePath, JSON.stringify({type:'assistant',sessionId:'old',message:{content:[{type:'text',text:'结束'}]}}));
+  const size = fs.statSync(sourcePath).size;
+  assert.ok(size > 32*1024*1024);
+  for (const clone of [cloneClaudeTranscriptFile,cloneCodexRolloutFile]) {
+    const result = await clone({sourcePath,sessionsDir:dir,sourceId:'old',newId:'new'});
+    assert.equal(result.lineCount,130);
+    assert.equal(fs.statSync(result.path).mode & 0o777,0o600);
+    const fd=fs.openSync(result.path,'r'), tail=Buffer.alloc(128);
+    try { fs.readSync(fd,tail,0,128,fs.fstatSync(fd).size-128); } finally { fs.closeSync(fd); }
+    assert.match(tail.toString(),/结束/);
+    assert.equal(fs.statSync(sourcePath).size,size);
+  }
+  const fork = await cloneClaudeTranscriptFile({sourcePath,newId:'fork',forkAt:{text:'结束'}});
+  assert.equal(fork.lineCount,130);
+});
+
+test('interrupted or malformed native copies never publish partial files or overwrite the source', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clone-failure-'));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  const sourcePath = path.join(dir,'source.jsonl');
+  const clone = newId => cloneClaudeTranscriptFile({sourcePath,newId});
+  const row = JSON.stringify({type:'user',sessionId:'source',message:{content:'x'.repeat(300000)}});
+  fs.writeFileSync(sourcePath,row+'\n{"incomplete":');
+  await assert.rejects(clone('bad'), {status:409});
+  assert.deepEqual(fs.readdirSync(dir),['source.jsonl']);
+  fs.writeFileSync(sourcePath,row+'\n');
+  await assert.rejects(clone('source'), {status:409});
+  const open = fs.promises.open;
+  t.mock.method(fs.promises,'open', async (...args) => {
+    const handle = await open(...args);
+    if (args[1] === 'wx') fs.appendFileSync(sourcePath,row+'\n');
+    return handle;
+  });
+  await assert.rejects(clone('changed'), {status:409});
+  assert.deepEqual(fs.readdirSync(dir),['source.jsonl']);
+  assert.equal(fs.statSync(sourcePath).size,2*(row.length+1));
 });

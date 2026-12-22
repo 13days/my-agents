@@ -18,21 +18,21 @@ function fixture(t, rows) {
 const user = content => ({ type:'user', sessionId:sourceId, message:{ content } });
 const assistant = text => ({ type:'assistant', sessionId:sourceId, message:{ content:[{ type:'text',text }] } });
 
-test('Claude fork preserves tool context through the selected merged reply only', t => {
+test('Claude fork preserves tool context through the selected merged reply only', async t => {
   const source = fixture(t,[user('hello'), assistant('分析'),
     assistant('ignored'), { type:'assistant', message:{content:[{ type:'tool_use', id:'tool' }] } },
     user([{ type:'tool_result',tool_use_id:'tool',content:'answer' }]), { ...assistant('回答'),timestamp }, user('later'),assistant('later reply')]);
   const before = fs.readFileSync(source.sourcePath,'utf8');
-  const result = cloneClaudeTranscriptFile({ ...source, forkAt:{ timestamp,text:'分析\n\nignored\n\n回答' } });
+  const result = await cloneClaudeTranscriptFile({ ...source, forkAt:{ timestamp,text:'分析\n\nignored\n\n回答' } });
   assert.equal(result.forked,true);
   const content = fs.readFileSync(result.path,'utf8');
   assert.match(content,/tool_result/); assert.match(content,/回答/); assert.doesNotMatch(content,/later|original-session/);
   assert.equal(fs.readFileSync(source.sourcePath,'utf8'),before);
 });
-test('ambiguous legacy replies, changed text, malformed boundaries fail closed without a copy', t => {
+test('ambiguous legacy replies, changed text, malformed boundaries fail closed without a copy', async t => {
   const source = fixture(t,[user('one'),assistant('same'),user('two'),assistant('same')]);
   for (const forkAt of [{ text:'same' },{ text:'other' },null,{}, { text:'same', timestamp }]) {
-    assert.throws(() => cloneClaudeTranscriptFile({ ...source, forkAt }), { status:409 });
+    await assert.rejects(() => cloneClaudeTranscriptFile({ ...source, forkAt }), { status:409 });
     assert.equal(fs.readdirSync(source.sessionsDir).length,1);
   }
 });

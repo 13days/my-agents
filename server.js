@@ -2960,7 +2960,7 @@ async function cloneLocalSession({ sourceId, forkAt, engine = '', title = '', cw
   let cloned;
   if (detectedEngine === 'claude') {
     if (!claudePath) throw Object.assign(new Error('本机未找到源 Claude 会话文件'), { status: 404 });
-    cloned = cloneClaudeTranscriptFile({
+    cloned = await cloneClaudeTranscriptFile({
       forkAt,
       sourcePath: claudePath,
       projectsDir: path.join(CLAUDE_DIR, 'projects'),
