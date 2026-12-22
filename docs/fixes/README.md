@@ -6,7 +6,7 @@
 
 | 目录 | 负责范围 | 症状 / 案例 |
 | --- | --- | --- |
-| `cluster/` | 节点发现、RPC、选举与复制 | [换网后仍连旧地址](cluster/2026-12-05-stale-address.md) · [慢线路快照积压](cluster/2026-12-05-snapshot-backlog.md) · [连接假在线、跨机回执丢失](cluster/2026-12-17-stalled-rpc.md) · [controlPing 迟回、直连反复重置](cluster/2026-12-18-control-timeout-streak.md) · [重连补传检查点反复重写整表](cluster/2026-12-18-checkpoint-mirror-amplification.md) · [追加完整投票成员与分阶段验收](cluster/2026-12-22-voter-config.md) |
+| `cluster/` | 节点发现、RPC、选举与复制 | [换网后仍连旧地址](cluster/2026-12-05-stale-address.md) · [慢线路快照积压](cluster/2026-12-05-snapshot-backlog.md) · [连接假在线、跨机回执丢失](cluster/2026-12-17-stalled-rpc.md) · [controlPing 迟回、直连反复重置](cluster/2026-12-18-control-timeout-streak.md) · [重连补传检查点反复重写整表](cluster/2026-12-18-checkpoint-mirror-amplification.md) · [追加完整投票成员、新机面板安装与分阶段验收](cluster/2026-12-22-voter-config.md) |
 | `execution/` | 执行权、会话、队列、审批、进程与恢复 | [重启后协作审批误报原会话不可用](execution/2026-12-20-collaboration-resume.md) · [企微和检查点最终答复不一致](execution/2026-12-19-turn-outcome.md) · [ACP 分叉、查找与取消](execution/2026-12-19-acp-contract.md) · [跨面板追问报会话占用 409](execution/2026-12-05-session-owner.md) · [旧版执行器空闲仍占用](execution/2026-12-18-legacy-executor-handoff.md) · [503 后核实原消息、SSE 读错任务](execution/2026-12-18-message-receipt.md) |
 | `im/` | 飞书、企微、话题绑定、卡片和接收租约 | [飞书转义分享链接漏拦截](im/2026-12-21-feishu-share-link.md) · [跨机新话题未启动却提示进度同步中断](execution/2026-12-18-im-draft-owner.md)、[面板已有回复，飞书停收或续租后进度同步中断](im/2026-12-18-feishu-task-card-recovery.md)、[首答后自主补充漏发](im/2026-12-18-feishu-follow-up.md) |
 | `model/` | 模型代理、账号、路由、流式请求 | [Claude Code 把上下文超限显示为模型不存在或无权访问](model/2026-12-20-claude-context-overflow.md) · [Codex 反复先选返回 502 的出口](model/2026-12-20-codex-egress-selection.md) · [Codex 持续显示 HTTP 502 或 503，停止时才看到答复](model/2026-12-20-codex-stream-progress.md) |

@@ -20,3 +20,11 @@
 - `node --test tests/cluster-cli.test.js tests/cluster-peer.test.js`：18 项通过，覆盖[加入校验](../../../tests/cluster-cli.test.js)和[连接与换网](../../../tests/cluster-peer.test.js)。真实多机写入另做独立回读，不以隔离测试代替。
 - 四份文件权限均为 `0600`，集群身份、密钥和成员表一致，各机节点 ID 正确。原三份配置去掉最后一项后逐字段等于各自备份；进程 PID、启动时间和协调者未变，运行时仍为三成员且多数派健康。
 - 后续获准激活前按[扩容手册](../../cluster-setup.md)复核目标服务使用的数据目录、版本、受保护网络及各机配置，再协调加载。四票的严格多数派为三票；新机连接、实际投票和接管未验证。
+
+## 后续处置
+
+### 2026-12-22 · 新机面板已安装，正式服务未启动
+
+- 复核四成员表和新机身份后，在新机私密目录单独备份集群文件，按字节校验。源码目录、用户服务和两个监听端口均无冲突。通过已验证的 SSH 分发仅含生产主线的 Git 包，核对完整提交与原三台运行版本一致（`222825d9`），安装锁定依赖并验证 IM SDK，工作树干净。未修改已有 CLI 授权。
+- [默认安装命令](../../../node/service-cli.js)会立即启动服务，但旧进程的[成员握手](../../../node/cluster-peer.js)会拒绝尚未加载的第四个成员。因此使用同一 `linuxUnit` 生成器安装完整面板单元，绑定指定内网地址，只让用户级 systemd 重读单元。未启动、未启用自动启动、未重启原服务。若激活前撤销，先确认单元仍是本次安装的内容且无进程，再移除该单元并重读，保留源码、数据和备份。
+- 新机隔离运行 `node --test --test-concurrency=1 tests/service-cli.test.js tests/cluster-cli.test.js tests/cluster-peer.test.js tests/cluster-server.test.js`，24 项通过，包括[服务模板](../../../tests/service-cli.test.js)和[回环真实进程启动](../../../tests/cluster-server.test.js)。另开 SSH 会话核实 `systemd-analyze --user verify`、服务来源、数据目录、监听参数和备份一致性；状态 `loaded / disabled / inactive`，无正式进程。原三台启动时间与协调者不变，多数派健康。正式联网与第四票仍待协调激活。
