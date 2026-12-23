@@ -1552,6 +1552,7 @@ function editSession(item, action) {
       sessionListRevision++;
       if (removing) {
         sessionVisitHistory.updateId(id, null);
+        if (typeof sessionTaskTracker !== 'undefined') sessionTaskTracker.forget(sessionStageIds(id));
         localStorage.removeItem('panel-link-history:' + id);
         state.items = state.items.filter(it => it.key !== id);
         view?.autoDraft?.dispose(); globalThis.ChatDrafts?.remove(id);
@@ -1593,7 +1594,9 @@ async function openItem(key, displayName) {
   state.editing = false;
   closeExpandedWindow();
   if (state.type === 'inspector') return reports.inspect(key);
-  if (state.type === 'sessions' && !state.sessionDetail && chatView.sessionId === key && chatView.run && $('#chat-messages')) { ++detailRevision; return; }
+  if (state.type === 'sessions' && !state.sessionDetail && chatView.sessionId === key && chatView.run && $('#chat-messages')) {
+    ++detailRevision; document.body.dataset.libraryOpen = 'false'; syncPanelToggles(); markSessionViewed(key); return;
+  }
   // 会话默认打开为可接续的对话；“详情”按钮才走原来的说明页
   if (state.type === 'sessions' && !state.sessionDetail) return openSessionChat(key);
   const view = state.sessionDetail ? 'detail' : '';
@@ -1608,6 +1611,7 @@ async function openItem(key, displayName) {
     routeView = view; writeRoute();
     document.body.dataset.libraryOpen = 'false';
     syncPanelToggles();
+    if (state.type === 'sessions') markSessionViewed(key);
     state.raw = d.content;
     $('#empty').style.display = 'none';
     $('#title').firstChild.textContent = (state.type === 'commands' ? '/' : '') + (displayName || d.name);
@@ -2510,6 +2514,7 @@ function toggleLibrary(force) {
   const open = force ?? document.body.dataset.libraryOpen !== 'true';
   document.body.dataset.libraryOpen = String(open);
   syncPanelToggles();
+  if (!open) markVisibleSessionsViewed();
 }
 $('#libraryToggle').onclick = () => {
   toggleLibrary(); if (!narrowNav.matches) $('#libraryCollapse').focus();
@@ -4396,6 +4401,7 @@ function adoptChatSessionId(v, payload) {
   }
   if (sessionNavigation?.current === previous) sessionNavigation.current = v.sessionId;
   sessionVisitHistory.updateId(previous, v.sessionId);
+  if (!payload.handoff && typeof sessionTaskTracker !== 'undefined') sessionTaskTracker.rename(previous, v.sessionId);
   if (state.type !== 'sessions') return;
   if (state.current === previous) { state.current = v.sessionId; writeRoute(payload.handoff ? 'push' : 'replace'); }
   renderList();
@@ -4526,6 +4532,135 @@ function sessionActive(ids, machine, fallback, now = Date.now()) {
   }
   return !activitySources.has(machine) && fallback;
 }
+const SESSION_TASK_STATUS_KEY = 'panel-session-task-status-v1';
+function createSessionTaskTracker(storage = globalThis.localStorage) {
+  const MAX_ENTRIES = 200;
+  const runningIds = new Set();
+  const completedIds = new Set();
+  const norm = ids => [...new Set((Array.isArray(ids) ? ids : [ids]).filter(Boolean).map(id => String(id).toLowerCase()))];
+  const trim = set => { while (set.size > MAX_ENTRIES) set.delete(set.values().next().value); };
+  const persist = () => {
+    try {
+      trim(runningIds); trim(completedIds);
+      storage?.setItem?.(SESSION_TASK_STATUS_KEY, JSON.stringify({ running: [...runningIds], completed: [...completedIds] }));
+    } catch {}
+  };
+  try {
+    const saved = JSON.parse(storage?.getItem?.(SESSION_TASK_STATUS_KEY) || 'null');
+    if (Array.isArray(saved?.running)) for (const id of saved.running) if (id) runningIds.add(String(id).toLowerCase());
+    if (Array.isArray(saved?.completed)) for (const id of saved.completed) if (id && !runningIds.has(String(id).toLowerCase())) completedIds.add(String(id).toLowerCase());
+  } catch {}
+  return {
+    observe(ids, running, { viewed = false } = {}) {
+      const keys = norm(ids);
+      if (!keys.length) return 'idle';
+      let dirty = false;
+      if (running) {
+        for (const key of keys) {
+          if (!runningIds.has(key)) { runningIds.add(key); dirty = true; }
+          if (completedIds.delete(key)) dirty = true;
+        }
+        if (dirty) persist();
+        return 'running';
+      }
+      let wasRunning = false;
+      for (const key of keys) {
+        if (runningIds.delete(key)) { wasRunning = true; dirty = true; }
+      }
+      if (viewed) {
+        for (const key of keys) if (completedIds.delete(key)) dirty = true;
+        if (dirty) persist();
+        return 'idle';
+      }
+      if (wasRunning) {
+        for (const key of keys) if (!completedIds.has(key)) { completedIds.add(key); dirty = true; }
+      }
+      if (dirty) persist();
+      return keys.some(key => completedIds.has(key)) ? 'completed' : 'idle';
+    },
+    markViewed(ids) {
+      let dirty = false;
+      for (const key of norm(ids)) if (completedIds.delete(key)) dirty = true;
+      if (dirty) persist();
+      return dirty;
+    },
+    rename(previous, next) {
+      const oldKey = norm(previous)[0], newKey = norm(next)[0];
+      if (!oldKey || !newKey || oldKey === newKey) return;
+      let dirty = false;
+      if (runningIds.delete(oldKey)) { runningIds.add(newKey); dirty = true; }
+      if (completedIds.delete(oldKey)) { completedIds.add(newKey); dirty = true; }
+      if (dirty) persist();
+    },
+    forget(ids) {
+      let dirty = false;
+      for (const key of norm(ids)) {
+        if (runningIds.delete(key)) dirty = true;
+        if (completedIds.delete(key)) dirty = true;
+      }
+      if (dirty) persist();
+      return dirty;
+    },
+    status(ids) {
+      const keys = norm(ids);
+      if (keys.some(key => runningIds.has(key))) return 'running';
+      if (keys.some(key => completedIds.has(key))) return 'completed';
+      return 'idle';
+    }
+  };
+}
+const sessionTaskTracker = createSessionTaskTracker();
+function sessionStageIds(id) {
+  if (!id) return [];
+  const group = listedConversation(id);
+  return group?.stages ? group.stages.map(stage => stage.key) : [id];
+}
+function isSessionViewed(stages) {
+  if (typeof document !== 'undefined' && document.hidden) return false;
+  if (state.type !== 'sessions') return false;
+  if (typeof narrowNav !== 'undefined' && narrowNav?.matches && document.body?.dataset?.libraryOpen === 'true') return false;
+  const keys = new Set((Array.isArray(stages) ? stages : [stages]).filter(Boolean).map(id => String(id).toLowerCase()));
+  if (!keys.size) return false;
+  const open = [];
+  if (state.current) open.push(state.current);
+  if (typeof splitWorkspace !== 'undefined' && splitWorkspace?.openIds) open.push(...splitWorkspace.openIds());
+  for (const id of open) {
+    const idLower = String(id).toLowerCase();
+    if (keys.has(idLower)) return true;
+    const group = listedConversation(id);
+    if (group?.stages?.some(stage => keys.has(String(stage.key).toLowerCase()))) return true;
+  }
+  return false;
+}
+function syncSessionTaskStates() {
+  if (state.type !== 'sessions') return;
+  for (const group of ConversationState.sessionGroups(state.items || [])) {
+    const stages = group.stages ? group.stages.map(stage => stage.key) : [group.key];
+    const running = stages.some(key => {
+      const view = key === chatView.sessionId ? chatView : chatPageCache.get(key)?.view;
+      return !!pendingChatTurn(view?.run);
+    }) || sessionActive(stages, group.machineId || '', !!group.running || stages.some(key => routeOf(key)?.running));
+    sessionTaskTracker.observe(stages, running, { viewed: isSessionViewed(stages) });
+  }
+}
+function paintSessionRows(id) {
+  if (!id) return;
+  const keys = new Set(sessionStageIds(id).map(key => String(key).toLowerCase()));
+  document.querySelectorAll('#list .item[data-sid]').forEach(row => {
+    const stages = (row.dataset.stages?.split(' ') || [row.dataset.sid]).map(key => String(key).toLowerCase());
+    if (stages.some(key => keys.has(key))) paintSessionActivity(row);
+  });
+}
+function markSessionViewed(id) {
+  if (!id) return;
+  if (sessionTaskTracker.markViewed(sessionStageIds(id))) paintSessionRows(id);
+}
+function markVisibleSessionsViewed() {
+  if (state.type !== 'sessions' || document.hidden) return;
+  if (typeof narrowNav !== 'undefined' && narrowNav?.matches && document.body?.dataset?.libraryOpen === 'true') return;
+  if (state.current) markSessionViewed(state.current);
+  for (const id of splitWorkspace?.openIds?.() || []) markSessionViewed(id);
+}
 async function pollActivity(epoch) {
   if (document.hidden || epoch !== sessionListEpoch || state.type !== 'sessions') return;
   const controller = activityController = new AbortController();
@@ -4536,6 +4671,7 @@ async function pollActivity(epoch) {
   finally { clearTimeout(timeout); }
   if (epoch !== sessionListEpoch || state.type !== 'sessions' || document.hidden) return;
   if (Array.isArray(sources)) applyActivity(sources);
+  syncSessionTaskStates();
   activityTimer = setTimeout(() => pollActivity(epoch), 2500);
   document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity);
   updateChatStopControl(chatView);
@@ -4556,7 +4692,12 @@ function startRoutePoll() {
   tick();
 }
 function stopRoutePoll() { clearTimeout(activityTimer); activityController?.abort(); clearTimeout(routeTimer); routeTimer = null; sessionListEpoch++; }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state.type === 'sessions') startRoutePoll(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.type === 'sessions') {
+    markVisibleSessionsViewed();
+    startRoutePoll();
+  }
+});
 async function refreshSessionList() {
   if (splitFrame) return;
   if (state.type !== 'sessions' || sessionListRefreshing) return;
@@ -4578,7 +4719,7 @@ async function refreshSessionList() {
     const focused = list.contains(document.activeElement) ? document.activeElement : null;
     const focusedId = focused?.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid;
     const focusedGroup = focused?.closest('[data-group-key]')?.dataset.groupKey;
-    state.items = items; renderList(); list.scrollTop = scroll;
+    state.items = items; syncSessionTaskStates(); renderList(); list.scrollTop = scroll;
     $('#chat-settings-panel')?.projects?.refresh();
     const selected = listedConversation(state.current);
     if ($('#chat-messages')) {
@@ -4679,15 +4820,24 @@ function paintSessionActivity(el) {
     const view = key === chatView.sessionId ? chatView : chatPageCache.get(key)?.view;
     return !!pendingChatTurn(view?.run);
   }) || sessionActive(stages, el.dataset.machine, el.dataset.running === 'true' || stages.some(key => routeOf(key)?.running));
+  const status = typeof sessionTaskTracker !== 'undefined'
+    ? sessionTaskTracker.observe(stages, running, { viewed: isSessionViewed(stages) })
+    : (running ? 'running' : 'idle');
+  const completed = status === 'completed';
   el.classList.toggle('session-running', running);
+  el.classList.toggle('session-completed', completed);
   const source = activitySources.get(el.dataset.machine);
   const executor = source && Date.now() - source.at < 12000 && source.executors.find(row => stages.includes(row.sessionId));
   const proxy = executor?.proxyMode === 'executor' ? rt('执行机代理', 'Executor proxy', '実行側プロキシ')
     : executor?.proxyMode === 'relay' ? rt('面板转发', 'Panel relay', 'パネル経由') : '';
-  el.title = [el.dataset.description, info?.pinName || info?.accountName, running && rt('运行中', 'Running', '実行中'), proxy,
+  el.title = [el.dataset.description, info?.pinName || info?.accountName,
+    running && rt('运行中', 'Running', '実行中'),
+    completed && rt('已完成，未查看', 'Completed, unviewed', '完了（未確認）'),
+    proxy,
     executor && !executor.connected && rt('控制面板已断开', 'Controller disconnected', '制御パネル切断中')].filter(Boolean).join(' · ');
 }
 function paintRoutes() {
+  syncSessionTaskStates();
   document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity);
   const chip = $('#chat-live');
   if (chip && chatView) {
@@ -5013,6 +5163,7 @@ function selectSessionInList(id) {
   for (const row of matches) {
     row.classList.add('active');
     row.setAttribute('aria-current','true');
+    if (row.dataset.sid) paintSessionActivity(row);
   }
 }
 async function openSessionChat(id, { fresh=false } = {}) {
@@ -5024,6 +5175,9 @@ async function openSessionChat(id, { fresh=false } = {}) {
   state.current = id; routeView = ''; writeRoute();
   sessionVisitHistory.record(id);
   sessionVisitHistory.sync();
+  document.body.dataset.libraryOpen = 'false';
+  syncPanelToggles();
+  if (typeof markSessionViewed === 'function') markSessionViewed(id);
   selectSessionInList(id);
   if(!fresh&&restoreChatPage(id))return;
   const controller = openSessionChat.abort = typeof AbortController === 'function' ? new AbortController() : null;
@@ -6843,7 +6997,15 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       v.optimisticItem.running = false;
       if (state.type === 'sessions') renderList();
     }
+    if (!run.metaSeen && !reconnect && failure && v.sessionId && typeof sessionTaskTracker !== 'undefined') {
+      const stages = sessionStageIds(v.sessionId);
+      if (!sessionActive(stages, v.machineId || '', false)) sessionTaskTracker.forget(stages);
+    }
     if (v.run === run) { v.run = null; if (run.nativeAttached && visible()) { v.followRevision = ''; paintNativeQueue(v, null, v.messages); } }
+    if (v.sessionId && state.type === 'sessions' && typeof syncSessionTaskStates === 'function') {
+      syncSessionTaskStates();
+      paintSessionRows(v.sessionId);
+    }
     delete status.dataset.activity;
     updateChatSendState(v); if (visible()) { status.finalCopy = run.lastStatus ? run.statusCopy : ['完成', 'Done', '完了']; status.textContent = rt(...status.finalCopy); }
     if (visible() && failure?.code === 'CODEX_WRITER_BUSY' && !run.metaSeen && !reconnect && v.sessionId && !v.switchMachine && !images?.length) {
@@ -8505,6 +8667,7 @@ if (splitFrame) {
     engines: async () => { await initialEngineLoad; return { engines: ENGINES, default: ENGINE_DEFAULT, nodes: ENGINE_NODES }; },
     routes: () => routeInfo,
     search: () => conversationSearch.open(),
+    onView: id => markSessionViewed(id),
     label: engineLabel, tr: rt, notify: message => toast(message, false)
   });
   splitButton.onclick = () => splitWorkspace.choose(null);

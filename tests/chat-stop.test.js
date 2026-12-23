@@ -137,7 +137,7 @@ test('an aborted page cache cannot keep a pinned merged conversation green', () 
   const { ctx, run } = fixture();
   ctx.chatPageCache = new Map([['old', { view:{run} }]]);
   vm.runInContext(html.slice(html.indexOf('function paintSessionActivity('), html.indexOf('function paintRoutes(')), ctx);
-  const row = { dataset:{sid:'new', stages:'old new', machine:'mac', running:'true'}, classList:{toggle(_, value){ row.green=value; }} };
+  const row = { dataset:{sid:'new', stages:'old new', machine:'mac', running:'true'}, classList:{toggle(name, value){ if (name === 'session-running') row.green=value; else row[name]=value; }} };
   ctx.applyActivity([{ id:'mac', running:[], requests:[] }]);
   ctx.paintSessionActivity(row);
   assert.equal(row.green, true);

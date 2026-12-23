@@ -25,6 +25,7 @@ function createSplitWorkspace(app) {
     if (!element(id)) return;
     active = id;
     for (const [key, node] of [['', primary], ...frames]) node.toggleAttribute('data-pane-active', key === id);
+    if (id) app.onView?.(id);
   }
   function focus(id) {
     markActive(id);
@@ -239,6 +240,7 @@ function createSplitWorkspace(app) {
   layout();
   return {
     visible: app.visible, engines: app.engines, routes: app.routes, search: app.search, items:app.items,
+    openIds: () => app.visible() ? [...frames.keys()] : [],
     activeChat: () => (active ? frames.get(active)?.contentDocument : document)?.querySelector('#chat-messages')?.chatActions?.finder?.(),
     item: frame => app.item(frame.dataset.session),
     multiple: () => app.visible() && typeof tree !== 'string',
@@ -254,6 +256,7 @@ function createSplitWorkspace(app) {
       if (frames.has(id) || app.primary() === id) { remove(previous); return; }
       tree = replaceSplitLeaf(tree, previous, id); frames.delete(previous); frames.set(id, frame); frame.dataset.session = id;
       if (active === previous) active = id;
+      app.onView?.(id);
       layout(); save();
     },
     sectionChanged() { if (!app.visible()) { endDrag(); picker?.close(); } layout(); },

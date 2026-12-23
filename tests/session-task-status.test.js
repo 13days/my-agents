@@ -1,0 +1,331 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.resolve(__dirname, '..');
+const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => map.set(key, String(value)),
+    removeItem: key => map.delete(key),
+  };
+}
+
+function loadTracker(storage = createMemoryStorage()) {
+  const html = read('index.html');
+  const start = html.indexOf('const SESSION_TASK_STATUS_KEY =');
+  const end = html.indexOf('const sessionTaskTracker =', start);
+  assert.ok(start > 0 && end > start, 'createSessionTaskTracker must exist in index.html');
+  const ctx = vm.createContext({ localStorage: storage });
+  vm.runInContext(html.slice(start, end), ctx);
+  return { storage, tracker: ctx.createSessionTaskTracker(storage), factory: ctx.createSessionTaskTracker };
+}
+
+test('session task tracker: running -> completed -> viewed, with persistence, stages and rename', () => {
+  const { storage, tracker, factory } = loadTracker();
+
+  // Never observed running -> idle
+  assert.equal(tracker.observe(['s1'], false, { viewed: false }), 'idle');
+  assert.equal(tracker.status(['s1']), 'idle');
+
+  // Running -> completed when finished while not viewed
+  assert.equal(tracker.observe(['s1'], true, { viewed: false }), 'running');
+  assert.equal(tracker.observe(['s1'], false, { viewed: false }), 'completed');
+  // Repeated polling keeps completed state
+  assert.equal(tracker.observe(['s1'], false, { viewed: false }), 'completed');
+
+  // Persists across page reloads
+  const reloaded = factory(storage);
+  assert.equal(reloaded.status(['s1']), 'completed');
+
+  // Viewing clears completed state
+  assert.equal(reloaded.markViewed(['s1']), true);
+  assert.equal(reloaded.status(['s1']), 'idle');
+  assert.equal(reloaded.observe(['s1'], false, { viewed: false }), 'idle');
+
+  // Running session finishes while currently viewed -> stays idle (already viewed)
+  assert.equal(reloaded.observe(['s2'], true, { viewed: true }), 'running');
+  assert.equal(reloaded.observe(['s2'], false, { viewed: true }), 'idle');
+
+  // Running session viewed mid-run then left before completion -> becomes completed when done
+  assert.equal(reloaded.observe(['s3'], true, { viewed: true }), 'running');
+  assert.equal(reloaded.markViewed(['s3']), false);
+  assert.equal(reloaded.observe(['s3'], false, { viewed: false }), 'completed');
+
+  // Multi-stage merged session shares status across stages
+  assert.equal(reloaded.observe(['old-stage', 'New-Stage'], true, { viewed: false }), 'running');
+  assert.equal(reloaded.observe(['old-stage', 'New-Stage'], false, { viewed: false }), 'completed');
+  assert.equal(reloaded.status(['new-stage']), 'completed');
+  assert.equal(reloaded.markViewed(['old-stage', 'new-stage']), true);
+  assert.equal(reloaded.status(['new-stage']), 'idle');
+
+  // Optimistic ID renamed to permanent session ID preserves running/completed tracking
+  assert.equal(reloaded.observe(['draft-1'], true, { viewed: false }), 'running');
+  reloaded.rename('draft-1', 'real-1');
+  assert.equal(reloaded.observe(['real-1'], false, { viewed: false }), 'completed');
+
+  // Restart/reload while running -> finished after reload transitions to completed
+  assert.equal(reloaded.observe(['bg-1'], true, { viewed: false }), 'running');
+  const afterReload = factory(storage);
+  assert.equal(afterReload.observe(['bg-1'], false, { viewed: false }), 'completed');
+
+  // Deleting a session forgets its tracking state
+  assert.equal(afterReload.forget(['bg-1']), true);
+  assert.equal(afterReload.status(['bg-1']), 'idle');
+});
+
+async function launchPanel(t, { viewport = { width: 1280, height: 800 }, isMobile = false, hasTouch = false, reducedMotion = 'no-preference', initialItems, initialRunning = [], initialFolders = null } = {}) {
+  const browser = await require('playwright').chromium.launch({ executablePath: process.env.CHAT_WINDOW_CHROME });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ locale: 'zh-CN', viewport, isMobile, hasTouch, reducedMotion });
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  const html = require(root + '/http/panel-themes').loadPanelThemes(path.join(root, 'themes')).render(read('index.html'));
+  const engines = ['claude', 'codex'].map(id => ({ id, label: id, capabilities: { accounts: true, images: true } }));
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+
+  const state = {
+    items: (initialItems || [
+      { key: 'sess-a', name: '任务 A', engine: 'claude', machineId: 'mac', cwd: '/work/a', running: false, last: Date.now() - 1000 },
+      { key: 'sess-b', name: '任务 B', engine: 'claude', machineId: 'mac', cwd: '/work/b', running: false, last: Date.now() - 2000 },
+      { key: 'sess-c', name: '任务 C', engine: 'claude', machineId: 'mac', cwd: '/work/c', running: false, last: Date.now() - 3000 },
+    ]).map(item => ({ ...item })),
+    running: new Set(initialRunning),
+    folders: initialFolders || { folders: [], marks: {} },
+  };
+
+  await page.route('**/*', async route => {
+    const reqUrl = new URL(route.request().url());
+    const url = reqUrl.pathname;
+    if (url === '/sessions' || url.startsWith('/sessions/')) return route.fulfill({ contentType: 'text/html', body: html });
+    if (url === '/api/engines') return route.fulfill({ json: { engines, default: 'claude' } });
+    if (url === '/api/workspaces') {
+      return route.fulfill({ json: { selfId: 'mac', config: { projects: [] }, machines: [{ id: 'mac', label: 'Mac', online: true, defaultDirectory: '/work/a' }] } });
+    }
+    if (url === '/api/proxy/models') {
+      return route.fulfill({ json: { sharedDefault: 'demo-model', preferredEffort: 'medium', models: [{ id: 'demo-model' }] } });
+    }
+    if (url === '/api/proxy/sessions') {
+      return route.fulfill({ json: { items: [], routes: {}, accounts: [] } });
+    }
+    if (url === '/api/session-folders') {
+      return route.fulfill({ json: state.folders });
+    }
+    if (url === '/api/chat/status') {
+      const running = [...state.running];
+      return route.fulfill({ json: { running, sources: [{ id: 'mac', running, requests: [], executors: [] }] } });
+    }
+    if (url === '/api/sessions') {
+      const items = state.items.map(item => ({ ...item, running: state.running.has(item.key) }));
+      return route.fulfill({ json: { items, sessionTags: { tags: [], marks: {} }, sessionFavorites: state.folders } });
+    }
+    if (/^\/api\/sessions\/[^/]+\/messages$/.test(url)) {
+      const id = decodeURIComponent(url.split('/')[3]);
+      const found = state.items.find(item => item.key === id);
+      return route.fulfill({
+        json: {
+          id, engine: found?.engine || 'claude', project: found?.cwd || '/work/a', machineId: 'mac', revision: 'rev-1',
+          messages: [
+            { role: 'user', text: found?.name || id, timestamp: new Date().toISOString() },
+            { role: 'assistant', text: '处理完成', timestamp: new Date().toISOString() },
+          ],
+        },
+      });
+    }
+    if (url.startsWith('/api/')) return route.fulfill({ json: { items: [], routes: {}, accounts: [] } });
+    if (url.endsWith('.js') || url.endsWith('.css')) return route.fulfill({ path: path.join(root, url) });
+    return route.abort();
+  });
+
+  await page.goto('http://panel.test/sessions', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#list .item[data-sid="sess-a"]', { state: 'attached' });
+  return { page, errors, state };
+}
+
+async function pollNow(page) {
+  await page.evaluate(async () => {
+    await pollActivity(sessionListEpoch);
+  });
+}
+
+async function indicatorStyle(page, sid) {
+  return page.evaluate(id => {
+    const el = document.querySelector(`#list .item[data-sid="${id}"]`);
+    if (!el) return null;
+    const nm = el.querySelector('.nm');
+    const before = getComputedStyle(nm, '::before');
+    return {
+      running: el.classList.contains('session-running'),
+      completed: el.classList.contains('session-completed'),
+      title: el.title,
+      content: before.content,
+      animationName: before.animationName,
+      backgroundColor: before.backgroundColor,
+      borderTopColor: before.borderTopColor,
+      borderTopStyle: before.borderTopStyle,
+      width: parseFloat(before.width) || 0,
+      height: parseFloat(before.height) || 0,
+      itemPaddingLeft: parseFloat(getComputedStyle(el).paddingLeft) || 0,
+      titleLeft: el.querySelector('.session-title').getBoundingClientRect().left,
+      itemLeft: el.getBoundingClientRect().left,
+    };
+  }, sid);
+}
+
+test('desktop: running shows spinner, finished unviewed shows solid dot, viewing clears it across reload and split panes', { skip: !process.env.CHAT_WINDOW_CHROME }, async t => {
+  const { page, errors, state } = await launchPanel(t, { initialRunning: ['sess-a'] });
+  await pollNow(page);
+
+  // Open sess-b so sess-a is NOT currently viewed
+  await page.click('#list .item[data-sid="sess-b"]');
+  await page.waitForSelector('#chat-messages');
+
+  // 1. Running task shows spinner (ring border + spin animation, no solid fill)
+  const runningStyle = await indicatorStyle(page, 'sess-a');
+  assert.equal(runningStyle.running, true);
+  assert.equal(runningStyle.completed, false);
+  assert.notEqual(runningStyle.animationName, 'none');
+  assert.equal(runningStyle.borderTopStyle, 'solid');
+  assert.equal(runningStyle.backgroundColor, 'rgba(0, 0, 0, 0)');
+  assert.match(runningStyle.title, /运行中/);
+  assert.ok(runningStyle.titleLeft - runningStyle.itemLeft >= runningStyle.width + 6, 'indicator must not overlap session title');
+
+  // 2. Task A finishes while user is viewing Task B -> transitions to solid dot
+  state.running.delete('sess-a');
+  await pollNow(page);
+  const completedStyle = await indicatorStyle(page, 'sess-a');
+  assert.equal(completedStyle.running, false);
+  assert.equal(completedStyle.completed, true);
+  assert.equal(completedStyle.animationName, 'none');
+  assert.notEqual(completedStyle.backgroundColor, 'rgba(0, 0, 0, 0)');
+  assert.match(completedStyle.title, /已完成，未查看/);
+
+  // 3. Reloading page preserves completed unviewed solid dot
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#list .item[data-sid="sess-a"]');
+  await pollNow(page);
+  const afterReload = await indicatorStyle(page, 'sess-a');
+  assert.equal(afterReload.completed, true);
+
+  // 4. Viewing Task A clears the indicator
+  await page.click('#list .item[data-sid="sess-a"]');
+  await page.waitForFunction(() => state.current === 'sess-a');
+  const viewedStyle = await indicatorStyle(page, 'sess-a');
+  assert.equal(viewedStyle.running, false);
+  assert.equal(viewedStyle.completed, false);
+  assert.equal(viewedStyle.content, 'none');
+
+  // 5. Running and finishing while currently viewing Task A -> clears directly without solid dot
+  state.running.add('sess-a');
+  await pollNow(page);
+  assert.equal((await indicatorStyle(page, 'sess-a')).running, true);
+  state.running.delete('sess-a');
+  await pollNow(page);
+  const viewedFinish = await indicatorStyle(page, 'sess-a');
+  assert.equal(viewedFinish.running, false);
+  assert.equal(viewedFinish.completed, false);
+
+  // 6. Opening a completed task in split workspace clears its dot
+  state.running.add('sess-c');
+  await pollNow(page);
+  state.running.delete('sess-c');
+  await pollNow(page);
+  assert.equal((await indicatorStyle(page, 'sess-c')).completed, true);
+  await page.click('#split-open');
+  await page.waitForSelector('dialog.split-picker .split-result');
+  await page.locator('dialog.split-picker .split-result', { hasText: '任务 C' }).click();
+  await page.waitForSelector('iframe.split-frame[data-session="sess-c"]');
+  const afterSplit = await indicatorStyle(page, 'sess-c');
+  assert.equal(afterSplit.completed, false);
+
+  // 7. Running task finishes while visible in split pane -> stays cleared
+  state.running.add('sess-c');
+  await pollNow(page);
+  assert.equal((await indicatorStyle(page, 'sess-c')).running, true);
+  state.running.delete('sess-c');
+  await pollNow(page);
+  assert.equal((await indicatorStyle(page, 'sess-c')).completed, false);
+
+  // 8. Check themes and 150% font scale keep indicators distinct and clear of text
+  for (const theme of ['dark', 'light', 'paper', 'orca']) {
+    await page.evaluate(name => { applyTheme(name); applyFontScale(1.5); }, theme);
+    state.running.add('sess-b');
+    await pollNow(page);
+    const runTheme = await indicatorStyle(page, 'sess-b');
+    assert.equal(runTheme.running, true, theme + ' running');
+    assert.ok(runTheme.titleLeft - runTheme.itemLeft >= runTheme.width + 6, theme + ' spinner spacing');
+    state.running.delete('sess-b');
+    await pollNow(page);
+    const doneTheme = await indicatorStyle(page, 'sess-b');
+    assert.equal(doneTheme.completed, true, theme + ' completed');
+    assert.notEqual(doneTheme.backgroundColor, 'rgba(0, 0, 0, 0)', theme + ' dot visible');
+  }
+
+  // 9. Check zh / en / ja title copy for completed unviewed indicator
+  for (const [locale, expected] of [['zh', /已完成，未查看/], ['en', /Completed, unviewed/], ['ja', /完了（未確認）/]]) {
+    await page.evaluate(l => { setLang(l); document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity); }, locale);
+    assert.match((await indicatorStyle(page, 'sess-b')).title, expected);
+  }
+
+  assert.deepEqual(errors, []);
+});
+
+test('collapsed folder task completing in background and mobile drawer + reduced motion behavior', { skip: !process.env.CHAT_WINDOW_CHROME }, async t => {
+  const { page, errors, state } = await launchPanel(t, {
+    viewport: { width: 375, height: 812 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: 'reduce',
+    initialRunning: ['sess-a', 'sess-b'],
+    initialFolders: {
+      revision: 1,
+      folders: [{ id: 'f1', name: '项目组' }],
+      locations: { 'sess-b': 'f1' },
+    },
+  });
+
+  // Ensure folder f1 is collapsed so sess-b is not in DOM while running
+  await page.evaluate(() => {
+    localStorage.setItem('panel-library-groups-v1', JSON.stringify({ 'folder:f1': false }));
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#list .item[data-sid="sess-a"]', { state: 'attached' });
+  await pollNow(page);
+
+  // Open mobile drawer, tap sess-a to open it, then reopen mobile drawer (covering sess-a)
+  await page.evaluate(() => toggleLibrary(true));
+  await page.click('#list .item[data-sid="sess-a"]');
+  await page.waitForSelector('#chat-messages');
+  await page.evaluate(() => toggleLibrary(true));
+
+  // Reduced motion: spinner stops animating but remains ring (not solid dot)
+  const rmRunning = await indicatorStyle(page, 'sess-a');
+  assert.equal(rmRunning.running, true);
+  assert.equal(rmRunning.animationName, 'none');
+  assert.equal(rmRunning.backgroundColor, 'rgba(0, 0, 0, 0)');
+
+  // Both sess-a (under drawer) and sess-b (in collapsed folder) finish
+  state.running.delete('sess-a');
+  state.running.delete('sess-b');
+  await pollNow(page);
+
+  // sess-a finished while drawer covered the chat -> shows solid dot
+  assert.equal((await indicatorStyle(page, 'sess-a')).completed, true);
+
+  // Expand folder f1 -> sess-b shows solid dot even though it was hidden when it finished
+  await page.click('[data-group-key="folder:f1"] .library-group-toggle');
+  await page.waitForSelector('#list .item[data-sid="sess-b"]');
+  assert.equal((await indicatorStyle(page, 'sess-b')).completed, true);
+
+  // Tapping sess-a closes drawer and clears its dot
+  await page.click('#list .item[data-sid="sess-a"]');
+  assert.equal((await indicatorStyle(page, 'sess-a')).completed, false);
+
+  assert.deepEqual(errors, []);
+});
