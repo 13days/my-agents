@@ -6006,6 +6006,18 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
       }
     }
   };
+  // An inserted input takes over output before Claude settles earlier IDs.
+  // Keep their event bindings alive for late tools, errors and the real done.
+  turn.passOutput = () => {
+    article.classList.remove('is-streaming');
+    article.removeAttribute('aria-busy');
+    article.querySelector('.chat-upstream-retry')?.remove();
+    if (!answer.text && !answer.tools.length) {
+      activity.classList.add('is-continued');
+      label.textContent = rt('随补充消息一起回复', 'Reply follows the next message', '追加入力と一緒に応答します');
+      metrics.textContent = '';
+    }
+  };
   turn.showProgress = (phase, generating) => {
     if (label.textContent !== phase) label.textContent = phase;
     const count = [generating || characters && characters + rt(' 字符',' chars',' 文字'), tokens && tokens + ' tokens'].filter(Boolean).join(' · ');
@@ -6572,8 +6584,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       return;
     }
     if (kind === 'turn') {
-      run.activeId = payload.id; run.terminalContinued = false;
+      const previous = run.turns.get(run.activeId);
       const current = run.turns.get(payload.id);
+      if (current && previous !== current && previous?.nativeConfirmed && !previous.finished) previous.passOutput();
+      run.activeId = payload.id; run.terminalContinued = false;
       if (current) {
         orderStartedTurn(v, run, current);
         v.historyPendingTurn = current;

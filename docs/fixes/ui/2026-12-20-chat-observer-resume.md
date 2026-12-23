@@ -27,3 +27,11 @@ node --test tests/chat-{progress,delivery,navigation-cache,stop,history-follow,d
 另按故障中的 374 条事件顺序做隔离回放，替换所有消息、标识和工具内容。在三处切换页面并恢复，检查前两轮正文、排队项取消以及没有重复提交。覆盖手帐、浅色与深色。未使用实体手机，未在生产会话重放输入或人为切断连接。
 
 本地浏览器全量回归 `node --test --test-concurrency=2 tests/*.test.js` 共 1215 项通过，`npm run test:package` 通过。整理模拟日志的测试辅助函数后，重跑上述 70 项全部通过。
+
+## 2026-12-23 · 插话后前一条还在「等待回复」
+
+上次回归验证了排队与切页，但上一轮先收到 done，未覆盖 Claude 在结果返回前确认插话的顺序。未定位截图对应的完整生产日志。用模拟日志可复现，等待接收、已排队和工具已返回的三个回复都显示动态点。新 turn 已切换输出归属，旧回复仍在等待真实回执。
+
+[页面](../../../index.html)只在新 turn 到达时交接进度。已输出的文字和工具保留，无内容时静态提示随补充消息一起回复。[样式](../../../panel.css)仅让实际开始的回复显示动画。接收 input 不代表开始，保留旧 ID 的工具和终态关联，不推断任务结束，不因无输出取消或重发。回滚页面与样式会恢复多处动画，不涉及数据迁移。
+
+[手机回归](../../../tests/chat-progress.test.js)修前预期一个动态指示，实际三个。修后覆盖排队、连续插入、旧错误迟到、回放与已有的切页恢复。配置 Chrome 和 Playwright 后运行 `node --test --test-concurrency=3 tests/chat-*.test.js tests/{turn-queue,claude-cli,claude-native-session,panel-theme,panel-language,split-workspace}.test.js`，221 项通过，打包检查通过。未在实体手机或生产会话中重放用户指令。

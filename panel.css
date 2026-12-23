@@ -513,7 +513,10 @@ body:has(.chat-shell) #toBottom { display: none !important; }
 .chat-message[aria-busy="true"] .chat-activity { display: flex; flex-wrap: wrap; row-gap: 2px; }
 .chat-progress-label { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
 .chat-progress-metrics { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; font-size: .6875rem; }
-.chat-activity-dots { display: inline-flex; gap: 4px; }
+.chat-activity.is-continued { display: flex; }
+.chat-message:not(.is-streaming) .chat-progress-label { color: var(--muted); }
+.chat-activity-dots { display: none; gap: 4px; }
+.chat-message.is-streaming .chat-activity-dots { display: inline-flex; }
 .chat-activity-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent2); animation: chat-dot 1.2s ease-in-out infinite; }
 .chat-activity-dots i:nth-child(2) { animation-delay: .15s; }
 .chat-activity-dots i:nth-child(3) { animation-delay: .3s; }

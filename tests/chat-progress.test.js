@@ -241,10 +241,10 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
 
 // Exercise the real mobile view against a numbered journal. GETs deliberately
 // stall until the test releases the next batch, just like a slow reconnect.
-async function openMobileJournal(t, events) {
+async function openMobileJournal(t, events, engine='codex') {
   const {page,errors}=await launch(t);
-  await page.evaluate(events=>{
-    Object.assign(chatView,{sessionId:'saved-0',engine:'codex',messages:[]});
+  await page.evaluate(({events,engine})=>{
+    Object.assign(chatView,{sessionId:'saved-0',engine,messages:[]});
     renderChat();
     const original=window.fetch;
     window.chatRequests=[];
@@ -254,7 +254,7 @@ async function openMobileJournal(t, events) {
       return Promise.resolve(new Response(new ReadableStream({start(c){
         options.signal.addEventListener('abort',()=>c.error(options.signal.reason),{once:true});
         window.pushData=(event,data,seq)=>c.enqueue(new TextEncoder().encode((seq?'id: job:'+seq+'\n':'')+'event: '+event+'\ndata: '+JSON.stringify(data)+'\n\n'));
-        pushData('meta',{jobId:'job',sessionId:'saved-0',engine:'codex',machineId:'mac'});
+        pushData('meta',{jobId:'job',sessionId:'saved-0',engine,machineId:'mac'});
         if (url==='/api/chat') {
           for (const entry of events) pushData(...entry);
           pushData('replay_end',{});
@@ -264,7 +264,7 @@ async function openMobileJournal(t, events) {
     const {id,prompt}=events[0][1];
     const turn=createChatTurn(chatView,prompt,[],id);
     streamChat(chatView,{turn,prompt,images:[],model:''});
-  },events);
+  },{events,engine});
   await page.waitForFunction(()=>chatView.run?.replayed);
   return {page,errors};
 }
@@ -524,5 +524,61 @@ test('live agent and background states stay independent in either source and lan
   });
   assert.match(await cmd.innerText(),/バックグラウンドコマンド/);
   for(const group of [cmd,agent]) assert.ok(await group.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'narrow split with large text');
+  assert.deepEqual(errors,[]);
+});
+
+test('mobile: only the confirmed output turn animates across queue, insertion and delayed completion', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await openMobileJournal(t,[...firstTurn,
+    ['tool',{id:'tool',messageId:'first',name:'Bash'},3],
+    ['tool_result',{id:'tool',messageId:'first'},4],
+    ['input',{id:'later',prompt:'queued',mode:'queue'},5],
+    ['input',{id:'next',prompt:'more',mode:'insert'},6]],'claude');
+  const replies=page.locator('.assistant'), dots=page.locator('.chat-activity-dots:visible');
+  assert.equal(await dots.count(),1);
+  assert.match(await replies.first().innerText(),/Bash 已完成/);
+  assert.match(await replies.nth(1).innerText(),/已排队/);
+  await page.evaluate(()=>pushData('turn',{id:'next',inserted:true},7));
+  await page.waitForFunction(()=>chatView.run?.lastSeq===7);
+  assert.equal(await dots.count(),1);
+  assert.equal(await replies.nth(1).locator('.chat-activity-dots:visible').count(),1);
+  assert.doesNotMatch(await replies.first().innerText(),/等待回复|正在思考/);
+  assert.equal(await replies.first().locator('.chat-tool').count(),1);
+  assert.equal(await page.evaluate(()=>chatView.run.turns.get('first').finished),false);
+  await page.evaluate(()=>{
+    pushData('done',{messageId:'first',continued:true},8);
+    pushData('text',{messageId:'next',text:'combined answer'},9);
+  });
+  await page.waitForFunction(()=>chatView.run?.lastSeq===9);
+  assert.equal(await dots.count(),1);
+  await page.evaluate(()=>{
+    pushData('done',{messageId:'next'},10);
+    pushData('turn',{id:'later'},11);
+  });
+  await page.waitForFunction(()=>chatView.run?.lastSeq===11);
+  assert.equal(await replies.last().locator('.chat-activity-dots:visible').count(),1);
+  assert.match(await replies.nth(1).innerText(),/combined answer/);
+  await page.evaluate(()=>pushData('done',{messageId:'later'},12));
+  await page.waitForFunction(()=>chatView.run?.lastSeq===12);
+  assert.equal(await dots.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('mobile: replaying consecutive insertions leaves one active reply and still delivers earlier errors', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await openMobileJournal(t,[...firstTurn,
+    ['input',{id:'two',prompt:'second',mode:'insert'},3],['turn',{id:'two',inserted:true},4],
+    ['text',{messageId:'two',text:'partial answer'},5],
+    ['input',{id:'three',prompt:'third',mode:'insert'},6],['turn',{id:'three',inserted:true},7]],'claude');
+  const replies=page.locator('.assistant');
+  assert.match(await replies.first().innerText(),/随补充消息一起回复/);
+  assert.equal(await page.locator('.chat-activity-dots:visible').count(),1);
+  await page.evaluate(()=>{
+    pushData('error',{messageId:'first',error:'previous error'},8);
+    pushData('done',{messageId:'two',continued:true},9);
+    pushData('text',{messageId:'three',text:'answer'},10);
+  });
+  await page.waitForFunction(()=>chatView.run?.lastSeq===10);
+  assert.match(await replies.first().innerText(),/previous error/);
+  assert.match(await replies.nth(1).innerText(),/partial answer/);
+  assert.equal(await replies.last().locator('.chat-activity-dots:visible').count(),1);
   assert.deepEqual(errors,[]);
 });
