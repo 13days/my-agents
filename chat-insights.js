@@ -1,5 +1,6 @@
 (function () {
   'use strict';
+  const {codexDisplayText} = typeof module === 'object' && module.exports ? require('./conversation-state') : globalThis.ConversationState;
   const labels = {
     deadline_passed: ['已过预计期限','Past expected end','予定期限超過'],
     unconfirmed: ['待确认','Unconfirmed','未確認'],
@@ -95,14 +96,21 @@
     answer.text += text;
   }
   function codexReply(message, live) {
-    const raw = message.text || '', parts = message.codexMessages || [], last = parts.at(-1);
-    if (!last || last.start >= raw.length) return {reply:raw, steps:message.codexSteps || []};
+    const text = message.text || '', parts = message.codexMessages || [];
+    const raw = text.slice(0,message.codexNoticeAt), notice = text.slice(raw.length);
+    if (!parts.length || parts.at(-1).start >= raw.length) return {reply:codexDisplayText(raw,{live})+notice, steps:message.codexSteps || []};
+    const steps = parts.map(({start,toolsBefore},i)=>{
+      const next = parts[i+1];
+      const visible = codexDisplayText(raw.slice(start,next?.start),{live:live && !next});
+      return {toolsBefore,text:next ? visible.trimEnd() : visible};
+    });
+    // A citation-only item is not a new answer.
+    while (steps.length && !steps.at(-1).text.trim()) steps.pop();
+    if (!steps.length) return {reply:notice,steps};
+    const last = parts[steps.length-1];
     const pending = live && (last.phase === 'commentary' ||
       (last.phase !== 'final_answer' && last.toolsBefore < message.tools?.length));
-    const steps = parts.slice(0, pending ? parts.length : -1).map(({start,toolsBefore},i)=>({
-      toolsBefore, text:raw.slice(start,parts[i+1]?.start).trimEnd(),
-    }));
-    return {reply:pending ? '' : raw.slice(last.start), steps};
+    return {reply:pending ? '' : steps.pop().text+notice, steps};
   }
   function revealStep(article,snippet,at) {
     const trace = article?.querySelector('.codex-work');

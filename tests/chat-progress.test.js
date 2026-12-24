@@ -884,3 +884,39 @@ test('Codex queued controls follow the active turn across replay, competing taps
   await buttons.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
 });
+
+test('Codex memory citations are never painted, copied or quoted, even on replay or a split tag', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,send,errors}=await openLiveTurn(t,'codex');
+  const answer='**完成**，保留 `MEMORY.md`。';
+  const tag='<oai-mem-citation>\n<citation_entries>private-record</citation_entries>\n<rollout_ids>internal-id</rollout_ids>\n</oai-mem-citation>';
+  await page.evaluate(()=>{window.copied=[]; Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>copied.push(text)}});});
+  await send('text',{text:answer+tag.slice(0,10),codexPhase:'final_answer'});
+  await page.waitForFunction(()=>document.querySelector('.assistant .chat-message-body')?.textContent);
+  assert.equal(await visibleAnswer(page),'完成，保留 MEMORY.md。');
+  await send('text',{text:tag.slice(10)});
+  await send('done',{});
+  await page.locator('.chat-activity').waitFor({state:'detached'});
+  assert.equal(await visibleAnswer(page),'完成，保留 MEMORY.md。');
+  await page.locator('.assistant [data-chat-action=copy]').tap();
+  assert.deepEqual(await page.evaluate(()=>window.copied),[answer]);
+  await page.locator('.assistant [data-chat-action=quote]').tap();
+  assert.equal(await page.locator('#chat-prompt').inputValue(),'> '+answer+'\n\n');
+  const restored=await page.evaluate(({answer,tag})=>{
+    const root=document.querySelector('#chat-messages').firstElementChild;
+    const raw='处理步骤'+tag+'\n\n'+answer+tag;
+    const m={role:'assistant',text:raw,codexMessages:[{start:0,toolsBefore:0,phase:'commentary'},{start:raw.indexOf(answer),toolsBefore:0,phase:'final_answer'}]};
+    const body=appendChatMessage(root,'assistant',raw,m,'codex','window');
+    const cold=body.textContent;
+    ChatWindow.show(body.parentElement);
+    const plain=appendChatMessage(root,'assistant',answer+tag,{role:'assistant',text:answer+tag},'claude',true);
+    const user=appendChatMessage(root,'user',tag,{role:'user',text:tag},'codex',true);
+    return {cold,display:body.parentElement.textContent,raw:body.timing.text===raw,claude:plain.textContent,user:user.textContent};
+  },{answer,tag});
+  assert.equal(restored.cold,answer);
+  assert.equal(restored.raw,true);
+  assert.match(restored.display,/处理步骤/);
+  assert.doesNotMatch(restored.display,/oai-mem|private-record|internal-id/);
+  assert.match(restored.claude,/private-record/);
+  assert.match(restored.user,/private-record/);
+  assert.deepEqual(errors,[]);
+});

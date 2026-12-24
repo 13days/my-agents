@@ -3,6 +3,7 @@ const { createBoundedMap } = require('./bounded-map');
 const { claudeRelayMessage } = require('./claude-relay-message');
 const { codexRecord, codexUserText, codexAssistantText, SKIP_SEARCH } = require('../engines/codex/sessions');
 const { messageTimestamp } = require('../message-timing');
+const { codexDisplayText } = require('../conversation-state');
 
 const PAGE_SIZE = 80;
 // Empty timestamps (`|...`) must sort AFTER dated ISO timestamps (`2026-...`),
@@ -98,7 +99,7 @@ function createTranscriptSearch({
       if (kind !== 'response_item' || p.type !== 'message') return;
       role = p.role;
       if (role === 'user') text = codexUserText(p.content);
-      if (role === 'assistant') text = codexAssistantText(p.content);
+      if (role === 'assistant') text = codexDisplayText(codexAssistantText(p.content));
     }
     if (!text) return;
     const clean = text.replace(/\s+/g, ' ').trim();

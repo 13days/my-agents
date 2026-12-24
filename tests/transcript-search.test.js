@@ -110,3 +110,20 @@ test('undated hits sort after ISO-dated hits and paginate cleanly across machine
   assert.equal(merged.results.length, 2);
   assert.match(merged.results[0].snippet, /alpha dated/);
 });
+
+test('Codex memory citations are excluded from global results and chat previews without changing hit offsets',async t=>{
+  const {scan,locate}=require('../chat-actions');
+  const tag='<oai-mem-citation><citation_entries>internal-note</citation_entries></oai-mem-citation>';
+  const fp=path.join(tmpDir(t),'test.jsonl'), text='first'+tag+'\n\nfinal answer'+tag;
+  fs.writeFileSync(fp,JSON.stringify({type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text}]}})+'\n');
+  const search=createTranscriptSearch({files:()=>[{session:'demo',engine:'codex',path:fp}],metadata:()=>({})});
+  assert.equal((await search({q:'internal-note'})).length,0);
+  assert.doesNotMatch((await search({q:'answer'}))[0].snippet,/oai-mem|internal-note/);
+  const view={engine:'codex',messages:[{role:'assistant',text},{role:'user',text:tag}]};
+  const results=async q=>{let hits;await scan(view,q,null,rows=>hits=rows,()=>true);return hits;};
+  assert.deepEqual((await results('internal-note')).map(h=>h.role),['user']);
+  const [hit]=await results('answer');
+  assert.doesNotMatch(hit.preview,/oai-mem|internal-note/);
+  assert.equal(hit.at,text.indexOf('answer'));
+  assert.equal(locate(view,hit),view.messages[0]);
+});

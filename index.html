@@ -1786,7 +1786,11 @@ async function openSearchHit(hit) {
   const view = chatView;
   const current = () => navigation === hitNavigation && state.type === 'sessions' && state.current === hit.session && view === chatView && view.sessionId === hit.session;
   while (current()) {
-    const matches = m => m.role === hit.role && m.text?.replace(/\s+/g, ' ').includes(hit.snippet);
+    const matches = m => {
+      if (m.role !== hit.role || !m.text) return false;
+      const text = view.engine === 'codex' && m.role === 'assistant' ? ConversationState.codexDisplayText(m.text) : m.text;
+      return text.replace(/\s+/g, ' ').includes(hit.snippet);
+    };
     let index = hit.messageId ? view.messages.findLastIndex(m => m.role === hit.role && (m.id === hit.messageId || m.messageId === hit.messageId)) : -1;
     if (index < 0) index = hit.ts ? view.messages.findLastIndex(m => m.timestamp === hit.ts && matches(m)) : -1;
     // Adjacent assistant chunks are combined in the conversation. Their final
@@ -6240,10 +6244,11 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     }
     globalThis.ChatInsights?.replyTasks(node,answer,v,rt);
     if (node.codexTrace) ChatInsights.codexCommands(node,v,rt);
+    if (reason && node.codexTrace) answer.codexNoticeAt = answer.text.length;
     if (reason) answer.text += (answer.text ? '\n\n' : '') + reason;
     else if (!answer.text && !answer.tools.length && !answer.noResponse) answer.text = rt('本轮已结束', 'Turn ended', 'ターンが終了しました');
     paintChatTiming(node, answer);
-    if (!node.isConnected && reason) node.innerHTML = md(answer.text, v.sessionId);
+    if (!node.isConnected && reason) node.innerHTML = md(node.codexTrace ? paintCodexText(node,answer,false) : answer.text, v.sessionId);
     else paintNow();
   };
   return turn;

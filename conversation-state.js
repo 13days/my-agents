@@ -142,6 +142,37 @@
       return { ...head, name: named?.title || title, ...(named && { titleSource:named.titleSource, titleUpdatedAt:named.titleUpdatedAt }), running: stages.some(row => row.running), stages, pinKey: root, pinnedAt: Math.max(...stages.map(row => row.pinnedAt || 0)), favoriteAt: Math.max(...stages.map(row => row.favoriteAt || 0)) };
     });
   }
+  // The raw transcript and offsets are used to verify forks and locate search hits.
+  // Filter only assistant prose, leaving Markdown examples intact.
+  const citationOpen = '<oai-mem-citation>', citationClose = '</oai-mem-citation>';
+  function codexDisplayText(text, {live = false, mask = false} = {}) {
+    if (live) {
+      const at = text.lastIndexOf('<');
+      if (at >= 0 && text.length-at < citationOpen.length && citationOpen.startsWith(text.slice(at))) text = text.slice(0,at);
+    }
+    if (!text.includes(citationOpen)) return text;
+    const tokens = /^ {0,3}(`{3,}|~{3,})|`+|<oai-mem-citation>/gm;
+    let fence = '', inline = '', start = 0, result = '', match;
+    while ((match = tokens.exec(text))) {
+      const [token, delimiter] = match;
+      if (delimiter) {
+        if (!fence) fence = delimiter;
+        else if (delimiter.startsWith(fence)) fence = '';
+        inline = '';
+      } else if (!fence && token[0] === '`') {
+        if (!inline || inline === token) inline = inline ? '' : token;
+      } else if (!fence && !inline) {
+        const close = text.indexOf(citationClose,tokens.lastIndex);
+        const end = close < 0 ? text.length : close + citationClose.length;
+        result += text.slice(start,match.index);
+        if (mask) result += ' '.repeat(end-match.index);
+        start = tokens.lastIndex = end;
+      }
+    }
+    if (!start) return text;
+    const tail = text.slice(start);
+    return !mask && !tail.trim() ? result.trimEnd() : result + tail;
+  }
   function codexNotice(message) {
     const value = String(message || '').trim().replace(/\x60/g, '');
     if (/^\[features\]\.[\w-]+\s+is deprecated\b/i.test(value)) return 'deprecated_config';
@@ -906,5 +937,5 @@
     return { create, notification, stream, fromTool, outcome, shellSession, commandTitle };
   })();
 
-  return { turnOutcome, imageLimits, imageBytes, attachmentBytes, replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, modelProgress, modelPhase, isModelPhase: phase => progressPhases.has(phase), create, apply, labels: phase => translations[phase] || [phase, phase] };
+  return { codexDisplayText, turnOutcome, imageLimits, imageBytes, attachmentBytes, replyTasks, inputIndex, monitorReceipt, chatMonitors, isReplayReminder, replayBlockName, replayContextParts, replayRounds, linkReplayCaptures, sessionFolderCatalog, createChatId, splitLeaves, replaceSplitLeaf, readSplitLayout, links: { scope, markdownLinks, mediaPath, replyFilePath, absoluteMedia, mediaType, webUrl, isArtifact, isReplyArchive, mergeLink, scanReply, replyLinks, deliveryMetadata }, sessionGroups, manualTitleOf, titleText, taskTitle, firstTask, preferredTitle, visiblePromptText, messageText, codexNotice, codexLoginHint, lastCodexLoginFailure, connectionRetry, upstreamWait, modelProgress, modelPhase, isModelPhase: phase => progressPhases.has(phase), create, apply, labels: phase => translations[phase] || [phase, phase] };
 });

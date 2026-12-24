@@ -96,3 +96,35 @@ test('Codex plan snapshots replace older steps, preserve unknown statuses and ex
   tools.push({name:'update_plan',state:'done',input:{plan:[{step:'latest',status:'in_progress'},{step:'unknown'}]}});
   assert.deepEqual(read(), [{name:'latest',state:'in_progress'},{name:'unknown',state:'unknown'}]);
 });
+
+test('Codex memory citations stay out of answers and steps, with the transcript and normal Markdown intact',()=>{
+  const {codexReply,appendCodexText}=require('../chat-insights');
+  const citation='<oai-mem-citation>\n<citation_entries>MEMORY.md:4-6|note=[internal]</citation_entries>\n<rollout_ids>hidden</rollout_ids>\n</oai-mem-citation>';
+  const final='**答复**\n\n检查 `MEMORY.md`。';
+  const answer={text:'',tools:[]};
+  appendCodexText(answer,{text:'过程'+citation,codexPhase:'commentary'});
+  appendCodexText(answer,{text:'\n\n'+final,codexPhase:'final_answer'});
+  for(const char of citation){
+    appendCodexText(answer,{text:char},true);
+    assert.deepEqual(codexReply(answer,true),{reply:final,steps:[{text:'过程',toolsBefore:0}]});
+  }
+  assert.equal(codexReply(answer,false).reply,final);
+  assert.equal(answer.text,'过程'+citation+'\n\n'+final+citation);
+  assert.equal(codexReply({text:final+'\n\n'+citation},false).reply,final);
+  assert.equal(codexReply({text:'前'+citation+'后'+citation},false).reply,'前后');
+  assert.equal(codexReply({text:'正常 <oai-mentoring> 和 MEMORY.md'},true).reply,'正常 <oai-mentoring> 和 MEMORY.md');
+  assert.equal(codexReply({text:'正文<oai-mem-citation>\n<citation_entries>unfinished'},false).reply,'正文');
+  const example='示例 `<oai-mem-citation>`\n\n```xml\n'+citation+'\n```';
+  assert.equal(codexReply({text:example+'\n'+citation},false).reply,example);
+});
+
+test('Codex memory citations in a separate final item cannot displace the answer or mask a stop notice',()=>{
+  const {codexReply,appendCodexText}=require('../chat-insights');
+  const answer={text:'',tools:[]};
+  appendCodexText(answer,{text:'答案',codexPhase:'final_answer'});
+  appendCodexText(answer,{text:'\n\n<oai-mem-citation><citation_entries>internal',codexPhase:'final_answer'});
+  assert.deepEqual(codexReply(answer,true),{reply:'答案',steps:[]});
+  answer.codexNoticeAt=answer.text.length;
+  answer.text+='\n\n已停止';
+  assert.deepEqual(codexReply(answer,false),{reply:'答案\n\n已停止',steps:[]});
+});

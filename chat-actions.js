@@ -1,5 +1,6 @@
 // Per-conversation actions. Only an explicit side question submits a new turn. Never replay the source transcript.
 const ChatActions = (() => {
+  const {codexDisplayText} = typeof module === 'object' && module.exports ? require('./conversation-state') : globalThis.ConversationState;
   const rows = ':scope > article.chat-message';
   const offset = view => view.historyBefore || 0;
   function quote(text) {
@@ -15,12 +16,13 @@ const ChatActions = (() => {
   // Keep literal code queries valid. Also accept words spanning inline Markdown
   // delimiters, mapping the first match back to the unmodified transcript.
   const markers = /\*\*|__|~~|`+/g;
-  function pageHits(messages, before, query, limit = Infinity) {
+  function pageHits(messages, before, query, limit = Infinity, engine) {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const literal = words.some(word => word.match(markers));
     const hits = [];
     for (let i = messages.length - 1; i >= 0; i--) {
-      const { role, text, timestamp } = messages[i];
+      const { role, text:source, timestamp } = messages[i];
+      const text = engine === 'codex' && role === 'assistant' && source ? codexDisplayText(source,{mask:true}) : source;
       if (!['user','assistant'].includes(role) || !text?.trim()) continue;
       let at = 0;
       if (words.length) {
@@ -37,9 +39,10 @@ const ChatActions = (() => {
         }
       }
       const start = Math.max(0, at - 12);
-      const snippet = text.slice(start, at + 100);
-      const preview = role === 'assistant' && !literal ? snippet.replace(markers,'') : snippet;
-      hits.push({role, index:before + i, timestamp, at, start, snippet, preview:preview.replace(/\s+/g,' ').trim() || snippet});
+      const snippet = source.slice(start, at + 100);
+      const visible = text.slice(start,at+100);
+      const preview = role === 'assistant' && !literal ? visible.replace(markers,'') : visible;
+      hits.push({role, index:before + i, timestamp, at, start, snippet, preview:preview.replace(/\s+/g,' ').trim() || visible});
       if (hits.length >= limit) break;
     }
     return hits;
@@ -49,7 +52,7 @@ const ChatActions = (() => {
   async function scan(view, query, page, publish, active) {
     let before = offset(view), messages = view.messages;
     while (active()) {
-      publish(pageHits(messages, before, query), before);
+      publish(pageHits(messages, before, query, Infinity, view.engine), before);
       if (!before || !active()) return;
       const next = await page(before);
       if (!active()) return;
@@ -209,7 +212,7 @@ const ChatActions = (() => {
           return data;
         };
         // The loaded tail is already visible. Only explicit chat searches walk the history.
-        await scan({messages:[], historyBefore:before}, query, page, publish, live);
+        await scan({messages:[], historyBefore:before, engine:view.engine}, query, page, publish, live);
         await scanStages(box.timeline?.chain || [], query, (key,before) =>
           read(endpoint(key) + 'source=transcript&limit=30' + (before == null ? '' : '&before=' + before)), publish, live);
         if (!valid()) throw Error('changed');
@@ -246,7 +249,7 @@ const ChatActions = (() => {
       }
       return {
         id, valid, earlier, jump,
-        loaded: (query,limit) => valid() ? pageHits(view.messages, offset(view), query, limit) : [],
+        loaded: (query,limit) => valid() ? pageHits(view.messages, offset(view), query, limit, view.engine) : [],
         cursor: () => offset(view),
         hasStages: () => !!box.timeline?.chain.length,
         partial: () => !!view.partialHistory,
