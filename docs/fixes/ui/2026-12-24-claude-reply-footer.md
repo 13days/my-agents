@@ -29,3 +29,7 @@ git diff --check
 ```
 
 2026-12-24 本地验证通过。启用 Playwright 和 Chromium 后，两组分别通过 39 项和 271 项，无跳过。打包和差异检查通过。使用本机原生会话只读回放，核对单轮用量、展开明细、键盘操作、桌面和手机宽度的排版。触摸操作通过浏览器模拟，未在实体手机上测试，未额外发起付费模型请求。
+
+## 后续处置
+
+- 2026-12-24 · 全量回归发现 `createClaudeTurnUsage is not defined`。原生历史有两套独立的 VM 测试，之前只给分页测试提供了单轮统计依赖。[IM 历史测试](../../../tests/claude-relay-message.test.js)现在也加载同一模块。重跑 `node --test tests/{claude-relay-message,session-history}.test.js`，5 项通过，未改生产逻辑或断言。
