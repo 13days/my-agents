@@ -140,6 +140,22 @@
     const session = /^shell:(\d+)$/.exec(task.id);
     return session ? 'Shell #'+session[1] : tr('命令','Command','コマンド');
   }
+  const finishedCommands = new Set(['completed','failed','cancelled','timed_out','interrupted','error']);
+  function commandReport(task,tool,tr) {
+    const start = taskTime(task.startedAt);
+    const duration = taskElapsed(task.durationMs ?? (taskTime(task.updatedAt)-start));
+    const code = Number.isInteger(task.exitCode) && tr('退出码','Exit code','終了コード')+' '+task.exitCode;
+    const when = taskTime(task.updatedAt || task.startedAt);
+    const state = task.state === 'completed' ? 'done' : ['cancelled','interrupted'].includes(task.state) ? 'interrupted' : 'error';
+    const status = tr(...labels[task.state]);
+    const meta = [status,duration,code,task.model,Number.isFinite(when) && new Date(when).toLocaleTimeString()].filter(Boolean);
+    return {
+      key:task.activityKey || task.key || task.id, state, name:commandLabel(tool,task,tr),
+      label:[status,duration].filter(Boolean).join(' · '),
+      input:task.name || '',
+      output:[meta.join(' · '),task.detail,task.id].filter(Boolean).join('\n'),
+    };
+  }
   function revealCommand(body,tool,task) {
     const trace = body.codexTrace();
     let detail = trace.tools.get(tool?.id);
@@ -249,7 +265,7 @@
       run = [];
     }
     for (const item of Array.from(trace.log.children)) {
-      if (item.matches('.chat-tool[data-shell]')) run.push(item);
+      if (item.matches('.chat-tool[data-shell]:not(.chat-command-result)')) run.push(item);
       else flush();
     }
     flush();
@@ -347,18 +363,37 @@
 
     function renderActivity(rows,cls,title) {
       const shell = cls === 'reply-commands';
-      const group = section(cls,rows[0].task.key,title+' '+rows.length);
-      group.classList.add('reply-activity');
       // Only the current subscription can vouch for live progress. History
       // and launch receipts alone cannot distinguish a slow task from a lost result.
       const run = view.run, live = run && !run.subscriptionClosed && !run.stopped && !run.ended && !run.reconnecting;
       const original = run?.turns?.get(message.messageId)?.answer === message;
-      const states = rows.map(({task}) => {
+      let states = rows.map(({task}) => {
         const linked = original || run?.taskBodies?.has(task);
         if (linked) run.taskBodies?.set(task,body);
         if (task.state === 'running' && live && linked) return 'running';
         return ['started','receipt','running'].includes(task.state) ? 'unconfirmed' : task.state;
       });
+      if (shell && body.recordCommand) {
+        const previous = article.querySelector('.reply-commands');
+        const opened = new Set(Array.from(previous?.querySelectorAll('details[open]') || [],row=>row.dataset.key));
+        const pending = [], pendingStates = [];
+        rows.forEach(({task,tool},i)=>{
+          if (finishedCommands.has(states[i])) {
+            // Only a structured launch association may update the original call.
+            body.recordCommand(tool,commandReport(task,tool,tr),previous?.open && opened.has(task.key));
+          } else {
+            pending.push(rows[i]); pendingStates.push(states[i]);
+          }
+        });
+        if (!pending.length) {
+          previous?.remove();
+          if (body.codexTrace) codexCommands(body,view,tr);
+          return;
+        }
+        rows = pending; states = pendingStates;
+      }
+      const group = section(cls,rows[0].task.key,title+' '+rows.length);
+      group.classList.add('reply-activity');
       const active = states.lastIndexOf('running');
       if (body.codexTrace) {
         if (shell) {
@@ -387,6 +422,10 @@
       const list = group.lastElementChild;
       const draw = () => {
         if (!group.open) return;
+        if (shell) {
+          const keys = new Set(rows.map(({task})=>task.key));
+          for (const item of Array.from(list.children)) if (!keys.has(item.dataset.key)) item.remove();
+        }
         rows.forEach(({task,tool},i) => {
           let row = list.children[i];
           if (!row || row.dataset.key !== task.key) {

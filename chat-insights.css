@@ -138,6 +138,7 @@
 .codex-work[open] { padding-bottom:.6rem; margin-bottom:.8rem; border-bottom:1px solid var(--border); }
 .codex-tool-count { color:var(--muted); font-size:.75rem; overflow-wrap:anywhere; }
 .codex-tool-count .chat-tool-model { display:inline-block; max-width:calc(100% - .55em); }
+.chat-tool-trace .chat-tool-model:empty { display:none; }
 .codex-step { overflow-wrap:anywhere; font-size:.8125rem; margin:.65rem 0; }
 .codex-step p + p { margin-top:.5rem; }
 .codex-log {

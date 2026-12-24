@@ -30,6 +30,9 @@ test('browser: one finder searches the active chat, pages older answers, and kee
     }
     if (p.endsWith('/messages')) {
       const id = p.split('/')[3];
+      // The fixture owns the current messages. A periodic refresh must not
+      // replace them with the single older page served to the finder.
+      if (id === 'saved' && url.searchParams.has('pending')) return route.fulfill({json:{id,engine:'claude',unchanged:true}});
       if (id === 'parent' && failParent) return route.fulfill({status:503,json:{error:'offline'}});
       const text = id === 'parent' ? '前一阶段的回复' : id === 'other' ? '另一个分屏' : '早期对话记录';
       return route.fulfill({json:{id,engine:'claude',historyBefore:0,messages:[{role:'assistant',text}]}});

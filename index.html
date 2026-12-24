@@ -7172,9 +7172,12 @@ function toolModelLabel(tool) {
 }
 function localizeToolCount(trace) {
   const summary = trace.count, mixed = trace.models.size > 1;
-  summary.hidden = !trace.tools.size;
+  const results = trace.commandResults.size;
+  summary.hidden = !trace.tools.size && !results;
   trace.classList.toggle('chat-tool-mixed', mixed);
-  summary.firstChild.textContent = rt(`工具调用（${trace.tools.size}）`, `Tool calls (${trace.tools.size})`, `ツール呼び出し（${trace.tools.size}）`);
+  summary.firstChild.textContent = trace.tools.size
+    ? rt(`工具调用（${trace.tools.size}）`, `Tool calls (${trace.tools.size})`, `ツール呼び出し（${trace.tools.size}）`)
+    : rt(`命令结果（${results}）`, `Command results (${results})`, `コマンド結果（${results}）`);
   const badges = [];
   for (const key of trace.models.keys()) {
     const [modelSource, model] = JSON.parse(key);
@@ -7213,7 +7216,7 @@ function paintCodexText(body, message, live) {
     if (!step.parentElement) trace.log.insertBefore(step,tools[toolsBefore] || null);
   });
   while (trace.steps.length > steps.length) trace.steps.pop().remove();
-  if (!steps.length && !tools.length && !trace.querySelector('.chat-reasoning,.reply-work')) trace.remove();
+  if (!steps.length && !tools.length && !trace.commandResults.size && !trace.querySelector('.chat-reasoning,.reply-work')) trace.remove();
   else if (!live) ChatInsights.groupCommands(trace);
   else if (follow) trace.log.scrollTop = trace.log.scrollHeight;
   return reply;
@@ -7226,6 +7229,7 @@ function chatToolTrace(body) {
     const summary = document.createElement('summary'), badge = document.createElement('span');
     trace.append(summary); trace.tools = new Map(); trace.models = new Map(); article.insertBefore(trace, body);
     trace.count = summary;
+    trace.commandResults = new Map();
     if (body.codexTrace) {
       trace.classList.add('codex-work'); trace.steps = [];
       trace.count = document.createElement('div'); trace.count.className = 'codex-tool-count';
@@ -7237,12 +7241,19 @@ function chatToolTrace(body) {
   }
   return trace;
 }
-function paintChatTool(body, tool) {
+function paintChatTool(body, tool, report, reveal = false) {
   const trace = chatToolTrace(body);
-  let detail = trace.tools.get(tool.id || tool);
+  // A standalone completion is evidence, not another invocation. Keep it
+  // out of the tool count, model badges and message/tool ordering offsets.
+  const separate = !tool;
+  const records = separate ? trace.commandResults : trace.tools;
+  const key = separate ? report.key : tool.id || tool;
+  let detail = records.get(key);
   const follow = !detail && followsCodexLog(trace);
   if (!detail) {
-    detail = document.createElement('details'); detail.className = 'chat-tool'; detail.dataset.toolId = tool.id;
+    detail = document.createElement('details'); detail.className = 'chat-tool';
+    detail.dataset.toolId = separate ? 'result:'+key : tool.id;
+    if (separate) detail.classList.add('chat-command-result');
     const summary = document.createElement('summary'), badge = document.createElement('span');
     badge.className = 'chat-tool-model'; summary.append(document.createTextNode(''), badge);
     detail.append(summary);
@@ -7250,42 +7261,55 @@ function paintChatTool(body, tool) {
       if (!detail.querySelector('.chat-tool-input')) {
         detail.insertAdjacentHTML('beforeend', `<div class="chat-tool-label" data-i18n="toolInput">${esc(ui(...panelCopy.toolInput))}</div><pre class="chat-tool-input"></pre><div class="chat-tool-label" data-i18n="toolOutput">${esc(ui(...panelCopy.toolOutput))}</div><pre class="chat-tool-output"></pre>`);
       }
-      const current = detail.tool;
+      const current = detail.tool || detail.report;
       const format = value => typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2);
       const command = current.input?.command ?? current.input?.cmd;
       const scriptOnly = detail.hasAttribute('data-shell') && typeof command === 'string' && Object.keys(current.input).length === 1;
       detail.querySelector('.chat-tool-input').textContent = current.partialInput ?? (scriptOnly ? command : format(current.input));
       detail.querySelector('.chat-tool-output').textContent = current.output === undefined
         ? (current.state === 'running' ? rt('等待工具返回…', 'Waiting for result…', '結果を待機中…') : detail.stateLabel) : format(current.output);
+      if (detail.tool && detail.report) {
+        if (!detail.querySelector('.chat-tool-report')) {
+          detail.insertAdjacentHTML('beforeend','<div class="chat-tool-label report-label"></div><pre class="chat-tool-report"></pre>');
+        }
+        detail.querySelector('.report-label').textContent = rt('命令结果','Command result','コマンド結果');
+        detail.querySelector('.chat-tool-report').textContent = detail.report.output;
+      }
     };
     detail.ontoggle = () => { if (detail.open) detail.populateForSearch(); };
     (trace.log || trace).append(detail);
-    trace.tools.set(tool.id || tool, detail);
+    records.set(key, detail);
+    if (separate) localizeToolCount(trace);
   }
-  detail.dataset.state = tool.state;
+  if (report) detail.report = report;
+  const state = (detail.report || tool).state;
+  detail.dataset.state = state;
   const labels = { running: rt('执行中', 'Running', '実行中'), done: rt('已完成', 'Done', '完了'), error: rt('失败', 'Failed', '失敗'), interrupted: rt('未收到结果', 'No result received', '結果を受信できませんでした') };
   const summary = detail.firstElementChild;
-  let name = tool.name;
-  if (body.codexTrace && /^(?:shell|exec_command|local_shell_call|Bash)$/.test(tool.name)) {
+  let name = tool?.name;
+  if (body.codexTrace && (separate || /^(?:shell|exec_command|local_shell_call|Bash)$/.test(name))) {
     if (!detail.hasAttribute('data-shell')) {
       detail.dataset.shell = '';
       summary.insertAdjacentHTML('afterbegin',icon('terminal'));
     }
-    name = ChatInsights.shellTitle(tool) || tool.name;
-    if (tool.state === 'running') (body.activeCommands ||= new Map()).set(tool.id,tool);
-    else body.activeCommands?.delete(tool.id);
+    name = ChatInsights.shellTitle(tool) || name;
+    if (tool?.state === 'running' && !detail.report) (body.activeCommands ||= new Map()).set(tool.id,tool);
+    else if (tool) body.activeCommands?.delete(tool.id);
   }
-  summary.lastChild.previousSibling.textContent = (body.codexTrace ? '' : '🔧 ') + name + ' · ' + labels[tool.state];
-  summary.lastChild.textContent = toolModelLabel(tool);
-  detail.tool = tool; detail.stateLabel = labels[tool.state] || '';
-  const modelKey = JSON.stringify([tool.modelSource, tool.model]);
-  if (modelKey !== detail.modelKey) {
+  detail.tool = tool;
+  detail.stateLabel = detail.report?.label || labels[state] || '';
+  summary.lastChild.previousSibling.textContent = (body.codexTrace ? '' : '🔧 ') + (detail.report?.name || name) + ' · ' + detail.stateLabel;
+  summary.lastChild.textContent = separate ? '' : toolModelLabel(tool);
+  const modelKey = tool && JSON.stringify([tool.modelSource, tool.model]);
+  if (!separate && modelKey !== detail.modelKey) {
     const oldCount = trace.models.get(detail.modelKey);
     if (oldCount === 1) trace.models.delete(detail.modelKey);
     else if (oldCount) trace.models.set(detail.modelKey, oldCount - 1);
     detail.modelKey = modelKey; trace.models.set(modelKey, (trace.models.get(modelKey) || 0) + 1);
     localizeToolCount(trace);
   }
+  if (report && detail.parentElement.classList.contains('codex-command-group')) trace.labelGroups();
+  if (reveal && trace.open) detail.open = true;
   if (detail.open) detail.populateForSearch();
   if (follow) trace.log.scrollTop = trace.log.scrollHeight;
 }
@@ -7329,6 +7353,7 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
   const article = document.createElement('article'); article.className = 'chat-message ' + role;
   const label = document.createElement('div'); label.className = 'chat-message-label'; label.textContent = role === 'user' ? rt('你', 'You', 'あなた') : engineLabel(engine || LEGACY_ENGINE);
   const body = document.createElement('div'); body.className = 'chat-message-body';
+  if (role === 'assistant') body.recordCommand = (tool,report,reveal)=>paintChatTool(body,tool,report,reveal);
   if (role === 'assistant' && engine === 'codex') body.codexTrace = () => chatToolTrace(body);
   const session = sourceId || chatView?.sessionId;
   const paint = () => {

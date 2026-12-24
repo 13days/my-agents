@@ -30,3 +30,20 @@
 - 2026-12-21 · `d371b4e` 的 macOS Node 22 检查在 Claude 重开后读取耗时得到空串。之前只保护了首屏正文和两组活动标题。原生历史刷新会再次替换整条回复，逐帧观察到新记录和 DOM 中均已保留 70 秒，首个渲染帧的可见文字仍为空。[回放测试](../../../tests/chat-progress.test.js)现在在刷新后立即检查原始耗时，分别验证耗时和命令状态的 DOM 与实际显示。与[旧版刷新丢时长](2026-12-18-chat-replay-followup.md)的根因不同。未修改运行时代码。单例连续三次及上述 242 项回归通过。
 
 - 2026-12-21 · 分组和计数不变。列表只有「命令」的原因与修复见[后台命令标题](2026-12-21-command-titles.md)。长环境设置可能超过标题截取长度。
+
+## 2026-12-24 · 后台命令全部结束后仍在回复底部占位
+
+原分组按活动类型区分命令和子 Agent，没有按终态区分待跟踪的活动和已经确定的结果。旧版把全部命令放到文末，[Codex 折叠版](2026-12-24-codex-turn-display.md)虽将入口移到执行过程内，仍额外保留「后台命令」整组。核对同一轮真实记录，实时事件有 20 次工具调用，原生历史有 23 次调用，另有 3 个带终态的独立命令进程。两套调用标识不同，无法用数量差、顺序、命令字符串或标准输出中的数字推断具体关联。
+
+[回复组件](../../../chat-insights.js)按每条命令的终态分流，最后一条结束时移除旧入口。运行中和结果待确认的命令继续跟踪。任务有明确启动工具时，[工具明细](../../../index.html)保留原调用和输出，直接附上完成结果；独立回报在同轮用稳定的活动标识单独归档，不计入原调用数和模型统计，不改消息序号或存储。保留用户已打开的详情，失败、取消、中断和超时仍可核对。完整内容按需用纯文本展示，摘要沿用[命令标题规则](2026-12-21-command-titles.md)。回退页面、脚本和样式即可恢复原有展示，无需重跑任务。
+
+[浏览器用例](../../../tests/chat-progress.test.js)修前复现全部结束后仍有列表、混合状态下已结束命令仍被计数。覆盖实时和历史、乱序及晚到回报、重复完成、未确认、带有失败的 28 条记录、长命令、语言切换、窄屏和键盘触控。首次复测在模拟手机上读到 10 秒，超出了旧用例写死的 6 到 9 秒，现核对真实起点并以测试读取时刻为上限。详情检查等待延迟加载的输出可见。使用模拟事件和桌面浏览器，未在实体手机上测试。
+
+配置 Playwright 和 Chromium 后运行以下回归。综合检查 222 项中 221 项通过，唯一的[聊天搜索测试](../../../tests/chat-search.test.js)在旧消息定位时超时。在改动前的页面也复现了搜索失败，观察到定时刷新把测试专用的更早一页替换到当前对话，覆盖新加入的测试消息。仅修正模拟接口，将当前会话的轮询与旧页查询分开，保留原断言和超时时间，单独重跑通过。打包及差异检查通过。改动仅供本地预览。
+
+```sh
+node --test --test-concurrency=1 tests/{chat-progress,chat-insights,chat-actions,chat-delivery,chat-window,chat-history-follow,chat-navigation-cache,chat-search,chat-stream,chat-timeline,reply-tasks,conversation-state,codex,codex-native,codex-history-incremental,session-history,session-history-recovery,panel-theme,panel-language,split-workspace,permission-policy}.test.js
+node --test tests/chat-search.test.js
+npm run test:package
+git diff --check
+```
