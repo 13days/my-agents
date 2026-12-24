@@ -1,3 +1,4 @@
+const { createClaudeTurnUsage } = require('../engines/claude/turn-usage');
 const { queuedPromptText } = require('./claude-relay-message');
 const { toolModel } = require('./tool-model');
 const { imageContent } = require('./chat-input');
@@ -153,6 +154,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
       maxTurnIndex: Number.isFinite(row.turnPosition?.turnIndex) ? row.turnPosition.turnIndex : -1,
       latestSentAt: item.sentAt,
       ambiguousAttribution: false,
+      usage: createClaudeTurnUsage(),
       text: new Map(),
       tools: new Set(),
       background: new Map(),
@@ -167,9 +169,11 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
       const batch = active;
       if (!batch) return;
       active = null;
+      const claudeUsage = !batch.ambiguousAttribution && batch.usage.snapshot();
       for (const member of batch.members) {
         const isOwner = member.id === batch.ownerId;
         emit('done', {
+          ...(isOwner && claudeUsage && { claudeUsage }),
           ...(isOwner && !batch.ambiguousAttribution && batch.endCandidate && !result.interrupted && batch.delivery),
           ...(!isOwner ? { continued: true, mergedInto: batch.ownerId } : {}),
           messageId: member.id,
@@ -259,6 +263,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
       }
       if (row.type === 'system' && row.subtype === 'turn_duration') active.turnEnded = true;
       if (row.type === 'assistant') {
+        if (!row.parent_tool_use_id && !row.isApiErrorMessage) active.usage.add(message, row.timestamp, row.requestId);
         active.endCandidate = false; active.turnEnded = false;
         for (const [index, block] of (message.content || []).entries()) {
           if (block.type === 'text') {

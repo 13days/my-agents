@@ -415,7 +415,8 @@
         group.append(summary,el('div'));
         remember(group, cls + ':' + key);
         group.addEventListener('toggle', () => { if (group.open) group.draw(); });
-        (body.codexTrace?.() || article).append(group);
+        if (body.replyFooter && !body.codexTrace) body.replyFooter.before(group);
+        else (body.codexTrace?.() || article).append(group);
       }
       group.firstElementChild.firstElementChild.textContent = title;
       return group;

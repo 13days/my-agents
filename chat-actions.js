@@ -109,7 +109,7 @@ const ChatActions = (() => {
     return node;
   }
   function usage(article,message,rt) {
-    const footer=article.querySelector('.ca-reply-actions'), data=message.codexUsage;
+    const footer=article.querySelector('.ca-reply-actions'), data=message.codexUsage || message.claudeUsage;
     if (!footer || !data) return;
     const previous=footer.querySelector('.ca-usage');
     const {input,cached,output,reasoning,estimateUsd,model,tier}=data;
@@ -132,12 +132,16 @@ const ChatActions = (() => {
     const lines=[];
     if (name) lines.push((data.reported ? rt('本轮模型','Reported model','使用モデル') : rt('本轮设置模型','Configured model','設定モデル'))+' '+name);
     if (hasTokens) {
-      lines.push(rt('输入','Input','入力')+' '+count(input)+' · '+rt('其中缓存命中','of which cached','うちキャッシュ')+' '+count(cached??0));
+      lines.push(rt('输入','Input','入力')+' '+count(input)+' · '+rt('其中缓存命中','of which cached','うちキャッシュ')+' '+count(cached??0)
+        +(data.cacheWrite?' · '+rt('缓存写入','cache writes','キャッシュ書き込み')+' '+count(data.cacheWrite):''));
       lines.push(rt('输出','Output','出力')+' '+count(output)+(reasoning?' · '+rt('其中推理','of which reasoning','うち推論')+' '+count(reasoning):''));
     }
     if (Number.isFinite(estimateUsd)) {
       const mode=tier==='fast'?'Fast':'Standard';
-      lines.push(rt('按 '+mode+' 公开 API 单价逐次估算，仅供参考，实际费用以账单为准。',
+      if (message.claudeUsage) lines.push(rt('按每次请求的模型和公开 API 单价估算，实际费用以账单为准。',
+        'Estimated per request at published model API rates. Actual charges may differ.',
+        'リクエストごとにモデルの公開 API 料金で概算しています。実際の請求額とは異なる場合があります。'));
+      else lines.push(rt('按 '+mode+' 公开 API 单价逐次估算，仅供参考，实际费用以账单为准。',
         'Estimated per request at published '+mode+' API rates. Actual charges may differ.',
         mode+' の公開 API 料金に基づくリクエスト別の概算です。実際の請求額とは異なる場合があります。'));
     } else lines.push(hasTokens ? rt('缺少单价或计费信息，未估算费用。','Insufficient pricing data for an estimate.','料金情報が不足しているため概算できません。')
@@ -151,7 +155,7 @@ const ChatActions = (() => {
     article.actionMessage = message;
     const actions = el('span', '', 'ca-actions'), copy = names(rt);
     const native = message.role === 'assistant' && ['claude','codex'].includes(engine);
-    const footer = native && engine === 'codex' && article.querySelector('.ca-reply-actions');
+    const footer = native && article.querySelector('.ca-reply-actions');
     const keys = native ? ['quote','fork','ask'] : ['quote'];
     if (footer) keys.unshift('copy');
     for (const key of keys) {

@@ -457,3 +457,40 @@ test('a new Claude request without a boundary never announces successful compact
   assert.ok(!h.session.compaction);
   assert.deepEqual(h.events().filter(e=>e.data.kind==='model_progress').map(e=>e.data.phase), ['compacting','requesting']);
 });
+
+test('Claude usage combines raw deltas and snapshots without charging repeated blocks or a previous turn',()=>{
+  const h=streamHarness();
+  h.session.submit('first',{prompt:'one'});
+  const message={id:'one',model:'claude-sonnet-4-6',usage:{input_tokens:100,cache_read_input_tokens:800,
+    cache_creation_input_tokens:200,cache_creation:{ephemeral_1h_input_tokens:100},output_tokens:1}};
+  h.partial({type:'message_start',message});
+  h.partial({type:'message_delta',usage:{output_tokens:12}});
+  h.send({type:'assistant',message:{...message,content:[{type:'thinking'}]}});
+  h.send({type:'assistant',message:{...message,content:[{type:'text',text:'answer'}]}});
+  h.send({type:'assistant',parent_tool_use_id:'child',message:{...message,id:'other',content:[]}});
+  h.send({type:'result',subtype:'success',total_cost_usd:99,usage:{input_tokens:123456},result:'answer'});
+  const done=()=>h.events().filter(e=>e.type==='done').at(-1).data.claudeUsage;
+  assert.equal(done()?.model,message.model);
+  assert.equal(done().input,1100);assert.equal(done().cached,800);assert.equal(done().cacheWrite,200);
+  assert.equal(done().output,12);assert.ok(Math.abs(done().estimateUsd-0.001695)<1e-12);
+  h.session.submit('second',{prompt:'two'});
+  h.send({type:'assistant',message:{id:'second',model:'unpriced',content:[{type:'text',text:'ok'}]}});
+  h.send({type:'result',subtype:'success',result:'ok'});
+  assert.deepEqual(done(),{model:'unpriced',reported:true});
+});
+
+test('Claude footer totals mix models without quoting a partial cost or storing raw blocks',()=>{
+  const meter=require('../engines/claude/turn-usage').createClaudeTurnUsage();
+  const usage={input_tokens:50,output_tokens:8};
+  const message={model:'claude-sonnet-4-6',usage,content:[{type:'text',text:'private answer'}]};
+  meter.add(message,0,'first');
+  meter.add(message,1,'first');
+  meter.add({...message,model:'private-rate'},2,'second');
+  assert.deepEqual(meter.snapshot(),{model:'multiple',reported:true,input:100,cached:0,cacheWrite:0,output:16});
+  meter.reset();
+  meter.add({...message,usage:{...usage,cache_read_input_tokens:-1}});
+  assert.deepEqual(meter.snapshot(),{model:message.model,reported:true});
+  meter.reset();
+  meter.add({...message,model:'<synthetic>'});
+  assert.equal(meter.snapshot(),undefined);
+});

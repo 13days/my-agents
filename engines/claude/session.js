@@ -4,6 +4,7 @@ const { deliveryMetadata } = require('../../conversation-state').links;
 const crypto = require('crypto');
 const fs = require('fs');
 const { createTurnQueue } = require('../../core/turn-queue');
+const { createClaudeTurnUsage } = require('./turn-usage');
 const { createPermissionBridge } = require('./permissions');
 const { cliResultError, noResponseMarker } = require('./result');
 const { imageContent, imageMessage } = require('../../core/chat-input');
@@ -40,7 +41,9 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
   const launches = new Map();
   let responseModel = '', reportedTokens = 0;
   let waitingForSummary = false, modelMessage = '', interimResult = null;
-  function clearAgents() {
+  const usage = createClaudeTurnUsage();
+  function resetTurnState() {
+    usage.reset();
     agentTools.clear(); activeAgents.clear(); finishedAgents.clear(); launches.clear();
     waitingForSummary = false; modelMessage = ''; responseModel = ''; interimResult = null;
   }
@@ -95,7 +98,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
       }, timeoutMs);
       compaction = null;
       turnIds.length = 0; turnIds.push(entry.id);
-      clearAgents(); separateReply = false; streamedText = responseText = ''; sawNoResponseMarker = false; sentText = false; streamingTools.clear(); thinking.clear(); toolAliases.clear(); pendingTools.clear(); interruptId = '';
+      resetTurnState(); separateReply = false; streamedText = responseText = ''; sawNoResponseMarker = false; sentText = false; streamingTools.clear(); thinking.clear(); toolAliases.clear(); pendingTools.clear(); interruptId = '';
       send('turn', { id: entry.id });
       if (!entry.forwarded) writeInput(entry);
     },
@@ -245,11 +248,13 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
         compaction = null;
         if (activeAgents.size) syncToolResults();
         waitingForSummary = false; modelMessage = ev.message?.id || ''; responseModel = ev.message?.model || '';
+        if (!msg.isSidechain && modelMessage && ev.message.usage) usage.add(ev.message, msg.timestamp || Date.now());
         responseText = ''; streamingTools.clear(); reportedTokens = 0;
       }
       // Anthropic reports a cumulative counter for one response, not a delta.
       const tokens = ev?.usage?.output_tokens;
       if (ev?.type === 'message_delta' && modelMessage && Number.isSafeInteger(tokens) && tokens > reportedTokens) {
+        if (!msg.isSidechain) usage.add({ id:modelMessage, model:responseModel, usage:ev.usage }, msg.timestamp || Date.now());
         reportedTokens = tokens;
         send('status', { kind:'output_usage', responseId:modelMessage, outputTokens:tokens });
       }
@@ -271,6 +276,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
     } else if (msg.type === 'assistant' && Array.isArray(msg.message?.content)) {
       if (noResponseMarker(msg.message)) { sawNoResponseMarker = true; return; }
       syncToolResults();
+      if (!msg.error && !msg.isSidechain) usage.add(msg.message, msg.timestamp || Date.now(), msg.requestId);
       const snapshotModel = toolModel(!msg.error && (msg.message.model || (msg.message.id && msg.message.id === modelMessage && responseModel)));
       if (msg.message.id && modelMessage !== msg.message.id) {
         waitingForSummary = false; modelMessage = msg.message.id; responseModel = '';
@@ -334,9 +340,11 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
       for (const id of turnIds.slice(0, -1)) send('done', { messageId: id, continued: true, sessionId });
       if (error) send('error', { error });
       const autonomous = !outputId();
-      send('done', { ...((agentTurn || autonomous) && finalText ? { finalText } : {}), ...(autonomous ? { autonomous: true } : {}), ...(!error && !interrupted && deliveryMetadata(finalText)), sessionId: msg.session_id || sessionId, cost: msg.total_cost_usd || null, turns: msg.num_turns || 0, usage: msg.usage || null, isError: !!error, error, interrupted, ...(sawNoResponseMarker && !sentText && !error ? { noResponse: true } : {}) });
+      const claudeUsage = usage.snapshot();
+      send('done', { ...(claudeUsage && { claudeUsage }),
+        ...((agentTurn || autonomous) && finalText ? { finalText } : {}), ...(autonomous ? { autonomous: true } : {}), ...(!error && !interrupted && deliveryMetadata(finalText)), sessionId: msg.session_id || sessionId, cost: msg.total_cost_usd || null, turns: msg.num_turns || 0, usage: msg.usage || null, isError: !!error, error, interrupted, ...(sawNoResponseMarker && !sentText && !error ? { noResponse: true } : {}) });
       clearTimeout(timer);
-      turnIds.length = 0; clearAgents();
+      turnIds.length = 0; resetTurnState();
       queue.finish();
     }
   };

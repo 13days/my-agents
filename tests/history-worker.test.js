@@ -194,3 +194,28 @@ test('Claude transcript activity distinguishes an outstanding command and a pend
   add(85,{type:'user',message:{role:'user',content:'new prompt'}});
   assert.equal((await read()).claudeActivity,undefined);
 });
+
+test('Claude usage survives pagination, counts each response once and stops at the next user prompt',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ma-claude-footer-')),project=path.join(dir,'projects','demo');
+  const id='11111111-1111-4111-8111-111111111111',fp=path.join(project,id+'.jsonl');
+  fs.mkdirSync(project,{recursive:true});
+  const worker=createHistoryWorker(path.join(__dirname,'../server.js'),{env:{...process.env,CLAUDE_DIR:dir,CODEX_HOME:path.join(dir,'codex'),MY_AGENTS_HOME:path.join(dir,'panel'),MY_AGENTS_NO_PROXY_SETUP:'1'}});
+  t.after(async()=>{await worker.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const add=(type,content,fields={},extra={})=>fs.appendFileSync(fp,JSON.stringify({sessionId:id,timestamp:'2026-12-24T07:00:00Z',type,message:{role:type,content,...fields},...extra})+'\n');
+  const read=async page=>(await worker.read('messages',{id,page},{cache:false})).messages;
+  const response={id:'r1',model:'deepseek-v4-1-flash-261214',usage:{input_tokens:10,cache_read_input_tokens:2000,output_tokens:20}};
+  add('user','question');
+  add('assistant',[{type:'thinking'}],response);
+  add('assistant',[{type:'tool_use',id:'cmd',name:'Bash',input:{}}],response);
+  add('user',[{type:'tool_result',tool_use_id:'cmd',content:'ok'}]);
+  add('assistant',[],{...response,id:'child'},{isSidechain:true});
+  add('assistant',[{type:'text',text:'answer'}],{...response,id:'r2'});
+  add('user','next');
+  add('assistant',[{type:'text',text:'answer'}],{id:'r3',model:'unknown',usage:{input_tokens:5,output_tokens:7}});
+  const first=(await read({before:2,limit:1}))[0].claudeUsage;
+  assert.equal(first?.model,response.model);
+  assert.equal(first.input,4020);assert.equal(first.cached,4000);assert.equal(first.output,40);
+  assert.ok(Math.abs(first.estimateUsd-0.000078)<1e-12);
+  const last=(await read({limit:1}))[0].claudeUsage;
+  assert.equal(last.input,5);assert.equal(last.output,7);assert.equal(last.estimateUsd,undefined);
+});

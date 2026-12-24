@@ -385,3 +385,17 @@ test('run-store does not keep definitively notDelivered native errors stuck in d
   assert.deepEqual(store.detachedInputs(sid), []);
 });
 
+
+test('native Claude done carries the same per-response usage as the transcript',async t=>{
+ const f=await fixture(t,{ignore:true}),events=[];
+ const session=f.native.open({record:f.row,sessionId:f.row.sessionId,emit:(event,data)=>events.push({event,data}),onIdle(){},onClosed(){}});t.after(()=>session.close());
+ session.submit('usage',{prompt:'question'});
+ await until(()=>f.frames.some(x=>x.type==='user'));
+ f.append({type:'user',message:{content:f.frames.find(x=>x.type==='user').message.content}});
+ const msg={id:'native',model:'claude-sonnet-4-6',usage:{input_tokens:10,output_tokens:5}};
+ f.append({type:'assistant',message:{...msg,content:[{type:'thinking'}]}});
+ f.append({type:'assistant',message:{...msg,content:[{type:'text',text:'answer'}],stop_reason:'end_turn'}});
+ await until(()=>events.some(x=>x.event==='done'));
+ const usage=events.find(x=>x.event==='done').data.claudeUsage;
+ assert.equal(usage?.input,10);assert.equal(usage.output,5);
+});

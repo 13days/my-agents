@@ -156,7 +156,7 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
   await row.waitFor({state:'detached'});
   assert.equal(await visibleAnswer(page),'最终答复');
   const summary = page.locator('.reply-commands > summary');
-  assert.equal(await page.locator('.chat-message-body ~ .reply-commands').count(),1);
+  assert.equal(await page.locator('.chat-message-body ~ .reply-commands ~ .ca-reply-actions').count(),1);
   assert.equal(await page.locator('.reply-tasks').count(),0);
   assert.match(await summary.innerText(),/后台命令.*2/);
   assert.match(await summary.innerText(),/2 执行中/);
@@ -209,7 +209,7 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
         pushData('status',{kind:'background_task',id:'work',toolId:'a',messageId:'q',state:'running'});
         pushData('tool_result',{id:'a',messageId:'q',taskReceipt:{backgroundTaskId:'work'}});
         pushData('text',{messageId:'q',text:'initial'});
-        pushData('done',{messageId:'q',timestamp:'2026-12-18T01:00:01Z'});
+        pushData('done',{messageId:'q',timestamp:'2026-12-18T01:00:01Z',claudeUsage:{model:'one',input:110,cached:10,output:50,estimateUsd:0.1}});
         pushData('idle',{});
       }})));
       return original(url,...args);
@@ -224,7 +224,7 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
     pushData('tool',{id:'b',name:'Read',input:{}});
     pushData('tool_result',{id:'b'});
     pushData('text',{text:'extra'});
-    pushData('done',{autonomous:true,finalText:'extra',timestamp:'2026-12-18T01:01:10Z'});
+    pushData('done',{autonomous:true,finalText:'extra',timestamp:'2026-12-18T01:01:10Z',claudeUsage:{model:'two',input:40,cached:5,output:10}});
     pushData('replay_end',{});
     window.flushed=true;
   });
@@ -234,6 +234,9 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
   // Following the native revision replaces the whole article after the first paint.
   assert.equal(await page.evaluate(()=>chatView.messages.at(-1).durationMs),70000);
   assert.match(await visibleText(page,'.assistant .chat-message-meta'),/1分10秒/);
+  const totals=await visibleText(page,'.assistant .ca-usage summary');
+  assert.match(totals,/多个模型.*210 tokens/s);
+  assert.doesNotMatch(totals,/API 估算/);
   assert.equal(await page.locator('.chat-tool').count(),2);
   assert.match(await visibleText(page,'.reply-commands > summary'),/执行中/);
   await page.evaluate(()=>pushData('status',{kind:'background_task',id:'work',toolId:'a',state:'completed'}));
@@ -1267,7 +1270,7 @@ test('Codex completion time moves below the answer once, with usage and controls
   assert.deepEqual(errors,[]);
 });
 
-test('Codex history keeps timestamps and status below plain, interrupted, stage and tool-only replies', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+test('Codex and Claude history keep timestamps and status below plain, interrupted, stage and tool-only replies', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
   const {page,errors}=await launch(t);
   await page.evaluate(()=>{
     chatView.engine='codex';chatView.sessionId='saved-0';chatView.messages=[];renderChat();
@@ -1280,17 +1283,26 @@ test('Codex history keeps timestamps and status below plain, interrupted, stage 
     add({interrupted:true},'codex','window');
     add({},'codex','stage','previous');
     add({text:'',noResponse:true,tools:[{id:'z',name:'shell',state:'done'}]});
-    add({},'claude');
+    add({claudeUsage:{model:'unknown-demo',reported:true,input:500,cached:300,output:10}},'claude');
     add({role:'user'});
   });
   const replies=page.locator('.chat-transcript > .assistant');
-  assert.equal(await replies.locator('.chat-message-body ~ .ca-reply-actions time').count(),4);
-  assert.match(await replies.first().locator('.ca-reply-actions').innerText(),/耗时 1.2秒/);
+  assert.equal(await replies.locator('.chat-message-body ~ .ca-reply-actions time').count(),5);
+  const footerText=async i=>{
+    const footer=replies.nth(i).locator('.ca-reply-actions');
+    await footer.scrollIntoViewIfNeeded();
+    await footer.waitFor({state:'visible'});
+    return footer.innerText();
+  };
+  assert.match(await footerText(0),/耗时 1.2秒/);
   assert.match(await replies.nth(1).locator('.ca-reply-actions').textContent(),/已中断/);
   assert.equal(await replies.nth(2).locator('[data-chat-action]').count(),0);
-  assert.match(await replies.nth(3).locator('.ca-reply-actions').innerText(),/未生成文字回复/);
+  assert.match(await footerText(3),/未生成文字回复/);
   assert.equal(await replies.nth(3).locator('[data-chat-action]:visible').count(),0);
-  assert.equal(await replies.last().locator(':scope > .chat-message-label time').count(),1);
+  assert.equal(await replies.last().locator(':scope > .chat-message-label time').count(),0);
+  const claude=await footerText(4);
+  assert.match(claude,/^claude.*耗时 1.2秒.*unknown-demo.*510 tokens/s);
+  assert.doesNotMatch(claude,/API 估算/);
   assert.equal(await page.locator('.chat-transcript > .user > .chat-message-label time').count(),1);
   assert.deepEqual(errors,[]);
 });
@@ -1385,5 +1397,29 @@ test('Claude: managed tool progress shows the latest safe description, then rest
   assert.equal(await reply.locator('.claude-elapsed,.claude-tool-line,.chat-activity').count(),0);
   assert.match(await reply.innerText(),/工具调用（2）/);
   assert.equal(await reply.locator('.chat-message-body').innerText(),'最后的回答');
+  assert.deepEqual(errors,[]);
+});
+
+test('Claude: completed replies show a single footer with usage, timing and actions below the answer', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,send}=await openLiveTurn(t,'claude');
+  const reply=page.locator('article.assistant'), footer=reply.locator('.chat-message-body ~ .ca-reply-actions');
+  await send('text',{text:'最终答复'});
+  assert.equal(await footer.isVisible(),false);
+  const timestamp='2026-12-24T08:00:00.000Z';
+  await send('done',{timestamp,durationMs:4900,claudeUsage:{model:'claude-sonnet-4-6',reported:true,input:1100,cached:800,cacheWrite:200,output:12,estimateUsd:0.0015}});
+  assert.equal(await footer.count(),1);
+  assert.equal(await reply.locator(':scope > .chat-message-label').count(),0);
+  assert.equal(await footer.locator('time').getAttribute('datetime'),timestamp);
+  assert.match(await footer.innerText(),/^claude.*耗时 4.9秒.*claude-sonnet-4-6.*1,112 tokens.*API 估算 \$0.0015/s);
+  assert.deepEqual(await footer.locator('[data-chat-action]').evaluateAll(nodes=>nodes.map(b=>b.dataset.chatAction)),['copy','quote','fork','ask']);
+  await footer.locator('summary').tap();
+  assert.match(await footer.innerText(),/输入 1,100.*缓存命中 800.*缓存写入 200.*输出 12/s);
+  await page.evaluate(()=>{lang='en';refreshChatLanguage(chatView);});
+  assert.match(await footer.locator('.ca-usage[open]').innerText(),/API estimate.*Input 1,100/s);
+  await page.setViewportSize({width:320,height:800});
+  await page.evaluate(()=>{applyTheme('paper');applyFontScale(150);});
+  assert.ok(await reply.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await footer.locator('[data-chat-action=quote]').tap();
+  assert.equal(await page.locator('#chat-prompt').inputValue(),'> 最终答复\n\n');
   assert.deepEqual(errors,[]);
 });

@@ -342,6 +342,8 @@ my-agents remote accounts claude-check --account-id ACCOUNT_ID
 
 Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮用量记录（`reported=true`），缺少时取配置模型。不同请求的模型不同时标为 `multiple`。`input` 包含 `cached`，`output` 包含 `reasoning`，总量只加输入和输出。`estimateUsd` 表示按请求长度和 `tier` 估算的美元 API 费用，缺少用量、可用单价或计费信息时可以省略。工作报告默认使用同一套内置价，用户为工作报告单独设置的参考价优先。
 
+Claude Code 回复及完成事件可带 `claudeUsage`。按主会话响应去重，同一轮的多次请求分别估价再合计。`model` 是实际返回的模型，混用时为 `multiple`。`input` 已含缓存命中 `cached` 和缓存写入 `cacheWrite`，总量为 `input + output`。计数缺失时可能只有模型，任一请求缺少可用单价时省略 `estimateUsd`。运行中的记录可能还在变化，估算金额不代表账单。
+
 读取 Claude Code 原生记录时，最后一条消息可带 `claudeActivity`。其中 `startedAt` 是本轮用户输入时间，`at` 是阶段记录时间，`phase` 可为 `thinking`（模型请求）、`tools`（工具调用）、`waiting`（已收到工具结果，等待后续）和 `finished`（本轮结束）。仅供显示，不能据此停止任务、重投消息或判断执行机归属。旧记录和旧节点可不提供此字段。
 
 读取会话消息时，`messages[].tools[]` 的 `model` 和 `modelSource` 对应该次调用。`response` 表示模型响应中报告的名称，`route` 表示匹配该调用 ID 的上游请求模型，`settings` 表示该轮客户端请求的模型。来源无法确定时可以没有这两个字段。

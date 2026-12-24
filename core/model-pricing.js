@@ -35,6 +35,7 @@ const aliases = new Map([
   ['deepseek-v4-flash','deepseek-flash'],
   ['deepseek-v4.1-flash','deepseek-flash'],
   ['deepseek-v4-1-flash','deepseek-flash'],
+  ['deepseek-v4-1-flash-261214','deepseek-flash'],
   ['claude-gpt-6-1-sol-max','gpt-6.1-sol'],
 ]);
 function resolveModel(name) {

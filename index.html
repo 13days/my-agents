@@ -5802,6 +5802,7 @@ function mergeFollowedMessages(current, incoming) {
     if (message.role === 'assistant' && prior.message.role === 'assistant' && message.text === prior.message.text) {
       message.durationMs ??= prior.message.durationMs;
       message.timestamp ??= prior.message.timestamp;
+      if (prior.message.claudeUsage) message.claudeUsage ??= prior.message.claudeUsage;
     }
     const task = prior.tool.task;
     if (!task || (tool.task?.id && tool.task.id !== task.id)) continue;
@@ -6223,7 +6224,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   const dots = document.createElement('span'); dots.className = 'chat-activity-dots'; dots.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < 3; i++) dots.append(document.createElement('i'));
   const metrics = document.createElement('span'); metrics.className = 'chat-progress-metrics'; metrics.setAttribute('aria-hidden','true');
-  activity.append(dots, label, metrics); article.append(activity); settleChatScroll(box, follow);
+  activity.append(dots, label, metrics); article.insertBefore(activity,node.replyFooter || null); settleChatScroll(box, follow);
   const turn = { id, user, userNode: userBody, answer, node, article, activity, label, box, finished: false, phaseCopy: ['等待处理', 'Waiting', '処理待ち'], get phase() { return rt(...this.phaseCopy); }, startedAt: Date.now() };
   // Keep progress out of transcript text, copy/search and artifact extraction.
   const usage = new Map();
@@ -6280,7 +6281,17 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
       article.classList.toggle('is-waiting', !text && !turn.finished);
     });
   };
-  turn.appendFollowUp = (text, timestamp) => {
+  turn.appendFollowUp = (text, timestamp, usage) => {
+    // Replay joins an autonomous completion to the previous Claude reply.
+    const first = answer.claudeUsage;
+    if (first && usage) {
+      const model = first.model && usage.model && first.model !== usage.model ? 'multiple' : first.model || usage.model;
+      const combined = { model, reported:true };
+      for (const key of ['input','output','cached','cacheWrite','estimateUsd']) {
+        if (Number.isFinite(first[key]) && Number.isFinite(usage[key])) combined[key] = first[key] + usage[key];
+      }
+      answer.claudeUsage = combined;
+    } else if (usage) answer.claudeUsage = usage;
     if (text && !answer.text.endsWith(text)) answer.text = [answer.text,text].filter(Boolean).join('\n\n');
     turn.transcriptText = answer.text;
     const end = Date.parse(timestamp);
@@ -6294,6 +6305,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   turn.paint = () => { if (!paintFrame) paintFrame = requestAnimationFrame(paintNow); };
   turn.finish = (reason = '', timing = {}) => {
     if (timing.codexUsage) answer.codexUsage = timing.codexUsage;
+    if (timing.claudeUsage) answer.claudeUsage = timing.claudeUsage;
     answer.timestamp = timing.timestamp || answer.timestamp || new Date().toISOString();
     answer.durationMs = Number.isFinite(timing.durationMs) ? timing.durationMs : Math.max(0, Date.now() - turn.startedAt);
     if (turn.finished) { paintChatTiming(node, answer); return; }
@@ -6311,7 +6323,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     if (timing.isError || timing.error) article.querySelector('.chat-warning')?.remove();
     turn.finished = true; article.classList.remove('is-streaming', 'is-waiting'); article.removeAttribute('aria-busy'); activity.remove();
     if (v.engine==='claude') ChatInsights.endClaudeWork(article);
-    if (node.codexFooter) node.codexFooter.prepend(article.querySelector('.chat-message-label'));
+    if (node.replyFooter) node.replyFooter.prepend(article.querySelector('.chat-message-label'));
     const trace = article.querySelector('.chat-tool-trace'); if (trace) trace.open = false;
     turn.transcriptText = answer.text; // Status/error notices below are not native assistant text.
     for (const tool of answer.tools) {
@@ -6988,7 +7000,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     }
     const current = run.turns.get(followUpOwner || payload.messageId || run.activeId);
     if (followUpOwner && kind === 'done' && current?.finished) {
-      current.appendFollowUp(followUpText, payload.timestamp);
+      current.appendFollowUp(followUpText, payload.timestamp, payload.claudeUsage);
       return;
     }
     if (kind === 'done' || kind === 'error') {
@@ -6996,7 +7008,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (run.nativeAttached) v.followRevision = '';
       v.lastEndedMessageId = payload.messageId || run.activeId;
       if (v.lastEndedMessageId === run.activeId) run.activeId = '';
-      run.statusCopy = kind === 'error' || payload.isError ? ['请求失败', 'Request failed', 'リクエストに失敗しました'] : ['完成', 'Done', '完了'].map(label => label + (payload.cost ? ` · $${Number(payload.cost).toFixed(4)}` : ''));
+      run.statusCopy = kind === 'error' || payload.isError ? ['请求失败', 'Request failed', 'リクエストに失敗しました'] : ['完成', 'Done', '完了'].map(label => label + (payload.cost && v.engine !== 'claude' ? ` · $${Number(payload.cost).toFixed(4)}` : ''));
     }
     if (kind === 'done' && payload.stopped) run.statusCopy = ['已停止', ...ConversationState.labels('已停止')];
     if (kind === 'done' && payload.terminalTakeover) run.statusCopy = ['已由原终端接手', 'Continued in the original terminal', '元の端末で続行中'];
@@ -7396,7 +7408,7 @@ function paintChatTool(body, tool, report, reveal = false) {
 }
 function paintChatTiming(body, message) {
   body.timing = message;
-  if (message.codexUsage) globalThis.ChatActions?.usage?.(body.parentElement,message,rt);
+  if (message.codexUsage || message.claudeUsage) globalThis.ChatActions?.usage?.(body.parentElement,message,rt);
   const work = body.codexTrace && body.parentElement.querySelector('.codex-work');
   if (work) paintCodexHeading(work,message);
   const label = body.parentElement.querySelector('.chat-message-label');
@@ -7460,13 +7472,13 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
   };
   article.dataset.messageKey = role + ':' + (timing.relayMessageId || timing.id || timing.messageId || timing.timestamp || timing.tools?.[0]?.id || String(text).slice(0, 120));
   article.append(label, body);
-  if (body.codexTrace) {
+  if (role === 'assistant' && ['codex','claude'].includes(engine)) {
     // The same label is used above the live activity and below the final reply.
     // Keep it independent of the Markdown and actions, even for tool-only turns.
-    body.codexFooter = document.createElement('footer');
-    body.codexFooter.className = 'ca-reply-actions';
-    article.append(body.codexFooter);
-    if (history) body.codexFooter.append(label);
+    body.replyFooter = document.createElement('footer');
+    body.replyFooter.className = 'ca-reply-actions';
+    article.append(body.replyFooter);
+    if (history) body.replyFooter.append(label);
   }
   box.append(article);
   paintChatTiming(body, timing.role === role && timing.text === text ? timing : {role,text,...timing});

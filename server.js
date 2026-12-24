@@ -51,6 +51,7 @@ const ChatTasks = require('./conversation-state').replyTasks;
 const { monitorState, monitorAtTime, consumeMonitorRow } = require('./core/claude-monitors');
 const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
 const { noResponseMarker } = require('./engines/claude/result');
+const { createClaudeTurnUsage } = require('./engines/claude/turn-usage');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
 const { chooseFolder } = require('./folder-picker');
@@ -834,6 +835,13 @@ function sessionMessages(id, options = {}) {
   const monitors = monitorState(id), tasks = ChatTasks.create();
   const toolsById = new Map(), nativeUsers = new Set(), dropped = new Set();
   let previousInterrupted, transcriptModel, claudeActivity, startedAt;
+  const usage = createClaudeTurnUsage();
+  function finishUsage() {
+    const last = messages.at(-1);
+    const summary = usage.snapshot();
+    if (summary && last?.role === 'assistant') last.claudeUsage = summary;
+    usage.reset();
+  }
   // The transcript also belongs to interactive clients. A tool receipt ends
   // that call only. Keep the most recent turn signal separate from message time.
   function progress(phase, at) {
@@ -841,6 +849,7 @@ function sessionMessages(id, options = {}) {
     if (at || phase === 'finished') claudeActivity = {phase, startedAt, at};
   }
   function beginTurn(at) {
+    finishUsage();
     startedAt = at;
     claudeActivity = undefined;
   }
@@ -885,6 +894,7 @@ function sessionMessages(id, options = {}) {
       // Claude can replace a prompt with an interrupt marker before persisting its text.
       // Keep its exact position, even when several prompts were dropped together.
       if (Array.isArray(d.droppedPromptUuids)) {
+        if (d.droppedPromptUuids.length) finishUsage();
         for (const id of d.droppedPromptUuids) {
           if (typeof id !== 'string' || dropped.has(id)) continue;
           dropped.add(id);
@@ -904,6 +914,7 @@ function sessionMessages(id, options = {}) {
         else messages.push({ role: 'assistant', text: '', tools: [], noResponse: true, timestamp });
         return;
       }
+      if (!d.parent_tool_use_id && !d.isApiErrorMessage) usage.add(d.message, timestamp, d.requestId);
       let add = ''; const tools = [];
       for (const b of d.message.content) {
         if (b.type === 'text' && b.text) add += (add ? '\n\n' : '') + b.text;
@@ -928,6 +939,7 @@ function sessionMessages(id, options = {}) {
     }
   });
   if (!ok) return null;
+  finishUsage();
   let visible = messages;
   if (dropped.size) {
     visible = messages.filter(m => !m.interrupted || !nativeUsers.has(m.id));
