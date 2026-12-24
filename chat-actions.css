@@ -3,6 +3,22 @@
 .ca-actions button { background:none; border:0; border-radius:6px; color:var(--muted); font:inherit; padding:4px 6px; }
 .ca-actions button { font-size:.69rem; font-weight:400; }
 .ca-actions button:is(:hover,:focus-visible) { background:var(--hover); color:var(--accent2); }
+.chat-transcript > .assistant:not([aria-busy=true],.is-streaming,.is-waiting) > .chat-message-body:not(:empty) ~ .ca-reply-actions {
+  display:flex; width:fit-content; margin-top:.45rem; color:var(--muted);
+}
+.ca-reply-actions button { min-height:1.8rem; font-size:.75rem; }
+.ca-reply-actions [data-chat-action=copy] { min-width:1.8rem; font-size:.9rem; }
+.ca-reply-actions .svg-icon { width:1em; height:1em; }
+.ca-reply-actions button.copied { color:var(--green); }
+@media (hover:hover) and (pointer:fine) {
+  .assistant:has(~ .assistant):not(:hover,:focus-within) > .ca-reply-actions { opacity:0; pointer-events:none; }
+}
+@media (any-pointer:coarse), (max-width:700px) {
+  .ca-actions.ca-reply-actions button { min-width:44px; min-height:44px; }
+}
+@media (any-pointer:coarse) {
+  .assistant:has(~ .assistant):not(:hover,:focus-within) > .ca-reply-actions { opacity:1; pointer-events:auto; }
+}
 .ca-dialog { width:min(490px,calc(100vw - 28px)); max-height:88dvh; overflow:auto; }
 .ca-dialog header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:16px; }
 .ca-dialog blockquote { margin:12px 0; padding-inline-start:12px; border-inline-start:3px solid var(--accent); font-size:.8rem; overflow-wrap:anywhere; }

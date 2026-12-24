@@ -79,12 +79,24 @@ const ChatActions = (() => {
   }
   function names(rt) {
     return {
+      copy:rt('复制答复','Copy answer','回答をコピー'),
+      copied:rt('已复制','Copied','コピーしました'),
       quote:rt('引用','Quote','引用'),
       fork:rt('从此分叉','Fork here','ここから分岐'),
       ask:rt('旁支提问','Ask on a branch','分岐して質問'),
       close:rt('关闭','Close','閉じる'),
       changed:rt('无法定位这条消息，请刷新后重试','Message not found. Refresh and retry.','メッセージが見つかりません。再読み込みしてください。'),
     };
+  }
+  function labelAction(button, names) {
+    if (button.dataset.chatAction !== 'copy') {
+      button.textContent = names[button.dataset.chatAction];
+      return;
+    }
+    const copied = button.classList.contains('copied');
+    button.title = copied ? names.copied : names.copy;
+    button.setAttribute('aria-label',button.title);
+    button.innerHTML = copied ? '✓' : icon('copy');
   }
   function el(tag, text, cls) {
     const node = document.createElement(tag);
@@ -99,12 +111,17 @@ const ChatActions = (() => {
     article.actionMessage = message;
     const actions = el('span', '', 'ca-actions'), copy = names(rt);
     const native = message.role === 'assistant' && ['claude','codex'].includes(engine);
-    for (const key of native ? ['quote','fork','ask'] : ['quote']) {
-      const button = el('button', copy[key]);
+    const footer = native && engine === 'codex';
+    const keys = native ? ['quote','fork','ask'] : ['quote'];
+    if (footer) keys.unshift('copy');
+    for (const key of keys) {
+      const button = el('button');
       button.dataset.chatAction = key;
+      labelAction(button,copy);
       actions.append(button);
     }
-    label.append(actions);
+    if (footer) { actions.classList.add('ca-reply-actions'); article.append(actions); }
+    else label.append(actions);
   }
   function modal(title, closeLabel) {
     const dialog = el('dialog', '', 'session-dialog ca-dialog');
@@ -167,13 +184,13 @@ const ChatActions = (() => {
     });
     list.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); input.focus(); } };
   }
-  function mount(box, view, { api, rt, toast, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current }) {
+  function mount(box, view, { api, rt, toast, copyText, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current }) {
     const transcript = box.firstElementChild;
     const active = () => box.isConnected && current() === view;
     references(document.querySelector('#chat-prompt'), view, active);
     function refresh() {
       const copy = names(rt);
-      for (const button of transcript.querySelectorAll('.ca-actions button')) button.textContent = copy[button.dataset.chatAction];
+      for (const button of transcript.querySelectorAll('.ca-actions button')) labelAction(button,copy);
     }
     refresh();
 
@@ -240,15 +257,26 @@ const ChatActions = (() => {
       if (event.target.closest('[data-chat-action=quote]')) event.preventDefault();
     });
     box.addEventListener('click', event => {
-      const action = event.target.closest('.ca-actions button')?.dataset.chatAction;
+      const button = event.target.closest('.ca-actions button'), action = button?.dataset.chatAction;
       const article = event.target.closest('article.chat-message');
       if (!action || !active() || article?.parentElement !== transcript) return;
       const message = article.actionMessage, pos = view.messages.indexOf(message), copy = names(rt);
       if (pos < 0 || !message.text?.trim()) return toast(copy.changed, false);
+      const body = article.querySelector('.chat-message-body');
+      const original = message.handoffLength ? message.text.slice(message.handoffLength + 1) : body.replyText ?? message.text;
+      if (action === 'copy') {
+        if (!original || article.matches('[aria-busy=true],.is-streaming')) return;
+        return copyText(original,button).then(()=>{
+          clearTimeout(button.copyTimer);
+          button.classList.add('copied'); labelAction(button,names(rt));
+          button.copyTimer = setTimeout(()=>{
+            button.classList.remove('copied'); labelAction(button,names(rt));
+          },1500);
+        },()=>toast(rt('复制失败，请选中答复手动复制','Copy failed. Select the answer and copy manually.','コピーに失敗しました。回答を選択してコピーしてください'),false));
+      }
       if (action === 'quote') {
-        const selection = getSelection(), body = article.querySelector('.chat-message-body');
+        const selection = getSelection();
         const selected = selection && !selection.isCollapsed && body.contains(selection.anchorNode) && body.contains(selection.focusNode);
-        const original = message.handoffLength ? message.text.slice(message.handoffLength + 1) : body.replyText ?? message.text;
         return insert(document.getElementById('chat-prompt'), quote(selected ? selection.toString() : original));
       }
       const source = view.sessionId, index = offset(view) + pos;
@@ -257,14 +285,14 @@ const ChatActions = (() => {
       const question = el('textarea'), submit = el('button', copy[action], 'btn primary'), footer = el('div','','session-dialog-footer');
       question.placeholder = rt('输入旁支问题','Your side question','分岐先での質問'); question.setAttribute('aria-label',question.placeholder);
       if (ask) submit.textContent = rt('创建分支并发送','Fork and send','分岐して送信');
-      dialog.append(el('p',rt('复制到这条回复为止，共用工作目录。','Copy through this reply in the same working directory.','この回答までを同じ作業ディレクトリに複製します。')), el('blockquote', message.text.slice(0,220)));
+      dialog.append(el('p',rt('复制到这条回复为止，共用工作目录。','Copy through this reply in the same working directory.','この回答までを同じ作業ディレクトリに複製します。')), el('blockquote', original.slice(0,220)));
       if (ask) { dialog.append(question); submit.disabled = true; question.oninput = () => { submit.disabled = !question.value.trim(); }; }
       footer.append(submit); dialog.append(footer); dialog.showModal(); (ask ? question : submit).focus();
       submit.onclick = async () => {
         if (submit.disabled) return;
         submit.disabled = true; question.readOnly = true;
         submit.textContent = rt('分叉中…','Forking…','分岐中…');
-        const title = (ask ? question.value.trim() : `${copy.fork} · ${message.text}`).slice(0,80);
+        const title = (ask ? question.value.trim() : `${copy.fork} · ${original}`).slice(0,80);
         let id;
         try {
           id = await fork(api, source, index, message, title);

@@ -4228,6 +4228,8 @@ function captureChatPosition(box, mode = 'redraw') {
     first: trace.querySelector('.chat-tool')?.dataset.toolId,
     key: trace.closest('.chat-message')?.dataset.messageKey,
     tools: Array.from(trace.querySelectorAll('.chat-tool[open]'), detail => detail.dataset.toolId),
+    groups: Array.from(trace.querySelectorAll('.codex-command-group[open]'), group=>group.dataset.first),
+    logTop: trace.log?.scrollTop,
   }));
   const position = { top, follow, expanded };
   if (follow && mode !== 'cache') return position;
@@ -4307,11 +4309,13 @@ function restoreChatPosition(box, position) {
         : item.key && item.key === trace.closest('.chat-message')?.dataset.messageKey);
       if (!saved) continue;
       trace.open = true;
+      for (const group of trace.querySelectorAll('.codex-command-group')) group.open = saved.groups?.includes(group.dataset.first);
       for (const detail of trace.querySelectorAll('.chat-tool')) {
         if (!saved.tools.includes(detail.dataset.toolId)) continue;
         detail.open = true;
         detail.populateForSearch?.();
       }
+      if (trace.log && saved.logTop != null) trace.log.scrollTop = saved.logTop;
     }
   }
   if (position && !position.follow) {
@@ -5461,6 +5465,7 @@ function refreshChatLanguage(v, position = null) {
       localizeToolCount(trace);
       if (body.codexTrace) {
         paintCodexHeading(trace,body.timing);
+        trace.labelGroups();
         ChatInsights.codexCommands(body,v,rt);
       }
     }
@@ -5555,7 +5560,7 @@ function renderChat(position = null) {
   $('#chat-older')?.addEventListener('click', () => loadOlderChat(v));
   if (!launch) globalThis.ChatTimeline && syncChatTimeline();
   if (!launch) box.inputNavigator = createInputNavigator(box, v, { api, rt, loadOlderChat, settleChatScroll });
-  if (!launch) box.chatActions = globalThis.ChatActions?.mount(box, v, { api, rt, toast, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current: () => chatView });
+  if (!launch) box.chatActions = globalThis.ChatActions?.mount(box, v, { api, rt, toast, copyText, loadOlderChat, settleChatScroll, refreshSessionList, openSessionChat, current: () => chatView });
   const linkMenu = $('#chat-links');
   box.refreshLinks = force => refreshChatLinks(v, force);
   linkMenu.ontoggle = () => { paintChatLinks(v); if (linkMenu.open) box.refreshLinks(); };
@@ -7076,7 +7081,7 @@ function paintChatReasoning(body, reasoning) {
     detail = document.createElement('details'); detail.className = 'chat-reasoning';
     const label = document.createElement('summary'); label.textContent = rt('思考摘要', 'Reasoning summary', '思考の要約');
     detail.append(label, document.createElement('pre'));
-    if (body.codexTrace) body.codexTrace().append(detail); else body.before(detail);
+    if (body.codexTrace) body.codexTrace().log.append(detail); else body.before(detail);
   }
   detail.querySelector('pre').textContent = text;
 }
@@ -7110,22 +7115,28 @@ function paintCodexHeading(trace, message) {
         'Worked for ' + (minutes ? minutes+'m ' : '') + rest+'s',
         '作業時間 ' + (minutes ? minutes+' 分 ' : '') + rest+' 秒');
 }
+function followsCodexLog(trace) {
+  const log = trace.log;
+  return log && trace.open && trace.closest('.is-streaming') && log.scrollHeight - log.clientHeight - log.scrollTop <= 4;
+}
 function paintCodexText(body, message, live) {
   const {reply,steps} = ChatInsights.codexReply(message,live);
   body.replyText = reply;
   const trace = steps.length ? body.codexTrace() : body.parentElement.querySelector('.codex-work');
   if (!trace) return reply;
-  const tools = [...trace.tools.values()];
+  const tools = [...trace.tools.values()], follow = live && followsCodexLog(trace);
   steps.forEach(({text,toolsBefore},i)=>{
     let step = trace.steps[i];
     if (!step) {
       step = document.createElement('div'); step.className = 'codex-step'; trace.steps.push(step);
     }
     if (step.source !== text) { step.innerHTML = md(text); step.source = text; }
-    if (!step.parentElement) trace.insertBefore(step,tools[toolsBefore] || trace.querySelector('.reply-work'));
+    if (!step.parentElement) trace.log.insertBefore(step,tools[toolsBefore] || null);
   });
   while (trace.steps.length > steps.length) trace.steps.pop().remove();
   if (!steps.length && !tools.length && !trace.querySelector('.chat-reasoning,.reply-work')) trace.remove();
+  else if (!live) ChatInsights.groupCommands(trace);
+  else if (follow) trace.log.scrollTop = trace.log.scrollHeight;
   return reply;
 }
 function chatToolTrace(body) {
@@ -7140,6 +7151,7 @@ function chatToolTrace(body) {
       trace.classList.add('codex-work'); trace.steps = [];
       trace.count = document.createElement('div'); trace.count.className = 'codex-tool-count';
       trace.count.hidden = true; trace.append(trace.count);
+      ChatInsights.setupCodexLog(trace,rt);
       paintCodexHeading(trace,body.timing);
     }
     badge.className = 'chat-tool-model'; trace.count.append(document.createTextNode(''), badge);
@@ -7149,6 +7161,7 @@ function chatToolTrace(body) {
 function paintChatTool(body, tool) {
   const trace = chatToolTrace(body);
   let detail = trace.tools.get(tool.id || tool);
+  const follow = !detail && followsCodexLog(trace);
   if (!detail) {
     detail = document.createElement('details'); detail.className = 'chat-tool'; detail.dataset.toolId = tool.id;
     const summary = document.createElement('summary'), badge = document.createElement('span');
@@ -7160,13 +7173,14 @@ function paintChatTool(body, tool) {
       }
       const current = detail.tool;
       const format = value => typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2);
-      detail.querySelector('.chat-tool-input').textContent = current.partialInput ?? format(current.input);
+      const command = current.input?.command ?? current.input?.cmd;
+      const scriptOnly = detail.hasAttribute('data-shell') && typeof command === 'string' && Object.keys(current.input).length === 1;
+      detail.querySelector('.chat-tool-input').textContent = current.partialInput ?? (scriptOnly ? command : format(current.input));
       detail.querySelector('.chat-tool-output').textContent = current.output === undefined
         ? (current.state === 'running' ? rt('等待工具返回…', 'Waiting for result…', '結果を待機中…') : detail.stateLabel) : format(current.output);
     };
     detail.ontoggle = () => { if (detail.open) detail.populateForSearch(); };
-    if (trace.lastElementChild.matches('.reply-work')) trace.insertBefore(detail,trace.querySelector('.reply-work'));
-    else trace.append(detail);
+    (trace.log || trace).append(detail);
     trace.tools.set(tool.id || tool, detail);
   }
   detail.dataset.state = tool.state;
@@ -7174,11 +7188,15 @@ function paintChatTool(body, tool) {
   const summary = detail.firstElementChild;
   let name = tool.name;
   if (body.codexTrace && /^(?:shell|exec_command|local_shell_call|Bash)$/.test(tool.name)) {
+    if (!detail.hasAttribute('data-shell')) {
+      detail.dataset.shell = '';
+      summary.insertAdjacentHTML('afterbegin',icon('terminal'));
+    }
     name = ChatInsights.shellTitle(tool) || tool.name;
     if (tool.state === 'running') (body.activeCommands ||= new Map()).set(tool.id,tool);
     else body.activeCommands?.delete(tool.id);
   }
-  summary.firstChild.textContent = (body.codexTrace ? '' : '🔧 ') + name + ' · ' + labels[tool.state];
+  summary.lastChild.previousSibling.textContent = (body.codexTrace ? '' : '🔧 ') + name + ' · ' + labels[tool.state];
   summary.lastChild.textContent = toolModelLabel(tool);
   detail.tool = tool; detail.stateLabel = labels[tool.state] || '';
   const modelKey = JSON.stringify([tool.modelSource, tool.model]);
@@ -7190,6 +7208,7 @@ function paintChatTool(body, tool) {
     localizeToolCount(trace);
   }
   if (detail.open) detail.populateForSearch();
+  if (follow) trace.log.scrollTop = trace.log.scrollHeight;
 }
 function paintChatTiming(body, message) {
   body.timing = message;

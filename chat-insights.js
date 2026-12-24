@@ -132,6 +132,30 @@
     const session = /^shell:(\d+)$/.exec(task.id);
     return session ? 'Shell #'+session[1] : tr('命令','Command','コマンド');
   }
+  function revealCommand(body,tool,task) {
+    const trace = body.codexTrace();
+    let detail = trace.tools.get(tool?.id);
+    if (task) {
+      const group = trace.querySelector('.reply-commands');
+      if (!group) return;
+      group.open = true;
+      group.draw();
+      detail = Array.from(group.lastElementChild.children).find(row=>row.dataset.key === task.key);
+    }
+    if (!detail) return;
+    trace.open = true;
+    detail.open = true;
+    detail.populateForSearch?.();
+    const heading = detail.firstElementChild;
+    heading.focus({preventScroll:true});
+    // Wait for the copy and expand controls to take their space above the input.
+    requestAnimationFrame(()=>{
+      if (!detail.isConnected || !detail.open || document.activeElement !== heading) return;
+      const list = task ? detail.parentElement : trace.log;
+      list.scrollTop += heading.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      (detail.offsetHeight <= list.clientHeight ? detail : heading).scrollIntoView({block:'nearest',inline:'nearest'});
+    });
+  }
   function codexCommands(body,view,tr) {
     const article = body.parentElement, run = view?.run;
     let list = article.querySelector('.codex-running');
@@ -151,21 +175,77 @@
       list = el('div'); list.className = 'codex-running'; list.setAttribute('role','status');
       body.after(list);
     }
+    // Parallel commands often have identical titles. A completion must never
+    // give the focused button to a different command.
+    const remaining = new Set(rows.map(({tool,task})=>task || tool));
+    const previous = new Map();
+    for (const row of Array.from(list.children)) {
+      if (remaining.has(row.commandRef)) previous.set(row.commandRef,row);
+      else row.remove();
+    }
     rows.forEach(({tool,task},i)=>{
-      let row = list.children[i];
+      const command = task || tool;
+      let row = previous.get(command);
       if (!row) {
-        row = el('div'); row.className = 'codex-command';
+        row = button('',()=>revealCommand(body,tool,task));
+        row.commandRef = command; row.className = 'codex-command';
         const clock = el('time'); clock.setAttribute('aria-hidden','true');
-        row.append(el('span'),el('small'),clock); list.append(row);
+        row.append(el('span'),el('small'),clock);
       }
+      if (row !== list.children[i]) list.insertBefore(row,list.children[i] || null);
       const name = shellTitle(tool,task) || (task?.id?.startsWith('shell:') ? 'Shell #'+task.id.slice(6) : 'Shell');
+      row.title = tr('查看命令详情','View command details','コマンドの詳細を表示');
       row.firstChild.textContent = name;
       row.children[1].textContent = task ? tr('后台执行中','In background','バックグラウンド実行中') : tr(...labels.running);
       const start = taskTime(task?.startedAt || tool?.startedAt), clock = row.lastChild;
       if (Number.isFinite(start)) clock.dataset.start = start; else delete clock.dataset.start;
       clock.textContent = taskElapsed(Math.max(0,Date.now()-start));
     });
-    while (list.childElementCount>rows.length) list.lastChild.remove();
+  }
+  function setupCodexLog(trace,tr) {
+    const log = trace.log = el('div');
+    log.className = 'codex-log'; trace.append(log);
+    trace.addEventListener('toggle',()=>{
+      if (trace.open && trace.closest('.is-streaming') && !log.contains(document.activeElement)) log.scrollTop = log.scrollHeight;
+    });
+    trace.labelGroups = () => {
+      for (const group of log.querySelectorAll('.codex-command-group')) {
+        const n = group.childElementCount-1;
+        const failed = group.querySelectorAll('.chat-tool[data-state=error]').length;
+        const unknown = group.querySelectorAll('.chat-tool[data-state=interrupted]').length;
+        const summary = group.firstElementChild;
+        summary.querySelector('span').textContent = tr(`已运行 ${n} 条命令`,`Ran ${n} commands`,`${n} 件のコマンドを実行`);
+        summary.querySelector('small').textContent = [
+          failed && tr(`${failed} 条失败`,`${failed} failed`,`${failed} 件失敗`),
+          unknown && tr(`${unknown} 条未收到结果`,`${unknown} without results`,`${unknown} 件の結果未受信`),
+        ].filter(Boolean).join(' · ');
+        group.dataset.state = failed ? 'error' : unknown ? 'interrupted' : 'done';
+      }
+    };
+  }
+  // Group once after the final prose is in place. Move existing disclosures
+  // so output remains lazy and the tool map keeps its original identities.
+  function groupCommands(trace) {
+    if (trace.grouped) return;
+    trace.grouped = true;
+    let run = [];
+    function flush() {
+      if (run.length >= 2) {
+        const group = el('details'), summary = el('summary');
+        group.className = 'codex-command-group';
+        group.dataset.first = run[0].dataset.toolId;
+        summary.innerHTML = icon('terminal');
+        summary.append(el('span'),el('small'));
+        run[0].before(group); group.append(summary,...run);
+      }
+      run = [];
+    }
+    for (const item of Array.from(trace.log.children)) {
+      if (item.matches('.chat-tool[data-shell]')) run.push(item);
+      else flush();
+    }
+    flush();
+    trace.labelGroups();
   }
   function replyTasks(body, message, view, tr) {
     const article = body.parentElement;
@@ -455,7 +535,7 @@
       if (box.isConnected) repaint();
     }, Math.min(due - now, 2147483647));
   }
-  const api = { replyTasks, tickTasks, appendCodexText, codexReply, codexCommands, shellTitle, revealStep, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
+  const api = { replyTasks, tickTasks, appendCodexText, codexReply, codexCommands, shellTitle, revealStep, setupCodexLog, groupCommands, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.ChatInsights = api;
 })();

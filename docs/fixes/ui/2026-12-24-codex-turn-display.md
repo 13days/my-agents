@@ -25,3 +25,17 @@ Codex 发出两段过程说明、执行多个工具、再给出含表格的答�
 ```sh
 node --test --test-concurrency=1 tests/chat*.test.js tests/{reply-tasks,codex,codex-native,codex-history-incremental,session-history,session-history-recovery,claude-relay-message,panel-theme,panel-language,split-workspace,session-library,permission-policy,remote-cli,frontend-engines,component-update,execution-read,direct-agent-jobs,session-manager}.test.js
 ```
+
+## 后续处置
+
+### 2026-12-24 · 从命令行直达详情，长过程按段折叠
+
+首版能看到每条正在执行的命令，但要在整轮工具列表里手动查找详情。连续调用较多时列表推走正文，按位置复用的行也无法稳定定位同名命令。参考 Orca 的 NativeChatToolRun、NativeChatToolRunMembers 和 NativeChatAgentControls，在原有[回复组件](../../../chat-insights.js)中按调用或任务对象保留按钮，定位既有详情。完成后按真实消息间隔归组，在命令组标题上保留失败和缺失回执的数量。仅工具状态明确报告的错误计入失败，不解析标准输出推断退出状态。
+
+[面板](../../../index.html)在原调用详情里显示完整命令，用独立滚动区容纳长过程。[答复操作](../../../chat-actions.js)复制当前可见的最终 Markdown，引用与分叉预览共用这段文字，校验仍用原始消息。没有新增后端调用或修改执行逻辑。回退本次交互提交可恢复首版样式与操作。
+
+新增[浏览器回归](../../../tests/chat-progress.test.js)在首版复现命令不能点击、无分组和独立滚动区。第一轮实测发现按钮属性与浏览器内置 command 冲突，改为单独保存命令引用。另复现纯命令显示 JSON、触屏详情行不足 44px、追加说明后未跟随到底，补测原文复制、额外参数保留、按钮焦点、分组边界、语言切换和手动滚动。使用模拟事件、键盘和触屏视口，没有在实体手机上测试。
+
+长列表附加用例还复现了点击命令后只露出标题、命令内容仍在滚动区外的问题。等待复制和放大按钮布局完成后，在过程区内对齐选中项。用户已转移焦点或收起条目时跳过定位。运行中停在底部时，工具与说明都会跟随更新，向上阅读时保持原位置。
+
+使用 Playwright 和 Chromium 串行运行 `node --test --test-concurrency=1 tests/chat*.test.js tests/{reply-tasks,panel-theme,panel-language,split-workspace,frontend-engines}.test.js`，223 项通过。补充手机触控、带目录参数、实时跟随和长列表定位后，再运行 `node --test --test-concurrency=1 tests/{chat-progress,chat-actions,chat-insights,chat-window}.test.js`，46 项通过，两次均无跳过。`npm run test:package` 和 `git diff --check` 通过。服务尚待前一版本完成空闲切换。

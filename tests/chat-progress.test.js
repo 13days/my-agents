@@ -638,6 +638,7 @@ test('Codex work: only active commands get a row, then one disclosure precedes t
   assert.ok(await heading.evaluate(e=>e.clientHeight>=44));
   await heading.press('Enter');
   assert.deepEqual(await work.locator('.codex-step,.chat-tool').evaluateAll(nodes=>nodes.map(n=>n.dataset.toolId||n.innerText.trim())),['检查第一项','a','b','检查第二项','c']);
+  await work.locator('.codex-command-group > summary').tap();
   await work.locator('.chat-tool[data-tool-id=b] summary').tap();
   await work.locator('.chat-tool[data-tool-id=b] .chat-tool-output').waitFor();
   assert.match(await work.innerText(),/private output/);
@@ -693,5 +694,113 @@ test('Codex work: a replayed command stops animating on disconnect and never hid
   assert.match(await visibleAnswer(page),/failure visible/);
   assert.equal(await page.locator('.codex-work[open]').count(),0);
   assert.equal(await page.locator('.chat-tool[data-state=interrupted]').count(),1);
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex interaction: choose an active row by identity, reveal its tool and copy only the final Markdown', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,send,errors}=await openLiveTurn(t,'codex');
+  const rows=page.locator('.codex-command'), trace=page.locator('.codex-work');
+  await page.evaluate(()=>{window.copied=[]; Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>copied.push(text)}});});
+  await send('text',{codexPhase:'commentary',text:'private progress'});
+  for(const id of ['first','second']) await send('tool',{id,name:'shell',input:{command:'git diff '+id}});
+  await rows.nth(1).waitFor();
+  assert.equal(await rows.nth(1).evaluate(e=>e.tagName),'BUTTON');
+  assert.equal(await rows.nth(1).evaluate(e=>e.clientHeight>=44),true);
+  await rows.nth(1).focus();
+  await send('tool_result',{id:'first',output:'one'});
+  await page.waitForFunction(()=>document.querySelectorAll('.codex-command').length===1);
+  assert.equal(await rows.evaluate(e=>document.activeElement===e),true);
+  await page.keyboard.press('Enter');
+  const selected=trace.locator('.chat-tool[open]');
+  await selected.locator('.chat-tool-input').waitFor();
+  assert.equal(await selected.getAttribute('data-tool-id'),'second');
+  assert.equal(await selected.locator('.chat-tool-input').textContent(),'git diff second');
+  assert.equal(await selected.locator('summary .svg-icon').count(),1);
+  assert.ok(await selected.locator('summary').evaluate(e=>e.clientHeight>=44));
+  await send('tool_result',{id:'second',output:'second result'});
+  await page.waitForFunction(()=>document.querySelector('.chat-tool[open] .chat-tool-output')?.textContent==='second result');
+  await send('tool',{id:'meta',name:'exec_command',input:{cmd:'git status',workdir:'/work'}});
+  await rows.tap();
+  await page.waitForFunction(()=>document.querySelector('[data-tool-id=meta] .chat-tool-input')?.textContent.includes('/work'));
+  await send('tool_result',{id:'meta',output:'ok'});
+  const answer='**最终结论**\n\n- 第一项\n- 第二项';
+  await send('text',{codexPhase:'final_answer',text:'\n\n'+answer});
+  await send('done',{durationMs:12340});
+  await page.locator('.chat-activity').waitFor({state:'detached'});
+  assert.equal(await trace.evaluate(e=>e.open),false);
+  const copy=page.locator('.assistant [data-chat-action=copy]');
+  await copy.tap();
+  await page.waitForFunction(()=>window.copied.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.copied),[answer]);
+  assert.equal(await copy.getAttribute('aria-label'),'已复制');
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex interaction: completed command groups stop at prose and failures stay identifiable', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  await page.evaluate(()=>{
+    const tools=Array.from({length:36},(_,i)=>({id:'t'+i,name:'exec_command',state:i===4?'error':i===5?'interrupted':'done',input:{cmd:'git status hidden'},output:'out '+i}));
+    const record={role:'assistant',text:'start\n\nnext\n\nfinal',tools,durationMs:10000,codexMessages:[
+      {start:0,toolsBefore:0,phase:'commentary'},{start:7,toolsBefore:34,phase:'commentary'},{start:13,toolsBefore:36,phase:'final_answer'}]};
+    Object.assign(chatView,{engine:'codex',sessionId:'saved-0',messages:[record]});
+    renderChat();stopChatHistoryFollow();
+  });
+  const work=page.locator('.codex-work');
+  await work.locator(':scope > summary').tap();
+  const groups=work.locator('.codex-command-group');
+  assert.equal(await groups.count(),2);
+  assert.match(await groups.first().innerText(),/34 条命令.*1.*失败.*1.*未收到结果/s);
+  await page.evaluate(()=>{ lang='en'; refreshChatLanguage(chatView); });
+  assert.match(await groups.first().innerText(),/Ran 34 commands.*1 failed.*1 without results/s);
+  await page.evaluate(()=>{ lang='zh'; refreshChatLanguage(chatView); });
+  assert.doesNotMatch(await work.innerText(),/hidden|out 4/);
+  assert.equal(await work.locator('.chat-tool-input').count(),0);
+  await groups.first().locator(':scope > summary').press('Enter');
+  const list=work.locator('.codex-log');
+  assert.ok(await list.evaluate(e=>e.scrollHeight>e.clientHeight && e.clientHeight<=window.innerHeight/2 && e.scrollWidth<=e.clientWidth+1));
+  await work.locator('[data-tool-id=t4] > summary').tap();
+  assert.equal(await visibleText(page,'[data-tool-id=t4] .chat-tool-output'),'out 4');
+  assert.equal(await visibleAnswer(page),'final');
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex interaction: a background command opens the matching process and long live activity respects scrolling up', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,send,errors}=await openLiveTurn(t,'codex');
+  await page.evaluate(()=>{
+    for(let i=0;i<28;i++){
+      pushData('tool',{messageId:'first',id:String(i),name:'shell',input:{command:'git diff'}});
+      pushData('tool_result',{messageId:'first',id:String(i),output:'done'});
+    }
+  });
+  const work=page.locator('.codex-work'), log=work.locator('.codex-log');
+  await work.locator(':scope > summary').tap();
+  assert.equal(await log.count(),1);
+  await page.waitForFunction(()=>document.querySelector('.codex-log').scrollTop>0);
+  await send('text',{codexPhase:'commentary',text:'progress\n\nmore progress'});
+  await work.locator('.codex-step').waitFor();
+  assert.ok(await log.evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop<=4));
+  await log.evaluate(e=>{e.scrollTop=0;});
+  await send('tool',{id:'extra',name:'shell',input:{command:'git status'}});
+  await page.locator('.codex-command').waitFor();
+  assert.equal(await log.evaluate(e=>e.scrollTop),0);
+  await page.locator('.codex-command').tap();
+  const script=work.locator('[data-tool-id=extra] .chat-tool-input');
+  await script.waitFor();
+  await page.waitForFunction(()=>{
+    const e=document.querySelector('[data-tool-id=extra] .chat-tool-input');
+    const bounds=e.closest('.codex-log').getBoundingClientRect();
+    return e.getBoundingClientRect().bottom<=bounds.bottom+1 && e.getBoundingClientRect().top>=bounds.top;
+  });
+  await log.evaluate(e=>{e.scrollTop=0;});
+  await send('tool_result',{id:'extra',output:'ok'});
+  for(const id of [21,32]) await send('status',{kind:'codex_task',task:{id:'shell:'+id,key:'job'+id,kind:'background',state:'running',name:'npm test path'+id}});
+  await page.locator('.codex-command').nth(1).waitFor();
+  assert.equal(await log.evaluate(e=>e.scrollTop),0);
+  await work.locator(':scope > summary').tap();
+  await page.locator('.codex-command').nth(1).tap();
+  const item=work.locator('.reply-commands details[open]');
+  await item.waitFor();
+  assert.equal(await item.getAttribute('data-key'),'job32');
+  assert.match(await item.innerText(),/path32/);
   assert.deepEqual(errors,[]);
 });

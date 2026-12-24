@@ -140,11 +140,43 @@
 .codex-tool-count .chat-tool-model { display:inline-block; max-width:calc(100% - .55em); }
 .codex-step { overflow-wrap:anywhere; font-size:.8125rem; margin:.65rem 0; }
 .codex-step p + p { margin-top:.5rem; }
+.codex-log {
+  overflow:auto; max-height:min(46dvh,24rem); scrollbar-width:thin;
+  margin-block:.35rem; padding-inline:.25rem; scroll-padding-block:.35rem;
+}
+.codex-log:empty { display:none; }
+.codex-log .chat-tool { margin-block:.25rem; }
+.codex-work:not(.chat-tool-mixed) .chat-tool > summary .chat-tool-model { display:none; }
+.codex-command-group > summary, .codex-log .chat-tool[data-shell] > summary {
+  display:flex; flex-wrap:wrap; align-items:center; gap:.25rem .5rem;
+  font-size:.8rem; min-height:2rem; cursor:pointer; color:var(--muted); list-style:none;
+}
+.codex-log .chat-tool[data-shell]:not([open]) { background:none; border-color:transparent; }
+.codex-log .chat-tool[data-shell] > summary { padding:.3rem 2.75rem .3rem .1rem; }
+.codex-log .chat-tool[data-shell][open] > summary { padding-inline-start:.65rem; }
+.codex-log .chat-tool[data-state=error] > summary { color:var(--danger); }
+.codex-log .chat-tool[data-state=interrupted] > summary { color:var(--orange); }
+.codex-log :is(.codex-command-group,[data-shell]) > summary::-webkit-details-marker { display:none; }
+.codex-log summary .svg-icon { width:1.1em; height:1.1em; }
+.codex-command-group > summary small { color:var(--orange); overflow-wrap:anywhere; font-size:.92em; }
+.codex-command-group[data-state=error] > summary small { color:var(--danger); }
+.codex-command-group[data-state=done] > summary small::before { content:'✓'; color:var(--muted); }
+.codex-log :is(.codex-command-group,[data-shell]) > summary::after, .codex-command::after {
+  content:''; flex:none; width:.4em; height:.4em; transform:rotate(-45deg);
+  border:solid currentColor; border-width:0 1.5px 1.5px 0;
+}
+.codex-log details[open] > summary::after { transform:rotate(45deg); }
+.codex-command-group > summary:hover { color:var(--text); }
+.codex-command-group[open] { margin-bottom:.5rem; }
+.codex-command-group > .chat-tool { margin-inline-start:.5rem; }
 .codex-running { margin-block:.3rem; container-type:inline-size; }
 .codex-command {
   display:flex; align-items:center; gap:.55em; color:var(--muted); font-size:.78rem;
   min-height:2rem; line-height:1.5; white-space:nowrap;
+  width:100%; padding:0 .3rem; background:none; border:0; cursor:pointer; border-radius:.35rem;
 }
+.codex-command:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); }
+.codex-command:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .codex-command::before {
   content:''; flex:none; width:.76em; height:.76em; border:1.5px solid var(--green);
   border-right-color:transparent; border-radius:50%; animation:codex-running 1s linear infinite;
@@ -158,5 +190,5 @@
 @keyframes codex-running { to { transform:rotate(1turn); } }
 @media (prefers-reduced-motion:reduce) { .codex-command::before { animation:none; } }
 @media (any-pointer:coarse), (max-width:700px) {
-  .chat-tool-trace.codex-work summary { min-height:44px; }
+  .chat-tool-trace.codex-work summary, .codex-log .chat-tool[data-shell] > summary, .codex-command { min-height:44px; }
 }
