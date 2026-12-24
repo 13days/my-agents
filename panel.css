@@ -3188,6 +3188,10 @@ html[data-split-pane] :is(#workspace-search,#mobile-nav-open) { display:none !im
 .account-notice:empty { display: none; }
 .account-tools { flex-wrap: wrap; gap: 5px; }
 .account-tools .btn { min-height: 29px; padding: 3px 8px; font-size: .72rem; box-shadow: none; }
+#render .account-detail .account-source-hint { color: var(--muted); }
+.account-model-choice:disabled { cursor: default; pointer-events: none; }
+.account-model-choice:disabled span { color: var(--muted); }
+.account-model-choice:disabled svg { display: none; }
 .account-tools [data-engine-action="remove"] { color: var(--danger); }
 .account-moves { display: none; gap: 4px; padding-block: 14px; }
 [data-ordering="true"] .account-moves { display: flex; }

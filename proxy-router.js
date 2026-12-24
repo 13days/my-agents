@@ -6,6 +6,7 @@ const path = require('path');
 const { requestUpstream } = require('./core/upstreams');
 const crypto = require('crypto');
 const { modelDefaults } = require('./model-defaults');
+const { isHarness } = require('./core/harness-providers');
 const { captureMetadata } = require('./capture-store');
 const { resolveEffort, applyEffort } = require('./core/reasoning-effort');
 const { reasoningEffort, TRACE_HEADER } = require('./core/proxy-observation');
@@ -107,12 +108,12 @@ function createRouter({ request: transport, liveEffort = () => undefined, dir, c
   }
   function status() {
     return { mode: config.mode, selected: config.selected, order: Array.isArray(config.order) ? config.order : [], lastUsed, proxyURL: localURL, connection: connectionStatus(),
-      accounts: accountsOf().map(({ token, env, delegateAccount, ...a }) => ({ ...a, envKeys: Object.keys(env || {}), clientEnvKeys: Object.keys(env || {}).filter(k => !ROUTED_ENV.has(k)), hasToken: !!token, ...(health.get(a.id) || {}) })) };
+      accounts: accountsOf().map(({ token, env, delegateAccount, ...a }) => ({ ...a, ...(a.harness ? {url:undefined} : {}), envKeys: Object.keys(env || {}), clientEnvKeys: Object.keys(env || {}).filter(k => !ROUTED_ENV.has(k)), hasToken: !!token, ...(health.get(a.id) || {}) })) };
   }
   function save(input) {
     if (!['manual', 'failover', 'round-robin'].includes(input.mode) || !Array.isArray(input.accounts)) throw new Error('请选择有效路由模式和账号列表');
     const ids = new Set();
-    const accounts = input.accounts.filter(source => !shared.some(a => a.id === source.id)).map(source => {
+    const accounts = input.accounts.filter(source => !isHarness(source.id) && !shared.some(a => a.id === source.id)).map(source => {
       const parsed = source.env === undefined ? null : parseEnvInput(source.env);
       const a = parsed ? { ...parsed, ...source, env: parsed.env } : source;
       const id = a.id || crypto.randomUUID();
@@ -290,7 +291,18 @@ function createRouter({ request: transport, liveEffort = () => undefined, dir, c
       const pinned = !isOAuth ? (delegated ? config.accounts.find(a => a.id === delegated) : sessionId && enabled.find(a => a.id === snapshot.sessionRoutes?.[sessionId])) : null;
       // A selected account is a preference, not a single point of failure. Owner
       // forwarding stays exact to avoid bouncing a request between pool members.
-      const routable = enabled.filter(a => !(a.authType === 'passthrough' && trusted));
+      const requested = !isOAuth && !delegated && (snapshot.sessionRoutes?.[sessionId] || (snapshot.mode !== 'round-robin' && snapshot.selected));
+      const exact = isHarness(requested);
+      if (exact && !trusted) {
+        res.writeHead(401,{'content-type':'application/json'});
+        return res.end(JSON.stringify({error:'Harness 代理需要面板凭证'}));
+      }
+      if (exact && !enabled.some(a => a.id === requested)) {
+        res.writeHead(503,{'content-type':'application/json'});
+        return res.end(JSON.stringify({error:'所选 Harness 代理离线，请检查来源电脑或切换账号'}));
+      }
+      const routable = enabled.filter(a => !(a.authType === 'passthrough' && trusted) &&
+        (exact ? a.id === requested : !a.harness));
       const preferred = pinned || routable.find(a => a.id === snapshot.selected);
       let candidates = delegated ? [pinned] : !snapshot.accounts.length || isOAuth ? [{ id: '', name: 'Anthropic', url: isOAuth && req.url.startsWith('/v1/oauth/') ? 'https://platform.claude.com' : 'https://api.anthropic.com', authType: 'passthrough', modelMap: {} }]
         : routable.filter(a => (accountHealth.get(a.id)?.cooldownUntil || 0) <= Date.now());
@@ -571,14 +583,25 @@ function createRouter({ request: transport, liveEffort = () => undefined, dir, c
       attempt();
     });
   }
-  function clientEnv() {
-    if (config.mode==='manual' && accountsOf().find(a=>a.id===config.selected&&a.enabled)?.authType==='passthrough') return null;
-    if (!poolRequired && !accountsOf().some(a=>a.authType!=='passthrough')) return null;
+  function clientEnv(sessionId = '', accountId) {
+    const pinned = accountId ?? config.sessionRoutes[String(sessionId).toLowerCase()];
+    const requested = pinned || (config.mode !== 'round-robin' && config.selected);
+    if (!isHarness(requested)) {
+      if (config.mode==='manual' && accountsOf().find(a=>a.id===config.selected&&a.enabled)?.authType==='passthrough') return null;
+      if (!poolRequired && !accountsOf().some(a=>!a.harness && a.authType!=='passthrough')) return null;
+    }
     return { ANTHROPIC_BASE_URL: localURL, ANTHROPIC_AUTH_TOKEN: config.localToken, ANTHROPIC_API_KEY: '' };
+  }
+  // An explicit Harness pin must not silently select an unrelated account
+  // for discovery, model defaults or an offline session.
+  function targetFor(pinned, fallback = true) {
+    const id = pinned || (config.mode !== 'round-robin' || !isHarness(config.selected) ? config.selected : '');
+    const list = accountsOf().filter(a => a.enabled);
+    return list.find(a => a.id === id) || (fallback && !isHarness(id) ? list.find(a => !a.harness) : null);
   }
   async function modelEnvForSession(sessionId) {
     const pinned = config.sessionRoutes[sessionId];
-    const account = accountsOf().find(a => a.enabled && a.id === (pinned || config.selected)) || accountsOf().find(a => a.enabled);
+    const account = targetFor(pinned);
     if (!account || account.authType === 'passthrough' || account.modelMap['*']) return {};
     const explicit = { ...(process.env || {}), ...(account.env || {}) };
     for (const family of ['OPUS', 'SONNET', 'HAIKU']) if (account.modelMap[family.toLowerCase()]) explicit[`ANTHROPIC_DEFAULT_${family}_MODEL`] = account.modelMap[family.toLowerCase()];
@@ -621,7 +644,7 @@ function createRouter({ request: transport, liveEffort = () => undefined, dir, c
   }
   async function models({ accountId = '', sessionId = '', refresh = false } = {}) {
     const pinned = config.sessionRoutes[String(sessionId).toLowerCase()];
-    const account = accountId ? accountsOf().find(a => a.enabled && a.id === accountId) : accountsOf().find(a => a.enabled && a.id === (pinned || config.selected)) || accountsOf().find(a => a.enabled);
+    const account = accountId ? accountsOf().find(a => a.enabled && a.id === accountId) : targetFor(pinned);
     if (accountId && !account) throw new Error('账号不存在或已禁用');
     if (!account || account.authType === 'passthrough') return { models: [], available: false, accountName: account?.name || '', accountId: account?.id || '', preferredModel: '', preferredEffort: '', forcedModel: '' };
     if (refresh) modelCache.delete(account.id + account.url + account.token);
@@ -630,7 +653,7 @@ function createRouter({ request: transport, liveEffort = () => undefined, dir, c
 
   function configuredTarget(sessionId = '', clientModel = '', accountId) {
     const id = String(sessionId).toLowerCase(), pinned = accountId ?? config.sessionRoutes[id];
-    const account = accountsOf().find(a => a.enabled && a.id === (pinned || config.selected)) || (config.mode !== 'manual' ? accountsOf().find(a => a.enabled) : null);
+    const account = targetFor(pinned, config.mode !== 'manual');
     if (!account) return null;
     const map = account.modelMap || {}, key = clientModel && Object.keys(map).find(k => k !== '*' && clientModel.toLowerCase().includes(k.toLowerCase()));
     return { preferredModel: preferredModel(account), preferredEffort: preferredEffort(account), accountName: account.name, model: map[clientModel] || map[key] || map['*'] || clientModel, mode: config.mode, pinned: !!pinned };
@@ -662,7 +685,7 @@ function createRouter({ request: transport, liveEffort = () => undefined, dir, c
     atomicJSON(file, next);
     config = next;
     // Clear cooldown on the newly chosen target and immediately switch any in-flight turn waiting for headers.
-    const targetId = accountId || (config.mode === 'manual' ? config.selected : accountsOf().find(a => a.enabled)?.id || '');
+    const targetId = accountId || (config.mode === 'manual' || config.mode !== 'round-robin' && isHarness(config.selected) ? config.selected : accountsOf().find(a => a.enabled && !a.harness)?.id || '');
     if (targetId) { health.delete(targetId); countHealth.delete(targetId); }
     const target = targetId && accountsOf().find(a => a.id === targetId && a.enabled);
     let switchedNow = false;

@@ -4,7 +4,7 @@ const engines = new Set(['claude', 'deepseek', 'codex']);
 function plan(engine, { sessionId, accountId }, router, self) {
   if (!engines.has(engine)) return null;
   if (engine === 'codex') return { accountId: accountId || '' };
-  if (!router.clientEnv()) return null;
+  if (!router.clientEnv(sessionId, accountId)) return null;
   const routes = router.sessions();
   const globalId = id => {
     if (!id) return '';
@@ -28,7 +28,7 @@ function createExecutorProxy({ routing, self, router, pool }) {
         throw Error('执行机账号策略尚未同步，未切换账号或发送请求');
       }
       const chosen = accountId || (status.mode === 'manual' && status.selected);
-      if (!router.clientEnv() || (chosen && !status.accounts.some(a => a.id === chosen && a.enabled))) {
+      if (!router.clientEnv(options.sessionId, accountId || undefined) || (chosen && !status.accounts.some(a => a.id === chosen && a.enabled))) {
         throw Error('执行机不可用此代理，请检查账号同步或来源机器连接');
       }
       const previous = router.sessions().routes[String(options.sessionId).toLowerCase()];

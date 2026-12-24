@@ -1,0 +1,304 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), http = require('node:http'), os = require('node:os'), path = require('node:path');
+const { createRouter } = require('../proxy-router');
+const { createAccountPool } = require('../core/account-pool');
+
+async function listen(t, handler) {
+  const server = http.createServer(handler);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  return 'http://127.0.0.1:' + server.address().port;
+}
+async function node(t, id) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const home = path.join(dir, 'harness');
+  fs.mkdirSync(home);
+  const calls = [], peers = [], env = {};
+  const state = { status: 200 };
+  const origin = await listen(t, async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : null;
+    calls.push({ url: req.url, headers: req.headers, body });
+    if (state.drop) return res.destroy();
+    if (state.truncated) {
+      res.writeHead(401,{'content-length':100}); res.write('invalid');
+      return setImmediate(()=>res.destroy());
+    }
+    if (state.status !== 200) {
+      res.writeHead(state.status, {location: '/untrusted', 'set-cookie':'secret=private'});
+      return res.end('sensitive-error');
+    }
+    if (req.method === 'GET') return res.end(JSON.stringify({ data: [{ id:'alpha' }, { id:'beta' }] }));
+    if (body.stream) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: first\n\n');
+      return setImmediate(() => res.end('data: last\n\n'));
+    }
+    res.end(JSON.stringify({type: req.url.endsWith('/messages') ? 'message' : undefined, object: 'response', model: body.model}));
+  });
+  let pool;
+  const proxy = await listen(t, (req, res) => pool.harness.handle(req, res));
+  const options = {dir, accounts: createRouter({dir, port:new URL(proxy).port}), secret: 'cluster-test',
+    identity: () => ({ id, label: id }), codex: { read: () => null, catalog: () => ({}) },
+    peers: () => peers, relayClient: peer => ({ url: () => peer.proxy }),
+    harness: {port:new URL(proxy).port, home, env} };
+  pool = createAccountPool(options);
+  const config = path.join(home, 'cordis.patch.yml'), creds = path.join(home, '.credentials.yaml');
+  const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value), {mode: 0o600});
+  const provider = { displayName:'Local model', api:'openai-completions', baseURL:origin+'/v1', apiKeyEnv:'LOCAL_TEST_KEY', models:[{id:'alpha'},{id:'beta'}] };
+  function configure(providers = {'private-provider':provider}) {
+    write(config, [{id:'llm-pi-ai',config:{providers}}, {id:'agent-default-model',config:{provider:'private-provider',model:'beta'}}]);
+  }
+  function login(value) { write(creds, {refs:{LOCAL_TEST_KEY:value}}); }
+  const connect = other => peers.push({ id:other.id, peer: { proxy:other.proxy, call:async (op, data) =>
+    op === 'accounts.key' ? other.pool.exchangeKey() : other.pool.exchangeWire(data) } });
+  return {id, pool, dir, env, peers, connect, proxy, configure, provider, login, options, config, creds, state, calls};
+}
+async function enable(n, engine='codex') {
+  await n.pool.refresh();
+  const account = n.pool[engine+'Status']().accounts.find(a => a.harness);
+  assert.ok(account, 'configured provider appears before activation');
+  await n.pool.configureHarness(engine,account.id,{enabled:true});
+  n.calls.length=0;
+  return account.id;
+}
+function post(route, data={model:'alpha'}, tail='/responses') {
+  return fetch(route.upstream+tail, {method:'POST', body:JSON.stringify(data), headers:{...route.headers, 'x-api-key':'client-secret', cookie:'unsafe=1'}});
+}
+
+test('configuration-only discovery ignores self, network URLs, unsafe references and executable YAML', async t => {
+  const n = await node(t,'a'), p = n.provider;
+  n.configure({ 'private-provider':p, 'my-agents':p, loop:{...p,baseURL:n.proxy+'/v1'},
+    cloud:{...p,baseURL:'https://example.test/v1'}, query:{...p,baseURL:p.baseURL+'?url=evil'},
+    bad:{...p,apiKeyEnv:'__proto__'}, unsupported:{...p,api:'custom'} });
+  n.login('native-test-value');
+  await n.pool.refresh();
+  const accounts = n.pool.claudeStatus().accounts;
+  assert.equal(accounts.length,1);
+  assert.equal(accounts[0].enabled,false);
+  assert.equal(accounts[0].name,'Local model');
+  assert.equal(n.pool.codexRoute('chatgpt'),null);
+  assert.deepEqual(n.pool.exchange().capability.harness,[]);
+  assert.deepEqual(n.calls,[]);
+  assert.doesNotMatch(JSON.stringify(accounts),/private-provider|native-test-value|LOCAL_TEST_KEY/);
+  fs.writeFileSync(n.config,'- id: llm-pi-ai\n  config: !!js process.exit(8)');
+  await n.pool.refresh();
+  assert.equal(n.pool.claudeStatus().accounts.length,0);
+});
+
+test('activation is per protocol, binds endpoint and reference, follows key rotation and never replicates the credential', async t => {
+  const n=await node(t,'a');
+  n.configure(); n.login('native-test-value');
+  const id=await enable(n);
+  const route=n.pool.codexRoute('chatgpt','',[],id);
+  assert.equal(route.preferredModel,'beta');
+  assert.equal(n.pool.codexRoute('chatgpt','',[],id,{subscriptionOnly:true}),null);
+  assert.equal(n.pool.claudeStatus().accounts[0].enabled,false);
+  assert.doesNotMatch(JSON.stringify([n.pool.exchange(),n.pool.codexStatus(),route]),/native-test-value|private-provider|LOCAL_TEST_KEY/);
+  assert.equal((await post(route)).status,200);
+  assert.equal(n.calls[0].headers.authorization,'Bearer native-test-value');
+  assert.equal(n.calls[0].headers['x-api-key'],undefined);
+  assert.equal(n.calls[0].headers.cookie,undefined);
+  n.login('rotated-secret');
+  assert.equal((await post(route)).status,200);
+  assert.equal(n.calls[1].headers.authorization,'Bearer rotated-secret');
+  n.env.LOCAL_TEST_KEY='from-env';
+  assert.equal((await post(route)).status,200);
+  assert.equal(n.calls[2].headers.authorization,'Bearer from-env');
+  assert.equal(createAccountPool(n.options).codexStatus().accounts[0].enabled,true);
+  await assert.rejects(n.pool.configureHarness('codex',id,{enabled:true,url:n.proxy}),/启用|停用/);
+  n.configure({'private-provider':{...n.provider,baseURL:n.provider.baseURL.replace('/v1','/other/v1')}});
+  assert.equal((await post(route)).ok,false);
+  assert.equal(n.calls.length,3);
+  assert.equal(n.pool.codexStatus().accounts[0].enabled,false);
+});
+
+test('direct sources aggregate by provider, prefer local, fail over only before delivery or on rejection, and revoke immediately',async t=>{
+  const a=await node(t,'a'), b=await node(t,'b'), c=await node(t,'c');
+  for(const n of [a,b]) {n.configure(); n.login(n.id+'-secret');}
+  const id=await enable(a);
+  assert.equal(await enable(b),id);
+  a.connect(b); c.connect(a);
+  await a.pool.refresh(); await c.pool.refresh();
+  assert.equal(a.pool.codexStatus().accounts.length,1);
+  assert.equal(c.pool.codexStatus().accounts[0].sourceNode,'a');
+  assert.deepEqual(c.pool.exchange().capability.harness,[]);
+  const route=a.pool.codexRoute('chatgpt','',[],id);
+  const remote=c.pool.codexRoute('chatgpt','',[],id);
+  assert.equal((await post(remote)).status,200);
+  assert.equal(a.calls[0].headers.authorization,'Bearer a-secret');
+  assert.equal((await post(route)).status,200);
+  assert.equal(b.calls.length,0);
+  a.state.drop=true;
+  assert.equal((await post(route)).status,422);
+  a.state.drop=false; a.state.status=502;
+  assert.equal((await post(route)).status,422);
+  assert.equal(b.calls.length,0);
+  a.state.truncated=true;
+  assert.equal((await post(route)).status,422);
+  assert.equal(b.calls.length,0);
+  a.state.truncated=false;
+  a.state.status=401;
+  const sse=await post(route,{stream:true});
+  assert.match(await sse.text(),/first[\s\S]+last/);
+  assert.equal(b.calls[0].headers.authorization,'Bearer b-secret');
+  assert.equal((await post(remote)).status,401,'source cannot delegate again');
+  assert.equal(b.calls.length,1);
+  await a.pool.configureHarness('codex',id,{enabled:false});
+  assert.equal((await post(remote)).ok,false);
+  assert.equal((await post(route)).status,200);
+  a.peers[0].peer.closed=true;
+  assert.equal((await post(route)).ok,false);
+});
+
+test('unsupported protocols, missing or insecure credentials, redirects, wrong proofs and out-of-scope paths fail closed',async t=>{
+  const n=await node(t,'a');
+  n.configure(); n.login('first-secret');
+  fs.chmodSync(n.creds,0o644);
+  await assert.rejects(enable(n),/凭证/);
+  assert.equal(n.calls.length,0);
+  fs.chmodSync(n.creds,0o600);
+  n.state.status=404;
+  await assert.rejects(enable(n,'claude'),/404/);
+  n.state.status=200;
+  const id=await enable(n);
+  const route=n.pool.codexRoute('chatgpt','',[],id);
+  assert.equal((await post({...route,headers:{authorization:'Bearer wrong'}})).status,401);
+  for(const path of ['/messages','/files','/responses/extra','/responses%3Ftarget']) assert.equal((await post(route,{},path)).ok,false);
+  assert.equal(n.calls.length,0);
+  n.state.status=307;
+  const result=await post(route);
+  assert.equal(result.ok,false);
+  assert.doesNotMatch(await result.text(),/sensitive-error/);
+  assert.equal(n.calls.length,1);
+  fs.unlinkSync(n.config);
+  assert.equal((await post(route)).ok,false);
+  assert.equal(n.calls.length,1);
+});
+
+test('Claude, DeepSeek and Codex use the authenticated direct relay, keep existing defaults and respect session pins',async t=>{
+  const {createPeer} = require('../node/rpc');
+  const {pairTransports} = require('../node/transports');
+  const {serveRelay,createRelayClient} = require('../node/relay');
+  const {createCodexProxy} = require('../engines/codex/proxy');
+  const [a,b]=pairTransports(), owner=createPeer(a), client=createPeer(b);
+  t.after(()=>{a.close();b.close();});
+  const n=await node(t,'source'), worker=await node(t,'worker');
+  n.configure(); n.login('native-only');
+  const id=await enable(n);
+  await enable(n,'claude');
+  owner.handle('accounts.key',()=>n.pool.exchangeKey());
+  owner.handle('accounts.exchange',data=>n.pool.exchangeWire(data));
+  serveRelay({peer:owner,target:n.proxy});
+  const accounts=worker.options.accounts;
+  const direct = await listen(t,(req,res)=>access.harness.handle(req,res));
+  worker.options.harness.port=new URL(direct).port;
+  const access=createAccountPool({...worker.options,relayClient:createRelayClient,peers:()=>[{id:'source',peer:client}]});
+  await access.refresh();
+  assert.equal(access.accountModel('codex',{id}),'beta');
+  assert.equal(access.claudeStatus().accounts.length,1);
+  assert.equal(access.claudeStatus().accounts[0].url,undefined);
+  assert.equal(access.exchange().capability.harness.length,0);
+  assert.equal(n.pool.catalog().harness,undefined,'no capability over legacy catalog');
+  assert.equal(accounts.exportAccounts().length,0);
+  const session='12345678-0000-0000-0000-123456789012';
+  access.setAccountModel('codex',id,'alpha');
+  access.pinCodex(session,id);
+  const codex=createCodexProxy({record:()=>{},relay:{token:'local',resolve:(...args)=>access.resolveCodex(...args)}});
+  const codexURL=await listen(t,codex.handle), claudeURL=await listen(t,accounts.handle);
+  const response=await fetch(codexURL+'/backend-api/codex/responses',{method:'POST',headers:{authorization:'Bearer local','session-id':session,'x-my-agents-default-model':'*'},body:JSON.stringify({model:'old',stream:true})});
+  assert.equal(response.status,200);
+  assert.match(await response.text(),/last/);
+  assert.equal(n.calls.at(-1).body.model,'alpha');
+  access.setClaudeRouting({mode:'manual',selected:id});
+  accounts.setSessionRoute(session,id);
+  assert.equal((await accounts.models({accountId:id})).models.length,2);
+  const send = deepseek=>fetch(claudeURL+'/v1/messages?beta=true',{method:'POST',headers:{authorization:'Bearer '+accounts.clientEnv().ANTHROPIC_AUTH_TOKEN,
+    ...(deepseek?{'x-my-agents-session':session}:{})},body:JSON.stringify({model:'beta',stream:true})});
+  for(const dsh of [false,true]) {
+    const result=await send(dsh);
+    assert.equal(result.status,200);
+    assert.match(await result.text(),/last/);
+    assert.equal(n.calls.at(-1).url,'/v1/messages');
+    assert.equal(n.calls.at(-1).headers.authorization,'Bearer native-only');
+  }
+  a.close(); b.close();
+  await access.refresh();
+  assert.equal((await send(true)).status,503);
+  assert.equal(access.codexRoute('chatgpt',session),null);
+});
+
+test('pool UI distinguishes local discovery, active source and peer-only access',()=>{
+  const vm=require('node:vm'), html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+  const context=vm.createContext({rt:zh=>zh,esc:String,icon:()=>''});
+  vm.runInContext(html.slice(html.indexOf('function poolAccountName('),html.indexOf('function accountPoolMarkup(')),context);
+  const row=props=>context.poolAccountRow({id:'one',name:'Example',harness:true,...props},0,{accounts:[]},'claude');
+  const discovered=row({localProvider:true});
+  assert.match(discovered,/验证并接入/);
+  assert.doesNotMatch(discovered,/data-engine-action="(edit|login|models|remove|rename)"/);
+  assert.match(row({localProvider:true,enabled:true,localEnabled:true}),/停用本机来源/);
+  const peer=row({enabled:true,sourceLabels:['Laptop','Desktop']});
+  assert.match(peer,/Laptop、Desktop/);
+  assert.doesNotMatch(peer,/data-engine-action="toggle"/);
+});
+
+test('temporary source proof expires, cannot switch engines and cannot survive revocation',async t=>{
+  const n=await node(t,'source');
+  n.configure(); n.login('origin');
+  let now=1000;
+  const pool=createAccountPool({...n.options,harness:{...n.options.harness,now:()=>now}});
+  const url=await listen(t,pool.harness.handle);
+  const id=pool.codexStatus().accounts[0].id;
+  await pool.configureHarness('codex',id,{enabled:true});
+  const grant=()=>pool.exchange().capability.harness[0].token;
+  const call=(proof,engine='codex')=>fetch(url+'/harness/source/'+engine+'/'+id+'/v1/models',{headers:{authorization:'Bearer '+proof}});
+  const first=grant();
+  assert.equal((await call(first,'claude')).status,401);
+  now+=31000;
+  const second=grant();
+  assert.notEqual(first,second);
+  assert.equal((await call(first)).status,200);
+  now+=30000;
+  assert.equal((await call(first)).status,401);
+  assert.equal((await call(second)).status,200);
+  await pool.configureHarness('codex',id,{enabled:false});
+  await pool.configureHarness('codex',id,{enabled:true});
+  assert.equal((await call(second)).status,401);
+  assert.equal((await call(grant())).status,200);
+});
+
+test('existing default accounts do not rotate into an activated proxy, and pins never fall through after disconnect',async t=>{
+  const n=await node(t,'local');
+  n.configure(); n.login('origin');
+  n.pool.importCodex({OPENAI_API_KEY:'unrelated'});
+  const saved=n.pool.codexRoute('chatgpt').accountId;
+  const id=await enable(n);
+  for(const thread of ['a','b','c'])assert.equal(n.pool.codexRoute('chatgpt',thread).accountId,saved);
+  n.pool.setRouting({mode:'failover',selected:id});
+  assert.equal(n.pool.codexRoute('chatgpt').accountId,id);
+  n.pool.pinCodex('pinned',id);
+  fs.unlinkSync(n.creds);
+  await n.pool.refresh();
+  assert.equal(n.pool.codexRoute('chatgpt'),null);
+  n.pool.setRouting({mode:'manual',selected:saved});
+  assert.equal(n.pool.codexRoute('chatgpt','pinned'),null);
+  assert.equal(n.pool.codexRoute('chatgpt','new').accountId,saved);
+});
+
+test('an available Harness route affects only the selected Claude session, even after owner disconnect',async t=>{
+  const n=await node(t,'source');
+  n.configure(); n.login('origin');
+  const id=await enable(n,'claude'), router=n.options.accounts;
+  const session='12345678-0000-0000-0000-123456789012';
+  assert.equal(router.clientEnv('unrelated'),null);
+  router.setSessionRoute(session,id);
+  assert.ok(router.clientEnv(session)?.ANTHROPIC_BASE_URL);
+  assert.equal(router.clientEnv('unrelated'),null);
+  fs.unlinkSync(n.creds);
+  await n.pool.refresh();
+  assert.ok(router.clientEnv(session)?.ANTHROPIC_BASE_URL);
+  assert.equal(router.clientEnv('unrelated'),null);
+});

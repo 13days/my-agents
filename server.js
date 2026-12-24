@@ -1794,6 +1794,10 @@ function trackProxyResponse(res) {
 const proxyServer = http.createServer((req, res) => {
   if (draining || stoppingPanel) return sendJSON(res, 503, { error:'面板正在更新，请稍后重试' });
   trackProxyResponse(res);
+  if (req.url.startsWith('/harness/')) {
+    if (!accountPool?.harness) return sendJSON(res,503,{error:'账号池尚未就绪'});
+    return accountPool.harness.handle(req,res);
+  }
   return upstreams.handle(req, res);
 });
 proxyServer.on('upgrade', require('./engines/codex/proxy').codexHttpUpgrade);
@@ -4109,7 +4113,8 @@ const server = http.createServer(async (req, res) => {
           else accountPool.setClaudeRouting(input);
         } else if (['PUT','DELETE'].includes(req.method) && operation) {
           const id = decodeURIComponent(operation), patch = req.method === 'DELETE' ? {deleted:true} : input;
-          if (engine === 'codex') accountPool.configureCodex(id,patch);
+          if (require('./core/harness-providers').isHarness(id)) await accountPool.configureHarness(engine,id,patch);
+          else if (engine === 'codex') accountPool.configureCodex(id,patch);
           else if (id.startsWith('claude-sub:')) {
             accountPool.configureClaude(id,patch);
             const state=accountRouter.status(); if (state.selected===id && (patch.deleted || patch.enabled===false)) accountRouter.save({...state,mode:'failover',selected:state.accounts.find(a=>a.id!==id&&a.enabled)?.id || ''});
@@ -4786,7 +4791,7 @@ let clusterNetwork = null;
 const {createClaudeLogins,createCodexLogins}=require('./core/login-profiles');
 const claudeLogin = createClaudeLogins({dir:process.env.CLAUDE_CONFIG_DIR || CLAUDE_DIR});
 const codexLogins = createCodexLogins({home:CODEX_HOME,readDefault:readCodexAuth});
-if (!HISTORY_WORKER) accountPool = require('./core/account-pool').createAccountPool({ subscriptionBridge: { port: PORT, token: bridgeToken }, claude: claudeLogin, accounts: accountRouter, dir: DATA_DIR, secret: clusterConfig?.token || auth.token, fallbackSecret: auth.token,
+if (!HISTORY_WORKER) accountPool = require('./core/account-pool').createAccountPool({ harness:{port:PROXY_PORT,panelPort:PORT,transport:proxyProcess}, subscriptionBridge: { port: PORT, token: bridgeToken }, claude: claudeLogin, accounts: accountRouter, dir: DATA_DIR, secret: clusterConfig?.token || auth.token, fallbackSecret: auth.token,
   identity: () => ({ id: machineId(), label: clusterConfig?.members?.find(item => item.id === machineId())?.label || '本机' }),
   codex: { read: readCodexAuth, readAll:codexLogins.readAll, updated:codexLogins.updated, catalog: () => ({ token: codexRelayToken, modes: ['chatgpt', 'api-key'].filter(mode => codexCredentials(readCodexAuth(), mode)) }) },
   peers: () => (clusterNetwork?.connected() || []).filter(id => !clusterConfig.members.find(item => item.id === id)?.witness).map(id => ({ id, label: clusterConfig.members.find(item => item.id === id)?.label || id, peer: clusterNetwork.peer(id) })),

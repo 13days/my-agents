@@ -326,6 +326,20 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 
 在「电脑与 AI 账号 → AI 账号」选择 Claude Code 或 Codex，打开「账号与模型」。独立终端配置在「本机终端」，本机代理请求统计在「账号用量」，对应 CLI 命令为 `remote accounts usage --engine claude` 或 `--engine codex`。共享账号列表按备用顺序排列，展开一行可检查连接、查看凭证状态或编辑账号。「调整备用顺序」中的每次移动会同步到已连接的电脑。每行的「模型与推理强度」只保存到该账号。两项独立继承「新对话默认设置」。用 CLI 可通过 `remote accounts claude` 或 `remote accounts codex` 查看同一份列表。对应的 `claude-route` 和 `codex-route` 接受 `mode`、`selected` 和按账号 ID 排列的 `order`。只传 `order` 即可单独调整备用顺序。
 
+**复用 DeepSeek Harness 里已配置的本机代理。** 先在来源电脑完成登录。面板从 `DSH_HOME`（默认 `~/.dsh`）下的 `cordis.patch.yml` 读取 `llm-pi-ai` 的 `config.providers`。支持静态回环 `baseURL`、模型清单和 `apiKeyEnv` 引用。密钥取自面板进程环境或该目录下仅本人可读写的 `.credentials.yaml` 中的 `refs`。无需录入密钥或扫描端口。
+
+在来源电脑的「账号与模型」展开标有「Harness 代理」的一行，点「验证并接入」。这会向配置的模型发送一次简短请求，可能消耗额度。Claude Code 与面板启动的 DeepSeek Harness 共用 Messages，Codex 单独验证 Responses。只支持 Chat Completions 的代理无法通过以上验证。需为每台来源电脑分别接入。改地址或凭证引用后需重新验证。
+
+使用管理授权连接来源面板也可以完成相同操作。将 `ACCOUNT_ID` 替换为列表中 `harness: true` 且 `localProvider: true` 的条目 ID。Claude Code 和 DeepSeek Harness 使用以下命令，Codex 将命令名中的 `claude` 改为 `codex`。
+
+```bash
+my-agents remote accounts claude
+my-agents remote accounts claude-edit ACCOUNT_ID --data '{"enabled":true}'
+my-agents remote accounts claude-check --account-id ACCOUNT_ID
+```
+
+接入成功后，在对话中选择该账号或将它设为首选。原有默认账号和轮换保持不变。`sourceLabels` 列出已接入来源，`localEnabled` 表示本机授权。执行机优先用本机登录，也可以直连同一集群里的其他来源。只接入一台时，该机需要保持在线。要撤销本机授权，把 `enabled` 改为 `false`，其他来源仍可用。
+
 Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮用量记录（`reported=true`），缺少时取配置模型。不同请求的模型不同时标为 `multiple`。`input` 包含 `cached`，`output` 包含 `reasoning`，总量只加输入和输出。`estimateUsd` 表示按请求长度和 `tier` 估算的美元 API 费用，缺少用量、可用单价或计费信息时可以省略。工作报告默认使用同一套内置价，用户为工作报告单独设置的参考价优先。
 
 读取会话消息时，`messages[].tools[]` 的 `model` 和 `modelSource` 对应该次调用。`response` 表示模型响应中报告的名称，`route` 表示匹配该调用 ID 的上游请求模型，`settings` 表示该轮客户端请求的模型。来源无法确定时可以没有这两个字段。

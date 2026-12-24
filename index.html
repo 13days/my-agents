@@ -7940,20 +7940,28 @@ function poolAccountRow(account, index, data, engine) {
     }
   }
   const name = poolAccountName(account);
-  const type = subscription ? rt('订阅账号', 'Subscription', 'サブスクリプション') : rt('代理 / API', 'Proxy / API', 'プロキシ / API');
-  const origin = account.origin || account.sourceNode;
+  if (account.harness && !account.enabled) {
+    tone = account.localEnabled ? 'warn' : 'off';
+    status = account.localEnabled ? rt('检查登录','Check sign-in','ログインを確認') : rt('待接入','Discovered','検出済み');
+  }
+  const type = account.harness ? rt('Harness 代理','Harness proxy','Harness プロキシ') : subscription ? rt('订阅账号', 'Subscription', 'サブスクリプション') : rt('代理 / API', 'Proxy / API', 'プロキシ / API');
+  const origin = account.harness ? (account.sourceLabels?.join(rt('、',', ','、')) || rt('本机','This computer','このマシン')) : account.origin || account.sourceNode;
   const meta = [type, origin || (!subscription && account.url)].filter(Boolean).join(' · ');
   const formatTime = value => new Date(value).toLocaleString(document.documentElement.lang);
   const facts = [
     [rt('服务地址', 'Endpoint', '接続先'), !subscription && account.url],
     [rt('最近请求', 'Last request', '直近のリクエスト'), account.lastStatus > 0 && 'HTTP ' + account.lastStatus],
     [rt('账号别名', 'Account alias', 'アカウントの別名'), account.email && account.name !== name && account.name],
-    [rt('来源电脑', 'Source computer', '接続元'), origin],
+    [rt('来源电脑', 'Source computer', '接続元'), !account.harness && origin],
+    [rt('本机接口', 'Local endpoint', 'ローカル接続先'), account.localEndpoint],
     [rt('凭证有效期', 'Credential expiry', '認証情報の有効期限'), account.expiresAt && formatTime(account.expiresAt)],
     [rt('本周用量', 'Weekly usage', '今週の利用量'), usage && !usage.error && !usage.revoked && Number.isFinite(usage.usedPercent) && Math.round(usage.usedPercent) + '%'],
     [rt('额度重置', 'Quota reset', '利用枠のリセット'), usage?.resetAt && formatTime(usage.resetAt)],
   ].filter(([, value]) => value !== false && value != null && value !== '');
-  const notes = [account.unavailableReason, authFailed && (subscription ? rt('重新授权后可以继续使用。','Sign in again to use this account.','このアカウントを使うには再認証してください。') : rt('请检查 Token 和访问权限。','Check the token and access permissions.','トークンとアクセス権限を確認してください。')),
+  const harnessHelp = !account.harness ? '' : account.localProvider && !account.localEnabled
+    ? rt('接入会发送一次简短的模型请求。验证后集群可选用本机代理，登录凭证留在本机。','Connecting sends one short model request. The cluster can then use this proxy. Credentials stay here.','接続時に短いモデルリクエストを1回送信します。認証情報はこのマシンに残ります。')
+    : rt('选为首选或在对话中指定后使用。优先连接本机，登录与配置由来源电脑管理。','Select as preferred or choose in a chat. Local sources come first. Manage sign-in on the source computer.','優先または会話で指定して使用します。ローカル接続を優先し、認証は接続元で管理します。');
+  const notes = [account.unavailableReason, !account.harness && authFailed && (subscription ? rt('重新授权后可以继续使用。','Sign in again to use this account.','このアカウントを使うには再認証してください。') : rt('请检查 Token 和访问权限。','Check the token and access permissions.','トークンとアクセス権限を確認してください。')),
     usage?.workspace && data.accounts.some(other => other.id !== account.id && other.usage?.workspace === usage.workspace) && rt('与其他账号共享工作区额度。','Shares workspace credits with another account.','他のアカウントとワークスペースの利用枠を共有しています。')].filter(Boolean);
   const action = (key, label, disabled = false) => `<button type="button" class="btn" data-engine-action="${key}"${disabled ? ' disabled' : ''}>${esc(label)}</button>`;
   const move = (direction, label, disabled) => `<button type="button" class="btn account-move" data-engine-action="${direction}" aria-label="${esc(label + ' · ' + name)}" title="${esc(label)}"${disabled ? ' disabled' : ''}>${icon('chevron')}</button>`;
@@ -7969,16 +7977,19 @@ function poolAccountRow(account, index, data, engine) {
       <span class="account-health" data-tone="${tone}">${esc(status)}</span><span class="account-disclose">${icon('chevron')}</span>
     </summary><div class="account-detail">
       ${facts.length ? `<dl>${facts.map(([key,value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
+      ${harnessHelp ? '<p class="account-source-hint">' + esc(harnessHelp) + '</p>' : ''}
       ${notes.map(text => `<p>${esc(text)}</p>`).join('')}
       <div class="account-tools">
         ${canPreferPoolAccount(account) && !preferred ? action('use', data.mode === 'round-robin' ? rt('指定使用此账号','Use this account manually','このアカウントを指定') : rt('设为首选','Make preferred','優先に設定')) : ''}
-        ${action('check', rt('检查连接','Check connection','接続を確認'), !account.enabled)}
-        ${subscription ? action('login', rt('重新授权','Sign in again','再認証')) : (engine === 'claude' ? action('models', rt('固定映射','Model mapping','固定マッピング')) : '') + action('edit', rt('编辑代理','Edit proxy','プロキシを編集'))}
-        ${action('rename', rt('改名','Rename','名前を変更'))}
-        ${action('toggle', account.enabled ? rt('停用','Disable','無効化') : rt('启用','Enable','有効化'))}
-        ${action('remove', rt('移除','Remove','削除'))}
+        ${account.harness && !account.enabled ? '' : action('check', rt('检查连接','Check connection','接続を確認'), !account.enabled)}
+        ${account.harness ? '' : subscription ? action('login', rt('重新授权','Sign in again','再認証')) : (engine === 'claude' ? action('models', rt('固定映射','Model mapping','固定マッピング')) : '') + action('edit', rt('编辑代理','Edit proxy','プロキシを編集'))}
+        ${account.harness ? '' : action('rename', rt('改名','Rename','名前を変更'))}
+        ${account.harness ? (account.localProvider ? action('toggle', account.localEnabled
+          ? rt('停用本机来源','Disable local source','ローカル接続を無効化')
+          : rt('验证并接入','Verify and connect','検証して接続')) : '') : action('toggle', account.enabled ? rt('停用','Disable','無効化') : rt('启用','Enable','有効化'))}
+        ${account.harness ? '' : action('remove', rt('移除','Remove','削除'))}
       </div></div></details>
-    <button type="button" class="account-model-choice" data-account-preference aria-haspopup="dialog" title="${esc(preference)}" aria-label="${esc(name + ' · ' + preference)}">
+    <button type="button" class="account-model-choice" data-account-preference${account.harness && !account.enabled ? ' disabled' : ''} aria-haspopup="dialog" title="${esc(preference)}" aria-label="${esc(name + ' · ' + preference)}">
       <small>${esc(preferenceLabel)}</small><span><b>${esc(model)}</b>${effort ? `<em${account.preferredEffort ? '' : ' class="inherited"'}>${esc(effort)}</em>` : ''}${icon('chevron')}</span></button>
     ${data.accounts.length > 1 ? `<div class="account-moves">${move('up', rt('上移','Move up','上に移動'), index === 0)}${move('down', rt('下移','Move down','下に移動'), index === data.accounts.length - 1)}</div>` : ''}
   </li>`;
@@ -8031,8 +8042,8 @@ function openAccountPreference(engine, account, fallback, defaultEffort) {
   const label = rt('模型与推理强度','Model & reasoning effort','モデルと推論強度');
   const supportsEffort = typeof account.preferredEffort === 'string';
   const inheritEffort = [rt('跟随默认','Use default','既定に従う'), defaultEffort].filter(Boolean).join(' · ');
-  const inherit = fallback ? rt('沿用引擎默认','Use engine default','エンジンの既定') + ' · ' + fallback : rt('跟随账号或工具推荐','Use account or tool recommendation','アカウントまたはツールの推奨設定');
-  const current = account.preferredModel;
+  const inherit = account.harness ? rt('跟随 Harness','Use Harness default','Harness に従う') + ' · ' + account.providerModel : fallback ? rt('沿用引擎默认','Use engine default','エンジンの既定') + ' · ' + fallback : rt('跟随账号或工具推荐','Use account or tool recommendation','アカウントまたはツールの推奨設定');
+  const current = account.harness && account.preferredModel === account.providerModel ? '' : account.preferredModel;
   const dialog = document.createElement('dialog');
   dialog.className = 'session-dialog account-preference-dialog';
   dialog.setAttribute('aria-labelledby','account-preference-title');
@@ -8238,7 +8249,11 @@ async function renderEngineAccountPool(engine, { quiet=false, refresh=false } = 
     if(action==='use')await api('PUT',endpoint+'/routing',data.mode==='round-robin'?{mode:'manual',selected:id}:{selected:id});
     if(action==='models')return accountPoolEditors.claude(account,{models:true});
     if(action==='edit'){if(engine==='claude')return accountPoolEditors.claude(account);return openPoolProxyForm(engine,account);}
-    if(action==='toggle')await api('PUT',endpoint+'/'+encodeURIComponent(id),{enabled:!account.enabled});
+    if(action==='toggle') {
+      const enabled = account.harness ? !account.localEnabled : !account.enabled;
+      if (account.harness && enabled) section.querySelector('.account-notice').textContent = rt('正在验证模型接口…','Verifying model endpoint…','モデル接続を検証中…');
+      await api('PUT',endpoint+'/'+encodeURIComponent(id),{enabled});
+    }
     if(action==='rename'){const name=prompt(rt('账号名称','Account name', 'アカウント名'),account.name);if(name?.trim())await api('PUT',endpoint+'/'+encodeURIComponent(id),{name:name.trim()});}
     if(action==='remove'&&confirm(rt('从共享账号池移除？不会删除原机器的 CLI 登录；该账号不会被后台自动重新加入，重新显式导入可恢复。','Remove from the shared pool? Native CLI login stays intact. Background discovery will not re-add this account; explicit import can restore it.', '共有プールから削除しますか？ 元のマシンの CLI ログインは保持されます。自動では再追加されませんが、手動で再インポートできます。')))await api('DELETE',endpoint+'/'+encodeURIComponent(id),{});
   }));

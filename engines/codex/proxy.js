@@ -244,7 +244,7 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
       headers['accept-encoding'] = 'identity';
       if (body.length) headers['content-length'] = body.length;
       const excluded = [], egressTried = []; let attemptCount = 0;
-      const routeKey = () => pooled && !relayedEgress && relay.egress && selectedAccount?.accountId && !selectedAccount.url
+      const routeKey = () => pooled && !relayedEgress && relay.egress && selectedAccount?.accountId && !selectedAccount.url && !selectedAccount.harness
         ? JSON.stringify([route.mode, selectedAccount.accountId, selectedAccount.upstream || route.origin]) : null;
       let key = routeKey(), fallback = fallbackRoutes.get(key), egressId = '';
       const useEgress = async () => {

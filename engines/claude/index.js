@@ -10,7 +10,7 @@ async function accountRouteEnv(accounts, { sessionId, accountId }) {
   if (typeof accountId === 'string') {
     try { accounts.setSessionRoute(sessionId, accountId); } catch (e) { throw Object.assign(e, { status: 400 }); }
   }
-  return { ...(accounts.clientEnv() || {}), ...await accounts.modelEnvForSession(sessionId) };
+  return { ...(accounts.clientEnv(sessionId) || {}), ...await accounts.modelEnvForSession(sessionId) };
 }
 
 function validContextWindows(windows) {
