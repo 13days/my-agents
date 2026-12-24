@@ -232,6 +232,9 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 旧指令 `favorite` 和 `move` 的空目标 `id:""` 都会把对话移到默认文件夹。`remove` 只移出该文件夹的成员。按 ID 执行 `rename` 和 `delete` 只适用于自建文件夹。
 
+## 助理的个人飞书授权
+
+运行 `my-agents remote assistant identity` 检查助理所在机器的个人飞书授权。按[个人消息授权](heartflow.md#个人消息授权)完成配置后，`my-agents remote assistant sync` 按已选范围同步。个人令牌保存在该机器的 Lark CLI 中。
 
 ## 分享：两套面板协作同一个会话
 

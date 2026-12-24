@@ -138,7 +138,7 @@ function createThreadContext({ client, appId: appIdOf = '', botName: botNameOf =
       (since ? '\n更早的消息已在此前轮次提供。' : '') +
       (omitted ? `\n（更早的 ${omitted} 条因长度省略）` : '');
     const imageNote = imageRefs.length ? '上述标注“已随本轮消息附带”的图片已作为本轮图片附件传入，请直接查看图片内容回答，不要误判为只有占位文本。\n' : '';
-    const footer = imageNote + '用户提到“上面的消息”“这个话题”等时，指的就是以上内容。无需再用个人身份调用 bytedcli 或 lark-cli 读取飞书历史。\n[/my-agents 飞书话题消息]';
+    const footer = imageNote + '用户提到“上面的消息”“这个话题”等时，指的就是以上内容。无需再用个人身份调用 lark-cli 读取飞书历史。\n[/my-agents 飞书话题消息]';
     return { text: `${header}\n${lines.join('\n')}\n${footer}`, latest, imageRefs };
   }
   return { read };

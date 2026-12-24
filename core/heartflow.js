@@ -1,4 +1,45 @@
 const { normalizeMessage, needsPersonalLogin } = require('./heartflow-feishu');
+// open_id is app-scoped. An existing installation can migrate once if the
+// new user is also the author of an exact, previously recorded message.
+async function bindPersonalIdentity(store, source) {
+  const who = await source.identity();
+  const next = who.user?.open_id;
+  if (!next) throw Error('无法确认当前飞书用户身份');
+  const state = store.snapshot(), old = state.config.selfId;
+  const mismatch = () => Error('飞书应用或用户与原绑定不同，已暂停读取，请核对 lark-cli 当前应用和用户');
+  if (state.source.larkBound) {
+    if (old !== next) throw mismatch();
+    return;
+  }
+  if (old && old !== next) {
+    const own = Object.values(state.messages).filter(m => m.senderId === old && m.senderType === 'user' && !m.deleted)
+      .sort((a,b)=>b.createdAt-a.createdAt).slice(0,3);
+    if (!own.length || !source.messages) throw mismatch();
+    const {messages} = await source.messages(own.map(m=>m.id));
+    const verified = messages.some(m=>m.sender?.id === next && m.sender.sender_type === 'user' && !m.deleted &&
+      own.some(previous=>previous.id === m.message_id && previous.chatId === m.chat_id));
+    if (!verified) throw mismatch();
+  }
+  store.transaction(s=>{
+    if (s.config.selfId !== old) throw mismatch();
+    if (old && old !== next) {
+      for (const m of Object.values(s.messages)) {
+        if (m.senderId === old) m.senderId = next;
+        if (m.mentions) m.mentions = m.mentions.map(id=>id === old ? next : id);
+        for (const mention of m.mentionNames || []) if (mention.id === old) mention.id = next;
+      }
+    }
+    // Page tokens are app/API specific. Restart only unfinished windows.
+    for (const cursor of [s.cursor.discovery?.live,s.cursor.discovery?.history,
+      ...Object.entries(s.cursor).filter(([key])=>key.startsWith('oc_')).map(([,value])=>value)]) {
+      if (cursor?.page) delete cursor.page;
+    }
+    s.config.selfId = next;
+    s.source.reactionRetryAt = 0;
+    s.source.reactionError = '';
+    s.source.larkBound = true;
+  });
+}
 function createHeartflow({store,source,analyze,sessions,dispatch,observe=()=>null,notify=null,notifyResult=null,history=null,now=Date.now}) {
   let polling=false,analyzing=false,dispatching=false,notifying=false,checking=false,timer;
   store.recover();
@@ -13,11 +54,8 @@ function createHeartflow({store,source,analyze,sessions,dispatch,observe=()=>nul
     try{
       const config=store.snapshot().config;
       if(!config.chats.length && config.discoveryMode!=='recent')throw new Error('先选择需要监听的聊天');
-      if (!config.selfId || needsIdentity) {
-        const who = await source.identity();
-        if (!who.user?.open_id) throw new Error('无法确认当前飞书用户身份');
-        if (config.selfId && config.selfId !== who.user.open_id) throw new Error('飞书授权用户与原账号不同，请重新授权原账号');
-        store.configure({selfId:who.user.open_id});
+      if (source.identity || !config.selfId || needsIdentity) {
+        await bindPersonalIdentity(store,source);
         needsIdentity = false;
       }
       const syncErrors=[];

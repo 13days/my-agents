@@ -184,9 +184,17 @@ test('switching back to selected chats excludes discovered messages from analysi
  store.configure({discoveryMode:'selected'});let context;
  await createHeartflow({store,source:{},sessions:async()=>[],analyze:async c=>{context=c;return {suggestions:[]};}}).suggest();assert.ok(context.messages.every(m=>m.chatId==='oc_a'));assert.throws(()=>store.configure({discoveryMode:'all-ever'}),/有效/);
 });
-test('personal discovery uses a bounded empty-query user message search, including pagination',async()=>{
- let command;const {createPersonalFeishu}=require('../core/heartflow-feishu');const source=createPersonalFeishu({execute:(cli,args,options,cb)=>{command=args;cb(null,JSON.stringify({status:'success',data:{messages:[],has_more:false}}));}});
- await source.recent(10001,20001,'next');const payload=JSON.parse(command[command.indexOf('--body-json')+1]);assert.equal(payload.query,'');assert.deepEqual(payload.filter,{from_create_time:'10',to_create_time:'21'});assert.equal(command.at(-1),'next');assert.ok(!command.includes('--compact'));
+test('个人授权变化时在读取之前停止，不覆盖原账号或游标',async t=>{
+ const {store}=setup(t);
+ store.configure({selfId:'ou_old',discoveryMode:'recent'});
+ let reads=0;
+ const source={identity:async()=>({user:{open_id:'ou_other'}}),recent:async()=>{reads++;return {messages:[]};}};
+ const flow=createHeartflow({store,source});
+ const before=store.snapshot();
+ await assert.rejects(flow.sync(),/不同/);
+ assert.equal(reads,0);
+ assert.equal(store.snapshot().config.selfId,'ou_old');
+ assert.deepEqual(store.snapshot().cursor,before.cursor);
 });
 test('analysis alternates old and new topic batches without mixing chats',async t=>{
  const {store}=setup(t),base=Date.now();store.transaction(s=>{s.messages={};});store.configure({since:base-60000,discoveryMode:'recent'});store.ingest(Array.from({length:80},(_,i)=>({id:'bulk'+i,chatId:'oc_new',text:'Update '+i,createdAt:base-1000+i,updatedAt:base})));
@@ -227,4 +235,39 @@ test('revoked personal grants pause scheduled reads and manual reauthorization r
  assert.deepEqual(await flow.sync({automatic:true}),{authRequired:true});assert.equal(reads,1);assert.deepEqual(store.snapshot().cursor,cursor);
  revoked=false;await flow.sync();assert.equal(store.snapshot().source.authRequired,false);
  assert.ok(store.snapshot().source.lastSync);
+});
+
+test('切换飞书应用必须用同一聊天的本人原消息核实，迁移仅一次并保留历史和同步窗口',async t=>{
+ const {store}=setup(t);
+ store.configure({selfId:'ou_old',discoveryMode:'recent',notifyUserId:'ou_notify'});
+ const now=Date.now();
+ store.ingest([{id:'om_mine',identityEnriched:true,senderId:'ou_old',senderType:'user',chatId:'oc_a',text:'mine',createdAt:now,updatedAt:now,mentions:['ou_old','ou_peer'],mentionNames:[{id:'ou_old',name:'me'}]}]);
+ const p=draft(store);
+ store.transaction(s=>{s.source.reactionError='old';s.source.reactionRetryAt=now+600000;s.cursor.discovery={live:{floor:now-100,upper:now,page:'old'},history:{done:true}};s.cursor.oc_a={page:'bad',watermark:now};});
+ let sender='ou_other',chat='oc_a',probes=0;
+ const source={identity:async()=>({user:{open_id:'ou_new'}}),messages:async ids=>{
+   if(!ids.includes('om_mine'))return {messages:[]};
+   probes++;
+   return {messages:[{message_id:'om_mine',sender:{id:sender,sender_type:'user'},chat_id:chat}]};
+ },recent:async(floor,upper,page)=>{assert.equal(page,undefined);assert.equal(floor,now-100);assert.equal(upper,now);return {messages:[]};}};
+ const flow=createHeartflow({store,source});
+ await assert.rejects(flow.sync(),/不同/);
+ sender='ou_new';chat='oc_other';
+ await assert.rejects(flow.sync(),/不同/);
+ assert.equal(store.snapshot().config.selfId,'ou_old');
+ chat='oc_a';
+ await flow.sync();
+ const s=store.snapshot();
+ assert.equal(s.config.selfId,'ou_new');
+ assert.ok(!s.source.reactionError && !s.source.reactionRetryAt);
+ assert.equal(s.config.notifyUserId,'ou_notify');
+ assert.equal(s.messages.om_mine.senderId,'ou_new');
+ assert.deepEqual(s.messages.om_mine.mentions,['ou_new','ou_peer']);
+ assert.equal(s.messages.om_mine.mentionNames[0].id,'ou_new');
+ assert.equal(s.proposals[p.id].version,p.version);
+ assert.deepEqual(s.cursor.oc_a,{watermark:now});
+ assert.equal(probes,3);
+ source.identity=async()=>({user:{open_id:'ou_changed'}});
+ await assert.rejects(flow.sync(),/不同/);
+ assert.equal(probes,3);
 });

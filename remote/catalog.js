@@ -296,9 +296,9 @@ group('feishu', [
 group('wecom',[['status','GET','wecom','企业微信机器人状态'],['configure','PUT','wecom','更新机器人设置','企微配置对象'],['models','GET','wecom/models','查询可用模型','?engine, machineId']]);
 group('assistant', [
   ['status','GET','heartflow','助理已读内容、建议与执行情况','?revision'],
-  ['identity','GET','heartflow/identity','个人飞书授权状态'],['chats','GET','heartflow/chats','搜索关注范围','?q'],
+  ['identity','GET','heartflow/identity','检查助理所在机器的 lark-cli 个人授权，仅返回用户 open_id 和名称'],['chats','GET','heartflow/chats','搜索关注范围','?q'],
   ['sessions','GET','heartflow/sessions','查找建议可续接的会话','?q'],
-  ...[['config','更新助理配置','配置对象'],['sync','增量读取消息'],['analyze','分析待处理消息'],['matters','编辑事项','事项对象'],
+  ...[['config','更新助理配置','配置对象'],['sync','用 lark-cli 个人身份增量读取消息，身份不匹配时暂停'],['analyze','分析待处理消息'],['matters','编辑事项','事项对象'],
     ['drafts','保存草稿','草稿对象'],['organize','合并或拆分建议','proposals, splitIds'],['reconcile','核对投递结果']].map(([n,s,b])=>[n,'POST','heartflow/'+n,s,b]),
   ...[['review','处理建议','action, sessionId?'],['feedback','记录核对反馈','反馈对象'],['learning','调整学习记录','enabled']].map(([n,s,b])=>[n,'POST','heartflow/'+n+'/:id',s,b]),
 ]);
