@@ -143,7 +143,7 @@ const ChatActions = (() => {
     } else lines.push(hasTokens ? rt('缺少单价或计费信息，未估算费用。','Insufficient pricing data for an estimate.','料金情報が不足しているため概算できません。')
       : rt('本轮未记录用量。','No usage recorded for this turn.','このターンの使用量は記録されていません。'));
     info.append(el('div',lines.join('\n')));
-    if (previous) previous.replaceWith(info); else footer.append(info);
+    if (previous) previous.replaceWith(info); else footer.insertBefore(info,footer.querySelector('.ca-actions'));
   }
   function decorate(article, label, message, engine, rt) {
     if (!['user','assistant'].includes(message.role)) return;
@@ -151,7 +151,7 @@ const ChatActions = (() => {
     article.actionMessage = message;
     const actions = el('span', '', 'ca-actions'), copy = names(rt);
     const native = message.role === 'assistant' && ['claude','codex'].includes(engine);
-    const footer = native && engine === 'codex';
+    const footer = native && engine === 'codex' && article.querySelector('.ca-reply-actions');
     const keys = native ? ['quote','fork','ask'] : ['quote'];
     if (footer) keys.unshift('copy');
     for (const key of keys) {
@@ -160,8 +160,7 @@ const ChatActions = (() => {
       labelAction(button,copy);
       actions.append(button);
     }
-    if (footer) { actions.classList.add('ca-reply-actions'); article.append(actions); usage(article,message,rt); }
-    else label.append(actions);
+    (footer || label).append(actions);
   }
   function modal(title, closeLabel) {
     const dialog = el('dialog', '', 'session-dialog ca-dialog');

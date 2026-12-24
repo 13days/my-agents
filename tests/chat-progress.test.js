@@ -1224,3 +1224,73 @@ test('Codex detail context usage works without proxy capture, refreshes and tole
   assert.match(await check(),/最近捕获.*1,100/s);
   assert.deepEqual(errors,[]);
 });
+
+test('Codex completion time moves below the answer once, with usage and controls outside copied text', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,send}=await openLiveTurn(t,'codex');
+  const reply=page.locator('article.assistant'), footer=reply.locator('.ca-reply-actions');
+  const timestamp='2026-12-24T06:14:50.000Z';
+  await send('tool',{id:'cmd',name:'shell',input:{command:'git status'}});
+  await reply.locator('.codex-command').waitFor();
+  assert.equal(await reply.locator('.chat-message-meta time').count(),0);
+  assert.equal(await footer.isVisible(),false);
+  assert.equal(await reply.locator(':scope > .chat-message-label').isVisible(),true);
+  await send('tool_result',{id:'cmd',output:'ok'});
+  await send('text',{text:'最终答复',codexPhase:'final_answer'});
+  await send('done',{timestamp,durationMs:86000,codexUsage:{model:'demo-model',input:1000,cached:600,output:100}});
+  await footer.waitFor();
+  assert.equal(await footer.locator('.chat-message-label time').count(),1);
+  assert.equal(await footer.locator('time').getAttribute('datetime'),timestamp);
+  assert.equal(await reply.locator(':scope > .chat-message-label').count(),0);
+  assert.equal(await reply.locator('.chat-message-body ~ .ca-reply-actions').count(),1);
+  assert.equal(await reply.locator('.codex-work + .chat-message-body').innerText(),'最终答复');
+  assert.match(await reply.locator('.codex-work > summary').innerText(),/工作了 1 分 26 秒/);
+  assert.doesNotMatch(await footer.innerText(),/耗时/);
+  assert.match(await footer.innerText(),/codex.*demo-model.*1,100/is);
+  await footer.locator('summary').tap();
+  await page.evaluate(()=>{lang='en';refreshChatLanguage(chatView);});
+  assert.equal(await footer.locator('time').count(),1);
+  assert.equal(await footer.locator('time').getAttribute('datetime'),timestamp);
+  assert.equal(await footer.locator('.ca-usage[open]').count(),1);
+  await footer.locator('summary').tap();
+  await reply.locator(':scope > .window-expand').click();
+  await page.locator('.expanded-dialog .ca-reply-actions time').waitFor();
+  await page.keyboard.press('Escape');
+  await page.evaluate(()=>{lang='zh';refreshChatLanguage(chatView);});
+  for (const theme of ['orca','paper','light']) {
+    await page.setViewportSize({width:320,height:800});
+    await page.evaluate(name=>{applyTheme(name);applyFontScale(150);},theme);
+    assert.ok(await reply.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    assert.ok(await footer.evaluate(el=>el.getBoundingClientRect().top>=el.parentElement.querySelector('.chat-message-body').getBoundingClientRect().bottom));
+  }
+  await footer.locator('[data-chat-action=quote]').tap();
+  assert.equal(await page.locator('#chat-prompt').inputValue(),'> 最终答复\n\n');
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex history keeps timestamps and status below plain, interrupted, stage and tool-only replies', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  await page.evaluate(()=>{
+    chatView.engine='codex';chatView.sessionId='saved-0';chatView.messages=[];renderChat();
+    const box=document.querySelector('#chat-messages').firstElementChild;
+    const add=(record,engine='codex',mode=true,sourceId)=>{
+      const msg={role:'assistant',timestamp:'2026-12-24T06:14:50Z',text:'正文',durationMs:1200,...record};
+      appendChatMessage(box,msg.role,msg.text,msg,engine,mode,sourceId);
+    };
+    add({});
+    add({interrupted:true},'codex','window');
+    add({},'codex','stage','previous');
+    add({text:'',noResponse:true,tools:[{id:'z',name:'shell',state:'done'}]});
+    add({},'claude');
+    add({role:'user'});
+  });
+  const replies=page.locator('.chat-transcript > .assistant');
+  assert.equal(await replies.locator('.chat-message-body ~ .ca-reply-actions time').count(),4);
+  assert.match(await replies.first().locator('.ca-reply-actions').innerText(),/耗时 1.2秒/);
+  assert.match(await replies.nth(1).locator('.ca-reply-actions').textContent(),/已中断/);
+  assert.equal(await replies.nth(2).locator('[data-chat-action]').count(),0);
+  assert.match(await replies.nth(3).locator('.ca-reply-actions').innerText(),/未生成文字回复/);
+  assert.equal(await replies.nth(3).locator('[data-chat-action]:visible').count(),0);
+  assert.equal(await replies.last().locator(':scope > .chat-message-label time').count(),1);
+  assert.equal(await page.locator('.chat-transcript > .user > .chat-message-label time').count(),1);
+  assert.deepEqual(errors,[]);
+});

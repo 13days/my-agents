@@ -6253,6 +6253,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     article.querySelector('.chat-upstream-retry')?.remove();
     if (timing.isError || timing.error) article.querySelector('.chat-warning')?.remove();
     turn.finished = true; article.classList.remove('is-streaming', 'is-waiting'); article.removeAttribute('aria-busy'); activity.remove();
+    if (node.codexFooter) node.codexFooter.prepend(article.querySelector('.chat-message-label'));
     const trace = article.querySelector('.chat-tool-trace'); if (trace) trace.open = false;
     turn.transcriptText = answer.text; // Status/error notices below are not native assistant text.
     for (const tool of answer.tools) {
@@ -7395,7 +7396,16 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
     if (history && role === 'assistant') globalThis.ChatInsights?.replyTasks(body,timing,chatView,rt);
   };
   article.dataset.messageKey = role + ':' + (timing.relayMessageId || timing.id || timing.messageId || timing.timestamp || timing.tools?.[0]?.id || String(text).slice(0, 120));
-  article.append(label, body); box.append(article);
+  article.append(label, body);
+  if (body.codexTrace) {
+    // The same label is used above the live activity and below the final reply.
+    // Keep it independent of the Markdown and actions, even for tool-only turns.
+    body.codexFooter = document.createElement('footer');
+    body.codexFooter.className = 'ca-reply-actions';
+    article.append(body.codexFooter);
+    if (history) body.codexFooter.append(label);
+  }
+  box.append(article);
   paintChatTiming(body, timing.role === role && timing.text === text ? timing : {role,text,...timing});
   if (history && !sourceId) article.historyRecord = timing;
   if (!sourceId) globalThis.ChatActions?.decorate(article, label, timing, engine, rt);
