@@ -532,10 +532,9 @@ test('browser: the owner reviews the exact original-AI input per request, approv
   await button(dialog,'审核消息').first().click();
   await button(review,'确认交给原 AI').click();
   await dialog.getByText(/最后一行/).waitFor({state:'hidden'});
-  await button(dialog,'拒绝').click();
-  await dialog.getByText('拒绝这条').waitFor({state:'hidden'});
-  assert.deepEqual(requests('decide'),[{id:'member-2',requestId:'r1',accept:true},{id:'member-2',requestId:'r2',accept:false}]);
-  await button(dialog,'撤销').last().click();
+  assert.equal(await button(dialog,'拒绝').count(),0);
+  assert.deepEqual(requests('decide'),[{id:'member-2',requestId:'r1',accept:true}]);
+  await button(dialog.locator('article.collab-entry').filter({hasText:'不可重投'}),'撤销').click();
   await dialog.getByText('不可重投').waitFor({state:'hidden'});
   assert.deepEqual(requests('revoke'),[{id:'member-2'}]);
   await page.keyboard.press('Escape');
@@ -1195,7 +1194,8 @@ test('已加入的协作者可单独开启直发，取消不写入，切换不�
   assert.deepEqual(requests('delivery'),[]);
   await allow.tap();
   await button(dialog,'确认开启直发').tap();
-  await button(dialog,'改为逐条确认').waitFor();
+  await dialog.getByText(/已加入.*直接发送/).waitFor();
+  assert.equal(await button(dialog,'改为逐条确认').count(),0);
   assert.deepEqual(requests('delivery'),[{id:shared.id,machineId,check,directSend:true}]);
   assert.deepEqual(requests('decide'),[]);
   assert.equal(await button(dialog,'审核消息').count(),1);

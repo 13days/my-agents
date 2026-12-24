@@ -509,11 +509,13 @@ test('协作审批在原执行机重启后仍可续接同一目录和会话，�
   const registry = createRegistry({ defaultEngine:'assigned' });
   registry.addNode({ id:'local', host:createLocalHost() });
   registry.register(fakeEngine('assigned', 'assigned', opened));
-  function boot() {
+  const alias = path.join(dir, 'alias');
+  fs.symlinkSync(dir, alias, 'junction');
+  function boot(project) {
     const runs = require('../core/run-store').createRunStore({ dir });
     const manager = createSessionManager({ registry, runStore:runs,
-      history:{ ownerOf:() => null, messages:() => ({ messages:[] }), touch() {} },
-      resolveLocation:({ cwd, workspaceId }) => ({ machineId:'self', node:'local', cwd, workspaceId }),
+      history:{ ownerOf:() => project ? { node:'local', project } : null, messages:() => ({ messages:[] }), touch() {} },
+      resolveLocation:({ cwd, workspaceId }, owner) => ({ machineId:'self', node:'local', cwd:owner?.project || cwd, workspaceId }),
     });
     const sessions = require('../core/collaboration/session').createSessionBridge({
       manager, runs, self:() => 'self', available:() => true, withInput:fn => fn(),
@@ -526,16 +528,24 @@ test('协作审批在原执行机重启后仍可续接同一目录和会话，�
   const target = owner.sessions.bind(id);
   const input = { jobId:run.job.meta.jobId, messageId:'collab-approved', prompt:'second' };
   owner.manager.shutdown();
-  const { manager, sessions } = boot();
+  const { manager, sessions } = boot(alias);
   t.after(() => manager.shutdown());
   assert.equal(sessions.current(target), input.jobId);
   await sessions.submit(target, input, () => {});
   await settle();
   assert.equal(opened.length, 2);
   assert.equal(opened[1].resume, true);
+  assert.equal(opened[1].cwd, dir);
   assert.equal(sessions.accepted(target, input), true);
   assert.notEqual(sessions.current(target), input.jobId);
   assert.deepEqual(sessions.read(target).messages.filter(m => m.role === 'user').map(m => m.text), ['first','second']);
+  manager.shutdown();
+  fs.unlinkSync(alias);
+  fs.mkdirSync(alias);
+  const moved = boot(alias);
+  t.after(() => moved.manager.shutdown());
+  await assert.rejects(moved.sessions.submit(target, { ...input, jobId:moved.sessions.current(target), messageId:'collab-moved' }, () => {}), { delivery:'not_sent' });
+  assert.equal(opened.length, 2);
 });
 
 test('explicit stops, unrelated jobs and ambiguous send errors never launch a replacement', async t => {

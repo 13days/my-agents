@@ -127,7 +127,7 @@ test('一次性邀请、双端核对、只读、重启与撤销；不保存邀�
   assert.equal((await guest.list()).joined.length, 0);
 });
 
-test('写入只进待确认；同消息并发、改文重用、拒绝与重复批准不会重复提交', async t => {
+test('旧授权保留待确认，消息并发、改文重用、取消与重复批准不会重复提交', async t => {
   const f = fixture(t), { id, check } = await f.pair();
   const input = { id, text, messageId }, decision = { id, requestId:messageId, accept:true };
   await assert.rejects(f.guest.send(input));
@@ -145,7 +145,7 @@ test('写入只进待确认；同消息并发、改文重用、拒绝与重复�
   await f.guest.send(input);
   await f.guest.send({ ...input, messageId:'request-2' });
   await f.owner.decide({ ...decision, requestId:'request-2', accept:false });
-  assert.equal((await f.guest.read({ id })).requests.at(-1).state, 'rejected');
+  assert.equal((await f.guest.read({ id })).requests.at(-1).state, 'not_sent');
   assert.equal(f.sent.length, 1);
   assert.deepEqual((await f.owner.list()).hosted[0].requests, []);
 });
@@ -222,7 +222,7 @@ test('可见正文只投影本会话的托管消息，拒绝别名、原生、�
   const row = { id:meta.jobId, sessionId, node:'local', jobMeta:{ ...meta } };
   let available = true, machine = 'A', submission;
   const manager = { get:() => run, busy:() => true, continueInput:async (id, input, authorize, guard) => {
-    authorize({ ...meta }, {}, id, meta.engine); guard(meta); submission = input; return { messageId:input.messageId };
+    await authorize({ ...meta }, {}, id, meta.engine); guard(meta); submission = input; return { messageId:input.messageId };
   } };
   const runs = { byId:() => row, sessionJobs:() => [row.id], uniqueDelivery:() => row, acceptedByJob:() => true };
   const bridge = createSessionBridge({ manager, runs, available:() => available, self:() => machine, withInput:fn => fn() });
@@ -326,7 +326,7 @@ test('切换直发仅作用于新消息，读者无权升级，停止直发使�
   release();
   await assert.rejects(send);
   assert.equal(f.sent.length,0);
-  assert.deepEqual((await f.guest.read({id})).requests.map(r=>r.state),['pending','rejected']);
+  assert.deepEqual((await f.guest.read({id})).requests.map(r=>r.state),['pending','not_sent']);
   const v=fixture(t),view=await v.pair('view');
   assert.throws(()=>v.owner.approve({...view,directSend:true}));
   v.owner.approve(view);
@@ -348,4 +348,17 @@ test('直发丢回执和撤权均不补投，也不复活已撤销成员',async 
   f.sessions.submit=async(target,input,validate)=>{f.owner.revoke({id});validate();};
   await assert.rejects(f.guest.send({id,text,messageId:'request-revoke'}));
   assert.deepEqual(f.owner.list().hosted,[]);
+});
+
+test('直发未投递与人工审核分离，重启和重复请求不会重放',async t=>{
+  const f=fixture(t), {id,check}=await f.pair();
+  f.owner.approve({id,check,directSend:true});
+  let count=0;
+  f.sessions.submit=async()=>{count++;throw Object.assign(Error('private path'),{delivery:'not_sent'});};
+  for (let i=0;i<2;i++) {
+    await assert.rejects(f.guest.send({id,text,messageId}),{status:409,delivery:'not_sent',message:/未投递/});
+    f.restart();
+    assert.equal((await f.guest.read({id})).requests[0].state,'not_sent');
+  }
+  assert.equal(count,1);
 });

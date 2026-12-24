@@ -228,7 +228,7 @@ test('通过 CLI 配置和验证独立 WSS 中继，来宾无需凭据，仅显�
   assert.equal((await guest.collab('leave',{ id })).notified, false);
 });
 
-for (const mode of ['direct','relay']) test(`两套面板的浏览器在原会话内完成邀请、核对、直发、切回逐条审批、查看回复和撤销（${mode}）`,
+for (const mode of ['direct','relay']) test(`两套面板的浏览器在原会话内完成邀请、核对、连续直发、查看回复和撤销（${mode}）`,
   { skip:!process.env.CHAT_WINDOW_CHROME, timeout:90000 }, async t => {
     const relay = mode === 'relay' && await require('./fixtures/collaboration-relay').relayFixture(t);
     const host = await panel(t, relay?.cert), guest = await panel(t, relay?.cert);
@@ -306,16 +306,11 @@ for (const mode of ['direct','relay']) test(`两套面板的浏览器在原会�
     await main.locator('.collab-message.assistant').filter({hasText:'direct turn'}).waitFor();
     assert.equal(await main.locator('.collab-request').count(),0);
     assert.equal(await owner.getByRole('button',{name:'审核消息'}).count(),0);
-    await click(owner,'改为逐条确认');
-    await main.getByRole('button',{name:'提交给主人'}).waitFor();
+    assert.equal(await owner.getByRole('button',{name:'改为逐条确认'}).count(),0);
     const text = '第三轮协作';
     await main.getByLabel('协作消息').fill(text);
-    await click(main, '提交给主人');
-    await click(owner, '审核消息');
-    assert.equal(await owner.locator('.collaboration-review pre').textContent(), `[协作者 访客 · ${check}]\n${text}`);
+    await click(main, '发送');
     const count = () => fs.readFileSync(path.join(host.dir,'inputs'),'utf8').trim().split('\n').length;
-    assert.equal(count(), 2);
-    await click(owner, '确认交给原 AI');
     await main.locator('.collab-message.assistant').filter({ hasText:text }).waitFor();
     assert.equal(count(), 3);
     assert.ok(!fs.existsSync(path.join(guest.dir,'inputs')));

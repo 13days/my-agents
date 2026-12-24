@@ -182,8 +182,8 @@ group('collaboration', [
   ['revoke','POST','collaboration/revoke','撤销本人签发的邀请或成员授权','machineId?, id','owner'],
   ['leave','POST','collaboration/leave','在本机移除协作并尝试通知所有者','id','owner'],
   ['read','GET','collaboration/read','读取已加入会话的授权状态、近期文字和本人发言状态，网页从「共享」打开，在对话主栏显示','?id','owner'],
-  ['send','POST','collaboration/send','按成员授权直接交给原 AI 或待所有者确认。结果未知不要换号重发','id, text（最多 4000 字）, messageId（稳定标识）','owner'],
-  ['decide','POST','collaboration/decide','核对协作者身份和完整输入后逐条批准或拒绝发言，批准后使用原会话权限和模型额度','machineId?, id, requestId, accept: boolean','owner'],
+  ['send','POST','collaboration/send','直发成员的消息直接进入原会话，旧授权可能待审。not_sent 表示未投递，结果未知不要换号重发','id, text（最多 4000 字）, messageId（稳定标识）','owner'],
+  ['decide','POST','collaboration/decide','仅处理待审消息，true 批准，false 取消。直发消息无需处理','machineId?, id, requestId, accept: boolean','owner'],
 ]);
 group('access', [
   ['list','GET','agent-access','列出 Agent 授权及历史接入面板 machineIds','?machineId（配对地址目标）, fresh=1（读取主节点）','owner'],

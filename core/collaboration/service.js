@@ -48,7 +48,9 @@ function exchange(id) {
 function summary({ id, title, role, name, check, state, expiresAt, directSend }) {
   return { id, title, role, name, check, state, expiresAt, directSend:role === 'write' && state === 'active' && directSend === true };
 }
-const brief = ({ id, text, state }) => ({ id, text, state });
+// Older hosts stored both delivery failures and declined requests as rejected.
+const deliveryState = state => state === 'rejected' ? 'not_sent' : state;
+const brief = ({ id, text, state }) => ({ id, text, state:deliveryState(state) });
 
 function createCollaboration({ dir, origin, sessions, now = Date.now, transport = direct.createDirectTransport({ now }), invites = network.invites, relayOptions }) {
   const store = createStore(dir, now);
@@ -129,7 +131,10 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     const hash = crypto.createHash('sha256').update(JSON.stringify(text)).digest('hex');
     const old = member.requests.find(item => item.id === messageId);
     if (old && old.hash !== hash) throw fail(409, '消息标识已用于其他内容');
-    if (old) return { ok:old.state !== 'unknown', state:old.state };
+    if (old) {
+      const state = deliveryState(old.state);
+      return { ok:state !== 'unknown' && state !== 'not_sent', state };
+    }
     if (member.requests.length >= 256) throw fail(429, '已达本次协作发言上限，请重新邀请');
     if (member.requests.filter(unsettled).length >= 4) throw fail(429, '请等待所有者处理之前的消息');
     const jobId = sessions.current(member.target);
@@ -143,8 +148,8 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     if (typeof accept !== 'boolean') throw invalid();
     const member = writable(id), item = member.requests.find(row => row.id === requestId);
     if (!item || item.state !== 'pending') throw fail(409, '此消息不在待确认列表中');
-    if (!accept) { update(member, item, 'rejected'); return { ok:true }; }
-    if (sessions.current(member.target) !== item.jobId) throw fail(409, '原任务已切换，请拒绝后让协作者重新提交', 'not_sent');
+    if (!accept) { update(member, item, 'not_sent'); return { ok:true }; }
+    if (sessions.current(member.target) !== item.jobId) throw fail(409, '原任务已切换，消息未投递，请核对当前会话', 'not_sent');
     update(member, item, 'sending');
     await deliver(member, item, false);
     return { ok:true };
@@ -168,7 +173,7 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     try {
       await sessions.submit(member.target, { prompt, jobId:item.jobId, messageId:item.messageId }, validate);
     } catch (error) {
-      state = error.delivery === 'not_sent' ? 'rejected' : 'unknown';
+      state = error.delivery === 'not_sent' ? 'not_sent' : 'unknown';
     }
     // A concurrent revoke/leave must never be undone by a late delivery receipt.
     if (hosted(id)) {
@@ -176,7 +181,7 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
       update(current, request, state);
     }
     if (state === 'unknown') throw fail(503, '投递结果未知，请核对原会话，不要重发', 'unknown');
-    if (state === 'rejected') throw fail(409, '原会话不可用，消息未投递', 'not_sent');
+    if (state === 'not_sent') throw fail(409, '原会话不可用，消息未投递', 'not_sent');
     return { ok:true, state };
   }
 
@@ -202,6 +207,7 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
       return { state:'active', directSend:member.directSend === true, title:member.title, expiresAt:member.expiresAt, messages, requests, busy };
     } catch (error) {
       if (data?.op === 'send' && error.delivery === 'unknown') return { ok:false, state:'unknown' };
+      if (data?.op === 'send' && error.status === 409 && error.delivery === 'not_sent') return { ok:false, state:'not_sent' };
       if (!error.status) throw error;
       return { status:error.status, error:'协作请求未获准' };
     }
@@ -214,7 +220,7 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
       : await transport.send({ id, key, origin }, data);
     if (result?.error) {
       const status = [400,403,409,410,429].includes(result.status) ? result.status : 502;
-      throw fail(status, status === 429 ? '协作发言已达上限，请联系所有者' : '协作请求被拒绝，请核对权限和原会话');
+      throw fail(status, status === 429 ? '协作发言已达上限，请联系所有者' : '协作连接不可用，请核对权限和原会话');
     }
     if (!result || typeof result !== 'object') throw fail(502, '协作应答无效');
     return result;
@@ -261,8 +267,8 @@ function createCollaboration({ dir, origin, sessions, now = Date.now, transport 
     const peer = joined(id);
     if (!peer || peer.role !== 'write') throw fail(403, '当前协作不能发言');
     const result = await call(peer, { op:'send', ...message(text, messageId) });
-    if (result.ok !== true || !['pending','sending','accepted','rejected'].includes(result.state)) throw fail(502, '提交结果未知，请刷新核对', 'unknown');
-    if (result.state === 'rejected') throw fail(409, '消息已被拒绝', 'not_sent');
+    if (deliveryState(result.state) === 'not_sent') throw fail(409, '消息未投递，请联系分享人检查原会话', 'not_sent');
+    if (result.ok !== true || !['pending','sending','accepted'].includes(result.state)) throw fail(502, '提交结果未知，请刷新核对', 'unknown');
     return { ok:true, state:result.state };
   }
   async function leave({ id }) {

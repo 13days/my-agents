@@ -1,4 +1,6 @@
 'use strict';
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const { visiblePromptText, turnOutcome } = require('../../conversation-state');
 
 function reject() {
@@ -85,10 +87,17 @@ function createSessionBridge({ manager, runs, self, available, withInput }) {
       (row.id === jobId || row.jobMeta.resumedFrom === jobId) && !row.uncertainIds?.includes(messageId) && runs.acceptedByJob(row.id, messageId);
   }
   function submit(target, input, validate) {
-    const authorizeLocation = (location, owner, requested, engine) => {
+    const authorizeLocation = async (location, owner, requested, engine) => {
       validate();
       if (requested !== target.sessionId || engine !== target.engine || location?.node !== 'local' || location.machineId !== self() ||
-          location.handoff || location.cwd !== target.cwd || location.workspaceId !== target.workspaceId) reject();
+          location.handoff || location.workspaceId !== target.workspaceId) reject();
+      // Native transcripts can use a symlink. The grant pins the original
+      // resolved cwd, never re-resolve it through a possibly changed link.
+      if (location.cwd !== target.cwd) {
+        if (typeof location.cwd !== 'string' || !path.isAbsolute(location.cwd) ||
+            await fs.realpath(location.cwd).catch(() => null) !== target.cwd) reject();
+        validate();
+      }
     };
     const beforeSubmit = ({ sessionId, nativeAttached, cwd }) => {
       validate();

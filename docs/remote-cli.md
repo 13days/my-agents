@@ -237,7 +237,7 @@ my-agents remote folders edit --data '{"action":"unfile","sessions":["SESSION_ID
 
 双方分别在**自己的面板**运行 `my-agents remote whoami`，确认是 `owner` 且地址正确。`collaboration` 组的 14 个操作仅限所有者，配对的 `manage` 也不能代办。不要交换远程登录凭证。用 `my-agents remote catalog collaboration` 列出命令，`my-agents remote describe collaboration.invite` 查看参数。
 
-`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，网页批准协作时默认允许直接向原 AI 发指令。CLI 批准时显式指定 `--direct-send true` 才开启直发，省略保留逐条确认。只为可信成员开启直发，对方会使用你的工具权限和模型额度。网页从「对话 → 共享 → …」打开「分享」窗口，可选择会话、生成链接、申请加入和管理成员。「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
+`invite` 必须指定权限。`--role view` 对应面板默认的「只读」，`--role write` 对应「协作」，网页批准协作后可直接向原 AI 发指令。需要停止共享时撤销成员即可。CLI 批准时显式指定 `--direct-send true` 才开启直发，省略保留逐条确认。只为可信成员开启直发，对方会使用你的工具权限和模型额度。网页从「对话 → 共享 → …」打开「分享」窗口，可选择会话、生成链接、申请加入和管理成员。「连接设置」里的连接方式、地址和对方的本机面板端口分别对应 `--mode`、`--origin` 和 `--guest-port`。
 
 **跨机分享**可以从同集群任一完整成员的所有者面板发起。先运行 `my-agents remote collaboration list`。本机地址和中继状态见 `origin`、`relay`，其他执行机见 `hosts[]`。对照会话的执行机选择 `machineId`。若 `unavailable:true`，先检查直连和两端版本，记录暂缺不表示已撤销。
 
@@ -296,7 +296,7 @@ my-agents remote collaboration revoke --machine-id MACHINE_ID --id ID
 my-agents remote collaboration leave --id ID
 ```
 
-一次性分享链接 10 分钟有效，申请另有 10 分钟核对期，批准后有效 7 天。不要将链接或旧码写入命令历史、日志或聊天机器人。申请回执未知时先用 `list` 核实，不要自动重试。`list` 中的 `hosted[].directSend` 及访客最新的 `read` 表示直发状态。切换只影响新消息，旧待审项仍用 `decide` 处理。只读成员不能开启直发。`send` 按执行机授权直送原 AI 或返回待审状态（最多 4000 字，`messageId` 为 8–100 位字母、数字、下划线或短横线）。`decide` 的 `REQUEST_ID` 取自 `list` 的 `hosted[].requests[].id`，`--accept false` 表示拒绝。实际投递时，原 AI 收到 `[协作者 名字 · 核对码]` 加换行和正文，沿用主人的工具权限、额度和既有上下文。结果未知先核对原会话和 `read`，不要换号补投。`leave` 返回 `notified:false` 时仅已在本机离开，需通知主人撤销。见[共享范围和限制](user-guide.md#和另一个-my-agents-用户协作同一条会话)。
+一次性分享链接 10 分钟有效，申请另有 10 分钟核对期，批准后有效 7 天。不要将链接或旧码写入命令历史、日志或聊天机器人。申请回执未知时先用 `list` 核实，不要自动重试。`list` 中的 `hosted[].directSend` 及访客最新的 `read` 表示直发状态。切换只影响新消息，旧待审项仍用 `decide` 处理。只读成员不能开启直发。`send` 按执行机授权直送原 AI 或返回待审状态（最多 4000 字，`messageId` 为 8–100 位字母、数字、下划线或短横线）。`decide` 的 `REQUEST_ID` 取自 `list` 的 `hosted[].requests[].id`，`--accept false` 只用于取消旧待审消息。明确未投递及旧版的 `rejected` 统一返回 `not_sent`，原消息 ID 不会再次执行。实际投递时，原 AI 收到 `[协作者 名字 · 核对码]` 加换行和正文，沿用主人的工具权限、额度和既有上下文。结果未知先核对原会话和 `read`，不要换号补投。`leave` 返回 `notified:false` 时仅已在本机离开，需通知主人撤销。见[共享范围和限制](user-guide.md#和另一个-my-agents-用户协作同一条会话)。
 
 ## 权限与扩展
 

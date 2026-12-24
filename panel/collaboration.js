@@ -43,7 +43,8 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
     pending:tr('待主人确认', 'Awaiting owner review', 'オーナーの確認待ち'),
     sending:tr('正在交给原 AI', 'Sending to the original AI', '元の AI に送信中'),
     accepted:tr('已交给原 AI', 'Sent to the original AI', '元の AI に送信済み'),
-    rejected:tr('已拒绝', 'Rejected', '拒否済み'),
+    rejected:tr('未投递', 'Not sent', '未送信'),
+    not_sent:tr('未投递', 'Not sent', '未送信'),
     unknown:unknown(),
   })[state];
   function node(tag, cls, text) {
@@ -1006,13 +1007,12 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       member.append(actions);
     }
     if (m.state !== 'active' || m.role !== 'write') return card;
-    if (validCheck(m.check)) {
-      const direct = m.directSend === true;
-      const label = direct ? tr('改为逐条确认','Review each message','個別承認に変更') : tr('允许直发','Allow direct sending','直接送信を許可');
-      person.lastChild.append(' · ',direct ? tr('直接发送','Direct','直接送信') : tr('逐条确认','Review required','個別承認'));
-      const change = () => post(v,'delivery',{...onHost(m.machineId),id:m.id,check:m.check,directSend:!direct});
+    if (m.directSend === true) {
+      person.lastChild.append(' · ',tr('直接发送','Direct','直接送信'));
+    } else if (validCheck(m.check)) {
+      const label = tr('允许直发','Allow direct sending','直接送信を許可');
+      const change = () => post(v,'delivery',{...onHost(m.machineId),id:m.id,check:m.check,directSend:true});
       const toggle = button(label, () => {
-        if (direct) return change();
         const cancel = button(tr('取消','Cancel','キャンセル'),()=>{details.remove();toggle.hidden=false;toggle.focus();});
         const details = group('collab-request',note(directWarning()),group('collab-row',cancel,
           button(tr('确认开启直发','Enable direct sending','直接送信を有効にする'),change,'primary')));
@@ -1031,9 +1031,7 @@ function createCollaboration({ api, tr, session, currentSession, sessionRows, ne
       const row = group('collab-request',note(requestName(request.state)),preview);
       if (request.state === 'pending' && validCheck(m.check)) {
         preview.className = 'collab-excerpt';
-        row.append(group('collab-row',
-          button(tr('审核消息', 'Review message', '内容を確認'), () => review(v,m,request,row), 'primary'),
-          button(tr('拒绝', 'Reject', '拒否'), () => post(v,'decide',{...onHost(m.machineId),id:m.id,requestId:request.id,accept:false}))));
+        row.append(button(tr('审核消息', 'Review message', '内容を確認'), () => review(v,m,request,row), 'primary'));
       }
       card.append(row);
     }
