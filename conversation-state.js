@@ -203,7 +203,7 @@
   function messageText(text, images) {
     if (!images?.length) return text;
     // Only strip the CLI-generated attachment prefix when its image is also rendered.
-    return String(text || '').replace(/^(?:\s*<image name="?(\[Image #(\d+)\])"? path="[^"\n]+">\s*<\/image>\s*(?:\1)?[ \t]*)+/i, prefix => {
+    return String(text || '').replace(/^(?:\s*<image name="?(\[Image #(\d+)\])"? path="[^"\n]+">\s*<\/image>(?:[ \t]*\1)?[ \t]*(?:\r?\n)?)+/i, prefix => {
       const ids = [...prefix.matchAll(/<image name="?\[Image #(\d+)\]/gi)];
       return ids.every(match => +match[1] > 0 && +match[1] <= images.length) ? '' : prefix;
     });

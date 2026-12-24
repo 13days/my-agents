@@ -1110,3 +1110,71 @@ test('terminal background results leave the footer, pending and unconfirmed comm
   assert.equal(await page.locator('.chat-message-body ~ .reply-commands').count(),0);
   assert.deepEqual(errors,[]);
 });
+
+test('Codex composer keeps the pasted image at the caret through editing, reload and actual submission', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  const start=()=>page.evaluate(()=>{chatView.engine='codex';renderChat();});
+  await start();
+  const input=page.locator('#chat-prompt'), thumbs=page.locator('#chat-attachments img');
+  async function paste(at,color) {
+    await input.evaluate(async(el,{at,color})=>{
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=1;
+      const g=canvas.getContext('2d');g.fillStyle=color;g.fillRect(0,0,1,1);
+      const dt=new DataTransfer();
+      dt.items.add(new File([await new Promise(resolve=>canvas.toBlob(resolve))],'screen.png',{type:'image/png'}));
+      el.focus(); el.setSelectionRange(at,at);
+      el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt}));
+    },{at,color});
+    await page.waitForFunction(()=>!chatView.readingImages);
+  }
+  await input.fill('原图，修改后。');
+  await paste(6,'red');
+  assert.equal(await input.inputValue(),'原图，修改后 [图片 #1] 。');
+  await paste(2,'blue');
+  assert.equal(await input.inputValue(),'原图 [图片 #2] ，修改后 [图片 #1] 。');
+  assert.equal(await thumbs.count(),2);
+  await page.evaluate(()=>chatView.autoDraft.capture());
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.evaluate(async()=>{await initialEngineLoad;startChatDraft();});
+  await start();
+  assert.equal(await thumbs.count(),2);
+  const blue=await thumbs.nth(1).getAttribute('src');
+  assert.equal(await page.locator('.chat-image-marks mark').count(),2);
+  assert.ok(await input.evaluate(el=>{
+    const marks=el.parentElement.querySelector('.chat-image-marks');
+    return marks.clientHeight===el.clientHeight && marks.clientWidth===el.clientWidth;
+  }));
+  await input.evaluate(el=>el.setSelectionRange(10,10));
+  await input.press('Backspace');
+  assert.equal(await thumbs.count(),2);
+  assert.equal(await page.locator('.chat-image-marks mark').count(),1);
+  await page.locator('#chat-attachments .chat-image-ref').nth(1).click();
+  assert.equal(await page.locator('.chat-image-marks mark').count(),2);
+  await page.locator('#chat-attachments button[aria-label^="移除图片"]').first().click();
+  assert.equal(await input.inputValue(),'原图 [图片 #1] ，修改后 。');
+  assert.equal(await thumbs.first().getAttribute('src'),blue);
+  const posted=page.waitForRequest(r=>r.method()==='POST' && new URL(r.url()).pathname==='/api/chat');
+  await page.route('**/api/chat',r=>r.fulfill({status:400,json:{error:'fixture'}}));
+  await page.locator('#chat-send').click();
+  const data=(await posted).postDataJSON();
+  assert.equal(data.prompt,'原图 [Image #1] ，修改后 。');
+  assert.deepEqual(data.images,[{data:blue.split(',')[1],mimeType:'image/png'}]);
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex reply footer uses turn data, never thread totals, and keeps internals out of the reply', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,send}=await openLiveTurn(t,'codex');
+  await send('text',{text:'完成<oai-mem-citation>internal</oai-mem-citation>',codexPhase:'final_answer'});
+  const footer=page.locator('.assistant .ca-reply-actions');
+  await send('done',{usage:{input_tokens:9999999},codexUsage:{model:'gpt-6.3-astra',tier:'fast',input:12300,cached:10000,output:200,reasoning:100,estimateUsd:0.0608}});
+  await footer.waitFor();
+  assert.match(await footer.innerText(),/gpt-6.3-astra.*12,500.*\$0.0608/is);
+  assert.equal(await page.locator('.assistant .chat-message-body').innerText(),'完成');
+  await footer.locator('summary').tap();
+  assert.match(await footer.innerText(),/缓存.*10,000/s);
+  assert.doesNotMatch(await footer.innerText(),/9,999,999|internal/);
+  await page.setViewportSize({width:320,height:700});
+  await page.evaluate(()=>{applyFontScale(150);applyTheme('paper');});
+  assert.ok(await footer.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.deepEqual(errors,[]);
+});

@@ -32,6 +32,8 @@ test('hide only the native attachment prefix when matching images are present',(
  const descriptor='<image name="[Image #1]" path="/tmp/test.png">\n</image>[Image #1] ';
  assert.equal(state.messageText(descriptor+'line 1\nline 2',[{}]),'line 1\nline 2');
  assert.equal(state.messageText(descriptor+'question',[]),descriptor+'question');
+ const cli='<image name=[Image #1] path="/tmp/test.png">\n</image>\n';
+ assert.equal(state.messageText(cli+'[Image #1] starts here',[{}]),'[Image #1] starts here');
  assert.equal(state.messageText('sample code\n'+descriptor,[{}]),'sample code\n'+descriptor);
 });
 

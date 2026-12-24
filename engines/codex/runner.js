@@ -142,7 +142,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     const done = (code, signal, spawnError) => {
       if (closed) return; closed = true;
       if (buffer.trim()) line(buffer.trim());
-      if (timer) { clearInterval(timer); observe(threadId); }
+      if (timer) { clearInterval(timer); observe(threadId); entry.codexUsage = observe.usage(); }
       for (const file of files) fs.rm(file, { force: true }, () => {});
       child = null;
       // Only an explicit rejection for this exact thread, before any turn activity,
@@ -167,7 +167,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     const entry = queue.current;
     error = explainCodexError(error);
     if (error) emit('error', { error });
-    emit('done', { ...(!error && !interrupted && deliveryMetadata(entry?.replyText)), sessionId: threadId, cost: null, turns: 1, usage: entry?.usage || null, isError: !!error, error, interrupted, ...(interrupted && stopped && { stopped: true }) });
+    emit('done', { ...(!error && !interrupted && deliveryMetadata(entry?.replyText)), sessionId: threadId, ...(entry?.codexUsage && {codexUsage:entry.codexUsage}), cost: null, turns: 1, usage: entry?.usage || null, isError: !!error, error, interrupted, ...(interrupted && stopped && { stopped: true }) });
     queue.finish();
   };
   const queue = createTurnQueue({

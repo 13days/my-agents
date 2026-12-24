@@ -98,6 +98,82 @@
     return { save, read, remove, version, checkpoint, pending:()=>new Map(memory), recover, volatile: id => memory.has(id) };
   }
 
+  // Keep the native textarea (IME, selections and saved drafts). Image numbers
+  // are scoped to this draft's attachment array and follow thumbnail order.
+  const imageMarker = /\[(图片|Image|画像) #([1-9]\d?)\]/g;
+  function imagePrompt(text,count) {
+    return text.replace(imageMarker,(token,label,n)=>+n<=count ? '[Image #'+n+']' : token);
+  }
+  function imageReferences(input,view,rt) {
+    const doc=input.ownerDocument;
+    const mirror=doc.createElement('div');
+    mirror.className='chat-image-marks';
+    mirror.setAttribute('aria-hidden','true');
+    input.before(mirror);
+    const label=n=>'['+rt('图片','Image','画像')+' #'+n+']';
+    const scroll=()=>{mirror.scrollTop=input.scrollTop;};
+    input.addEventListener('scroll',scroll);
+    let lastText,lastCount;
+    function paint() {
+      const count=view.attachments.length;
+      if (lastCount===count && lastText===input.value) return;
+      lastCount=count; lastText=input.value;
+      mirror.replaceChildren();
+      mirror.hidden=!count;
+      if (!count) return;
+      let at=0;
+      for (const match of lastText.matchAll(imageMarker)) {
+        if (+match[2]>count) continue;
+        const mark=doc.createElement('mark');
+        mark.textContent=match[0];
+        mirror.append(lastText.slice(at,match.index),mark);
+        at=match.index+match[0].length;
+      }
+      mirror.append(lastText.slice(at)+'\u200b');
+      scroll();
+    }
+    function anchor() {
+      return {text:input.value,start:input.selectionStart,end:input.selectionEnd};
+    }
+    function insert(numbers,position=anchor()) {
+      if (!numbers.length) return;
+      let {text,start,end}=position;
+      // Encoding may finish after the user has typed more. Never overwrite
+      // those edits or use the caret of a different conversation.
+      const changed=text!==input.value;
+      if (changed) {
+        if (!input.value.startsWith(text.slice(0,start))) start=input.selectionStart;
+        end=start;
+      }
+      const before=input.value.slice(0,start),after=input.value.slice(end);
+      const refs=(/\S$/.test(before)?' ':'')+numbers.map(label).join(' ')+(/^\s/.test(after)?'':' ');
+      input.setRangeText(refs,start,end,changed?'preserve':'end');
+      input.dispatchEvent(new doc.defaultView.Event('input',{bubbles:true}));
+    }
+    function remove(number) {
+      for (const m of [...input.value.matchAll(imageMarker)].reverse()) {
+        const n=+m[2];
+        if (n<number || n>view.attachments.length) continue;
+        const end=m.index+m[0].length;
+        if (n===number) input.setRangeText('',m.index,end+Number(input.value[end]===' '),'preserve');
+        else input.setRangeText('['+m[1]+' #'+(n-1)+']',m.index,end,'preserve');
+      }
+    }
+    input.addEventListener('beforeinput',event=>{
+      if (!event.cancelable || event.isComposing || input.selectionStart!==input.selectionEnd ||
+          !['deleteContentBackward','deleteContentForward'].includes(event.inputType)) return;
+      const at=input.selectionStart-(event.inputType==='deleteContentBackward'?1:0);
+      for (const m of input.value.matchAll(imageMarker)) {
+        if (+m[2]>view.attachments.length || at<m.index || at>=m.index+m[0].length) continue;
+        event.preventDefault();
+        input.setRangeText('',m.index,m.index+m[0].length,'start');
+        input.dispatchEvent(new doc.defaultView.Event('input',{bubbles:true}));
+        break;
+      }
+    });
+    return {label,paint,insert,remove,anchor};
+  }
+
   function bind(cache, view, refresh, warn) {
     let id = view.sessionId, input, timer, warned = false, revision = 0, disposed = false;
     let snapshot = cache.read(id), version = cache.version(id);
@@ -185,7 +261,7 @@
     }
     return { mount, capture, sync, take, rekey, dispose, checkpoint };
   }
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { store, bind }; return; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { store, bind, imagePrompt }; return; }
   if (root.frameElement?.matches('iframe.split-frame') && root.parent.ChatDrafts) {
     root.ChatDrafts = root.parent.ChatDrafts;
     return;
@@ -240,5 +316,5 @@
       if (token) console.warn('Unable to recover the previous temporary draft backup');
     }
   }
-  root.ChatDrafts = { ready:recover(), backup, bind: (...args) => bind(cache, ...args), remove: cache.remove, checkpoint:cache.checkpoint };
+  root.ChatDrafts = { imageReferences, imagePrompt, ready:recover(), backup, bind: (...args) => bind(cache, ...args), remove: cache.remove, checkpoint:cache.checkpoint };
 })(globalThis);

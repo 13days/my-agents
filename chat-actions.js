@@ -108,6 +108,43 @@ const ChatActions = (() => {
     if (tag === 'button') node.type = 'button';
     return node;
   }
+  function usage(article,message,rt) {
+    const footer=article.querySelector('.ca-reply-actions'), data=message.codexUsage;
+    if (!footer || !data) return;
+    const previous=footer.querySelector('.ca-usage');
+    const {input,cached,output,reasoning,estimateUsd,model,tier}=data;
+    const count=n=>n.toLocaleString('en-US');
+    const hasTokens=Number.isSafeInteger(input) && Number.isSafeInteger(output);
+    const parts=[];
+    const name=model==='multiple' ? rt('多个模型','Multiple models','複数モデル') : model;
+    if (name) parts.push(name);
+    if (hasTokens) parts.push(count(input+output)+' tokens');
+    if (!parts.length) return;
+    if (Number.isFinite(estimateUsd)) {
+      const price=estimateUsd>0 && estimateUsd<.0001 ? '< $0.0001' : '$'+estimateUsd.toFixed(estimateUsd<1?4:2);
+      parts.push(rt('API 估算','API estimate','API 概算')+' '+price);
+    }
+    const info=el('details','','ca-usage');
+    info.open=!!previous?.open;
+    const title=el('summary');
+    for (const part of parts) title.append(el('span',part));
+    info.append(title);
+    const lines=[];
+    if (name) lines.push((data.reported ? rt('本轮模型','Reported model','使用モデル') : rt('本轮设置模型','Configured model','設定モデル'))+' '+name);
+    if (hasTokens) {
+      lines.push(rt('输入','Input','入力')+' '+count(input)+' · '+rt('其中缓存命中','of which cached','うちキャッシュ')+' '+count(cached??0));
+      lines.push(rt('输出','Output','出力')+' '+count(output)+(reasoning?' · '+rt('其中推理','of which reasoning','うち推論')+' '+count(reasoning):''));
+    }
+    if (Number.isFinite(estimateUsd)) {
+      const mode=tier==='fast'?'Fast':'Standard';
+      lines.push(rt('按 '+mode+' 公开 API 单价逐次估算，仅供参考，实际费用以账单为准。',
+        'Estimated per request at published '+mode+' API rates. Actual charges may differ.',
+        mode+' の公開 API 料金に基づくリクエスト別の概算です。実際の請求額とは異なる場合があります。'));
+    } else lines.push(hasTokens ? rt('缺少单价或计费信息，未估算费用。','Insufficient pricing data for an estimate.','料金情報が不足しているため概算できません。')
+      : rt('本轮未记录用量。','No usage recorded for this turn.','このターンの使用量は記録されていません。'));
+    info.append(el('div',lines.join('\n')));
+    if (previous) previous.replaceWith(info); else footer.append(info);
+  }
   function decorate(article, label, message, engine, rt) {
     if (!['user','assistant'].includes(message.role)) return;
     if (!message.text && !message.messageId) return;
@@ -123,7 +160,7 @@ const ChatActions = (() => {
       labelAction(button,copy);
       actions.append(button);
     }
-    if (footer) { actions.classList.add('ca-reply-actions'); article.append(actions); }
+    if (footer) { actions.classList.add('ca-reply-actions'); article.append(actions); usage(article,message,rt); }
     else label.append(actions);
   }
   function modal(title, closeLabel) {
@@ -322,7 +359,7 @@ const ChatActions = (() => {
     input.form.requestSubmit();
     return true;
   }
-  return { mount, decorate, sendSideQuestion, quote, scan, locate, fork, insert, paths, scanStages };
+  return { mount, decorate, usage, sendSideQuestion, quote, scan, locate, fork, insert, paths, scanStages };
 })();
 if (typeof module === 'object' && module.exports) module.exports = ChatActions;
 else globalThis.ChatActions = ChatActions;

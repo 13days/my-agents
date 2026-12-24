@@ -20,8 +20,9 @@ const fs = require('fs');
 const { updateJsonLines } = require('../../core/incremental-jsonl');
 const { replyTasks } = require('../../conversation-state');
 const { createActivities, commandFields } = require('./activities');
-const skip = codexSkipFor(new Set(['event_msg','world_state','response_item']), {
-  event_msg: new Set(['task_started','item_completed','task_complete','turn_aborted']),
+const { createTurnUsage } = require('./turn-usage');
+const skip = codexSkipFor(new Set(['event_msg','world_state','response_item','turn_context','token_usage_record']), {
+  event_msg: new Set(['task_started','item_completed','task_complete','turn_aborted','thread_settings_applied','token_count']),
   response_item: new Set(['agent_message','function_call','function_call_output']),
 });
 
@@ -65,7 +66,8 @@ function observeTurn(threadId, transcriptPath, emit) {
       }
     }
   }
-  return (id, expectedTurn) => {
+  const meter = createTurnUsage({resumed:!!threadId});
+  const observe = (id, expectedTurn) => {
     if (ended || !id || (threadId && id !== threadId)) return;
     try {
       file ||= transcriptPath(id);
@@ -80,8 +82,13 @@ function observeTurn(threadId, transcriptPath, emit) {
           if (active && active !== p.turn_id) { ended = true; return; }
           if (expectedTurn && p.turn_id !== expectedTurn) return;
           active = p.turn_id;
+          meter.read(row.type,p);
         }
+        // Settings can precede task_started on resume. Never import usage from
+        // a previous turn or synthesize a new activity row for accounting.
+        if (row.type === 'event_msg' && p.type === 'thread_settings_applied') meter.read(row.type,p);
         if (!active || (p.turn_id && p.turn_id !== active)) return;
+        if (row.type === 'turn_context' || row.type === 'token_usage_record' || p.type === 'token_count') meter.read(row.type,p);
         if (row.type === 'response_item') rememberCommand(p);
         if (row.type === 'event_msg' && ['task_complete','turn_aborted'].includes(p.type)) ended = true;
         else activity(row.type,p,row.timestamp);
@@ -89,6 +96,8 @@ function observeTurn(threadId, transcriptPath, emit) {
       if (!cursor) ended = true;
     } catch { ended = true; }
   };
+  observe.usage = meter.snapshot;
+  return observe;
 }
 
 module.exports = { codexSkipFor, observeTurn };

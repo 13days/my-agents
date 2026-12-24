@@ -321,6 +321,8 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 
 在「电脑与 AI 账号 → AI 账号」选择 Claude Code 或 Codex，打开「账号与模型」。独立终端配置在「本机终端」，本机代理请求统计在「账号用量」，对应 CLI 命令为 `remote accounts usage --engine claude` 或 `--engine codex`。共享账号列表按备用顺序排列，展开一行可检查连接、查看凭证状态或编辑账号。「调整备用顺序」中的每次移动会同步到已连接的电脑。每行的「模型与推理强度」只保存到该账号。两项独立继承「新对话默认设置」。用 CLI 可通过 `remote accounts claude` 或 `remote accounts codex` 查看同一份列表。对应的 `claude-route` 和 `codex-route` 接受 `mode`、`selected` 和按账号 ID 排列的 `order`。只传 `order` 即可单独调整备用顺序。
 
+Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮用量记录（`reported=true`），缺少时取配置模型。不同请求的模型不同时标为 `multiple`。`input` 包含 `cached`，`output` 包含 `reasoning`，总量只加输入和输出。`estimateUsd` 表示按请求长度和 `tier` 估算的美元 API 费用，缺少用量、可用单价或计费信息时可以省略。工作报告单独使用用户设置的参考价。
+
 读取会话消息时，`messages[].tools[]` 的 `model` 和 `modelSource` 对应该次调用。`response` 表示模型响应中报告的名称，`route` 表示匹配该调用 ID 的上游请求模型，`settings` 表示该轮客户端请求的模型。来源无法确定时可以没有这两个字段。
 
 用管理凭证设置 Codex 或 Claude Code 的偏好。下面的命令分别查询模型、给一个账号设置首选、设置 Codex 默认推理强度和查询引擎默认值。

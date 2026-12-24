@@ -1,4 +1,5 @@
 const ChatTasks = require('../../conversation-state').replyTasks;
+const { createTurnUsage } = require('./turn-usage');
 const { createActivities } = require('./activities');
 const { toolModel } = require('../../core/tool-model');
 const fs = require('fs');
@@ -54,8 +55,8 @@ const SKIP_MESSAGES = codexSkipFor(
   { event_msg: new Set(['task_started', 'task_complete', 'thread_settings_applied']) },
 );
 const SKIP_HISTORY = codexSkipFor(
-  new Set(['session_meta', 'turn_context', 'event_msg', 'response_item','world_state']),
-  { event_msg: new Set(['task_started', 'task_complete', 'thread_settings_applied','item_completed']) },
+  new Set(['session_meta', 'turn_context', 'event_msg', 'response_item','world_state','token_usage_record']),
+  { event_msg: new Set(['task_started', 'task_complete', 'thread_settings_applied','item_completed','token_count','turn_aborted']) },
 );
 const SKIP_STATS = codexSkipFor(
   new Set(['turn_context', 'event_msg']),
@@ -149,7 +150,7 @@ function createCodexSessions({ home } = {}) {
       const msg = { role: 'assistant', text: '', tools: [] }; out.push(msg); return msg;
     }
     const activity = createActivities(tasks,task => (assistant().subtasks ||= []).push(task));
-    return { out, tasks, assistant, activity, tools:new Map(), project:'', explicitDuration:new WeakSet() };
+    return { out, tasks, assistant, activity, usage:createTurnUsage(), tools:new Map(), project:'', explicitDuration:new WeakSet() };
   }
   function messages(id, options) {
     const fp = pathFor(id);
@@ -163,7 +164,18 @@ function createCodexSessions({ home } = {}) {
       if (kind === 'turn_context') state.turnModel = p.model;
       if (typeof model === 'string' && model) state.transcriptModel = { model, at: messageTimestamp(ts), source: 'settings' };
       const timestamp = messageTimestamp(ts || p.timestamp);
+      state.usage.read(kind,p);
       state.activity(kind,p,timestamp);
+      if (kind === 'event_msg' && p.type === 'task_started') {
+        state.hasPrompt = false;
+        state.explicitTurn = true;
+      }
+      const end = kind === 'event_msg' && ['task_complete','turn_aborted'].includes(p.type);
+      if (state.hasPrompt && (end || kind === 'token_usage_record' || (kind === 'event_msg' && p.type === 'token_count'))) {
+        const last = out.at(-1), usage = state.usage.snapshot();
+        if (last?.role === 'assistant' && usage) last.codexUsage = usage;
+      }
+      if (end) state.hasPrompt = state.explicitTurn = false;
       if (kind === 'event_msg' && p.type === 'task_complete') {
         const last = out.at(-1);
         if (last?.role === 'assistant') {
@@ -175,13 +187,19 @@ function createCodexSessions({ home } = {}) {
       if (p.type === 'message' && p.role === 'user') {
         state.tasks.codex(p.content, timestamp);
         const text = codexUserText(p.content), images = codexImages(p.content);
-        if (text || images.length) out.push({ role: 'user', text, images, ...(timestamp ? { timestamp } : {}) });
+        if (text || images.length) {
+          if (!state.explicitTurn) state.usage.reset();
+          state.hasPrompt = true;
+          out.push({ role: 'user', text, images, ...(timestamp ? { timestamp } : {}) });
+        }
       } else if (p.type === 'message' && p.role === 'assistant') {
         const text = codexAssistantText(p.content);
         if (!text) return;
         // Keep the transcript and fork digest intact. The panel only needs
         // UTF-16 offsets and tool positions, not a second copy of every item.
         const msg = assistant();
+        const usage = state.usage.snapshot();
+        if (usage) msg.codexUsage = usage;
         if (msg.text) msg.text += '\n\n';
         (msg.codexMessages ||= []).push({ start:msg.text.length, toolsBefore:msg.tools.length, phase:codexPhase(p) });
         msg.text += text;

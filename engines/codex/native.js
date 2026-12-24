@@ -136,7 +136,8 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
         if (error) publish(entry, 'error', { error });
         const last = turn.items?.at(-1);
         const finalText = turn.status === 'completed' && last?.type === 'agentMessage' && (!last.phase || last.phase === 'final_answer') ? last.text : '';
-        publish(entry, 'done', { ...deliveryMetadata(finalText), sessionId, isError: !!error, error, interrupted: turn.status === 'interrupted', ...(turn.status === 'interrupted' ? { terminalInterrupted: true } : {}) });
+        const codexUsage = entry.observe?.usage();
+        publish(entry, 'done', { ...deliveryMetadata(finalText), ...(codexUsage && {codexUsage}), sessionId, isError: !!error, error, interrupted: turn.status === 'interrupted', ...(turn.status === 'interrupted' ? { terminalInterrupted: true } : {}) });
         entries.delete(entry.id);
       }
     }

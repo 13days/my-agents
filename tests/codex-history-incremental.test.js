@@ -167,3 +167,49 @@ test('the Codex process completion updates a yielded exec_command once without a
   assert.equal(answer.tools[0].task.detail,'success');
   assert.equal(answer.subtasks?.length||0,0);
 });
+
+test('Codex meters each request once, prices long context per request and isolates turns without extra messages', t=>{
+  const {file,id,sessions}=fixture(t);
+  const event=(type,p={})=>record('event_msg',{type,...p});
+  const ctx=model=>record('turn_context',{model});
+  const reply=record('response_item',{type:'message',role:'assistant',content:[{type:'output_text',text:'ok'}]});
+  const usage=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,output_tokens:output,reasoning_output_tokens:0});
+  const tokens=(...args)=>event('token_count',{info:{total_token_usage:usage(...args)}});
+  const settings=event('thread_settings_applied',{thread_settings:{service_tier:'priority',model:'gpt-6.3-astra'}});
+  fs.writeFileSync(file,[settings,event('task_started'),ctx('gpt-6.3-astra'),user('a'),reply,tokens(272000,100000,1000),
+    tokens(272000,100000,1000),tokens(545000,300000,2000),event('task_complete'),''].join('\n'));
+  const first=sessions.messages(id).messages;
+  assert.equal(first.length,2);
+  const u=first[1].codexUsage;
+  assert.equal(u.model,'gpt-6.3-astra');
+  assert.equal(u.tier,'fast');
+  assert.deepEqual([u.input,u.cached,u.output],[545000,300000,2000]);
+  assert.ok(Math.abs(u.estimateUsd-((172000*16+100000*0.8+1000*80)+(73000*32+200000*1.6+1000*120))/1e6)<1e-8);
+  fs.appendFileSync(file,[event('task_started'),ctx('unknown'),user('b'),tokens(545000,300000,2000),reply,tokens(545060,300010,2010),event('task_complete'),''].join('\n'));
+  const second=sessions.messages(id,{limit:1}).messages[0].codexUsage;
+  assert.deepEqual([second.model,second.input,second.cached,second.output],['unknown',60,10,10]);
+  assert.equal(second.estimateUsd,undefined);
+  assert.deepEqual(sessions.messages(id,{before:2}).messages,first);
+});
+
+test('Codex turn records include pre-prompt compaction once and supersede thread snapshots in history and live observation', t=>{
+  const {file,id,sessions}=fixture(t);
+  const {observeTurn}=require('../engines/codex/rollout');
+  fs.writeFileSync(file,'');
+  const watch=observeTurn(id,()=>file,()=>{});
+  const usage=n=>({input_tokens:n,cached_input_tokens:0,output_tokens:1});
+  const model='gpt-6.3-astra';
+  const first=record('token_usage_record',{turn_id:'a',model,usage:usage(6),turn_token_usage:usage(6)});
+  const last=record('token_usage_record',{turn_id:'a',model,usage:usage(9),turn_token_usage:{...usage(15),output_tokens:2}});
+  fs.appendFileSync(file,[record('event_msg',{type:'task_started',turn_id:'a'}),first,
+    record('event_msg',{type:'token_count',info:{total_token_usage:usage(12345),last_token_usage:usage(6)}}),
+    user('a'),record('response_item',{type:'message',role:'assistant',content:[{type:'output_text',text:'final'}]}),
+    last,last,record('token_usage_record',{turn_id:'old',model:'wrong',usage:usage(90),turn_token_usage:usage(90)}),
+    record('event_msg',{type:'task_complete',turn_id:'a'}),''].join('\n'));
+  watch(id);
+  const data=sessions.messages(id).messages.at(-1).codexUsage;
+  assert.equal(data?.model,model);
+  assert.deepEqual([data.input,data.output],[15,2]);
+  assert.equal(data.estimateUsd,0.0002);
+  assert.deepEqual(watch.usage(),data);
+});

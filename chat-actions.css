@@ -9,15 +9,26 @@
 .ca-reply-actions button { min-height:1.8rem; font-size:.75rem; }
 .ca-reply-actions [data-chat-action=copy] { min-width:1.8rem; font-size:.9rem; }
 .ca-reply-actions .svg-icon { width:1em; height:1em; }
+.ca-reply-actions { max-width:100%; }
+.ca-usage { min-width:0; max-width:100%; font-size:.75rem; font-variant-numeric:tabular-nums; }
+.ca-usage summary { display:flex; align-items:center; gap:.2em .7em; flex-wrap:wrap; padding:.3em .5em; border-radius:6px; cursor:pointer; overflow-wrap:anywhere; }
+.ca-usage summary::-webkit-details-marker { display:none; }
+.ca-usage summary span + span::before { content:"·"; margin-inline-end:.7em; }
+.ca-usage summary::after { content:""; width:.4em; height:.4em; border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(45deg); margin-bottom:.25em; }
+.ca-usage[open] summary::after { transform:rotate(225deg); margin-bottom:0; }
+.ca-usage summary:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); }
+.ca-usage[open] { flex-basis:100%; }
+.ca-usage > div { white-space:pre-line; overflow-wrap:anywhere; border-inline-start:2px solid var(--border); padding:.2em .8em; margin:.35em .5em; line-height:1.75; }
+@media (any-pointer:coarse) { .ca-usage summary { min-height:44px; } }
 .ca-reply-actions button.copied { color:var(--green); }
 @media (hover:hover) and (pointer:fine) {
-  .assistant:has(~ .assistant):not(:hover,:focus-within) > .ca-reply-actions { opacity:0; pointer-events:none; }
+  .assistant:has(~ .assistant):not(:hover,:focus-within) > .ca-reply-actions > button { opacity:0; pointer-events:none; }
 }
 @media (any-pointer:coarse), (max-width:700px) {
   .ca-actions.ca-reply-actions button { min-width:44px; min-height:44px; }
 }
 @media (any-pointer:coarse) {
-  .assistant:has(~ .assistant):not(:hover,:focus-within) > .ca-reply-actions { opacity:1; pointer-events:auto; }
+  .assistant:has(~ .assistant):not(:hover,:focus-within) > .ca-reply-actions > button { opacity:1; pointer-events:auto; }
 }
 .ca-dialog { width:min(490px,calc(100vw - 28px)); max-height:88dvh; overflow:auto; }
 .ca-dialog header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:16px; }
