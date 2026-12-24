@@ -67,7 +67,8 @@ function createConversationSearch({
       return { group, stages, tags, tagTokens, tagLower, primaryPlace, titleClean, titleLower, stageHaystacks };
     });
     const taskEntries = tasks.map(t => {
-      const sid = t.sessionId || t.conversationId || t.requestedId;
+      // A draft with an explicit empty requestedId has no session to open.
+      const sid = t.sessionId || (t.requestedId ?? t.conversationId);
       const s = byId.get(sid);
       const cwd = t.jobMeta?.worktree?.repository || t.jobMeta?.cwd || t.cwd;
       // An excluded session root must not reappear under a job's temporary checkout.

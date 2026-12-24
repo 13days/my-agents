@@ -390,3 +390,20 @@ test('project list supports long directories, filters, keyboard and localized na
   assert.deepEqual(writes,[]);
   assert.deepEqual(errors,[]);
 });
+
+test('preparing task lookup uses the requested session, never a stale conversation ID', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launchLibrary(t,[],[
+    {id:'queued',prompt:'正在准备的任务',state:'preparing',requestedId:'tools',conversationId:'root'},
+    {id:'draft',prompt:'无归属的草稿',state:'preparing',requestedId:'',conversationId:'root'},
+  ]);
+  await page.keyboard.press('Control+k');
+  const finder=page.locator('.conversation-finder[open]');
+  await finder.getByRole('button',{name:'任务',exact:true}).click();
+  const option=finder.getByRole('option').filter({hasText:'正在准备的任务'});
+  await option.waitFor();
+  assert.match(await option.innerText(),/tools/);
+  await finder.locator('input').fill('排查构建');
+  await page.waitForFunction(()=>!document.querySelector('#finder-list')?.innerText.includes('正在准备的任务'));
+  assert.doesNotMatch(await finder.innerText(),/无归属的草稿/);
+  assert.deepEqual(errors,[]);
+});

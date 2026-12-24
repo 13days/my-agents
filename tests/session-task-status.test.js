@@ -458,3 +458,26 @@ test('an unavailable executor is not a completion and a viewed live result survi
   assert.deepEqual(values,['running','idle','idle']);
   assert.deepEqual(errors,[]);
 });
+
+test('a preparation can show a spinner without creating a fresh unread result', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launchPanel(t,{initialRunning:[]});
+  const states=await page.evaluate(()=>{
+    stopRoutePoll();
+    state.current='sess-c';
+    const row=document.querySelector('#list [data-sid="sess-a"]');
+    function sample(running=[],preparing=[]) {
+      const sources=[{id:'mac',running,preparing,requests:[]}];
+      applyActivity(sources);syncSessionTaskStates(sources,Date.now());paintSessionActivity(row);
+      return [row.classList.contains('session-running'),row.classList.contains('session-completed')];
+    }
+    sample(['sess-a']);sample();markSessionViewed('sess-a');
+    const before=sample(), preparing=sample([],['sess-a']), cancelled=sample();
+    sample([],['sess-b']);sample(['sess-b']);
+    const afterOther=sample();
+    sample([],['sess-a']);sample(['sess-a']);
+    const genuine=sample();
+    return [before,preparing,cancelled,afterOther,genuine];
+  });
+  assert.deepEqual(states,[[false,false],[true,false],[false,false],[false,false],[false,true]]);
+  assert.deepEqual(errors,[]);
+});

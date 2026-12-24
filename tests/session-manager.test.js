@@ -801,3 +801,56 @@ test('steerQueued binds the queued input to its live managed Codex job and activ
     assert.equal(calls.length,nativeAttached?0:2);
   }
 });
+
+test('new drafts get independent identities even with a previous failure and another draft still preparing',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'isolated-drafts-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const store=require('../core/run-store').createRunStore({dir});
+  const old=store.begin({requestedId:'viewed-session',conversationId:'viewed-session'},{messageId:'old-message'});
+  store.update(old.id,{state:'failed'});
+  const {registry}=setup();
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const manager=createSessionManager({registry,runStore:store,history:{touch(){}},ensureNode:()=>gate});
+  t.after(()=>manager.shutdown());
+  const one=manager.start({prompt:'one',cwd:dir});
+  const two=manager.start({prompt:'two',cwd:dir});
+  const ids=manager.preparing().map(item=>item.conversationId);
+  const active=manager.running({sessionIds:true});
+  assert.equal(manager.running().length,2);
+  release();
+  const opened=await Promise.all([one,two]);
+  await settle();
+  assert.equal(new Set([...ids,'viewed-session']).size,3);
+  assert.deepEqual(active,[]);
+  assert.deepEqual(opened.map(item=>item.run.job.meta.conversationId),ids);
+  assert.equal(manager.get('viewed-session'),null);
+});
+
+test('legacy shared conversation IDs cannot light up or cancel the wrong preparation after restart',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'stale-alias-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {createRunStore}=require('../core/run-store');
+  const store=createRunStore({dir});
+  const old=store.begin({requestedId:'viewed-session',conversationId:'viewed-session'},{messageId:'old-message'});
+  store.update(old.id,{state:'failed'});
+  const other=store.begin({requestedId:'',conversationId:'viewed-session'},{messageId:'other-message'});
+  store.update(other.id,{state:'completed',sessionId:'existing-thread'});
+  let release;
+  const {registry}=setup();
+  const manager=createSessionManager({registry,runStore:createRunStore({dir}),history:{ownerOf:()=>null,messages:()=>({messages:[]}),touch(){}},
+    ensureNode:()=>new Promise(r=>{release=r;})});
+  t.after(()=>manager.shutdown());
+  const pending=manager.start({sessionId:'existing-thread',prompt:'resume',cwd:dir});
+  await settle();
+  const active=manager.running({sessionIds:true});
+  const stopped=manager.stop('viewed-session');
+  release();
+  const result=await Promise.allSettled([pending]);
+  assert.deepEqual(active,[]);
+  assert.equal(stopped,false);
+  assert.equal(result[0].status,'fulfilled');
+  assert.deepEqual(manager.running({sessionIds:true}),['existing-thread']);
+  await settle();
+  assert.deepEqual(manager.running({sessionIds:true}),[]);
+});

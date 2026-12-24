@@ -1989,13 +1989,14 @@ const sessionDirectory = require('./core/session-directory').createSessionDirect
 });
 // Execution connection IDs cannot be opened as conversations.
 function runningSessionIds() {
-  return [...new Set([...manager.running(), ...executionRuntime.running({ sessionIds: true })])];
+  return [...new Set([...manager.running({ sessionIds: true }), ...executionRuntime.running({ sessionIds: true })])];
 }
 // Read execution state without waiting for transcript indexing or task history.
 function localActivity() {
   const rows = [...accountRouter.sessions().items, ...codexProxy.sessions(), ...subscriptionProxy.sessions(), ...codexBridge.sessions()];
   const requests = [...new Set(rows.filter(row => row.running).map(row => row.id || row.sessionId).filter(Boolean))];
-  return { running: runningSessionIds(), requests, executors: executionRuntime.activity() };
+  const preparing = manager.preparing().map(item => item.requestedId).filter(Boolean);
+  return { running: runningSessionIds(), ...(preparing.length && { preparing }), requests, executors: executionRuntime.activity() };
 }
 async function stopDetachedTurn(sessionId, input) {
   if (await executionRuntime.stopDetached(sessionId, input)) return true;
@@ -2015,7 +2016,8 @@ async function clusterActivity() {
     try {
       if (clusterNetwork?.peer(id)) {
         const data = await clusterNetwork.call(id, 'panel.activity', {}, { timeout: 1500 });
-        if (Array.isArray(data?.running) && Array.isArray(data.requests)) return { id, running:data.running, requests:data.requests, ...(Array.isArray(data.executors) && { executors:data.executors }) };
+        if (Array.isArray(data?.running) && Array.isArray(data.requests)) return { id, running:data.running, requests:data.requests,
+          ...(Array.isArray(data.preparing) && { preparing:data.preparing }), ...(Array.isArray(data.executors) && { executors:data.executors }) };
       }
     } catch { /* A missed sample is distinct from an idle executor. */ }
     return { id, unavailable:true };

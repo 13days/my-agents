@@ -128,16 +128,17 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       if (owner) throw Object.assign(httpError(409, `此会话正在「${owner.label || owner.id}」面板上运行，请在该面板继续，或等本轮结束`), { code: 'OWNED_ELSEWHERE', ownerPanel: owner.id });
     }
     if (input.sessionId && [...preparations.values()].some(item => item.requestedId && resolveId(item.requestedId) === resolveId(input.sessionId))) throw httpError(409, '这条会话已有连接正在启动，请稍后继续');
-    const conversationId = runStore?.find(input.sessionId)?.conversationId || (typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? input.sessionId : crypto.randomUUID());
+    const requestedId = typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? input.sessionId : '';
+    const conversationId = requestedId ? runStore?.find(requestedId)?.conversationId || requestedId : crypto.randomUUID();
     const record = runStore?.begin({
       ...(agentRequest && { agentRequest }),
       ...(input.parentRunId && { parentRunId: input.parentRunId }),
       ...(input.kind && { kind: input.kind }),
       ...(input.blocksParentCompletion !== undefined && { blocksParentCompletion: input.blocksParentCompletion }),
-      conversationId, requestedId: input.sessionId || '', engine: input.engine || registry.defaultId(), node: input.node || 'local',
+      conversationId, requestedId, engine: input.engine || registry.defaultId(), node: input.node || 'local',
     }, turn);
     const preparingId = record?.id || crypto.randomUUID();
-    const preparation = { execution, id: preparingId, conversationId, resumeFrom, requestedId: input.sessionId, draftId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
+    const preparation = { execution, id: preparingId, conversationId, resumeFrom, requestedId, draftId, state: 'preparing', messageId: turn.messageId, controller: new AbortController() };
     preparations.set(preparingId, preparation);
     try {
       prepared?.(record);
@@ -151,7 +152,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     finally { preparations.delete(preparingId); }
   }
   async function startActual(input, turn, record, preparation, { resumeFrom, authorizeLocation, beforeSubmit, nativeHandoff }) {
-    const requested = typeof input.sessionId === 'string' && SESSION_ID.test(input.sessionId) ? resolveId(input.sessionId) : '';
+    const requested = resolveId(preparation.requestedId);
     // Keep ownership unless an explicit switch or an offline handoff selects a new execution.
     const { execution } = preparation;
     // This internal option is supplied only by the authenticated direct peer,
@@ -551,7 +552,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
 
   function stop(id, { jobId, messageId, nativeAttached } = {}) {
     const preparing = [...preparations.values()].find(item =>
-      (item.id === id || item.conversationId === id || item.requestedId === id || (messageId && item.draftId && item.draftId === id)) && (!jobId || item.id === jobId || (messageId && item.resumeFrom === jobId)) && (!messageId || item.messageId === messageId));
+      (item.id === id || (item.requestedId && item.requestedId === id) ||
+       (item.conversationId === id && (!item.requestedId || resolveId(item.requestedId) === resolveId(id))) ||
+       (messageId && item.draftId && item.draftId === id)) &&
+      (!jobId || item.id === jobId || (messageId && item.resumeFrom === jobId)) && (!messageId || item.messageId === messageId));
     if (preparing) { preparing.state = 'cancelling'; preparing.controller.abort(); return true; }
     const run = current(id);
     if (!live(run) || run.stopped) return false;
@@ -658,7 +662,14 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     tasks: () => runStore?.list() || [...preparations.values()],
     preparing: () => [...preparations.values()].map(({ controller, execution, ...row }) => row),
     liveSessions: () => { const ids = new Set(); for (const run of runs.values()) if (live(run) && !run.stopped && run.session && (run.session.currentId || run.session.pendingCount || run.session.busy)) { ids.add(run.id); if (run.requestedId) ids.add(run.requestedId); } for (const item of preparations.values()) { if (item.requestedId) ids.add(item.requestedId); } return [...ids]; },
-    running: () => [...preparations.values()].map(item => item.conversationId).concat([...runs.values()].filter(run => live(run) && (run.stopping || run.session.currentId || run.session.pendingCount || run.session.busy)).map(run => run.id)),
+    running({ sessionIds = false } = {}) {
+      // Preparations block shutdown, but cannot confirm a turn on any session.
+      const ids = sessionIds ? [] : [...preparations.values()].map(item => item.requestedId || item.id);
+      for (const run of runs.values()) {
+        if (live(run) && (run.stopping || run.session.currentId || run.session.pendingCount || run.session.busy)) ids.push(run.id);
+      }
+      return ids;
+    },
     shutdown() { clearInterval(stallTimer); for (const item of preparations.values()) item.controller.abort(); for (const run of runs.values()) if (live(run)) { try { run.session.stop(); } catch (e) { log.warn?.(e.message); } } },
   };
 }

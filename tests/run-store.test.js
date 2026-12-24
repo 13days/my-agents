@@ -146,3 +146,21 @@ test('incremental tail reads and empty polls do not rescan the file after cold i
   assert.deepEqual(journal.read(1999), []);
   assert.equal(journal.read()[0].seq, 1);
 });
+
+test('empty lookup never matches a failed preparation, and an exact session beats an unrelated logical alias',t=>{
+  const dir=fixture(t);
+  let tick=0;
+  const store=createRunStore({dir,now:()=>++tick});
+  const original=store.begin({requestedId:'old-session',conversationId:'old-session'},{messageId:'old-message'});
+  store.update(original.id,{state:'failed'});
+  for(const key of [undefined,null,'','  ']) assert.equal(store.find(key)?.id,undefined);
+  const unrelated=store.begin({requestedId:'',conversationId:'old-session'},{messageId:'new-message'});
+  store.update(unrelated.id,{state:'completed',sessionId:'new-session'});
+  const restored=createRunStore({dir});
+  assert.equal(restored.find('old-session').id,original.id);
+  assert.equal(restored.find('new-session').id,unrelated.id);
+  assert.equal(restored.find(unrelated.id).id,unrelated.id);
+  const next=restored.begin({requestedId:'new-session',conversationId:'old-session'},{messageId:'next-message'});
+  restored.update(next.id,{sessionId:'new-session',state:'completed'});
+  assert.equal(restored.find('old-session').id,original.id);
+});

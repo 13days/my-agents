@@ -4533,7 +4533,9 @@ function applyActivity(sources, now = Date.now()) {
   for (const id of activitySources.keys()) if (!members.has(id)) activitySources.delete(id);
   for (const source of sources) {
     if (source.unavailable) continue;
-    activitySources.set(source.id, { at:now, executors:source.executors || [], ids:new Set([...source.running, ...source.requests]) });
+    // Opening an existing session may show a spinner. Preparation alone
+    // never enters the persisted running -> completed transition below.
+    activitySources.set(source.id, { at:now, executors:source.executors || [], ids:new Set([...source.running, ...source.requests, ...(source.preparing || [])]) });
   }
 }
 function sessionActive(ids, machine, fallback, now = Date.now()) {

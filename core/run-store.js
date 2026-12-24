@@ -337,7 +337,21 @@ function createRunStore({ dir, now = Date.now }) {
     sessionJobs: id => [...(sessionIndex.get(id) || [])],
     acceptedByJob: (jobId, messageId) => !!records.get(jobId)?.messageIds?.includes(messageId),
     hasMessage: id => messageIndex.has(id),
-    find: id => records.get(id) || [...records.values()].reverse().filter(row => [row.id, row.sessionId, row.conversationId].includes(id)).sort((a,b) => b.createdAt - a.createdAt)[0],
+    find(id) {
+      // A draft has no session ID. Missing fields on a pending or failed
+      // record must never turn that lookup into a conversation match.
+      if (typeof id !== 'string' || !id.trim()) return;
+      if (records.has(id)) return records.get(id);
+      let direct, alias;
+      for (const row of records.values()) {
+        // Older drafts could inherit another session's logical ID. Prefer
+        // the actual session / explicit request over that incidental match.
+        if (row.sessionId === id || (row.conversationId === id && row.requestedId === id)) {
+          if (!direct || row.createdAt >= direct.createdAt) direct = row;
+        } else if (row.conversationId === id && (!alias || row.createdAt >= alias.createdAt)) alias = row;
+      }
+      return direct || alias;
+    },
     list: () => [...records.values()].sort((a,b) => b.createdAt - a.createdAt).map(({ input, ...row }) => ({ ...row, prompt: input?.prompt || '' })),
     recover() { for (const row of records.values()) if (!TERMINAL.has(row.state)) { const reason = '服务重启，执行结果待核对；未自动重新执行'; update(row.id, { state: 'unknown', reason }); journal(row.id).append('warning', { kind: 'recovery', warning: reason }); journal(row.id).append('end', { state: 'unknown' }); } },
     prune({ maxAgeMs = 14 * 24 * 60 * 60 * 1000, maxRuns = 500, maxBytes = 64 * 1024 * 1024, protectedIds = new Set(), executor = false } = {}) {

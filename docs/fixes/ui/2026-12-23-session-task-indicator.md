@@ -59,3 +59,7 @@ node --test tests/chat-progress.test.js
 npm run test:package
 git diff --check
 ```
+
+### 2026-12-24 · 同样的绿点来自执行机错误的准备状态
+
+旧回归只模拟了目录、浏览器存储和轮询顺序，未覆盖执行机在准备阶段直接报错会话 ID。本次确认旧版把无关对话的准备过程报成已读会话的运行状态，详见[执行记录查找和会话活动隔离](../execution/2026-12-24-session-preparation-identity.md)。
