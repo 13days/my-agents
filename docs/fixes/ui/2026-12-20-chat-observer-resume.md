@@ -35,3 +35,9 @@ node --test tests/chat-{progress,delivery,navigation-cache,stop,history-follow,d
 [页面](../../../index.html)只在新 turn 到达时交接进度。已输出的文字和工具保留，无内容时静态提示随补充消息一起回复。[样式](../../../panel.css)仅让实际开始的回复显示动画。接收 input 不代表开始，保留旧 ID 的工具和终态关联，不推断任务结束，不因无输出取消或重发。回滚页面与样式会恢复多处动画，不涉及数据迁移。
 
 [手机回归](../../../tests/chat-progress.test.js)修前预期一个动态指示，实际三个。修后覆盖排队、连续插入、旧错误迟到、回放与已有的切页恢复。配置 Chrome 和 Playwright 后运行 `node --test --test-concurrency=3 tests/chat-*.test.js tests/{turn-queue,claude-cli,claude-native-session,panel-theme,panel-language,split-workspace}.test.js`，221 项通过，打包检查通过。未在实体手机或生产会话中重放用户指令。
+
+### 2026-12-24 · 移动端进度回归区分原文更新和浏览器绘制
+
+在[答复用量](2026-12-24-codex-reply-usage.md)的末次 184 项复测中，183 项通过。Claude 延迟完成测试在新一轮启动后，立即读取前一轮的 innerText 时得到空串。单独连续三次通过。事件游标只能确认进度处理，不能证明采用 content-visibility 的行已完成布局。未证实有消息丢失。
+
+[浏览器回归](../../../tests/chat-progress.test.js)现在先直接检查对应位置正文的 textContent，再用已有 visibleText 等待该行显示并检查相同答案。保留对活动行数量、排序、正在输出和延迟结束的同步断言。调整后，该用例、连续插话、图片占位和本轮用量共四项通过，无跳过。只改测试，未改运行逻辑。

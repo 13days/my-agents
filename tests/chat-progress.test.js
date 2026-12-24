@@ -576,7 +576,10 @@ test('mobile: only the confirmed output turn animates across queue, insertion an
   });
   await page.waitForFunction(()=>chatView.run?.lastSeq===11);
   assert.equal(await replies.last().locator('.chat-activity-dots:visible').count(),1);
-  assert.match(await replies.nth(1).innerText(),/combined answer/);
+  // The turn cursor covers the DOM update, not layout of content-visibility:auto rows.
+  const combined='.chat-transcript > .assistant:nth-child(2 of .assistant) .chat-message-body';
+  assert.match(await page.locator(combined).textContent(),/combined answer/);
+  assert.match(await visibleText(page,combined),/combined answer/);
   await page.evaluate(()=>pushData('done',{messageId:'later'},12));
   await page.waitForFunction(()=>chatView.run?.lastSeq===12);
   assert.equal(await dots.count(),0);
