@@ -4825,7 +4825,10 @@ let clusterNetwork = null;
 const {createClaudeLogins,createCodexLogins}=require('./core/login-profiles');
 const claudeLogin = createClaudeLogins({dir:process.env.CLAUDE_CONFIG_DIR || CLAUDE_DIR});
 const codexLogins = createCodexLogins({home:CODEX_HOME,readDefault:readCodexAuth});
-if (!HISTORY_WORKER) accountPool = require('./core/account-pool').createAccountPool({ harness:{port:PROXY_PORT,panelPort:PORT,transport:proxyProcess}, subscriptionBridge: { port: PORT, token: bridgeToken }, claude: claudeLogin, accounts: accountRouter, dir: DATA_DIR, secret: clusterConfig?.token || auth.token, fallbackSecret: auth.token,
+if (!HISTORY_WORKER) accountPool = require('./core/account-pool').createAccountPool({ harness:{
+  port:PROXY_PORT, panelPort:PORT, transport:proxyProcess,
+  claudeDir:process.env.CLAUDE_CONFIG_DIR || CLAUDE_DIR, codexHome:CODEX_HOME,
+}, subscriptionBridge: { port: PORT, token: bridgeToken }, claude: claudeLogin, accounts: accountRouter, dir: DATA_DIR, secret: clusterConfig?.token || auth.token, fallbackSecret: auth.token,
   identity: () => ({ id: machineId(), label: clusterConfig?.members?.find(item => item.id === machineId())?.label || '本机' }),
   codex: { read: readCodexAuth, readAll:codexLogins.readAll, updated:codexLogins.updated, catalog: () => ({ token: codexRelayToken, modes: ['chatgpt', 'api-key'].filter(mode => codexCredentials(readCodexAuth(), mode)) }) },
   peers: () => (clusterNetwork?.connected() || []).filter(id => !clusterConfig.members.find(item => item.id === id)?.witness).map(id => ({ id, label: clusterConfig.members.find(item => item.id === id)?.label || id, peer: clusterNetwork.peer(id) })),

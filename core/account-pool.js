@@ -16,7 +16,7 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
   const catalog = () => ({ claude: accounts.sharedCatalog(), codex: codex.catalog() });
   const capability = () => harness ? {...catalog(), harness:harness.catalog()} : catalog();
   async function configureHarness(engine, id, input) {
-    if (!harness) throw Error('Harness 未启用');
+    if (!harness) throw Error('代理发现未启用');
     await harness.configure(engine, id, input);
     install();
   }
@@ -152,11 +152,16 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
   }
   function claudeStatus() {
     const status = accounts.status();
-    const list = [...status.accounts.filter(row => !row.managed), ...Object.values(vault.claudeAccounts()).filter(row => !row.deleted).map(row => {
+    const list = [...status.accounts.filter(row => !row.managed && !row.harness), ...Object.values(vault.claudeAccounts()).filter(row => !row.deleted).map(row => {
       const auth = vault.credential(row.id, row.auth);
       return { id:row.id, name:row.name, origin:row.origin, enabled:row.enabled, mode:'subscription', managed:true, available:claudeCredentials.available(auth,now()), renewable:!!auth.claudeAiOauth.refreshToken, expiresAt:auth.claudeAiOauth.expiresAt ? new Date(auth.claudeAiOauth.expiresAt).toISOString() : '' };
     })];
-    for (const row of harness?.accounts('claude') || []) if (!row.enabled) list.push(row);
+    // A native config can change between proxy refreshes. Use its current
+    // membership and authorization, retaining health only on active routes.
+    const active = new Map(status.accounts.filter(row=>row.harness).map(row=>[row.id,row]));
+    for (const row of harness?.accounts('claude') || []) {
+      list.push(row.enabled ? {...active.get(row.id),...row} : row);
+    }
     return { ...status, mode:status.mode==='manual'&&!status.selected&&status.accounts.length ? 'failover' : status.mode, accounts: sortByOrder(list.map(row => ({...row, ...accountPreferences('claude',row)})), status.order) };
   }
   function importClaude(auth, name) { vault.importClaude(auth || claude.read(), { name, explicit:true }); install(); return claudeStatus(); }

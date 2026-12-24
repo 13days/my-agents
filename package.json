@@ -96,6 +96,7 @@
     "mermaid-ui.js",
     "vendor/mermaid/",
     "vendor/qr.js",
+    "vendor/smol-toml.cjs",
     "mac-runtime.js",
     "panel.css",
     "panel-wallpaper.js",

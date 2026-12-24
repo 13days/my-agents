@@ -44,7 +44,7 @@ async function node(t, id) {
   const options = {dir, accounts: createRouter({dir, port:new URL(proxy).port}), secret: 'cluster-test',
     identity: () => ({ id, label: id }), codex: { read: () => null, catalog: () => ({}) },
     peers: () => peers, relayClient: peer => ({ url: () => peer.proxy }),
-    harness: {port:new URL(proxy).port, home, env} };
+    harness: {port:new URL(proxy).port, home, env, claudeDir:dir, codexHome:dir} };
   pool = createAccountPool(options);
   const config = path.join(home, 'cordis.patch.yml'), creds = path.join(home, '.credentials.yaml');
   const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value), {mode: 0o600});
@@ -55,7 +55,11 @@ async function node(t, id) {
   function login(value) { write(creds, {refs:{LOCAL_TEST_KEY:value}}); }
   const connect = other => peers.push({ id:other.id, peer: { proxy:other.proxy, call:async (op, data) =>
     op === 'accounts.key' ? other.pool.exchangeKey() : other.pool.exchangeWire(data) } });
-  return {id, pool, dir, env, peers, connect, proxy, configure, provider, login, options, config, creds, state, calls};
+  const settings=path.join(dir,'settings.json'), toml=path.join(dir,'config.toml');
+  const claude=(env, extra={})=>write(settings,{env,...extra});
+  const codex=text=>fs.writeFileSync(toml,text,{mode:0o600});
+  return {id, pool, dir, env, peers, connect, proxy, configure, provider, login, options, config, creds, state, calls,
+    settings, toml, claude, codex, origin};
 }
 async function enable(n, engine='codex') {
   await n.pool.refresh();
@@ -238,6 +242,9 @@ test('pool UI distinguishes local discovery, active source and peer-only access'
   const row=props=>context.poolAccountRow({id:'one',name:'Example',harness:true,...props},0,{accounts:[]},'claude');
   const discovered=row({localProvider:true});
   assert.match(discovered,/验证并接入/);
+  assert.match(row({configSource:'claude'}),/来自 Claude Code/);
+  assert.match(row({configSource:'codex'}),/来自 Codex/);
+  assert.match(row({configSource:'deepseek'}),/来自 DeepSeek Harness/);
   assert.doesNotMatch(discovered,/data-engine-action="(edit|login|models|remove|rename)"/);
   assert.match(row({localProvider:true,enabled:true,localEnabled:true}),/停用本机来源/);
   const peer=row({enabled:true,sourceLabels:['Laptop','Desktop']});
@@ -301,4 +308,257 @@ test('an available Harness route affects only the selected Claude session, even 
   await n.pool.refresh();
   assert.ok(router.clientEnv(session)?.ANTHROPIC_BASE_URL);
   assert.equal(router.clientEnv('unrelated'),null);
+});
+
+test('Claude settings are read-only, distinguish auth schemes and never leak client credentials or inherit an unrelated environment',async t=>{
+  const n=await node(t,'a');
+  n.env.ANTHROPIC_AUTH_TOKEN='unrelated';
+  const config={ANTHROPIC_BASE_URL:n.origin+'/tenant/',ANTHROPIC_DEFAULT_OPUS_MODEL:'alpha',ANTHROPIC_API_KEY:'local-key'};
+  n.claude(config,{model:'opus'});
+  const original=fs.readFileSync(n.settings,'utf8');
+  await n.pool.refresh();
+  const [found]=n.pool.claudeStatus().accounts;
+  assert.equal(found?.configSource,'claude');
+  assert.equal(found.enabled,false);
+  assert.equal(found.providerModel,'alpha');
+  assert.deepEqual(n.calls,[]);
+  await n.pool.configureHarness('claude',found.id,{enabled:true});
+  assert.equal(n.calls[0].url,'/tenant/v1/messages');
+  assert.equal(n.calls[0].headers['x-api-key'],'local-key');
+  assert.equal(n.calls[0].headers.authorization,undefined);
+  assert.equal(n.calls[0].body.model,'alpha');
+  assert.equal(fs.readFileSync(n.settings,'utf8'),original);
+  assert.equal(n.pool.codexStatus().accounts[0].enabled,false);
+  assert.doesNotMatch(JSON.stringify([n.pool.claudeStatus(),n.pool.exchange()]),/local-key|unrelated/);
+  n.claude({...config,ANTHROPIC_BASE_URL:n.origin+'/tenant/v1',ANTHROPIC_AUTH_TOKEN:'new-token',ANTHROPIC_MODEL:'beta'});
+  await n.pool.refresh();
+  assert.equal(n.pool.claudeStatus().accounts[0].enabled,false);
+  await n.pool.configureHarness('claude',found.id,{enabled:true});
+  assert.equal(n.calls.at(-1).url,'/tenant/v1/messages');
+  assert.equal(n.calls.at(-1).headers.authorization,'Bearer new-token');
+  assert.equal(n.calls.at(-1).headers['x-api-key'],undefined);
+  assert.equal(n.calls.at(-1).body.model,'beta');
+  assert.doesNotMatch(fs.readFileSync(path.join(n.dir,'panel-harness-providers.json'),'utf8'),/new-token|local-key/);
+});
+
+test('Codex TOML profiles, provider tables and inline provider names survive discovery, credential rotation and cross-node routing',async t=>{
+  const n=await node(t,'origin'),worker=await node(t,'worker');
+  const config=(ref='GATEWAY_KEY')=>`profile = "daily"
+model = "alpha"
+model_providers."other.id" = {name="Other",base_url="${n.origin}/second/v1",experimental_bearer_token='inline-secret'}
+[profiles.daily]
+model_provider = "gateway"
+model = "beta"
+[model_providers.gateway]
+name = "Custom #1" # not a comment in string
+base_url = "${n.origin}/v1/"
+wire_api = "responses"
+env_key = "${ref}"
+requires_openai_auth = false`;
+  n.codex(config());
+  n.env.GATEWAY_KEY='first';
+  await n.pool.refresh();
+  const accounts=n.pool.codexStatus().accounts;
+  assert.deepEqual(accounts.map(a=>a.name).sort(),['Custom #1','Other']);
+  assert.ok(accounts.every(a=>a.configSource==='codex'&&!a.enabled));
+  assert.equal(n.calls.length,0);
+  const {id,providerModel}=accounts.find(a=>a.name==='Custom #1');
+  assert.equal(providerModel,'beta');
+  await n.pool.configureHarness('codex',id,{enabled:true});
+  assert.equal(n.calls[0].url,'/v1/responses');
+  assert.equal(n.calls[0].headers.authorization,'Bearer first');
+  assert.equal(fs.readFileSync(n.toml,'utf8'),config());
+  worker.connect(n);
+  await worker.pool.refresh();
+  const [remote]=worker.pool.codexStatus().accounts;
+  assert.equal(remote.configSource,'codex');
+  assert.equal(remote.localProvider,false);
+  assert.equal(remote.localEndpoint,undefined);
+  n.env.GATEWAY_KEY='rotated';
+  const route=worker.pool.codexRoute('chatgpt','',[],id);
+  assert.equal((await post(route)).status,200);
+  assert.equal(n.calls.at(-1).headers.authorization,'Bearer rotated');
+  assert.doesNotMatch(JSON.stringify([n.pool.exchange(),accounts,remote,route]),/inline-secret|GATEWAY_KEY|rotated/);
+  n.env.ALTERNATE='alternate';
+  n.codex(config('ALTERNATE'));
+  assert.equal((await post(route)).ok,false);
+  assert.equal(n.calls.length,2);
+  assert.equal(n.pool.codexStatus().accounts.find(a=>a.id===id).enabled,false);
+  await n.pool.configureHarness('claude',accounts.find(a=>a.name==='Other').id,{enabled:true});
+  assert.equal(n.calls.at(-1).url,'/second/v1/messages');
+  assert.equal(n.calls.at(-1).headers.authorization,'Bearer inline-secret');
+});
+
+test('missing native model is resolved only at activation and retained for that exact grant',async t=>{
+  const n=await node(t,'a');
+  const config={ANTHROPIC_BASE_URL:n.origin,ANTHROPIC_AUTH_TOKEN:'a-key'};
+  n.claude(config);
+  const [row]=n.pool.codexStatus().accounts;
+  assert.ok(row);
+  assert.equal(n.calls.length,0);
+  await n.pool.configureHarness('codex',row.id,{enabled:true});
+  assert.deepEqual(n.calls.map(c=>c.url),['/v1/models','/v1/responses']);
+  assert.equal(n.calls[1].body.model,'alpha');
+  assert.equal(createAccountPool(n.options).codexStatus().accounts[0].providerModel,'alpha');
+  n.claude({...config,ANTHROPIC_MODEL:'beta'});
+  assert.equal(n.pool.codexStatus().accounts[0].providerModel,'beta');
+  fs.writeFileSync(n.settings,'{');
+  assert.equal(n.pool.codexStatus().accounts.length,0);
+  assert.equal(n.pool.exchange().capability.harness.length,0);
+});
+
+test('malformed native config, self routes, OAuth, unsafe files and untrusted helpers cannot become providers',async t=>{
+  const n=await node(t,'a');
+  const text=base=>`model = "alpha"
+[model_providers.test]
+name="Example"
+base_url="${base}"
+env_key="EXAMPLE_KEY"`;
+  n.env.EXAMPLE_KEY='synthetic';
+  n.claude({ANTHROPIC_BASE_URL:n.proxy,ANTHROPIC_AUTH_TOKEN:'self'});
+  for(const invalid of [text(n.proxy),text('http://untrusted.test/v1'),text(n.origin+'/?query=unsafe'),
+    text(n.origin).replace('Example','my-agents'),text(n.origin)+'\nrequires_openai_auth=true',
+    text(n.origin)+'\nwire_api="chat"',text(n.origin)+'\nenv_key="duplicate"',
+    text(n.origin)+'\nauth={command="ignored"}',"description = '''"+text(n.origin)+"'''"]) {
+    n.codex(invalid);
+    assert.deepEqual(n.pool.codexStatus().accounts,[]);
+  }
+  n.codex(text(n.origin));
+  assert.equal(n.pool.codexStatus().accounts.length,1);
+  fs.chmodSync(n.toml,0o666);
+  n.claude({ANTHROPIC_BASE_URL:n.origin},{apiKeyHelper:'ignored'});
+  assert.deepEqual(n.pool.codexStatus().accounts,[]);
+  fs.unlinkSync(n.toml);
+  fs.symlinkSync(n.settings,n.toml);
+  n.claude({ANTHROPIC_BASE_URL:'https://api.anthropic.com',ANTHROPIC_API_KEY:'official'});
+  assert.deepEqual(n.pool.codexStatus().accounts,[]);
+  assert.deepEqual(n.calls,[]);
+});
+
+test('all three config sources coexist and explicit HTTPS endpoints exclude first-party defaults and URLs containing credentials',async t=>{
+  const n=await node(t,'a');
+  n.configure();n.login('test');
+  n.claude({ANTHROPIC_BASE_URL:'https://gateway.example.test/tenant',ANTHROPIC_AUTH_TOKEN:'private',ANTHROPIC_MODEL:'alpha'});
+  n.codex(`model = 'alpha'
+[model_providers.custom]
+base_url = 'https://gateway.example.test/v1'
+env_key = 'CUSTOM_KEY'
+[model_providers.official]
+base_url = 'https://api.openai.com/v1'
+env_key = 'OPENAI_API_KEY'
+[model_providers.unsafe]
+base_url = 'https://user:pwd@example.test/v1'
+env_key = 'BAD'`);
+  const rows=n.pool.codexStatus().accounts;
+  assert.deepEqual(rows.map(r=>r.configSource).sort(),['claude','codex','deepseek']);
+  assert.equal(rows.find(r=>r.configSource==='codex').name,'custom');
+  assert.equal(rows.find(r=>r.configSource==='claude').name,'gateway.example.test');
+  assert.deepEqual(n.calls,[]);
+  assert.doesNotMatch(JSON.stringify(rows),/tenant|private|pwd/);
+});
+
+test('Claude status never shows an old active route alongside a changed credential source',async t=>{
+  const n=await node(t,'a');
+  n.claude({ANTHROPIC_BASE_URL:n.origin,ANTHROPIC_AUTH_TOKEN:'first',ANTHROPIC_MODEL:'alpha'});
+  await enable(n,'claude');
+  n.claude({ANTHROPIC_BASE_URL:n.origin,ANTHROPIC_API_KEY:'second',ANTHROPIC_MODEL:'beta'});
+  assert.deepEqual(n.pool.claudeStatus().accounts.map(a=>[a.enabled,a.providerModel]),[[false,'beta']]);
+  fs.unlinkSync(n.settings);
+  assert.equal(n.pool.claudeStatus().accounts.length,0);
+});
+
+test('only recognized Codex headers reach an explicit destination, and unauthenticated loopback never receives a panel key',async t=>{
+  const n=await node(t,'a');
+  n.env.CUSTOM_AUTH='Bearer custom-auth';
+  const config=auth=>`model="alpha"
+[model_providers.local]
+base_url = "${n.origin}/v1"
+requires_openai_auth=false
+${auth}`;
+  for(const [auth,header,value] of [
+    ['env_http_headers={Authorization="CUSTOM_AUTH"}','authorization','Bearer custom-auth'],
+    ['http_headers={"X-Api-Key"="static-auth"}','x-api-key','static-auth'],
+    ['','authorization',undefined]]) {
+    n.codex(config(auth));
+    const [row]=n.pool.codexStatus().accounts;
+    assert.ok(row&&!row.enabled);
+    await n.pool.configureHarness('codex',row.id,{enabled:true});
+    const route=n.pool.codexRoute('chatgpt','',[],row.id);
+    assert.equal((await post(route)).status,200);
+    assert.equal(n.calls.at(-1).headers[header],value);
+    if(!value) assert.equal(n.calls.at(-1).headers['x-api-key'],undefined);
+  }
+  for(const auth of ['http_headers={Cookie="private"}','env_key="MY_AGENTS_CODEX_TOKEN"',
+    'env_key="CUSTOM_KEY"\nexperimental_bearer_token="ambiguous"']) {
+    n.codex(config(auth));
+    assert.equal(n.pool.codexStatus().accounts.length,0);
+  }
+});
+
+test('Codex sources with the same provider use their own credentials and prefer the execution machine',async t=>{
+  const a=await node(t,'a'),b=await node(t,'b');
+  for(const n of [a,b]) {
+    n.codex(`model='alpha'
+[model_providers.service]
+name='Gateway'
+base_url='${n.origin}/v1'
+env_key='SERVICE_KEY'`);
+    n.env.SERVICE_KEY=n.id+'-token';
+  }
+  const id=await enable(a);
+  assert.equal(await enable(b),id);
+  a.connect(b);await a.pool.refresh();
+  const route=a.pool.codexRoute('chatgpt','',[],id);
+  assert.equal((await post(route)).status,200);
+  assert.equal(a.calls[0].headers.authorization,'Bearer a-token');
+  assert.equal(b.calls.length,0);
+  delete a.env.SERVICE_KEY;
+  assert.equal((await post(route)).status,200);
+  assert.equal(b.calls[0].headers.authorization,'Bearer b-token');
+  assert.equal(a.pool.codexStatus().accounts.length,1);
+  assert.equal(a.pool.codexStatus().accounts[0].sourceNode,'b');
+  b.codex('not valid');
+  assert.equal((await post(route)).ok,false);
+  assert.equal(b.calls.length,1);
+});
+
+test('explicit Codex OpenAI base override requires a matching environment pair and never borrows an unbound login',async t=>{
+  const n=await node(t,'a');
+  n.env.OPENAI_API_KEY='unrelated';
+  n.codex(`model='alpha'
+openai_base_url='${n.origin}/v1'`);
+  assert.deepEqual(n.pool.codexStatus().accounts,[]);
+  n.env.OPENAI_BASE_URL=n.origin+'/other';
+  assert.deepEqual(n.pool.codexStatus().accounts,[]);
+  n.env.OPENAI_BASE_URL=n.origin+'/v1/';
+  n.env.OPENAI_API_KEY='paired';
+  const id=await enable(n);
+  assert.equal((await post(n.pool.codexRoute('chatgpt','',[],id))).status,200);
+  assert.equal(n.calls[0].headers.authorization,'Bearer paired');
+  delete n.env.OPENAI_BASE_URL;
+  assert.equal(n.pool.codexStatus().accounts.length,0);
+});
+
+test('native credentials reload without rewriting grants and validation never follows a changed destination',async t=>{
+  const n=await node(t,'a');
+  const url=await listen(t,(req,res)=>{
+    n.claude({ANTHROPIC_BASE_URL:n.origin,ANTHROPIC_AUTH_TOKEN:'changed'});
+    res.end(JSON.stringify({data:[{id:'alpha'}]}));
+  });
+  n.claude({ANTHROPIC_BASE_URL:url,ANTHROPIC_AUTH_TOKEN:'static'});
+  await assert.rejects(enable(n),/配置已变化/);
+  assert.equal(n.calls.length,0);
+  assert.deepEqual(n.pool.exchange().capability.harness,[]);
+  const id=await enable(n);
+  const route=n.pool.codexRoute('chatgpt','',[],id);
+  n.claude({ANTHROPIC_BASE_URL:n.origin,ANTHROPIC_AUTH_TOKEN:'rotated'});
+  assert.equal((await post(route)).status,200);
+  assert.equal(n.calls[0].headers.authorization,'Bearer rotated');
+  n.env.ANTHROPIC_BASE_URL=n.origin;
+  assert.equal(n.pool.codexStatus().accounts.length,0);
+  n.env.ANTHROPIC_AUTH_TOKEN='process-token';
+  assert.equal(n.pool.codexStatus().accounts[0].enabled,false);
+  assert.equal(await enable(n),id);
+  assert.equal((await post(route)).status,200);
+  assert.equal(n.calls[0].headers.authorization,'Bearer process-token');
 });

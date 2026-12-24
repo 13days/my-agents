@@ -7941,6 +7941,12 @@ function poolAccountName(account) {
   return account.email || account.name || account.id;
 }
 
+function proxyConfigSource(account) {
+  if (account.configSource === 'claude') return 'Claude Code';
+  if (account.configSource === 'codex') return 'Codex';
+  return 'DeepSeek Harness';
+}
+
 function canPreferPoolAccount(account) {
   return account.enabled && ![401,403].includes(account.lastStatus) && !account.usage?.revoked;
 }
@@ -7970,7 +7976,8 @@ function poolAccountRow(account, index, data, engine) {
     tone = account.localEnabled ? 'warn' : 'off';
     status = account.localEnabled ? rt('检查登录','Check sign-in','ログインを確認') : rt('待接入','Discovered','検出済み');
   }
-  const type = account.harness ? rt('Harness 代理','Harness proxy','Harness プロキシ') : subscription ? rt('订阅账号', 'Subscription', 'サブスクリプション') : rt('代理 / API', 'Proxy / API', 'プロキシ / API');
+  const tool = proxyConfigSource(account);
+  const type = account.harness ? rt(`来自 ${tool}`,`From ${tool}`,`${tool} の設定`) : subscription ? rt('订阅账号', 'Subscription', 'サブスクリプション') : rt('代理 / API', 'Proxy / API', 'プロキシ / API');
   const origin = account.harness ? (account.sourceLabels?.join(rt('、',', ','、')) || rt('本机','This computer','このマシン')) : account.origin || account.sourceNode;
   const meta = [type, origin || (!subscription && account.url)].filter(Boolean).join(' · ');
   const formatTime = value => new Date(value).toLocaleString(document.documentElement.lang);
@@ -7979,13 +7986,13 @@ function poolAccountRow(account, index, data, engine) {
     [rt('最近请求', 'Last request', '直近のリクエスト'), account.lastStatus > 0 && 'HTTP ' + account.lastStatus],
     [rt('账号别名', 'Account alias', 'アカウントの別名'), account.email && account.name !== name && account.name],
     [rt('来源电脑', 'Source computer', '接続元'), !account.harness && origin],
-    [rt('本机接口', 'Local endpoint', 'ローカル接続先'), account.localEndpoint],
+    [rt('代理地址', 'Proxy endpoint', 'プロキシ接続先'), account.localEndpoint],
     [rt('凭证有效期', 'Credential expiry', '認証情報の有効期限'), account.expiresAt && formatTime(account.expiresAt)],
     [rt('本周用量', 'Weekly usage', '今週の利用量'), usage && !usage.error && !usage.revoked && Number.isFinite(usage.usedPercent) && Math.round(usage.usedPercent) + '%'],
     [rt('额度重置', 'Quota reset', '利用枠のリセット'), usage?.resetAt && formatTime(usage.resetAt)],
   ].filter(([, value]) => value !== false && value != null && value !== '');
   const harnessHelp = !account.harness ? '' : account.localProvider && !account.localEnabled
-    ? rt('接入会发送一次简短的模型请求。验证后集群可选用本机代理，登录凭证留在本机。','Connecting sends one short model request. The cluster can then use this proxy. Credentials stay here.','接続時に短いモデルリクエストを1回送信します。認証情報はこのマシンに残ります。')
+    ? rt('接入会发送一次简短的模型请求，可能消耗额度。验证后集群可使用此代理，凭证留在本机。','Verification sends one short request that may incur charges. The cluster can use this proxy. Credentials stay here.','検証時に短いリクエストを1回送信し、料金が発生する場合があります。接続後はクラスターで利用でき、認証情報はこのマシンに残ります。')
     : rt('选为首选或在对话中指定后使用。优先连接本机，登录与配置由来源电脑管理。','Select as preferred or choose in a chat. Local sources come first. Manage sign-in on the source computer.','優先または会話で指定して使用します。ローカル接続を優先し、認証は接続元で管理します。');
   const notes = [account.unavailableReason, !account.harness && authFailed && (subscription ? rt('重新授权后可以继续使用。','Sign in again to use this account.','このアカウントを使うには再認証してください。') : rt('请检查 Token 和访问权限。','Check the token and access permissions.','トークンとアクセス権限を確認してください。')),
     usage?.workspace && data.accounts.some(other => other.id !== account.id && other.usage?.workspace === usage.workspace) && rt('与其他账号共享工作区额度。','Shares workspace credits with another account.','他のアカウントとワークスペースの利用枠を共有しています。')].filter(Boolean);
@@ -8068,7 +8075,7 @@ function openAccountPreference(engine, account, fallback, defaultEffort) {
   const label = rt('模型与推理强度','Model & reasoning effort','モデルと推論強度');
   const supportsEffort = typeof account.preferredEffort === 'string';
   const inheritEffort = [rt('跟随默认','Use default','既定に従う'), defaultEffort].filter(Boolean).join(' · ');
-  const inherit = account.harness ? rt('跟随 Harness','Use Harness default','Harness に従う') + ' · ' + account.providerModel : fallback ? rt('沿用引擎默认','Use engine default','エンジンの既定') + ' · ' + fallback : rt('跟随账号或工具推荐','Use account or tool recommendation','アカウントまたはツールの推奨設定');
+  const inherit = account.harness ? rt('跟随 ' + proxyConfigSource(account),'Use ' + proxyConfigSource(account) + ' default',proxyConfigSource(account) + ' に従う') + ' · ' + account.providerModel : fallback ? rt('沿用引擎默认','Use engine default','エンジンの既定') + ' · ' + fallback : rt('跟随账号或工具推荐','Use account or tool recommendation','アカウントまたはツールの推奨設定');
   const current = account.harness && account.preferredModel === account.providerModel ? '' : account.preferredModel;
   const dialog = document.createElement('dialog');
   dialog.className = 'session-dialog account-preference-dialog';

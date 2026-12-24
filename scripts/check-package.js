@@ -16,7 +16,7 @@ async function freePort() {
     const packed = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', temp], { encoding: 'utf8' }))[0];
     execFileSync('tar', ['-xzf', path.join(temp, packed.filename), '-C', temp]);
     const cwd = path.join(temp, 'package');
-    for (const asset of ['core/proxy-process-worker.js', 'channels/im-worker.js', 'core/coordination-worker.js', 'http/web-worker.js', 'assets/my-agents.png', 'vendor/qr.js', 'chat-code.js', 'chat-code-worker.js',
+    for (const asset of ['core/proxy-process-worker.js', 'channels/im-worker.js', 'core/coordination-worker.js', 'http/web-worker.js', 'assets/my-agents.png', 'vendor/qr.js', 'vendor/smol-toml.cjs', 'chat-code.js', 'chat-code-worker.js',
       'vendor/highlight/highlight.min.js', 'vendor/highlight/LICENSE', 'scripts/ensure-node.sh',
       'docs/engine-compatibility.md', 'docs/threat-model.md', 'SECURITY.md', 'scripts/check-engines.js',
       'engines/claude/stats.js', 'remote/cli.js', 'remote/access-ui.js', 'skills/my-agents/SKILL.md', 'skills/my-agents/agents/openai.yaml', 'docs/remote-cli.md',

@@ -255,12 +255,12 @@ group('cluster',[['status','GET','cluster','集群成员、选举、服务状态
 group('engines',[['list','GET','engines','当前可用引擎、机器与能力','','read'],['claude','GET','claude','Claude Code 安装状态'],['codex','GET','codex','Codex 安装状态']]);
 group('accounts', [
   ...['claude','codex'].flatMap(engine => [
-    [engine,'GET','accounts/'+engine,'按备用顺序列出 '+engine+' 账号、状态、首选项及 Harness 代理来源','?refresh'],
+    [engine,'GET','accounts/'+engine,'按备用顺序列出 '+engine+' 账号、状态、首选项及 Claude Code、Codex、DeepSeek Harness 配置的代理来源','?refresh'],
     [engine+'-check','POST','accounts/'+engine+'/check','检查账号及可用模型','accountId'],
     [engine+'-import','POST','accounts/'+engine,'导入授权','auth?, name?'],
     [engine+'-proxy','POST','accounts/'+engine+'/proxy','配置代理账号','url, token, name?'],
     [engine+'-route','PUT','accounts/'+engine+'/routing','设置新对话的账号选择方式、首选账号或备用顺序','mode?, selected?, order?'],
-    [engine+'-edit','PUT','accounts/'+engine+'/:id','修改账号。Harness 代理仅在来源电脑启停，首次启用会发送一次模型验证请求','账号配置对象，Harness 仅接受 enabled 布尔值'],
+    [engine+'-edit','PUT','accounts/'+engine+'/:id','修改账号。自动发现的代理仅在来源电脑启停，接入时会发送一次模型验证请求','账号配置对象，自动发现的代理仅接受 enabled 布尔值'],
     [engine+'-remove','DELETE','accounts/'+engine+'/:id','移除账号'],
   ]),
   ['signin','POST','signin','开始、完成或取消订阅登录','engine | id, code | id, cancel'],
