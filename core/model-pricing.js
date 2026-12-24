@@ -1,0 +1,103 @@
+// Local reference prices, USD per 1M tokens. No account lookup or network access.
+// Refresh from https://developers.openai.com/api/docs/pricing and the individual
+// model pages. The first three columns are uncached input, read, and output.
+const priceDate = '2026-12-24';
+const openai = new Map([
+  ['gpt-6.3-astra', [8, .40, 40]],
+  ['gpt-6.2-astra', [8, .40, 40]],
+  ['gpt-6.2-sol', [2, .10, 10]],
+  ['gpt-6.1-sol', [2, .10, 10]],
+  ['gpt-6.1-terra', [1, .05, 5]],
+  ['gpt-6-luna', [.10, .01, .50]],
+  ['gpt-5.6-sol', [5, .50, 30]],
+  ['gpt-5.5', [5, .50, 30]],
+  ['gpt-5.4', [2.5, .25, 15]],
+]);
+// https://platform.claude.com/docs/en/about-claude/pricing
+// Cache creation is billed separately at the 5-minute or 1-hour rate.
+const anthropic = new Map([
+  ['claude-opus-5-6', [4, .20, 20]],
+  ['claude-opus-5-5', [4, .20, 20]],
+  ['claude-opus-5', [5, .50, 25]],
+  ...['4-8','4-7','4-6','4-5'].map(v=>['claude-opus-'+v, [5, .50, 25]]),
+  ['claude-opus-4-1', [15, 1.5, 75]],
+  ['claude-opus-4', [15, 1.5, 75]],
+  ['claude-sonnet-5-6', [2, .10, 10]],
+  ['claude-sonnet-5', [2, .20, 10]],
+  ...['4-6','4-5','4'].map(v=>['claude-sonnet-'+v, [3, .30, 15]]),
+  ['claude-haiku-4-5', [1, .10, 5]],
+  ['claude-fable-5', [10, 1, 50]],
+  ['claude-mythos-5', [10, 1, 50]],
+]);
+// Keep the recorded name for user overrides. Only resolve known aliases.
+const aliases = new Map([
+  ['claude-deepseek-v4-1-flash-max','deepseek-flash'],
+  ['deepseek-v4-flash','deepseek-flash'],
+  ['deepseek-v4.1-flash','deepseek-flash'],
+  ['deepseek-v4-1-flash','deepseek-flash'],
+  ['claude-gpt-6-1-sol-max','gpt-6.1-sol'],
+]);
+function resolveModel(name) {
+  const id=String(name || '').trim().toLowerCase().replace(/^group\/auto-/,'').replace(/\[1m\]$/,'')
+    .replace(/-(?:20\d{2}-\d{2}-\d{2}|20\d{6})$/,'');
+  return aliases.get(id) || id;
+}
+
+// https://api-docs.deepseek.com/quick_start/pricing/
+// UTC peak intervals are wholly within the same calendar day in China.
+// State Council holiday notices for 2026 and 2027, including adjusted days off.
+const holidays = new Map([
+  [2026,[[101,103],[215,223],[404,406],[501,505],[619,621],[925,927],[1001,1007]]],
+  [2027,[[101,103],[205,213],[403,405],[501,505],[609,609],[915,915],[1001,1007]]],
+]);
+function peakTime(at) {
+  const d=new Date(at), day=d.getUTCDay(), h=d.getUTCHours();
+  if (!Number.isFinite(d.getTime()) || !at) return null;
+  if (!day || day===6 || !((h>=1 && h<4) || (h>=6 && h<10))) return false;
+  const ranges=holidays.get(d.getUTCFullYear());
+  const md=(d.getUTCMonth()+1)*100+d.getUTCDate();
+  return ranges ? !ranges.some(([a,b])=>md>=a && md<=b) : null;
+}
+
+function publicRate(name,{input=0,tier,at}={}) {
+  const model=resolveModel(name);
+  const fast=tier==='priority' || tier==='fast';
+  if (!fast && tier && tier!=='default' && tier!=='standard') return null;
+  if (openai.has(model)) {
+    if (fast && ['gpt-5.4','gpt-5.5'].includes(model)) return null;
+    const [i,c,o]=openai.get(model);
+    const long=input>272000, speed=fast?2:1;
+    return {model,band:(fast?'fast':'standard')+(long?'-long':''),
+      inputUsd:i*speed*(long?2:1), cachedUsd:c*speed*(long?2:1), outputUsd:o*speed*(long?1.5:1)};
+  }
+  if (anthropic.has(model)) {
+    if (fast && !['claude-opus-5','claude-opus-5-5','claude-opus-5-6'].includes(model)) return null;
+    const [i,c,o]=anthropic.get(model), speed=fast?2:1;
+    return {model,band:fast?'fast':'standard',inputUsd:i*speed,cachedUsd:c*speed,outputUsd:o*speed,
+      write5mUsd:i*speed*1.25,write1hUsd:i*speed*2};
+  }
+  if (fast) return null;
+  // https://ai.google.dev/gemini-api/docs/pricing#gemini-4-neon
+  if (model==='gemini-4-neon') return {model,band:'standard',inputUsd:3,cachedUsd:.15,outputUsd:15};
+  if (model==='deepseek-flash' || model==='deepseek-v4-pro') {
+    const peak=peakTime(at);
+    if (peak===null) return null;
+    const [i,c,o]=model==='deepseek-flash' ? [.3,.006,1.2] : [1.32,.044,3.96];
+    const factor=peak?1:.5;
+    return {model,band:peak?'peak':'off-peak',inputUsd:i*factor,cachedUsd:c*factor,outputUsd:o*factor};
+  }
+  return null;
+}
+
+// All five counters are disjoint. Reasoning already belongs to output.
+function estimateMicros(rate,{input,cached,output,write5m=0,write1h=0}) {
+  if (!rate || ![input,cached,output,write5m,write1h].every(n=>Number.isSafeInteger(n) && n>=0)) return null;
+  const cost=(input*rate.inputUsd + cached*rate.cachedUsd + output*rate.outputUsd +
+    write5m*(rate.write5mUsd ?? rate.inputUsd) + write1h*(rate.write1hUsd ?? rate.inputUsd));
+  return Number.isFinite(cost) ? cost : null;
+}
+function estimate(rate,usage) {
+  const cost=estimateMicros(rate,usage);
+  return cost===null ? null : cost/1e6;
+}
+module.exports={priceDate,publicRate,estimate,estimateMicros};

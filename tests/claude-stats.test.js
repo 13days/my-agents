@@ -62,3 +62,15 @@ test('independent caches tolerate partial writes and leave unknown costs marked'
   fs.writeFileSync(a.file, row(1));
   assert.equal(a.stats.readStats().totals.totalTokens, 161);
 });
+
+test('machine daily costs apply gateway aliases and request bands before grouping', t=>{
+  const {file,stats}=fixture(t);
+  const line=(id,n,model)=>JSON.stringify({type:'assistant',timestamp:'2026-12-24T02:00:00Z',requestId:id,message:{
+    id,model,usage:{input_tokens:n,cache_read_input_tokens:100,output_tokens:50}}})+'\n';
+  fs.writeFileSync(file,line('a',200000,'claude-gpt-6-1-sol-max[1m]')+line('b',200000,'claude-gpt-6-1-sol-max[1m]')+
+    line('c',100,'group/auto-gemini-4-neon')+line('d',100,'claude-deepseek-v4-1-flash-max[1m]'));
+  const report=stats.readStats();
+  const usd=(2*(200000*2+100*.1+50*10)+100*3+100*.15+50*15+100*.3+100*.006+50*1.2)/1e6;
+  assert.equal(report.totals.costKnown,true);
+  assert.ok(Math.abs(report.totals.cost-usd)<1e-10);
+});

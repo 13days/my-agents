@@ -1,6 +1,7 @@
 const ChatTasks = require('../../conversation-state').replyTasks;
 const { createTurnUsage, createContextUsage } = require('./turn-usage');
 const { createActivities } = require('./activities');
+const { publicRate } = require('../../core/model-pricing');
 const { toolModel } = require('../../core/tool-model');
 const fs = require('fs');
 const path = require('path');
@@ -63,8 +64,8 @@ const SKIP_CONTEXT = codexSkipFor(
   { event_msg:new Set(['task_started','thread_settings_applied','token_count']) },
 );
 const SKIP_STATS = codexSkipFor(
-  new Set(['turn_context', 'event_msg']),
-  { event_msg: new Set(['token_count', 'thread_settings_applied']) },
+  new Set(['session_meta', 'turn_context', 'token_usage_record', 'event_msg']),
+  { event_msg: new Set(['task_started', 'token_count', 'thread_settings_applied']) },
 );
 const SKIP_SEARCH = codexSkipFor(
   new Set(['session_meta', 'turn_context', 'response_item']),
@@ -261,39 +262,93 @@ function createCodexSessions({ home } = {}) {
     return state.snapshot();
   }
 
-  // Token usage per day/model plus the most recent subscription quota snapshot.
+  // Keep one bucket per UTC day, model and price band. The threshold is per
+  // request, not per turn or per day. No request bodies are kept in the cache.
   const statsCache = new Map();
+  const fields = ['input','cached','output','reasoning','turns'];
+  function accumulate(map,key,values) {
+    const row = map.get(key);
+    if (!row) map.set(key,{...values});
+    else for (const field of fields) row[field] += values[field];
+  }
+  function bucket(work,day) {
+    if (!work.has(day)) work.set(day,new Map());
+    return work.get(day);
+  }
+  function mergeDays(to,from) {
+    for (const [day,rows] of from) for (const [key,row] of rows) accumulate(bucket(to,day),key,row);
+    return to;
+  }
+  function addRequest(state,work,at,model,u,ambiguous=false) {
+    const input=u.input_tokens ?? 0, cached=u.cached_input_tokens ?? 0;
+    const output=u.output_tokens ?? 0, reasoning=u.reasoning_output_tokens ?? 0;
+    if (![input,cached,output,reasoning].every(n=>Number.isSafeInteger(n) && n>=0) || !(input || output)) return;
+    const day=at ? new Date(at).toISOString().slice(0,10) : 'unknown';
+    const rate=ambiguous || cached>input || u.cache_write_input_tokens ? null : publicRate(model,{input,tier:state.tier,at});
+    const key=JSON.stringify([model,rate?.band]);
+    accumulate(bucket(work,day),key,{key:model,input,cached,output,reasoning,turns:1,rate});
+  }
   function fileStats(fp) {
     const state = updateRecords(fp, statsCache.get(fp), () => ({
-      daily: new Map(), models: new Map(), work: new Map(), model: '', previous: null, rateAt: 0, rateLimits: null,
+      work:new Map(), legacyDays:new Map(), seen:new Set(), model:'unknown', previous:null, rateAt:0, rateLimits:null,
     }), (state, { ts, kind, p }) => {
-      if (kind === 'turn_context' && p.model) state.model = p.model;
-      if (kind === 'event_msg' && p.type === 'thread_settings_applied' && p.thread_settings?.model) state.model = p.thread_settings.model;
-      if (kind !== 'event_msg' || p.type !== 'token_count') return;
-      const at = Date.parse(ts) || 0;
-      if (p.rate_limits && at >= state.rateAt) { state.rateLimits = p.rate_limits; state.rateAt = at; }
-      const total = p.info?.total_token_usage;
+      if (kind==='session_meta') { state.id=p.id; state.forked=!!p.forked_from_id; return; }
+      const settings=kind==='turn_context' ? p : p.type==='thread_settings_applied' ? p.thread_settings : null;
+      if (settings) {
+        if (settings.model) state.model=settings.model;
+        if (Object.hasOwn(settings,'service_tier')) state.tier=settings.service_tier;
+        return;
+      }
+      if (p.type==='task_started') {
+        mergeDays(state.work,state.legacyDays);
+        state.legacyDays.clear();
+        state.seen.clear();
+        state.native=false;
+        state.turn=p.turn_id;
+        return;
+      }
+      const at=Date.parse(ts) || 0;
+      if (kind==='token_usage_record' && p.usage) {
+        if (state.id && p.thread_id && p.thread_id!==state.id) return;
+        if (state.turn && p.turn_id && p.turn_id!==state.turn) return;
+        const key=p.response_id || (p.turn_token_usage && JSON.stringify([p.turn_id,p.turn_token_usage]));
+        if (key && state.seen.has(key)) return;
+        if (key) state.seen.add(key);
+        // Native usage is for this response only. A fork's first thread
+        // counter can already include many millions of its parent's tokens.
+        state.native=true;
+        state.legacyDays.clear();
+        addRequest(state,state.work,at,p.model || state.model,p.usage);
+        return;
+      }
+      if (kind!=='event_msg' || p.type!=='token_count') return;
+      if (p.rate_limits && at>=state.rateAt) { state.rateLimits=p.rate_limits; state.rateAt=at; }
+      const total=p.info?.total_token_usage;
       if (!total) return;
-      const delta = {};
-      for (const key of ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens']) {
-        delta[key] = Math.max(0, (total[key] || 0) - (state.previous?.[key] || 0));
+      const previous=state.previous;
+      state.previous=total;
+      if (state.native) return;
+      const delta={};
+      for (const key of ['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens','cache_write_input_tokens']) {
+        delta[key]=(total[key] || 0)-(previous?.[key] || 0);
       }
-      state.previous = total;
-      if (!Object.values(delta).some(Boolean)) return;
-      const day = at ? new Date(at).toISOString().slice(0, 10) : 'unknown';
-      const model = state.model || 'unknown';
-      let dayModels = state.work.get(day);
-      if (!dayModels) { dayModels = new Map(); state.work.set(day, dayModels); }
-      for (const [map, key] of [[state.daily, day], [state.models, model], [dayModels, model]]) {
-        const row = map.get(key) || { key, input: 0, cached: 0, output: 0, reasoning: 0, turns: 0 };
-        row.input += delta.input_tokens; row.cached += delta.cached_input_tokens;
-        row.output += delta.output_tokens; row.reasoning += delta.reasoning_output_tokens; row.turns++;
-        map.set(key, row);
-      }
+      if (!delta.input_tokens && !delta.output_tokens) return;
+      const last=p.info.last_token_usage;
+      const reset=Object.values(delta).some(n=>n<0);
+      const inherited=!previous && state.forked;
+      if ((reset || inherited) && !last) return;
+      const counts=reset || (!previous && last) ? last : delta;
+      const gap=last && ['input_tokens','cached_input_tokens','output_tokens'].some(k=>(counts[k] || 0)!==(last[k] || 0));
+      // A later native record for the same turn supersedes legacy snapshots.
+      addRequest(state,state.turn ? state.legacyDays : state.work,at,state.model,counts,gap);
     }, { skip: SKIP_STATS });
-    if (state) statsCache.set(fp, state);
+    if (state) statsCache.set(fp,state);
     else statsCache.delete(fp);
     return state;
+  }
+  function daysFor(state) {
+    if (!state.legacyDays.size) return state.work;
+    return mergeDays(mergeDays(new Map(),state.work),state.legacyDays);
   }
   function stats() {
     const daily = new Map(), models = new Map();
@@ -305,10 +360,10 @@ function createCodexSessions({ home } = {}) {
       if (!value) continue;
       sessions++;
       if (value.rateAt >= rateAt) { rateAt = value.rateAt; rateLimits = value.rateLimits; }
-      for (const [map, rows] of [[daily, value.daily.values()], [models, value.models.values()]]) for (const row of rows) {
-        const merged = map.get(row.key) || { key: row.key, input: 0, cached: 0, output: 0, reasoning: 0, turns: 0 };
-        for (const key of ['input', 'cached', 'output', 'reasoning', 'turns']) merged[key] += row[key];
-        map.set(row.key, merged);
+      for (const [day,rows] of daysFor(value)) for (const row of rows.values()) {
+        const {rate, ...counts}=row;
+        accumulate(daily,day,{...counts,key:day});
+        accumulate(models,row.key,counts);
       }
     }
     const totals = [...models.values()].reduce((a, r) => ({ input: a.input + r.input, cached: a.cached + r.cached, output: a.output + r.output, reasoning: a.reasoning + r.reasoning, turns: a.turns + r.turns }), { input: 0, cached: 0, output: 0, reasoning: 0, turns: 0 });
@@ -316,7 +371,8 @@ function createCodexSessions({ home } = {}) {
   }
   function usageDays(id) {
     const fp = pathFor(id);
-    return fp ? fileStats(fp)?.work || [] : [];
+    const state=fp && fileStats(fp);
+    return state ? daysFor(state) : [];
   }
   const invalidate = () => { fileCache = { at: 0, files: new Map() }; };
   return { list, messages, pathFor, provider, stats, files, usageDays, contextUsage, invalidate };

@@ -314,8 +314,8 @@ group('reports', [
   ['machines','GET','reports/machines','列出各电脑及支持的报告','','read'],
   ['live','GET','reports/live','查看指定电脑今日 Claude 用量快照','?machineId','read'],
   ['budget','PUT','reports/budget','调整指定面板的每日费用提醒','dailyBudget；?machineId'],
-  ['rate','PUT','reports/rate','设置工作报告的每百万 Token 参考价（USD），remove 为 true 时恢复默认','model, inputUsd?, cachedUsd?, outputUsd?, remove?；?machineId'],
-  ['work','GET','reports/work','按工作项查看指定电脑、项目和周期的 Token 与估算费用','?machineId, days, project, engine, sort, offset, limit','read'],
+  ['rate','PUT','reports/rate','设置指定模型的工作报告单价（USD / 百万 Token），覆盖内置各档位，remove 为 true 时恢复内置计价','model, inputUsd?, cachedUsd?, outputUsd?, remove?；?machineId'],
+  ['work','GET','reports/work','按工作项查看指定电脑、项目和周期的 Token 与 API 估价。priceDate 是内置单价日期，breakdown 和 items[].breakdown 按模型和计费档位列出用量、单价和小计','?machineId, days, project, engine, sort, offset, limit','read'],
   ['activity','GET','reports/activity','按最近活动查看电脑上的对话','?machineId, since, project, engine, offset, limit','read'],
 ]);
 group('diagnostics',[['list','GET','inspector','列出请求诊断，可按会话筛选','?machineId, since, sessionId'],['get','GET','inspector/:id','查看请求详情及记录的提示词原文','?machineId'],['navigation','GET','inspector/:id/navigation','定位诊断会话','?machineId'],['clear','DELETE','inspector','清空请求记录','?machineId'],['clear-archive','DELETE','inspector/archive','清空旧归档','?machineId']]);

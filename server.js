@@ -1089,22 +1089,22 @@ function workReport(query) {
     }
   }
   const rates = workRates.read();
-  const report = require('./core/work-report').buildWorkReport(rows, query, (row, start, add) => {
+  const { buildWorkReport, addUsage } = require('./core/work-report');
+  const report = buildWorkReport(rows, query, (row, start, add) => {
     if (row.engine === 'codex') {
       for (const [day, models] of codexSessions.usageDays(row.id)) {
         for (const d of models.values()) {
-          const rate = rates.get(d.key), cached = Math.min(d.input, d.cached);
-          const cost = rate ? ((d.input - cached) * rate.inputUsd + cached * rate.cachedUsd + d.output * rate.outputUsd) / 1e6 : null;
-          add(day === 'unknown' ? null : day, d.input + d.output, cost, d.key);
+          const cached = Math.min(d.input,d.cached);
+          addUsage(add,rates,day === 'unknown' ? null : day,d.key,
+            {input:d.input-cached,cached,output:d.output},{rate:d.rate});
         }
       }
       return;
     }
     const requests = new Map();
     function addClaude(r) {
-      const rate = rates.get(r.model);
-      const cost = rate ? ((r.in + r.cc) * rate.inputUsd + r.cr * rate.cachedUsd + r.out * rate.outputUsd) / 1e6 : costOf(r.model, r);
-      add(r.ms ? new Date(r.ms).toISOString().slice(0, 10) : null, r.in + r.out + r.cr + r.cc, cost, r.model);
+      addUsage(add,rates,r.ms ? new Date(r.ms).toISOString().slice(0,10) : null,r.model,
+        {input:r.in,cached:r.cr,output:r.out,write5m:r.cc-r.c1,write1h:r.c1},{at:r.ms,tier:r.speed});
     }
     for (const fp of paths.get(row.id) || []) {
       if (start) {
@@ -4230,7 +4230,7 @@ const server = http.createServer(async (req, res) => {
         row.cacheReadTokens += r.usage?.cache_read_input_tokens || 0;
         row.cacheWriteTokens += r.usage?.cache_creation_input_tokens || 0;
         if (r.model && r.usage) {
-          const value = { in: r.usage.input_tokens || 0, out: r.usage.output_tokens || 0, cr: r.usage.cache_read_input_tokens || 0, cc: r.usage.cache_creation_input_tokens || 0, c1: r.usage.cache_creation?.ephemeral_1h_input_tokens || 0 };
+          const value = { ms:Date.parse(r.ts), speed:r.usage.speed, in: r.usage.input_tokens || 0, out: r.usage.output_tokens || 0, cr: r.usage.cache_read_input_tokens || 0, cc: r.usage.cache_creation_input_tokens || 0, c1: r.usage.cache_creation?.ephemeral_1h_input_tokens || 0 };
           const cost = costOf(r.model, value); if (cost === null) row.costKnown = false; else row.cost += cost;
         }
         if (!row.lastUsedAt || r.ts > row.lastUsedAt) row.lastUsedAt = r.ts;

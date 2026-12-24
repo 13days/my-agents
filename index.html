@@ -796,7 +796,7 @@ const I18N = {
     exportBtn: '⬆ 导出配置包', importBtn: '⬇ 导入配置包', importDone: '导入完成：新增 {c}，跳过 {s}',
     stSource: '数据来源：~/.claude/projects 会话记录实时统计（与 ccusage 同源，已按 message.id + requestId 去重）',
     stTable: '每日用量明细（ccusage daily）', thDate: '日期', thModels: '模型', totalRow: '合计',
-    stCostNote: '* 费用按官方定价估算（Opus $5/$25、Fable $10/$50、Haiku $1/$5、Sonnet $3/$15 每百万 token，含 5m/1h 缓存价差），已与 ccusage 逐日校验一致；带 * 的行含未知定价模型',
+    stCostNote: '* 按本地内置的 API 单价逐次估算。带 * 的行含缺少计价信息的请求，仅显示可估部分。',
     templates: {
       commands: '在这里写命令的提示词。用户输入 /<名称> 时会执行这段指令。\n可用 $ARGUMENTS 引用用户传入的参数。\n',
       skills: '---\nname: {NAME}\ndescription: "一句话描述这个 skill 何时使用"\n---\n\n# {NAME}\n\n技能的详细说明写在这里。\n',
@@ -850,7 +850,7 @@ const I18N = {
     exportBtn: '⬆ Export bundle', importBtn: '⬇ Import bundle', importDone: 'Imported: {c} created, {s} skipped',
     stSource: 'Source: computed live from ~/.claude/projects transcripts (same source as ccusage, deduplicated by message.id + requestId)',
     stTable: 'Daily usage (ccusage daily)', thDate: 'Date', thModels: 'Models', totalRow: 'Total',
-    stCostNote: '* Cost estimated from official pricing (Opus $5/$25, Fable $10/$50, Haiku $1/$5, Sonnet $3/$15 per M tokens, incl. 5m/1h cache tiers), validated day-by-day against ccusage; rows marked * contain models with unknown pricing',
+    stCostNote: '* Estimated per request at built-in API rates. Rows marked * include unpriced requests and show only the known amount.',
     templates: {
       commands: 'Write the prompt for this command here. It runs when you type /<name>.\nUse $ARGUMENTS to reference user-provided arguments.\n',
       skills: '---\nname: {NAME}\ndescription: "One sentence describing when to use this skill"\n---\n\n# {NAME}\n\nDetailed skill instructions go here.\n',
@@ -904,7 +904,7 @@ const I18N = {
     exportBtn: '⬆ バンドルをエクスポート', importBtn: '⬇ バンドルをインポート', importDone: 'インポート完了：新規 {c}、スキップ {s}',
     stSource: 'データソース：~/.claude/projects のトランスクリプトからリアルタイム集計（ccusage と同一ソース、message.id + requestId で重複排除済み）',
     stTable: '日別使用量明細（ccusage daily）', thDate: '日付', thModels: 'モデル', totalRow: '合計',
-    stCostNote: '* 費用は公式価格から推定（Opus $5/$25、Fable $10/$50、Haiku $1/$5、Sonnet $3/$15 / 100万トークン、5m/1h キャッシュ価格差込み）。ccusage と日次で検証済み。* 付きの行は価格不明のモデルを含みます',
+    stCostNote: '* 内蔵 API 単価でリクエストごとに概算します。* の行には単価不明のリクエストがあり、計算できた分だけを表示します。',
     templates: {
       commands: 'ここにコマンドのプロンプトを書きます。/<名前> と入力すると実行されます。\n$ARGUMENTS でユーザーの引数を参照できます。\n',
       skills: '---\nname: {NAME}\ndescription: "このスキルをいつ使うかを一文で"\n---\n\n# {NAME}\n\nスキルの詳細な説明をここに書きます。\n',

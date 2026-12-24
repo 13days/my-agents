@@ -37,7 +37,7 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
   }
   function header() {
     const titles = {
-      stats: [ui('工作报告','Work report', '作業レポート'), ui('按对话查看项目的工作记录、Token 消耗和估算费用。','Review conversations, token usage and estimated costs by project.', '会話ごとにプロジェクトの作業履歴、トークン使用量、推定費用を確認できます。')],
+      stats: [ui('工作报告','Work report', '作業レポート'), ui('按对话统计 Token 和 API 参考费用，实际扣费以服务商账单为准。','Token usage and API estimates by conversation. Actual charges may differ.', '会話別のトークン使用量と API 料金の概算です。実際の請求額とは異なります。')],
       inspector: [ui('请求诊断','Request diagnostics', 'リクエスト診断'), ui('查看经过这台电脑代理的请求，定位失败原因。','Inspect requests handled by this computer’s proxy and investigate failures.', 'このマシンのプロキシを経由したリクエストから失敗の原因を調べます。')],
     };
     const [title, description] = titles[type];
@@ -119,22 +119,69 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
     selectRoute(machine.id,detailId); load();
   }
   function bindBack() { q('[data-action="back"]').onclick = () => inspect(null); }
-  const money = value => '$' + Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: value > 0 && value < .01 ? 9 : 2 });
+  const money = value => value>0 && value<.0001 ? '< $0.0001' : '$' + Number(value).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:value>0 && value<1 ? 4 : 2 });
   function changeWorkFilter(field,value) {
     filters[field] = field === 'days' ? Number(value) : value;
     offset = 0;
     load();
   }
-  function workRow(row) {
+  // Both the overview and each conversation use the same server-side price bins.
+  function feeDetails(bins) {
+    const labels = {
+      standard:ui('标准','Standard','標準'), fast:'Fast',
+      'standard-long':ui('标准 · 长上下文','Standard · Long','標準 · 長文'),
+      'fast-long':ui('Fast · 长上下文','Fast · Long','Fast · 長文'),
+      manual:ui('手动单价','Custom rate','手動単価'),
+      peak:ui('高峰','Peak','ピーク'), 'off-peak':ui('非高峰','Off-peak','オフピーク'),
+    };
+    const groups=bins.map(b=>{
+      const rate=b.rate;
+      const name=rate?.model || b.model;
+      const alias=name!==b.model ? '<small class="fee-alias">'+esc(b.model)+'</small>' : '';
+      const band=labels[rate?.band] || ui('计价信息不足','Unpriced','料金情報なし');
+      const cells=[];
+      function field(key,label,unit) {
+        const n=b[key];
+        const value=unit==null ? '—' : '$'+unit.toLocaleString('en-US',{maximumFractionDigits:9});
+        const part=unit==null ? '' : money(n*unit/1e6);
+        cells.push('<div><dt>'+esc(label)+'</dt><dd>'+count(n)+'</dd><dd class="fee-rate">'+esc(value)+' / 1M</dd><dd>'+esc(part)+'</dd></div>');
+      }
+      field('input',ui('未缓存输入','Uncached input','通常入力'),rate?.inputUsd);
+      field('cached',ui('缓存命中','Cache read','キャッシュ読込'),rate?.cachedUsd);
+      if (b.write5m) field('write5m',rate?.write5mUsd!=null ? ui('缓存写入 5 分钟','Cache write 5m','キャッシュ書込 5分') : ui('缓存写入','Cache write','キャッシュ書込'),rate?.write5mUsd ?? rate?.inputUsd);
+      if (b.write1h) field('write1h',ui('缓存写入 1 小时','Cache write 1h','キャッシュ書込 1時間'),rate?.write1hUsd ?? rate?.inputUsd);
+      field('output',ui('输出（含推理）','Output incl. reasoning','出力（推論を含む）'),rate?.outputUsd);
+      return '<section class="fee-group"><div class="fee-head"><strong>'+esc(name)+'</strong><span>'+esc(band)+'</span><b>'+
+        (b.costUsd==null?'—':money(b.costUsd))+'</b></div>'+alias+'<dl>'+cells.join('')+'</dl></section>';
+    });
+    const intro=ui('每项依次为 Token 数、每百万 Token 单价和小计。GPT 单次输入超过 272,000 Token 时按长上下文价计算。各项独立舍入，合计按原值计算。',
+      'Each group shows tokens, USD per million and the subtotal. Long GPT rates apply above 272,000 input tokens per request. Totals use unrounded amounts.',
+      '各項目はトークン数、100 万トークン単価、小計の順です。GPT は入力が 272,000 トークンを超えると長文単価を適用します。合計は丸め前の金額で計算します。');
+    return '<div class="fee-content"><small>'+esc(intro)+'</small>'+groups.join('')+'</div>';
+  }
+  function priceOverview() {
+    if (!data.breakdown?.length) return '';
+    const label=ui('计价明细','Cost breakdown','料金内訳');
+    const note=ui('内置 API 价目表','API price list','API 料金表')+' · '+(data.priceDate || '');
+    return '<details class="work-prices"><summary>'+esc(label)+'<small>'+esc(note)+'</small></summary>'+
+      feeDetails(data.breakdown)+'</details>';
+  }
+  function workRow(row,index) {
     const project = row.project?.split(/[/\\]/).filter(Boolean).pop();
-    const meta = [project, engineLabel(row.engine), new Date(row.last).toLocaleDateString(document.documentElement.lang,{month:'short',day:'numeric'}),
+    const models = [...new Set((row.breakdown || []).map(bin=>bin.rate?.model || bin.model))];
+    const meta = [project, engineLabel(row.engine), models.join(', '), new Date(row.last).toLocaleDateString(document.documentElement.lang,{month:'short',day:'numeric'}),
       row.archived && ui('仅存历史索引','History index only', '過去のインデックスのみ')].filter(Boolean).join(' · ');
     const cost = row.costUsd !== null ? money(row.costUsd) : row.pricing === 'unpriced' ? ui('无单价','Unpriced', '単価なし') : '—';
     const partial = row.pricing === 'partial' ? '<small>'+esc(ui('部分估价','Partial estimate', '一部のみ見積もり'))+'</small>' : '';
-    const content = `<div class="work-name"><strong>${esc(row.title)}</strong><small title="${esc(row.project || '')}">${esc(meta)}</small></div>
-      <span class="work-quantity">${row.tokens === null ? esc(ui('无用量记录','No usage record', '使用記録なし')) : count(row.tokens)}</span>
-      <span class="work-cost">${esc(cost)}${partial}</span>`;
-    return row.archived ? `<div class="work-row archived">${content}</div>` : `<a class="work-row" href="/sessions/${encodeURIComponent(row.id)}" data-session="${esc(row.id)}">${content}</a>`;
+    const name='<strong>'+esc(row.title)+'</strong><small title="'+esc(meta)+'">'+esc(meta)+'</small>';
+    const link=row.archived ? '<div class="work-name">'+name+'</div>' :
+      '<a class="work-name" href="/sessions/'+encodeURIComponent(row.id)+'" data-session="'+esc(row.id)+'">'+name+'</a>';
+    const label=ui('计价明细','Cost breakdown','料金内訳')+' · '+row.title+' · '+cost;
+    const fee=row.breakdown?.length ? '<button type="button" class="work-cost" data-fee="'+index+'" aria-expanded="false" aria-controls="work-fee-'+index+'" aria-label="'+esc(label)+'">'+esc(cost)+partial+'</button>'
+      : '<span class="work-cost">'+esc(cost)+partial+'</span>';
+    return '<div class="work-row'+(row.archived?' archived':'')+'">'+link+'<span class="work-quantity">'+
+      (row.tokens===null?esc(ui('无用量记录','No usage record','使用記録なし')):count(row.tokens))+'</span>'+fee+
+      '<div id="work-fee-'+index+'" class="work-fee" hidden></div></div>';
   }
   function showWork(signal) {
     const all = ui('全部','All', 'すべて');
@@ -149,10 +196,18 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
       + (totals.partialItems ? ui(`，${totals.partialItems} 项部分估价`,` · ${totals.partialItems} partially priced`, `、一部の費用を推定できるもの ${totals.partialItems} 件`) : '');
     const sorting = select('sort',ui('排序','Sort', '並べ替え'),[['recent',ui('最近活动','Recent activity', '最近の活動')],['cost',ui('费用最高','Highest cost', '費用が高い順')],['tokens',ui('用量最高','Most tokens', '使用量が多い順')]],filters.sort);
     view.innerHTML = `<section class="work-overview"><dl class="report-metrics">${metric(ui('工作项','Work items', '作業項目'),count(total))}${metric(ui('已记录 Token','Recorded tokens', '記録済みトークン'),totals.tokens === null ? '—' : count(totals.tokens))}${metric(ui('已知估算费用 · USD','Known estimate · USD', '推定できた費用 · USD'),totals.costUsd === null ? '—' : money(totals.costUsd))}</dl>
-      ${totals.tokens !== null ? chart : ''}</section>
+      ${totals.tokens !== null ? chart : ''}${priceOverview()}</section>
       <section class="work-list"><div class="report-line"><h2>${esc(ui('工作明细','Work items', '作業の詳細'))}</h2>${sorting}</div>
       ${total ? `<p class="work-coverage">${esc(coverage)}</p><div class="work-columns" aria-hidden="true"><span>${esc(ui('对话 / 项目','Conversation / Project', '会話 / プロジェクト'))}</span><span>Token</span><span>${esc(ui('估算费用','Est. USD', '推定費用'))}</span></div>${data.items.map(workRow).join('')}` : empty(ui('这个范围内没有工作记录。可以切换时间或项目。','No work items in this range. Try another period or project.', 'この範囲に作業履歴はありません。期間またはプロジェクトを変更してください。'))}
       <div class="report-pager"></div></section><div class="work-extras"></div>`;
+    for (const toggle of view.querySelectorAll('[data-fee]')) {
+      toggle.onclick=()=>{
+        const panel=toggle.nextElementSibling;
+        if (!panel.childElementCount) panel.innerHTML=feeDetails(data.items[Number(toggle.dataset.fee)].breakdown);
+        panel.hidden=!panel.hidden;
+        toggle.setAttribute('aria-expanded',String(!panel.hidden));
+      };
+    }
     q('[data-field="sort"]').onchange = e => changeWorkFilter('sort',e.target.value);
     view.querySelectorAll('[data-session]').forEach(a => a.onclick = e => {
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -168,7 +223,7 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
     const names = [...new Set([...data.models,...rates.keys()])].sort();
     const numeric = (key,label) => `<label>${esc(label)}<input name="${key}" type="number" min="0" step="any" required></label>`;
     fold.innerHTML = `<summary>${esc(ui('模型参考单价','Model reference prices', 'モデル別参考単価'))}</summary>
-      <p>${esc(ui('按这台电脑记录的模型名称估算，每百万 Token 以美元计。保存后重算历史工作项；订阅账单以服务商为准。','Prices apply to matching model names on this computer, in USD per million tokens. Saving recalculates work history. Subscription billing is separate.', 'このマシンに記録されたモデル名に基づき、100 万トークンあたりの米ドルで推定します。保存すると履歴を再計算します。実際の請求はプロバイダーで確認してください。'))}</p>
+      <p>${esc(ui('按记录的模型名称设置每百万 Token 的美元单价。手动单价优先，适用于全部档位和历史记录，恢复默认后使用内置单价。','Custom USD rates per million tokens override all tiers for the recorded name, including historical usage. Reset to use built-in prices.', '記録されたモデル名ごとに 100 万トークン単位の米ドル料金を指定できます。手動単価は全区分と履歴に優先し、リセットすると内蔵単価に戻ります。'))}</p>
       <form class="work-rate-form"><label>${esc(ui('模型名称','Model name', 'モデル名'))}<input name="model" list="work-rate-models" required autocomplete="off"></label>
       <datalist id="work-rate-models">${names.map(m=>`<option value="${esc(m)}"></option>`).join('')}</datalist>
       ${numeric('inputUsd',ui('输入（含缓存写入）','Input (including cache writes)', '入力（キャッシュ書き込みを含む）'))}${numeric('cachedUsd',ui('缓存读取','Cache reads', 'キャッシュ読み取り'))}${numeric('outputUsd',ui('输出','Output', '出力'))}

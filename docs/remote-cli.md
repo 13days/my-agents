@@ -317,11 +317,13 @@ my-agents remote diagnostics list --machine-id ID --session-id SESSION_ID
 my-agents remote diagnostics get REQUEST_ID --machine-id ID
 ```
 
-工作报告以对话为单位。用 `--project`、`--engine` 和 `--days`（7、30 或 0 表示全部）限定范围，`--sort` 支持 `cost`、`tokens` 和 `recent`。用 `--offset` 翻页，`totals` 始终对应全部匹配工作。时间按 UTC 日期计算。`costUsd` 为可估部分，`pricing` 区分完整估价、部分估价、无价格和无用量（`priced/partial/unpriced/unmetered`）。订阅金额按需自定参考价。管理授权可用 `my-agents remote reports rate --query machineId=ID --data '{"model":"my-model","inputUsd":1,"cachedUsd":0.1,"outputUsd":3}'` 设置每百万 Token 的估价，或提交 `{"model":"my-model","remove":true}` 恢复默认。旧的只读 `reports activity` 保留，支持 `--since`（Unix 毫秒）。`archived` 表示只剩历史索引。请求可能包含完整的输入和输出，诊断需要管理授权。按处理请求的代理所在电脑排查，同一个请求编号可能出现在不同电脑上。纯执行节点提供会话和用量，由面板代理保留诊断记录。Claude Code 每日费用提醒可通过 `reports live` 读取、用 `reports budget` 在指定面板设置。
+工作报告以对话为单位。用 `--project`、`--engine` 和 `--days`（7、30 或 0 表示全部）限定范围，`--sort` 支持 `cost`、`tokens` 和 `recent`。用 `--offset` 翻页，`totals` 始终对应全部匹配工作。时间按 UTC 日期计算。`costUsd` 为可估部分，`pricing` 区分完整估价、部分估价、无价格和无用量（`priced/partial/unpriced/unmetered`）。内置 API 单价按请求模型、服务档位和上下文长度计算，订阅费用以实际账单为准。管理授权可用 `my-agents remote reports rate --query machineId=ID --data '{"model":"my-model","inputUsd":1,"cachedUsd":0.1,"outputUsd":3}'` 设置每百万 Token 的估价，或提交 `{"model":"my-model","remove":true}` 恢复默认。旧的只读 `reports activity` 保留，支持 `--since`（Unix 毫秒）。`archived` 表示只剩历史索引。请求可能包含完整的输入和输出，诊断需要管理授权。按处理请求的代理所在电脑排查，同一个请求编号可能出现在不同电脑上。纯执行节点提供会话和用量，由面板代理保留诊断记录。Claude Code 每日费用提醒可通过 `reports live` 读取、用 `reports budget` 在指定面板设置。
+
+`reports work` 的 `priceDate` 是本地价目表日期。费用按当前价目表估算历史请求，非历史账单。顶层 `breakdown` 覆盖当前筛选的全部条目，`items[].breakdown` 给出每条会话的模型与档位明细。`model` 为记录名，`rate.model` 为匹配到的模型，`rate.band` 区分标准、快速、长上下文、峰谷和手动覆盖。单价按每百万 Token 的美元金额计算。`input`、`cached`、`output`、`write5m`、`write1h` 互不重叠，输出含推理。无单价时 `rate` 和 `costUsd` 为 null。手动价仅适用对应记录名，覆盖其全部档位，写入按输入价计算。恢复默认会删除该项覆盖。Codex 分叉只统计本会话的请求，原生线程累计值可能包含父会话用量。
 
 在「电脑与 AI 账号 → AI 账号」选择 Claude Code 或 Codex，打开「账号与模型」。独立终端配置在「本机终端」，本机代理请求统计在「账号用量」，对应 CLI 命令为 `remote accounts usage --engine claude` 或 `--engine codex`。共享账号列表按备用顺序排列，展开一行可检查连接、查看凭证状态或编辑账号。「调整备用顺序」中的每次移动会同步到已连接的电脑。每行的「模型与推理强度」只保存到该账号。两项独立继承「新对话默认设置」。用 CLI 可通过 `remote accounts claude` 或 `remote accounts codex` 查看同一份列表。对应的 `claude-route` 和 `codex-route` 接受 `mode`、`selected` 和按账号 ID 排列的 `order`。只传 `order` 即可单独调整备用顺序。
 
-Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮用量记录（`reported=true`），缺少时取配置模型。不同请求的模型不同时标为 `multiple`。`input` 包含 `cached`，`output` 包含 `reasoning`，总量只加输入和输出。`estimateUsd` 表示按请求长度和 `tier` 估算的美元 API 费用，缺少用量、可用单价或计费信息时可以省略。工作报告单独使用用户设置的参考价。
+Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮用量记录（`reported=true`），缺少时取配置模型。不同请求的模型不同时标为 `multiple`。`input` 包含 `cached`，`output` 包含 `reasoning`，总量只加输入和输出。`estimateUsd` 表示按请求长度和 `tier` 估算的美元 API 费用，缺少用量、可用单价或计费信息时可以省略。工作报告默认使用同一套内置价，用户为工作报告单独设置的参考价优先。
 
 读取会话消息时，`messages[].tools[]` 的 `model` 和 `modelSource` 对应该次调用。`response` 表示模型响应中报告的名称，`route` 表示匹配该调用 ID 的上游请求模型，`settings` 表示该轮客户端请求的模型。来源无法确定时可以没有这两个字段。
 

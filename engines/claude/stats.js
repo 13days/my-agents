@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { publicRate, estimate } = require('../../core/model-pricing');
 const { forEachLine, detachString } = require('../../core/incremental-jsonl');
 
 function localDay(ts) {
@@ -7,7 +8,7 @@ function localDay(ts) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-const PARSE_VERSION = 4; // 解析结构变更时 +1，旧缓存自动重建
+const PARSE_VERSION = 5; // 解析结构变更时 +1，旧缓存自动重建
 function parseTranscript(fp) {
   const out = { v: PARSE_VERSION, records: [], userMsgs: 0, userByDay: {}, hourCounts: {}, firstTs: null, toolUses: [] };
   // Stream in bounded chunks and detach retained timestamps so V8 SlicedStrings
@@ -49,7 +50,7 @@ function parseTranscript(fp) {
     const c1 = (u.cache_creation && u.cache_creation.ephemeral_1h_input_tokens) || 0;
     out.records.push({
       key: (m.id || '') + '|' + (d.requestId || ''), sessionId: d.sessionId,
-      model: m.model,
+      model: m.model, speed:u.speed,
       day: ts ? localDay(ts) : null,
       hour: ts ? new Date(ts).getHours() : null,
       ms: ts ? new Date(ts).getTime() : 0,
@@ -74,19 +75,11 @@ function parseTranscript(fp) {
   return out;
 }
 
-// 官方定价（$/M token）：{i: input, o: output}；缓存写 5m=1.25×in、1h=2×in，缓存读=0.1×in
-// 已用 ccusage 的逐日 cost 校验过一致
-function priceFor(model) {
-  if (/fable-5|mythos-5/.test(model)) return { i: 10, o: 50 };
-  if (/opus-4/.test(model)) return { i: 5, o: 25 };
-  if (/sonnet-4/.test(model)) return { i: 3, o: 15 };
-  if (/haiku-4/.test(model)) return { i: 1, o: 5 };
-  return null;
-}
+// Claude's input, cache reads and cache writes are disjoint counters.
 function costOf(model, v) {
-  const p = priceFor(model);
-  if (!p) return null;
-  return (v.in * p.i + v.out * p.o + (v.cc - v.c1) * p.i * 1.25 + v.c1 * p.i * 2 + v.cr * p.i * 0.1) / 1e6;
+  const c1=v.c1 || 0, cc=v.cc || 0, cr=v.cr || 0;
+  const rate=publicRate(model,{input:v.in+cc+cr,tier:v.speed,at:v.ms});
+  return estimate(rate,{input:v.in,cached:cr,output:v.out,write5m:cc-c1,write1h:c1});
 }
 const shortModel = m => m.replace(/^claude-/, '').replace(/-\d{8}$/, '');
 
@@ -186,7 +179,7 @@ function createClaudeStats({ home, readHistory }) {
         const t = models[r.model] ||= { tokens: 0 };
         const tk = r.in + r.out + r.cc + r.cr;
         t.tokens += tk; tokens += tk;
-        const c = costOf(r.model, { in: r.in, out: r.out, cc: r.cc, c1: r.c1, cr: r.cr });
+        const c = costOf(r.model, r);
         if (c === null) costKnown = false; else cost += c;
       }
     }
@@ -253,7 +246,9 @@ function createClaudeStats({ home, readHistory }) {
         if (r.day) {
           (byDay[r.day] ||= { messageCount: 0 }).messageCount++;
           const dm = (dayModels[r.day] ||= {});
-          const v = dm[r.model] ||= { in: 0, out: 0, cc: 0, c1: 0, cr: 0 };
+          const v = dm[r.model] ||= { in: 0, out: 0, cc: 0, c1: 0, cr: 0, cost:0, costKnown:true };
+          const cost=costOf(r.model,r);
+          if (cost===null) v.costKnown=false; else v.cost+=cost;
           v.in += r.in; v.out += r.out; v.cc += r.cc; v.c1 += r.c1; v.cr += r.cr;
         }
       }
@@ -268,8 +263,8 @@ function createClaudeStats({ home, readHistory }) {
       for (const [m, v] of Object.entries(models)) {
         row.models.push(shortModel(m));
         row.input += v.in; row.output += v.out; row.cacheCreate += v.cc; row.cacheRead += v.cr;
-        const c = costOf(m, v);
-        if (c === null) row.costKnown = false; else row.cost += c;
+        if (!v.costKnown) row.costKnown=false;
+        row.cost+=v.cost;
       }
       row.models.sort();
       row.totalTokens = row.input + row.output + row.cacheCreate + row.cacheRead;
@@ -306,7 +301,7 @@ function createClaudeStats({ home, readHistory }) {
         if (r.key !== '|') { if (seen.has(r.key)) continue; seen.add(r.key); }
         todayMsgs++;
         todayTokens += r.in + r.out + r.cc + r.cr;
-        const c = costOf(r.model, { in: r.in, out: r.out, cc: r.cc, c1: r.c1, cr: r.cr }) || 0;
+        const c = costOf(r.model, r) || 0;
         todayCost += c;
         if (r.ms && now - r.ms < 10 * 60e3) burn10 += c;
       }

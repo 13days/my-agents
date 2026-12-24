@@ -1,13 +1,4 @@
-// OpenAI API reference rates in USD per million tokens, 2026-12-24.
-// https://developers.openai.com/api/docs/pricing (input, cached input, output)
-// These are comparisons for the configured model, never subscription charges.
-const rates = new Map([
-  ['gpt-6.3-astra', [8, .40, 40]],
-  ['gpt-6.2-astra', [8, .40, 40]],
-  ['gpt-6.2-sol', [2, .10, 10]],
-  ['gpt-6.1-terra', [1, .05, 5]],
-  ['gpt-6-luna', [.10, .01, .50]],
-]);
+const { publicRate, estimateMicros } = require('../../core/model-pricing');
 const keys = ['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens'];
 function counts(raw) {
   if (!raw || !Number.isSafeInteger(raw.input_tokens) || !Number.isSafeInteger(raw.output_tokens)) return;
@@ -31,17 +22,12 @@ function createTurnUsage({resumed=false}={}) {
     if (!delta[0] && !delta[2]) return;
     usage = total;
     const [input,cached,output] = delta;
-    const rate = rates.get(model);
-    const fast = tier==='priority' || tier==='fast';
     const last = counts(request);
-    // Do not select a length band for several requests combined, or guess
-    // the price of cache writes with an unknown retention period.
-    if (!rate || input<0 || output<0 || cached<0 || cached>input ||
-        (last && last.some((n,i)=>n!==delta[i])) || request?.cache_write_input_tokens ||
-        (!fast && tier && !['default','standard'].includes(tier))) priced=false;
-    if (!priced) return;
-    const long = input>272000;
-    amount += ((rate[0]*(input-cached)+rate[1]*cached)*(long?2:1)+rate[2]*output*(long?1.5:1))*(fast?2:1);
+    // A gap can span several length bands. A cache write without a
+    // retention interval also cannot be priced from token counts alone.
+    const cost = estimateMicros(publicRate(model,{input,tier}), {input:input-cached,cached,output});
+    if (cost===null || (last && last.some((n,i)=>n!==delta[i])) || request?.cache_write_input_tokens) priced=false;
+    else amount+=cost;
   }
   function read(kind,p) {
     const settings = kind==='event_msg' && p.type==='thread_settings_applied' ? p.thread_settings : kind==='turn_context' ? p : null;

@@ -261,3 +261,42 @@ test('context usage distinguishes invalid data, missing counters and explicit ze
   assert.equal(sessions.contextUsage(id).latest.tokens,0);
   assert.equal(sessions.contextUsage(id).total,undefined);
 });
+
+test('work report prices actual requests once, excluding inherited fork totals and preserving compaction across days',t=>{
+  const {file,id,sessions}=fixture(t);
+  const stamp=(date,type,payload)=>JSON.stringify({timestamp:date+'T10:00:00Z',type,payload});
+  const old='2026-12-18',today='2026-12-19';
+  const usage=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,output_tokens:output,reasoning_output_tokens:4,total_tokens:input+output});
+  const first=usage(200000,150000,20),second=usage(310000,280000,30),compact=usage(3000,2000,40);
+  const req=(d,response_id,u,model)=>stamp(d,'token_usage_record',{turn_id:'t',response_id,thread_id:id,usage:u,model});
+  const snap=(d,total,last)=>stamp(d,'event_msg',{type:'token_count',info:{total_token_usage:total,last_token_usage:last}});
+  fs.writeFileSync(file,[
+    stamp(old,'session_meta',{id,forked_from_id:'parent'}),
+    stamp(old,'event_msg',{type:'thread_settings_applied',thread_settings:{model:'gpt-6.3-astra',service_tier:'priority'}}),
+    stamp(old,'event_msg',{type:'task_started',turn_id:'t'}),
+    req(old,'1',first),snap(old,usage(4200000,3150000,500),first),
+    req(old,'1',first),snap(old,usage(4200000,3150000,500),first),''].join('\n'));
+  assert.equal(sessions.stats().totals.input,200000);
+  fs.appendFileSync(file,[req(today,'2',second),snap(today,usage(4510000,3430000,530),second),
+    req(today,'3',compact,'gpt-6.2-sol'),snap(today,usage(4510000,3430000,530),usage(500,0,0)),''].join('\n'));
+  assert.deepEqual(sessions.stats().totals,{input:513000,cached:432000,output:90,reasoning:12,turns:3});
+  const bins=[...sessions.usageDays(id).get(today).values()];
+  assert.deepEqual(bins.map(x=>[x.key,x.input,x.rate.inputUsd]),[['gpt-6.3-astra',310000,32],['gpt-6.2-sol',3000,4]]);
+  assert.equal([...sessions.usageDays(id).get(old).values()][0].rate.inputUsd,16);
+});
+
+test('late usage records replace provisional snapshots without losing older turns or inflating a fork',t=>{
+  const {file,id,sessions}=fixture(t);
+  const event=(type,p={})=>record('event_msg',{type,...p});
+  const u=n=>({input_tokens:n,cached_input_tokens:0,output_tokens:2});
+  const count=(n,last)=>event('token_count',{info:{total_token_usage:u(n),last_token_usage:u(last)}});
+  fs.writeFileSync(file,[record('session_meta',{id,forked_from_id:'p'}),record('turn_context',{model:'gpt-6.3-astra'}),
+    event('task_started',{turn_id:'old'}),count(800000,200),count(800000,200),
+    event('task_started',{turn_id:'new'}),count(800100,100),''].join('\n'));
+  assert.equal(sessions.stats().totals.input,300);
+  fs.appendFileSync(file,record('token_usage_record',{thread_id:id,turn_id:'new',model:'gpt-6.2-sol',usage:u(100),response_id:'r'})+'\n');
+  assert.equal(sessions.stats().totals.input,300);
+  assert.deepEqual(sessions.stats().models.map(m=>[m.key,m.input]),[['gpt-6.3-astra',200],['gpt-6.2-sol',100]]);
+  fs.appendFileSync(file,event('token_count',{rate_limits:{primary:{used_percent:12}}})+'\n');
+  assert.equal(sessions.stats().rateLimits.primary.used_percent,12);
+});
