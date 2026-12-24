@@ -72,6 +72,22 @@ test('native Codex queues into the original loaded thread and waits for its auth
   assert.equal(d.calls.some(c => /resume|fork|start|interrupt|settings/.test(c.method)), false);
 });
 
+test('Codex message boundaries mark only the first delta of each native item', async t => {
+  const d=await daemon(t), session=d.open();
+  session.submit('first',{prompt:'check'});
+  await waitFor(()=>d.queued.length);
+  const turn=d.turn('first','inProgress','note');
+  turn.items[1].phase='commentary';
+  turn.items.push({type:'agentMessage',phase:'final_answer',id:'answer',text:'one'});
+  d.turns.push(turn);
+  await waitFor(()=>d.events.filter(e=>e.event==='text').length===2);
+  turn.items[2].text+='\n\ntwo';
+  turn.status='completed';
+  await waitFor(()=>d.events.some(e=>e.event==='done'));
+  assert.deepEqual(d.events.filter(e=>e.event==='text').map(e=>[e.codexPhase,e.text]),
+    [['commentary','note'],['final_answer','\n\none'],[undefined,'\n\ntwo']]);
+});
+
 test('lost queue ACK and disconnected reads recover without replaying input or declaring completion', async t => {
   const d = await daemon(t, { lostAck: true }), session = d.open();
   session.submit('message-2', { prompt: 'once' });

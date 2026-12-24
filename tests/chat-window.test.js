@@ -25,10 +25,10 @@ function setup() {
   const api = context.ChatWindow, rows = [];
   const transcript = {querySelectorAll:()=>rows};
   const box = {isConnected:true, followingTail:true, firstElementChild:transcript, contains:node=>node===box, querySelectorAll:()=>rows};
-  function add(timing = {text:'raw'}) {
+  function add(timing = {text:'raw'},replyText) {
     const row = {parentElement:transcript,style:{},classList:{add(){},replace(){}},matches:()=>false,
       querySelector:()=>row.open,querySelectorAll:()=>[],paints:0};
-    const body = row.body = {parentElement:row, timing};
+    const body = row.body = {parentElement:row, timing, replyText};
     if (api.defer(body, () => { row.paints++; body.textContent = 'formatted'; })) rows.push(row);
     return row;
   }
@@ -71,6 +71,15 @@ test('only the initial tail paints eagerly; repeated restore, scrolling and cach
   assert.equal(first.paints,2);
   assert.equal(first.body,body);
   assert.equal(body.timing.text,'raw');
+});
+
+test('cold history keeps the displayed Codex reply separate from the searchable transcript',()=>{
+  const {api,box,add,observers}=setup();
+  const row=add({text:'note\n\nanswer'},'answer');
+  assert.equal(row.body.textContent,'answer');
+  api.sync(box); observers[0].send(row,false);
+  assert.equal(row.body.textContent,'answer');
+  assert.equal(row.body.timing.text,'note\n\nanswer');
 });
 
 test('history replacement retires removed rows, restores expanded tools and keeps Find results mounted', () => {

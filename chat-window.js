@@ -18,7 +18,7 @@
     records.set(row, { body, paint, mounted: false });
     row.classList.add('chat-window-cold');
     // Keep plain text available to accessibility and browser menu search.
-    body.textContent = message.text || '';
+    body.textContent = body.replyText ?? message.text ?? '';
     return true;
   }
 
@@ -33,7 +33,7 @@
   function release(row, height) {
     const record = records.get(row);
     // Only discard nodes created by the history renderer, not adjacent controls.
-    record.body.textContent = record.body.timing.text || '';
+    record.body.textContent = record.body.replyText ?? record.body.timing.text ?? '';
     for (const node of row.querySelectorAll(':scope > :is(.chat-image-gallery,.chat-tool-trace,.chat-reasoning,.reply-work)')) node.remove();
     row.style.containIntrinsicBlockSize = `auto ${height}px`;
     row.classList.replace('chat-window-hot', 'chat-window-cold');
@@ -105,6 +105,7 @@
       active = { observer, box, rows: new Set() };
     }
     const expanded = new Set(position?.expanded?.map(item => item.first));
+    const keys = new Set(position?.expanded?.filter(item => !item.first && item.key).map(item=>item.key));
     for (const row of active.rows) {
       if (row.parentElement === transcript) continue;
       active.observer.unobserve(row);
@@ -115,7 +116,7 @@
       active.rows.add(row);
       active.observer.observe(row);
       const first = records.get(row).body.timing.tools?.[0]?.id;
-      if (first && expanded.has(String(first))) show(row);
+      if (first && expanded.has(String(first)) || keys.has(row.dataset?.messageKey)) show(row);
     }
     // Paint the tail before the first scroll measurement. Re-entry is a no-op.
     if (!position || position.follow) {

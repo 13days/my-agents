@@ -354,6 +354,8 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 Codex 还会将独立的后台活动放在 `messages[].subtasks[]`，与 `tools[].task` 一起读取。原始事件流里的 `status` 可带 `kind=codex_task` 和 `task` 快照，按 `messageId` 和 `task.key` 合并。进程编号会在不同轮次复用。引擎提供时可读取 `startedAt`、`durationMs`、`exitCode` 和结果摘要。历史中的 `running` 只说明最后一次观测时仍在执行。主任务的结果以原有终态为准。
 
+Codex 原始 `text` 事件可在每条助手消息的首段附带 `codexPhase`。取值为 `commentary`、`final_answer` 或引擎未标阶段时的 `message`。原生历史的助手消息可带 `codexMessages[]`，其中 `start` 是当前条目在 `text` 中的 UTF-16 起始偏移，`toolsBefore` 是它之前的工具数，`phase` 使用上述取值。旧数据可缺少这些字段，仍可直接读取完整 `text`。判断执行结果请继续使用该轮的终态。
+
 后台命令的 `commandTitle` 是可选的展示名称，例如 `node --test` 或 `git diff`。它只保留程序名和可识别的操作，不能用于重新执行。若最初只有 `shell:数字` 标识，网页会先显示进程编号，等同一命令的名称到达再更新。
 
 授权禁止读取工具输出时，消息历史及任务事件只返回子任务的标识、类型与状态。原始执行轨迹包含工具结果，因此该授权不能读取 `sessions.replay`。

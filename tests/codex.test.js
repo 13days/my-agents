@@ -72,6 +72,25 @@ function fakeSpawn(script) {
 }
 const emitLines = (child, items) => { for (const item of items) child.stdout.write(JSON.stringify(item) + '\n'); };
 
+test('Codex message boundaries distinguish progress from a multi-paragraph final answer', async () => {
+  const { spawnImpl } = fakeSpawn(({child}) => {
+    emitLines(child, [
+      {type:'thread.started',thread_id:'thread'},
+      {type:'item.completed',item:{type:'agent_message',phase:'commentary',text:'checking'}},
+      {type:'item.completed',item:{type:'agent_message',phase:'final_answer',text:'one\n\ntwo'}},
+      {type:'turn.completed'},
+    ]);
+    child.emit('close',0);
+  });
+  const rows = [];
+  await new Promise(resolve => {
+    const runner = createCodexRunner({cli:'codex',cwd:'/work',spawnImpl,onIdle:resolve,
+      emit:(kind,data)=>{ if (kind==='text') rows.push([data.codexPhase,data.text]); }});
+    runner.submit('first',{prompt:'check'});
+  });
+  assert.deepEqual(rows,[['commentary','checking'],['final_answer','\n\none\n\ntwo']]);
+});
+
 test('a Codex runner streams tools and replies, then resumes the same thread on the next turn', async () => {
   const { spawnImpl, spawned } = fakeSpawn(({ child }, n) => {
     emitLines(child, [

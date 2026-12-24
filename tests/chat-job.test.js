@@ -60,6 +60,19 @@ test('event cursors are scoped to a run and cannot skip the first events of its 
  const job=createChatJob({jobId:'new-job'}),res=subscriber();job.publish('text',{text:'new answer'});job.subscribe(res);assert.match(res.frames.join(''),/id: new-job:1/);job.close();
 });
 
+test('Codex item boundaries survive both compact UI replay and exact cursor replay', async () => {
+  const job = createChatJob({jobId:'job'});
+  for (const data of [{text:'note',codexPhase:'commentary'},{text:'\n\nanswer',codexPhase:'final_answer'},{text:'\n\nlast'}]) {
+    job.publish('text',{messageId:'turn',...data});
+  }
+  const replay = subscriber(); job.subscribe(replay);
+  assert.equal((replay.frames.join('').match(/event: text/g)||[]).length,2);
+  assert.equal(job.events[1].data.text,'\n\nanswer\n\nlast');
+  assert.deepEqual((await job.page(0)).rows.map(row=>[row.data.codexPhase,row.data.text]),
+    [['commentary','note'],['final_answer','\n\nanswer'],[undefined,'\n\nlast']]);
+  job.close();
+});
+
 test('direct replay preserves individual cursors inside compacted text after a journal failure', async () => {
   let seq = 0;
   const job = createChatJob({}, {journal:{append(){ if (seq === 2) throw Error('disk full'); return ++seq; }}});

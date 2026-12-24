@@ -4,6 +4,22 @@ const fs = require('node:fs');
 const { planSteps, captures, inputUsage } = require('../chat-insights');
 const html = fs.readFileSync(require.resolve('../index.html'),'utf8');
 
+test('Codex legacy tool boundaries and flagged native deltas preserve paragraphs and the original transcript', () => {
+  const {appendCodexText,codexReply}=require('../chat-insights');
+  const history={text:'',tools:[]};
+  appendCodexText(history,{text:'progress'});
+  history.tools.push({name:'shell'});
+  assert.equal(codexReply(history,true).reply,'');
+  appendCodexText(history,{text:'done\n\nparagraph'});
+  assert.deepEqual(codexReply(history,false),{reply:'done\n\nparagraph',steps:[{text:'progress',toolsBefore:0}]});
+  assert.equal(history.text,'progressdone\n\nparagraph');
+  const native={text:'',tools:[]};
+  appendCodexText(native,{text:'note',codexPhase:'commentary'},true);
+  appendCodexText(native,{text:'\n\nfirst',codexPhase:'final_answer'},true);
+  appendCodexText(native,{text:'\n\nsecond'},true);
+  assert.equal(codexReply(native,false).reply,'first\n\nsecond');
+});
+
 test('global task search retains explicit and elapsed monitor states', () => {
   const search = fs.readFileSync(require.resolve('../panel/conversation-search.js'),'utf8');
   assert.match(search,/deadline_passed: \['elapsed', '监控已过预计期限，结果未知'/);

@@ -47,6 +47,23 @@ test('rewritten and atomically replaced rollouts discard stale messages, summari
   fs.writeFileSync(file + '.new', user('replacement history') + '\n'); fs.renameSync(file + '.new', file);
   assert.deepEqual(sessions.messages(id).messages.map(m => m.text), ['replacement history']); assert.equal(sessions.list()[0].count, 1);
 });
+test('Codex message boundaries survive paging and incremental appends without changing text or tool order', t => {
+  const {file,id,sessions}=fixture(t);
+  const reply=(text,phase)=>record('response_item',{type:'message',role:'assistant',phase,content:[{type:'output_text',text}]});
+  fs.writeFileSync(file,[user('check'),reply('note🙂','commentary'),
+    record('response_item',{type:'function_call',name:'exec_command',arguments:'{}',call_id:'a'}),''].join('\n'));
+  const first=sessions.messages(id).messages.at(-1);
+  fs.appendFileSync(file,[reply('second'),reply('one\n\ntwo','final_answer'),''].join('\n'));
+  const last=sessions.messages(id,{limit:1}).messages[0];
+  assert.equal(last.text,'note🙂\n\nsecond\n\none\n\ntwo');
+  assert.deepEqual(last.codexMessages,[
+    {start:0,toolsBefore:0,phase:'commentary'},
+    {start:8,toolsBefore:1,phase:'message'},
+    {start:16,toolsBefore:1,phase:'final_answer'},
+  ]);
+  assert.equal(first.codexMessages.length,1);
+});
+
 test('later assistant appends refresh inferred timing without mutating an earlier replay snapshot', t => {
   const { file, id, sessions } = fixture(t);
   const reply = (text, time) => JSON.stringify({ timestamp: time, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } }) + '\n';

@@ -77,20 +77,95 @@
   function tickTasks(box) {
     if (!box) return;
     const now = Date.now();
-    for (const clock of box.querySelectorAll('.reply-activity[open] time[data-start]')) {
+    for (const clock of box.querySelectorAll('.reply-activity[open] time[data-start], .codex-command time[data-start]')) {
       const next = taskElapsed(now - Number(clock.dataset.start));
       if (next !== clock.textContent) clock.textContent = next;
     }
+  }
+  // In legacy exec journals a tool or an item separator precedes new text.
+  // Never split on blank lines inside a Markdown message or native delta.
+  function appendCodexText(answer, {text, codexPhase}, native) {
+    if (!text) return;
+    const separator = answer.text && text.startsWith('\n\n') ? 2 : 0;
+    const parts = answer.codexMessages ||= [];
+    const prior = parts.at(-1);
+    if (codexPhase || !prior || (!native && prior.phase === 'legacy' && (separator || prior.toolsBefore < answer.tools.length))) {
+      parts.push({start:answer.text.length + separator, toolsBefore:answer.tools.length, phase:codexPhase || 'legacy'});
+    }
+    answer.text += text;
+  }
+  function codexReply(message, live) {
+    const raw = message.text || '', parts = message.codexMessages || [], last = parts.at(-1);
+    if (!last || last.start >= raw.length) return {reply:raw, steps:message.codexSteps || []};
+    const pending = live && (last.phase === 'commentary' ||
+      (last.phase !== 'final_answer' && last.toolsBefore < message.tools?.length));
+    const steps = parts.slice(0, pending ? parts.length : -1).map(({start,toolsBefore},i)=>({
+      toolsBefore, text:raw.slice(start,parts[i+1]?.start).trimEnd(),
+    }));
+    return {reply:pending ? '' : raw.slice(last.start), steps};
+  }
+  function revealStep(article,snippet,at) {
+    const trace = article?.querySelector('.codex-work');
+    if (!trace || !snippet) return;
+    const parts = article.querySelector('.chat-message-body').timing?.codexMessages;
+    const step = parts && Number.isInteger(at)
+      ? trace.steps[parts.findLastIndex(part=>part.start <= at)]
+      : trace.steps.find(node=>node.source.replace(/\s+/g,' ').includes(snippet));
+    if (step) { trace.open = true; return step; }
+  }
+  function shellTitle(tool,task) {
+    const title = globalThis.ConversationState.replyTasks.commandTitle;
+    const command = tool?.input?.command || tool?.input?.cmd;
+    // The CLI formats a shell invocation as /bin/zsh -lc '…'. Feed the
+    // inner command through the same restricted parser as background jobs.
+    const wrapped = typeof command === 'string' && /^(?:\/[^\s]+\/)?(?:bash|zsh|sh)\s+-[il]*c\s+(['"])([\s\S]*)\1$/.exec(command);
+    const source = wrapped ? wrapped[2] : command;
+    const script = typeof source === 'string' ? source.replace(/^\s*umask\s+[0-7]{3,4}\s*(?:;|&&|\n)/,'') : '';
+    return title(script) || title(task?.commandTitle) || title(task?.name);
   }
   // Keep shell setup, paths and arguments inside the individual disclosure.
   function commandLabel(tool, task, tr) {
     const description = text(tool?.input?.description);
     if (description) return description;
-    const title = globalThis.ConversationState.replyTasks.commandTitle;
-    const program = title(tool?.input?.command || tool?.input?.cmd) || title(task.commandTitle) || title(task.name);
+    const program = shellTitle(tool,task);
     if (program) return program;
     const session = /^shell:(\d+)$/.exec(task.id);
     return session ? 'Shell #'+session[1] : tr('命令','Command','コマンド');
+  }
+  function codexCommands(body,view,tr) {
+    const article = body.parentElement, run = view?.run;
+    let list = article.querySelector('.codex-running');
+    const live = run && !run.subscriptionClosed && !run.stopped && !run.ended && !run.reconnecting;
+    const rows = [];
+    if (live) {
+      const background = article.querySelector('.reply-commands')?.activeCommands || [];
+      if (article.matches('.is-streaming[aria-busy=true]')) {
+        for (const tool of body.activeCommands?.values() || []) {
+          if (!background.some(row=>row.tool === tool)) rows.push({tool});
+        }
+      }
+      rows.push(...background);
+    }
+    if (!rows.length) { list?.remove(); return; }
+    if (!list) {
+      list = el('div'); list.className = 'codex-running'; list.setAttribute('role','status');
+      body.after(list);
+    }
+    rows.forEach(({tool,task},i)=>{
+      let row = list.children[i];
+      if (!row) {
+        row = el('div'); row.className = 'codex-command';
+        const clock = el('time'); clock.setAttribute('aria-hidden','true');
+        row.append(el('span'),el('small'),clock); list.append(row);
+      }
+      const name = shellTitle(tool,task) || (task?.id?.startsWith('shell:') ? 'Shell #'+task.id.slice(6) : 'Shell');
+      row.firstChild.textContent = name;
+      row.children[1].textContent = task ? tr('后台执行中','In background','バックグラウンド実行中') : tr(...labels.running);
+      const start = taskTime(task?.startedAt || tool?.startedAt), clock = row.lastChild;
+      if (Number.isFinite(start)) clock.dataset.start = start; else delete clock.dataset.start;
+      clock.textContent = taskElapsed(Math.max(0,Date.now()-start));
+    });
+    while (list.childElementCount>rows.length) list.lastChild.remove();
   }
   function replyTasks(body, message, view, tr) {
     const article = body.parentElement;
@@ -120,7 +195,7 @@
       };
     }
     function section(cls, key, title) {
-      let group = article.querySelector(':scope > .' + cls);
+      let group = article.querySelector('.' + cls);
       if (!group) {
         group = el('details'); group.className = 'reply-work ' + cls;
         const summary = el('summary');
@@ -128,7 +203,7 @@
         group.append(summary,el('div'));
         remember(group, cls + ':' + key);
         group.addEventListener('toggle', () => { if (group.open) group.draw(); });
-        article.append(group);
+        (body.codexTrace?.() || article).append(group);
       }
       group.firstElementChild.firstElementChild.textContent = title;
       return group;
@@ -148,7 +223,7 @@
           return row;
         }));
         if (panel.open) panel.draw();
-      } else article.querySelector(':scope > .reply-plan')?.remove();
+      } else article.querySelector('.reply-plan')?.remove();
     }
     if (monitors.length) {
       const panel = section('reply-monitors',monitors[0].task.key,tr('监控','Monitors','監視')+' '+monitors.length);
@@ -197,6 +272,16 @@
         return ['started','receipt','running'].includes(task.state) ? 'unconfirmed' : task.state;
       });
       const active = states.lastIndexOf('running');
+      if (body.codexTrace) {
+        if (shell) {
+          group.activeCommands = rows.filter((_,i)=>states[i]==='running');
+          codexCommands(body,view,tr);
+        } else {
+          // A subagent can still be working after the main answer arrives.
+          const parent = active >= 0 ? article : body.codexTrace();
+          if (group.parentElement !== parent) parent.append(group);
+        }
+      }
       const summary = group.firstElementChild;
       let preview = summary.querySelector('.reply-task-preview');
       if (!shell && active >= 0) {
@@ -370,7 +455,7 @@
       if (box.isConnected) repaint();
     }, Math.min(due - now, 2147483647));
   }
-  const api = { replyTasks, tickTasks, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
+  const api = { replyTasks, tickTasks, appendCodexText, codexReply, codexCommands, shellTitle, revealStep, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.ChatInsights = api;
 })();

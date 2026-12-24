@@ -39,7 +39,7 @@ const ChatActions = (() => {
       const start = Math.max(0, at - 12);
       const snippet = text.slice(start, at + 100);
       const preview = role === 'assistant' && !literal ? snippet.replace(markers,'') : snippet;
-      hits.push({role, index:before + i, timestamp, start, snippet, preview:preview.replace(/\s+/g,' ').trim() || snippet});
+      hits.push({role, index:before + i, timestamp, at, start, snippet, preview:preview.replace(/\s+/g,' ').trim() || snippet});
       if (hits.length >= limit) break;
     }
     return hits;
@@ -207,7 +207,8 @@ const ChatActions = (() => {
           close();
           const title = data.checkpoint ? rt('检查点','Checkpoint','チェックポイント') : rt('只读历史','Read-only history','読み取り専用履歴');
           const preview = modal([hit.stage.machineId || hit.stage.key, title].join(' · '), names(rt).close);
-          box.timeline.paint(preview, message.role, message.text, message, data.engine || hit.stage.engine, 'stage', data.id);
+          const body = box.timeline.paint(preview, message.role, message.text, message, data.engine || hit.stage.engine, 'stage', data.id);
+          globalThis.ChatInsights?.revealStep(body.parentElement,hit.snippet,hit.at);
           preview.showModal();
           return;
         }
@@ -222,7 +223,8 @@ const ChatActions = (() => {
         close(); settleChatScroll(box, false);
         globalThis.ChatWindow?.show(target);
         target.classList.add('search-hit');
-        target.scrollIntoView({ block:'center' });
+        const step = globalThis.ChatInsights?.revealStep(target,hit.snippet,hit.at);
+        (step || target).scrollIntoView({ block:'center' });
         setTimeout(() => target.classList.remove('search-hit'), 3000);
       }
       return {
@@ -246,7 +248,7 @@ const ChatActions = (() => {
       if (action === 'quote') {
         const selection = getSelection(), body = article.querySelector('.chat-message-body');
         const selected = selection && !selection.isCollapsed && body.contains(selection.anchorNode) && body.contains(selection.focusNode);
-        const original = message.handoffLength ? message.text.slice(message.handoffLength + 1) : message.text;
+        const original = message.handoffLength ? message.text.slice(message.handoffLength + 1) : body.replyText ?? message.text;
         return insert(document.getElementById('chat-prompt'), quote(selected ? selection.toString() : original));
       }
       const source = view.sessionId, index = offset(view) + pos;

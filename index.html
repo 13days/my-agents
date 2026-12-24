@@ -1511,9 +1511,7 @@ function showSessionStages(group) {
       if (!dialog.open || request.signal.aborted) return;
       const page = document.createElement('div'), height = scroll.scrollHeight, top = scroll.scrollTop;
       for (const msg of data.messages) {
-        const body = appendChatMessage(page, msg.role, msg.text || '', msg, stage.engine);
-        paintChatImages(body, msg.images || []); paintChatReasoning(body, msg.reasoning || []);
-        for (const tool of msg.tools || []) paintChatTool(body, tool);
+        appendChatMessage(page, msg.role, msg.text || '', msg, stage.engine, 'stage', id);
       }
       if (!append && !data.messages.length) page.textContent = rt('没有可显示的消息', 'No messages to show', '表示するメッセージがありません');
       if (append) box.prepend(page); else box.replaceChildren(page);
@@ -1799,7 +1797,7 @@ async function openSearchHit(hit) {
     if (index >= 0) {
       const target = $('#chat-messages')?.querySelectorAll('.chat-transcript > article.chat-message')[index];
       globalThis.ChatWindow?.show(target);
-      target?.scrollIntoView({ block: 'center' });
+      (globalThis.ChatInsights?.revealStep(target,hit.snippet) || target)?.scrollIntoView({ block: 'center' });
       if (target) { target.classList.add('search-hit'); setTimeout(() => target.classList.remove('search-hit'), 3000); }
       return;
     }
@@ -4228,6 +4226,7 @@ function captureChatPosition(box, mode = 'redraw') {
   const top = box.scrollTop;
   const expanded = Array.from(box.querySelectorAll('.chat-tool-trace[open]'), trace => ({
     first: trace.querySelector('.chat-tool')?.dataset.toolId,
+    key: trace.closest('.chat-message')?.dataset.messageKey,
     tools: Array.from(trace.querySelectorAll('.chat-tool[open]'), detail => detail.dataset.toolId),
   }));
   const position = { top, follow, expanded };
@@ -4304,7 +4303,8 @@ function restoreChatPosition(box, position) {
   installWindowControls(box);
   if (position?.expanded.length) {
     for (const trace of box.querySelectorAll('.chat-tool-trace')) {
-      const saved = position.expanded.find(item => item.first && item.first === trace.querySelector('.chat-tool')?.dataset.toolId);
+      const saved = position.expanded.find(item => item.first ? item.first === trace.querySelector('.chat-tool')?.dataset.toolId
+        : item.key && item.key === trace.closest('.chat-message')?.dataset.messageKey);
       if (!saved) continue;
       trace.open = true;
       for (const detail of trace.querySelectorAll('.chat-tool')) {
@@ -5459,6 +5459,10 @@ function refreshChatLanguage(v, position = null) {
     if (trace?.tools) {
       for (const detail of trace.tools.values()) paintChatTool(body, detail.tool);
       localizeToolCount(trace);
+      if (body.codexTrace) {
+        paintCodexHeading(trace,body.timing);
+        ChatInsights.codexCommands(body,v,rt);
+      }
     }
     if (!article.classList.contains('chat-window-cold') && body.timing) globalThis.ChatInsights?.replyTasks(body, body.timing, v, rt);
   }
@@ -6165,6 +6169,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   turn.passOutput = () => {
     article.classList.remove('is-streaming');
     article.removeAttribute('aria-busy');
+    if (node.codexTrace) ChatInsights.codexCommands(node,v,rt);
     article.querySelector('.chat-upstream-retry')?.remove();
     if (!answer.text && !answer.tools.length) {
       activity.classList.add('is-continued');
@@ -6173,6 +6178,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     }
   };
   turn.showProgress = (phase, generating) => {
+    if (node.codexTrace) activity.classList.toggle('has-command', phase === turn.phase && !!node.activeCommands?.size);
     if (label.textContent !== phase) label.textContent = phase;
     const count = [generating || characters && characters + rt(' 字符',' chars',' 文字'), tokens && tokens + ' tokens'].filter(Boolean).join(' · ');
     const seconds = Math.max(0, Math.floor((Date.now() - turn.startedAt) / 1000));
@@ -6181,7 +6187,14 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   };
   v.historyPendingTurn = turn;
   let paintFrame = 0;
-  const paintNow = () => { paintFrame = 0; if (node.isConnected) updateChatContent(box, () => { node.innerHTML = md(answer.text, turn.finished ? v.sessionId : '', undefined, v.sessionId); article.classList.toggle('is-waiting', !answer.text && !turn.finished); }); };
+  const paintNow = () => {
+    paintFrame = 0;
+    if (node.isConnected) updateChatContent(box, () => {
+      const text = node.codexTrace ? paintCodexText(node,answer,!turn.finished) : answer.text;
+      node.innerHTML = md(text, turn.finished ? v.sessionId : '', undefined, v.sessionId);
+      article.classList.toggle('is-waiting', !text && !turn.finished);
+    });
+  };
   turn.appendFollowUp = (text, timestamp) => {
     if (text && !answer.text.endsWith(text)) answer.text = [answer.text,text].filter(Boolean).join('\n\n');
     turn.transcriptText = answer.text;
@@ -6198,7 +6211,14 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     answer.timestamp = timing.timestamp || answer.timestamp || new Date().toISOString();
     answer.durationMs = Number.isFinite(timing.durationMs) ? timing.durationMs : Math.max(0, Date.now() - turn.startedAt);
     if (turn.finished) { paintChatTiming(node, answer); return; }
-    if (!reason) answer.text = ConversationState.turnOutcome(timing).finalText ?? answer.text;
+    const finalText = !reason && ConversationState.turnOutcome(timing).finalText;
+    if (finalText && finalText !== answer.text) {
+      if (node.codexTrace) {
+        answer.codexSteps = ChatInsights.codexReply(answer,true).steps;
+        delete answer.codexMessages;
+      }
+      answer.text = finalText;
+    }
     if (timing.noResponse && !answer.text) answer.noResponse = true;
     if (paintFrame) { cancelAnimationFrame(paintFrame); paintFrame = 0; }
     article.querySelector('.chat-upstream-retry')?.remove();
@@ -6213,6 +6233,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
       paintChatTool(node, tool);
     }
     globalThis.ChatInsights?.replyTasks(node,answer,v,rt);
+    if (node.codexTrace) ChatInsights.codexCommands(node,v,rt);
     if (reason) answer.text += (answer.text ? '\n\n' : '') + reason;
     else if (!answer.text && !answer.tools.length && !answer.noResponse) answer.text = rt('本轮已结束', 'Turn ended', 'ターンが終了しました');
     paintChatTiming(node, answer);
@@ -6533,6 +6554,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     for (const owner of run.turns.values()) {
       for (const body of taskBodies(owner)) {
         if (body.parentElement.querySelector('.reply-activity')) globalThis.ChatInsights?.replyTasks(body,body === owner.node ? owner.answer : body.timing,v,rt);
+        if (body.codexTrace) ChatInsights.codexCommands(body,v,rt);
       }
     }
   }
@@ -6832,7 +6854,14 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (payload.model && (payload.modelSource === 'response' || !tool.model || tool.modelSource !== 'response' && (payload.modelSource === 'route' || tool.modelSource !== 'route'))) {
         tool.model = payload.model; tool.modelSource = payload.modelSource;
       }
-      if (kind === 'tool') { tool.name = payload.name; tool.input = payload.input; if (!payload.partial) delete tool.partialInput; }
+      if (kind === 'tool') {
+        tool.name = payload.name; tool.input = payload.input;
+        if (current.node.codexTrace) {
+          tool.startedAt ??= payload.timestamp || Date.now();
+          if (current.node.replyText) current.paint();
+        }
+        if (!payload.partial) delete tool.partialInput;
+      }
       if (kind === 'tool_input') tool.partialInput = (tool.partialInput || '') + payload.text;
       if (kind === 'tool_result') {
         tool.output = payload.output; tool.state = payload.isError ? 'error' : 'done';
@@ -6844,7 +6873,9 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         const name = latest.name || 'Tool', n = running.length;
         if (n) current.phaseCopy = [`正在执行 ${name}`, `Running ${name}`, `${name} を実行中`]
           .map((phase,i) => n > 1 ? phase + ' · ' + [`${n} 个并行`, `${n} parallel`, `${n} 件並行`][i] : phase);
-        else {
+        else if (current.node.codexTrace && latest.state === 'done') {
+          current.phaseCopy = ['等待回复','Awaiting reply','応答待ち'];
+        } else {
           const failed = latest.state === 'error';
           current.phaseCopy = [`${name} ${failed ? '失败' : '已完成'} · 等待回复`, `${name} ${failed ? 'failed' : 'done'} · Awaiting reply`, `${name} ${failed ? '失敗' : '完了'} · 応答待ち`];
         }
@@ -6856,9 +6887,19 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (kind === 'tool_result' && globalThis.ChatInsights?.planTools?.has(tool.name) && current.node.isConnected) {
         updateChatContent(current.box,()=>ChatInsights.replyTasks(current.node,answer,v,rt));
       }
-      if (current.node.isConnected) { updateChatContent(current.box, () => paintChatTool(current.node, tool)); if (kind === 'tool_result' && run.replayed) current.box.refreshLinks?.(); }
+      if (current.node.isConnected) {
+        updateChatContent(current.box, () => {
+          paintChatTool(current.node, tool);
+          if (current.node.codexTrace) ChatInsights.codexCommands(current.node,v,rt);
+        });
+        if (kind === 'tool_result' && run.replayed) current.box.refreshLinks?.();
+      }
     }
-    if (kind === 'text') { answer.text += payload.text || ''; current.phaseCopy = ['正在输出', 'Responding', '応答中']; current.paint(); }
+    if (kind === 'text') {
+      if (current.node.codexTrace) ChatInsights.appendCodexText(answer,payload,run.nativeAttached);
+      else answer.text += payload.text || '';
+      current.phaseCopy = ['正在输出', 'Responding', '応答中']; current.paint();
+    }
     if (kind === 'done') {
       current.finish(payload.stopped || payload.terminalInterrupted || payload.terminalTakeover ? run.lastStatus : payload.continued ? rt('已与补充消息一同处理', 'Handled with the follow-up', '追加入力と一緒に処理しました') : payload.interrupted ? rt('已按补充消息继续', 'Continued with follow-up input', '追加の入力で続行しました') : payload.isError ? '⚠ ' + (payload.error || rt('本轮执行失败', 'Turn failed', 'このターンは失敗しました')) : '', payload);
       updateChatSendState(v); refreshSessionList();
@@ -7034,7 +7075,8 @@ function paintChatReasoning(body, reasoning) {
   if (!detail) {
     detail = document.createElement('details'); detail.className = 'chat-reasoning';
     const label = document.createElement('summary'); label.textContent = rt('思考摘要', 'Reasoning summary', '思考の要約');
-    detail.append(label, document.createElement('pre')); body.before(detail);
+    detail.append(label, document.createElement('pre'));
+    if (body.codexTrace) body.codexTrace().append(detail); else body.before(detail);
   }
   detail.querySelector('pre').textContent = text;
 }
@@ -7045,7 +7087,8 @@ function toolModelLabel(tool) {
   return tool.model;
 }
 function localizeToolCount(trace) {
-  const summary = trace.firstElementChild, mixed = trace.models.size > 1;
+  const summary = trace.count, mixed = trace.models.size > 1;
+  summary.hidden = !trace.tools.size;
   trace.classList.toggle('chat-tool-mixed', mixed);
   summary.firstChild.textContent = rt(`工具调用（${trace.tools.size}）`, `Tool calls (${trace.tools.size})`, `ツール呼び出し（${trace.tools.size}）`);
   const badges = [];
@@ -7056,15 +7099,55 @@ function localizeToolCount(trace) {
   }
   summary.lastChild.textContent = badges.join(' / ') + (trace.models.size > 2 ? ' +' + (trace.models.size - 2) : '');
 }
-function paintChatTool(body, tool) {
+function paintCodexHeading(trace, message) {
+  const seconds = Number.isFinite(message.durationMs) ? Math.floor(message.durationMs / 1000) : NaN;
+  const minutes = Math.floor(seconds/60), rest = seconds === 0 ? (message.durationMs/1000).toFixed(1) : seconds%60;
+  const heading = trace.firstElementChild;
+  heading.title = rt('查看或收起执行过程','Show or hide work details','実行の詳細を表示または非表示');
+  heading.textContent = !Number.isFinite(seconds) || seconds < 0 || trace.parentElement.hasAttribute('aria-busy')
+    ? rt('执行过程','Work details','実行の詳細')
+    : rt('工作了 ' + (minutes ? minutes+' 分 ' : '') + rest+' 秒',
+        'Worked for ' + (minutes ? minutes+'m ' : '') + rest+'s',
+        '作業時間 ' + (minutes ? minutes+' 分 ' : '') + rest+' 秒');
+}
+function paintCodexText(body, message, live) {
+  const {reply,steps} = ChatInsights.codexReply(message,live);
+  body.replyText = reply;
+  const trace = steps.length ? body.codexTrace() : body.parentElement.querySelector('.codex-work');
+  if (!trace) return reply;
+  const tools = [...trace.tools.values()];
+  steps.forEach(({text,toolsBefore},i)=>{
+    let step = trace.steps[i];
+    if (!step) {
+      step = document.createElement('div'); step.className = 'codex-step'; trace.steps.push(step);
+    }
+    if (step.source !== text) { step.innerHTML = md(text); step.source = text; }
+    if (!step.parentElement) trace.insertBefore(step,tools[toolsBefore] || trace.querySelector('.reply-work'));
+  });
+  while (trace.steps.length > steps.length) trace.steps.pop().remove();
+  if (!steps.length && !tools.length && !trace.querySelector('.chat-reasoning,.reply-work')) trace.remove();
+  return reply;
+}
+function chatToolTrace(body) {
   const article = body.parentElement;
   let trace = article.querySelector('.chat-tool-trace');
   if (!trace) {
     trace = document.createElement('details'); trace.className = 'chat-tool-trace';
     const summary = document.createElement('summary'), badge = document.createElement('span');
-    badge.className = 'chat-tool-model'; summary.append(document.createTextNode(''), badge);
     trace.append(summary); trace.tools = new Map(); trace.models = new Map(); article.insertBefore(trace, body);
+    trace.count = summary;
+    if (body.codexTrace) {
+      trace.classList.add('codex-work'); trace.steps = [];
+      trace.count = document.createElement('div'); trace.count.className = 'codex-tool-count';
+      trace.count.hidden = true; trace.append(trace.count);
+      paintCodexHeading(trace,body.timing);
+    }
+    badge.className = 'chat-tool-model'; trace.count.append(document.createTextNode(''), badge);
   }
+  return trace;
+}
+function paintChatTool(body, tool) {
+  const trace = chatToolTrace(body);
   let detail = trace.tools.get(tool.id || tool);
   if (!detail) {
     detail = document.createElement('details'); detail.className = 'chat-tool'; detail.dataset.toolId = tool.id;
@@ -7082,13 +7165,20 @@ function paintChatTool(body, tool) {
         ? (current.state === 'running' ? rt('等待工具返回…', 'Waiting for result…', '結果を待機中…') : detail.stateLabel) : format(current.output);
     };
     detail.ontoggle = () => { if (detail.open) detail.populateForSearch(); };
-    trace.append(detail);
+    if (trace.lastElementChild.matches('.reply-work')) trace.insertBefore(detail,trace.querySelector('.reply-work'));
+    else trace.append(detail);
     trace.tools.set(tool.id || tool, detail);
   }
   detail.dataset.state = tool.state;
   const labels = { running: rt('执行中', 'Running', '実行中'), done: rt('已完成', 'Done', '完了'), error: rt('失败', 'Failed', '失敗'), interrupted: rt('未收到结果', 'No result received', '結果を受信できませんでした') };
   const summary = detail.firstElementChild;
-  summary.firstChild.textContent = `🔧 ${tool.name} · ${labels[tool.state]}`;
+  let name = tool.name;
+  if (body.codexTrace && /^(?:shell|exec_command|local_shell_call|Bash)$/.test(tool.name)) {
+    name = ChatInsights.shellTitle(tool) || tool.name;
+    if (tool.state === 'running') (body.activeCommands ||= new Map()).set(tool.id,tool);
+    else body.activeCommands?.delete(tool.id);
+  }
+  summary.firstChild.textContent = (body.codexTrace ? '' : '🔧 ') + name + ' · ' + labels[tool.state];
   summary.lastChild.textContent = toolModelLabel(tool);
   detail.tool = tool; detail.stateLabel = labels[tool.state] || '';
   const modelKey = JSON.stringify([tool.modelSource, tool.model]);
@@ -7103,6 +7193,8 @@ function paintChatTool(body, tool) {
 }
 function paintChatTiming(body, message) {
   body.timing = message;
+  const work = body.codexTrace && body.parentElement.querySelector('.codex-work');
+  if (work) paintCodexHeading(work,message);
   const label = body.parentElement.querySelector('.chat-message-label');
   let meta = label.querySelector('.chat-message-meta');
   if (!meta) { meta = document.createElement('span'); meta.className = 'chat-message-meta'; label.append(meta); }
@@ -7115,6 +7207,7 @@ function paintChatTiming(body, message) {
   }
   if (message.role === 'assistant' && Number.isFinite(message.durationMs) && message.durationMs >= 0) {
     const duration = document.createElement('span'); const seconds = message.durationMs / 1000;
+    duration.className = 'chat-duration';
     duration.textContent = rt('耗时 ', 'Took ', '所要時間 ') + (seconds >= 60 ? `${Math.floor(seconds / 60)}${rt('分', 'm ', '分')}${Math.floor(seconds % 60)}${rt('秒', 's', '秒')}` : `${seconds.toFixed(1)}${rt('秒', 's', '秒')}`);
     meta.append(duration);
   }
@@ -7138,9 +7231,16 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
   const article = document.createElement('article'); article.className = 'chat-message ' + role;
   const label = document.createElement('div'); label.className = 'chat-message-label'; label.textContent = role === 'user' ? rt('你', 'You', 'あなた') : engineLabel(engine || LEGACY_ENGINE);
   const body = document.createElement('div'); body.className = 'chat-message-body';
+  if (role === 'assistant' && engine === 'codex') body.codexTrace = () => chatToolTrace(body);
   const session = sourceId || chatView?.sessionId;
   const paint = () => {
-    body.innerHTML = role === 'assistant' ? md(text, session) : messageLinks(timing.interrupted && !text && !timing.images?.length ? rt('未找到这条消息的原文', 'Original message unavailable', '元のメッセージが見つかりません') : ConversationState.messageText(text, timing.images)).replace(/\n/g, '<br>');
+    if (history) {
+      paintChatImages(body, timing.images || []);
+      paintChatReasoning(body, timing.reasoning || []);
+      for (const tool of timing.tools || []) paintChatTool(body, tool);
+    }
+    const visible = body.codexTrace ? paintCodexText(body,body.timing,false) : text;
+    body.innerHTML = role === 'assistant' ? md(visible, session) : messageLinks(timing.interrupted && !text && !timing.images?.length ? rt('未找到这条消息的原文', 'Original message unavailable', '元のメッセージが見つかりません') : ConversationState.messageText(text, timing.images)).replace(/\n/g, '<br>');
     if (role === 'user' && timing.handoffLength && text?.[timing.handoffLength] === '\n') {
       const details = document.createElement('details'), title = document.createElement('summary');
       title.textContent = rt('查看切机交接原文','Show handoff context','引き継ぎ内容を表示');
@@ -7148,16 +7248,14 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
       body.innerHTML = messageLinks(text.slice(timing.handoffLength + 1)).replace(/\n/g, '<br>');
       body.prepend(details);
     }
-    if (!history) return;
-    paintChatImages(body, timing.images || []);
-    paintChatReasoning(body, timing.reasoning || []);
-    (timing.tools || []).forEach(tool => paintChatTool(body, tool));
-    if (role === 'assistant') globalThis.ChatInsights?.replyTasks(body,timing,chatView,rt);
+    if (history && role === 'assistant') globalThis.ChatInsights?.replyTasks(body,timing,chatView,rt);
   };
   article.dataset.messageKey = role + ':' + (timing.relayMessageId || timing.id || timing.messageId || timing.timestamp || timing.tools?.[0]?.id || String(text).slice(0, 120));
-  article.append(label, body); box.append(article); paintChatTiming(body, { role, ...timing });
+  article.append(label, body); box.append(article);
+  paintChatTiming(body, timing.role === role && timing.text === text ? timing : {role,text,...timing});
   if (history && !sourceId) article.historyRecord = timing;
   if (!sourceId) globalThis.ChatActions?.decorate(article, label, timing, engine, rt);
+  if (history === 'window' && body.codexTrace) body.replyText = ChatInsights.codexReply(body.timing,false).reply;
   if (history !== 'window' || !globalThis.ChatWindow?.defer(body, paint)) paint();
   return body;
 }

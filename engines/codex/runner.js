@@ -39,6 +39,10 @@ function toolEvent(item) {
 function reasoningText(item) {
   return typeof item.text === 'string' ? item.text : (Array.isArray(item.summary) ? item.summary : []).map(part => part?.text || '').filter(Boolean).join('\n\n');
 }
+// A marker starts one assistant item. Deltas within that item carry no marker.
+function codexPhase(item) {
+  return item.phase === 'commentary' || item.phase === 'final_answer' ? item.phase : 'message';
+}
 function toolResult(item) {
   if (item.type === 'collab_tool_call') return { output:{receiver_thread_ids:item.receiver_thread_ids,agents_states:item.agents_states}, isError:item.status === 'failed' };
   if (item.type === 'command_execution') return { output: item.aggregated_output || '', isError: item.status === 'failed' || (item.exit_code !== null && item.exit_code !== undefined && item.exit_code !== 0) };
@@ -98,7 +102,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
       } else if (msg.type === 'item.started' || msg.type === 'item.updated' || msg.type === 'item.completed') {
         const item = msg.item || {};
         if (item.type === 'agent_message' && msg.type === 'item.completed' && item.text) {
-          emit('text', { text: (entry.wroteText ? '\n\n' : '') + item.text });
+          emit('text', { text: (entry.wroteText ? '\n\n' : '') + item.text, codexPhase:codexPhase(item) });
           entry.wroteText = true;
           entry.replyText = !item.phase || item.phase === 'final_answer' ? item.text : '';
         } else if (item.type === 'reasoning') {
@@ -204,4 +208,4 @@ function explainCodexError(error) {
   return hint ? `${hint}\n\n${error}` : error;
 }
 
-module.exports = { createCodexRunner, codexArgs, explainCodexError, reasoningText };
+module.exports = { createCodexRunner, codexArgs, explainCodexError, reasoningText, codexPhase };

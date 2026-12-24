@@ -1,4 +1,5 @@
 const { observeTurn } = require('./rollout');
+const { codexPhase } = require('./runner');
 const { collabProgress } = require('./activities');
 const { toolModel, codexCallId } = require('../../core/tool-model');
 const { deliveryMetadata } = require('../../conversation-state').links;
@@ -108,7 +109,10 @@ function createCodexNativeSessions({ home, pollMs = 600, clientFactory = createD
         const previous = entry.items.get(item.id), id = entry.id + '-' + item.id;
         if (item.type === 'agentMessage') {
           const before = previous?.text || '', text = item.text || '';
-          if (text.startsWith(before) && text.length > before.length) publish(entry, 'text', { text: (!previous && entry.wroteText ? '\n\n' : '') + text.slice(before.length) });
+          if (text.startsWith(before) && text.length > before.length) publish(entry, 'text', {
+            text: (!before && entry.wroteText ? '\n\n' : '') + text.slice(before.length),
+            ...(!before && { codexPhase:codexPhase(item) }),
+          });
           if (text) entry.wroteText = true;
         } else if (item.type === 'reasoning') {
           const text = (item.summary || []).join('\n\n');

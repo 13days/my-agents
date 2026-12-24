@@ -4,7 +4,7 @@ const { toolModel } = require('../../core/tool-model');
 const fs = require('fs');
 const path = require('path');
 const { updateJsonLines } = require('../../core/incremental-jsonl');
-const { reasoningText } = require('./runner');
+const { reasoningText, codexPhase } = require('./runner');
 const { messageTimestamp, annotateMessageTimings } = require('../../message-timing');
 
 // Reads Codex CLI rollout files (~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl).
@@ -179,7 +179,13 @@ function createCodexSessions({ home } = {}) {
       } else if (p.type === 'message' && p.role === 'assistant') {
         const text = codexAssistantText(p.content);
         if (!text) return;
-        const msg = assistant(); msg.text += (msg.text ? '\n\n' : '') + text; if (timestamp) msg.timestamp = timestamp;
+        // Keep the transcript and fork digest intact. The panel only needs
+        // UTF-16 offsets and tool positions, not a second copy of every item.
+        const msg = assistant();
+        if (msg.text) msg.text += '\n\n';
+        (msg.codexMessages ||= []).push({ start:msg.text.length, toolsBefore:msg.tools.length, phase:codexPhase(p) });
+        msg.text += text;
+        if (timestamp) msg.timestamp = timestamp;
         if (!state.explicitDuration.has(msg)) delete msg.durationMs;
       } else if (p.type === 'reasoning') {
         const text = reasoningText(p);

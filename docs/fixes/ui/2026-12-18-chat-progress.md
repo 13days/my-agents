@@ -15,3 +15,7 @@
 ## 回归与防复发
 
 设置 CHAT_WINDOW_CHROME 指向 Chrome 并提供 Playwright，运行 `node --test tests/chat-progress.test.js tests/chat-stream.test.js tests/chat-delivery.test.js`，41 项通过。修复前[浏览器测试](../../../tests/chat-progress.test.js)在首段文字后进度不可见，[流测试](../../../tests/chat-stream.test.js)未收到用量。覆盖并行乱序、授权、重试、去重、历史缺失结果和最终正文。未使用真实付费模型或复发原消息。
+
+## 后续处置
+
+- 2026-12-24 · Codex 在原有单轮进度之外按命令显示运行状态，过程文字、工具与耗时统一折叠。详见[消息边界与逐条运行命令](2026-12-24-codex-turn-display.md)。

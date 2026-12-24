@@ -305,7 +305,8 @@ test('mobile: switching away while queued resumes both replies at the original c
     pushData('replay_end',{});
   });
   await page.waitForFunction(()=>chatView.run?.lastSeq===6);
-  await page.waitForFunction(()=>document.querySelector('.assistant .chat-message-body')?.innerText.includes('before after'));
+  await page.waitForFunction(()=>document.querySelector('.assistant .codex-step')?.textContent.includes('before after'));
+  assert.equal(await replies.first().locator('.chat-message-body').textContent(),'');
   assert.match(await replies.first().locator('.chat-activity').textContent(),/Read/);
   assert.match(await replies.last().locator('.chat-activity').textContent(),/已排队/);
   await page.evaluate(()=>{
@@ -374,6 +375,9 @@ test('mobile: Codex task details show elapsed time and final output, without exp
   const start=Date.now()-6500;
   const task=(key,state,extra={})=>send('status',{kind:'codex_task',task:{key,id:key,kind:'background',state,startedAt:start,name:'private build command',...extra}});
   await task('one','running');await task('two','completed',{durationMs:2000});
+  assert.equal(await page.locator('.codex-command:visible').count(),1);
+  assert.equal(await page.locator('.reply-commands:visible').count(),0);
+  await page.locator('.codex-work > summary').tap();
   const group=page.locator('.reply-commands'),summary=group.locator(':scope > summary');
   assert.equal(await group.count(),1);
   assert.match(await visibleText(page,'.reply-commands > summary'),/1 执行中/);
@@ -391,7 +395,7 @@ test('mobile: Codex task details show elapsed time and final output, without exp
   assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await send('tool',{id:'later',name:'exec',model:'demo-6.3-model',input:{}});
   const trace=page.locator('.chat-tool-trace > summary');
-  assert.equal(await trace.locator('.chat-tool-model').evaluate(el=>el.getClientRects().length),1,'wrap the model label as a unit');
+  assert.equal(await page.locator('.codex-tool-count .chat-tool-model').evaluate(el=>el.getClientRects().length),1,'wrap the model label as a unit');
   await page.evaluate(()=>applyFontScale(100));
   assert.ok(await trace.evaluate(el=>el.clientHeight>=44));
   await summary.tap();
@@ -427,7 +431,7 @@ test('Codex transcript refresh keeps the exact live command through a change of 
   assert.deepEqual(result,[true,'run tests','failed','completed']);
 });
 
-test('command-only history stays below the answer and never counts shells as agents', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+test('Codex command history folds above the answer and never counts shells as agents', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
   const {page,errors}=await openLiveTurn(t,'codex');
   await page.evaluate(()=>{
     const subtasks=Array.from({length:28},(_,i)=>({
@@ -439,7 +443,10 @@ test('command-only history stays below the answer and never counts shells as age
     appendChatMessage(document.querySelector('#chat-messages').firstElementChild,'assistant','完成',{role:'assistant',tools,subtasks},'codex',true);
   });
   const article=page.locator('.chat-message.assistant').last();
-  const commands=article.locator('.chat-tool-trace + .chat-message-body ~ .reply-commands');
+  const commands=article.locator('.codex-work > .reply-commands');
+  assert.equal(await article.locator('.codex-work + .chat-message-body').count(),1);
+  assert.doesNotMatch(await article.innerText(),/后台命令|工具调用/);
+  await article.locator('.codex-work > summary').press('Enter');
   assert.equal(await article.locator('.reply-tasks').count(),0);
   assert.equal(await commands.count(),1);
   const header=commands.locator(':scope > summary');
@@ -461,7 +468,7 @@ test('command-only history stays below the answer and never counts shells as age
   assert.ok(await list.evaluate(e=>e.scrollHeight>e.clientHeight && e.scrollWidth<=e.clientWidth+1));
   await commands.locator('details summary').last().tap();
   assert.match(await commands.locator('details').last().innerText(),/result 27/);
-  assert.equal(await article.locator('.chat-tool-trace').evaluate(e=>e.open),false);
+  assert.equal(await article.locator('.chat-tool[open]').count(),0);
   assert.deepEqual(errors,[]);
 });
 
@@ -469,6 +476,7 @@ test('a command with only a shell ID gains its safe name in place when the resul
   const {page,send,errors}=await openLiveTurn(t,'codex');
   const update=(state,name)=>send('status',{kind:'codex_task',task:{key:'cmd',id:'shell:42',kind:'background',state,name}});
   await update('running','');
+  await page.locator('.codex-work > summary').tap();
   const group=page.locator('.reply-commands');
   await group.locator(':scope > summary').tap();
   const title=group.locator('details summary > span');
@@ -493,13 +501,14 @@ test('live agent and background states stay independent in either source and lan
   await update('background','running');
   await send('tool',{id:'a',name:'exec',input:{}});
   await update('agent','running');
+  await page.locator('.codex-work > summary').tap();
   const agent=page.locator('.reply-tasks'), cmd=page.locator('.reply-commands');
   assert.match(await visibleText(page,'.reply-tasks > summary'),/子 Agent 1/);
   assert.match(await agent.innerText(),/检查文档/);
   assert.match(await visibleText(page,'.reply-commands > summary'),/后台命令.*1/);
   assert.ok(await cmd.locator(':scope > summary > span').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
-  assert.equal(await page.locator('.chat-tool-trace + .chat-message-body ~ .chat-activity ~ .reply-commands').count(),1);
-  assert.equal(await page.locator('.chat-message-body ~ .reply-activity').count(),2);
+  assert.equal(await page.locator('.codex-work > .reply-commands').count(),1);
+  assert.equal(await page.locator('.chat-message-body ~ .reply-tasks').count(),1);
   await agent.locator('summary').first().tap();
   await update('background','failed');
   assert.equal(await cmd.getAttribute('data-state'),'failed');
@@ -580,5 +589,109 @@ test('mobile: replaying consecutive insertions leaves one active reply and still
   assert.match(await replies.first().innerText(),/previous error/);
   assert.match(await replies.nth(1).innerText(),/partial answer/);
   assert.equal(await replies.last().locator('.chat-activity-dots:visible').count(),1);
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex work: only active commands get a row, then one disclosure precedes the entire last message', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,send,errors}=await openLiveTurn(t,'codex');
+  await page.evaluate(()=>applyTheme('orca'));
+  const reply=page.locator('.chat-message.assistant'), work=reply.locator('.codex-work');
+  const rows=reply.locator('.codex-command:visible'), heading=work.locator(':scope > summary');
+  await send('text',{text:'检查第一项',codexPhase:'commentary'});
+  await send('reasoning',{id:'r',text:'检查依据'});
+  await send('tool',{id:'a',name:'shell',input:{command:"/bin/zsh -lc 'umask 077; export KEY=hidden; git diff -- secret'"}});
+  await send('tool',{id:'b',name:'shell',input:{command:'/bin/bash -lc "node --test /private/path"'}});
+  await rows.nth(1).waitFor();
+  assert.equal(await rows.count(),2);
+  assert.match(await rows.first().innerText(),/git diff/);
+  assert.match(await rows.last().innerText(),/node --test/);
+  assert.doesNotMatch(await reply.innerText(),/检查第一项|检查依据|hidden|secret|private|zsh|bash/);
+  assert.equal(await reply.locator('.chat-activity:visible').count(),0);
+  await page.setViewportSize({width:320,height:812});
+  await page.evaluate(()=>applyFontScale(150));
+  assert.ok(await rows.last().locator('span').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.equal(await rows.first().evaluate(e=>getComputedStyle(e,'::before').animationName),'none');
+  await send('permission',{id:'approve',tool:'shell',input:{}});
+  assert.match(await visibleText(page,'.chat-activity'),/等待授权/);
+  await send('permission_resolved',{id:'approve',behavior:'allow'});
+  await page.evaluate(()=>applyFontScale(100));
+  await send('tool_result',{id:'b',output:'private output'});
+  assert.equal(await rows.count(),1);
+  assert.match(await rows.first().innerText(),/git diff/);
+  await send('tool_result',{id:'a',output:'ok'});
+  assert.equal(await rows.count(),0);
+  await send('text',{text:'\n\n检查第二项',codexPhase:'commentary'});
+  await send('tool',{id:'c',name:'exec_command',input:{cmd:'npm run build'}});
+  await send('tool_result',{id:'c',output:'ok'});
+  await heading.tap();
+  await work.locator('.codex-step').nth(1).waitFor();
+  await send('text',{text:'\n\n**结论**',codexPhase:'final_answer'});
+  await send('text',{text:'\n\n| A | B |\n| --- | --- |\n| 1 | 2 |'});
+  await send('done',{durationMs:1316000});
+  await reply.locator('.chat-activity').waitFor({state:'detached'});
+  assert.equal(await work.evaluate(e=>e.open),false);
+  assert.match(await heading.innerText(),/工作了 21 分 56 秒/);
+  assert.doesNotMatch(await reply.innerText(),/检查|工具调用|private|耗时/);
+  assert.equal(await reply.locator('.chat-message-body b').innerText(),'结论');
+  assert.equal(await reply.locator('.chat-message-body table td').count(),2);
+  assert.ok(await heading.evaluate(e=>e.clientHeight>=44));
+  await heading.press('Enter');
+  assert.deepEqual(await work.locator('.codex-step,.chat-tool').evaluateAll(nodes=>nodes.map(n=>n.dataset.toolId||n.innerText.trim())),['检查第一项','a','b','检查第二项','c']);
+  await work.locator('.chat-tool[data-tool-id=b] summary').tap();
+  await work.locator('.chat-tool[data-tool-id=b] .chat-tool-output').waitFor();
+  assert.match(await work.innerText(),/private output/);
+  await heading.tap();
+  await reply.locator('[data-chat-action=quote]').tap();
+  assert.doesNotMatch(await page.locator('#chat-prompt').inputValue(),/检查/);
+  assert.match(await page.locator('#chat-prompt').inputValue(),/结论/);
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex work: restored messages use source boundaries, preserve raw text and keep other engines unchanged', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  await page.evaluate(()=>{
+    chatView.engine='codex';chatView.sessionId='saved-0';chatView.messages=[];renderChat();
+    const text='note\n\nfirst\n\nlast';
+    const record={role:'assistant',text,tools:[],durationMs:1200,codexMessages:[
+      {start:0,toolsBefore:0,phase:'commentary'},{start:6,toolsBefore:0,phase:'final_answer'}]};
+    const parent=document.querySelector('#chat-messages').firstElementChild;
+    for (const engine of ['codex','claude']) appendChatMessage(parent,'assistant',text,record,engine,true);
+    appendChatMessage(parent,'assistant',text,{role:'assistant',text},'codex',true);
+  });
+  const replies=page.locator('.assistant'), bodies=replies.locator('.chat-message-body');
+  assert.deepEqual(await bodies.allTextContents(),['firstlast','notefirstlast','notefirstlast']);
+  assert.equal(await bodies.first().evaluate(e=>e.timing.text),'note\n\nfirst\n\nlast');
+  assert.equal(await replies.locator('.codex-work').count(),1);
+  assert.equal(await replies.first().evaluate(e=>ChatInsights.revealStep(e,'note',0)?.innerText),'note');
+  assert.match(await replies.first().innerText(),/note/);
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex work: a replayed command stops animating on disconnect and never hides a failure', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await openMobileJournal(t,[...firstTurn,
+    ['text',{messageId:'first',text:'checking',codexPhase:'commentary'},3],
+    ['tool',{messageId:'first',id:'cmd',name:'shell',input:{command:'npm test'}},4]]);
+  const rows=page.locator('.codex-command');
+  await rows.waitFor();
+  await page.evaluate(()=>{
+    const now=Date.now, fetch=window.fetch;
+    window.fetch=(path,...args)=>path.startsWith('/api/chat/saved-0/events')
+      ? new Promise(resolve=>{window.resumeCommands=()=>resolve(fetch(path,...args));}) : fetch(path,...args);
+    Date.now=()=>now()+60000;
+  });
+  await page.waitForFunction(()=>window.resumeCommands);
+  await rows.waitFor({state:'detached'});
+  await page.evaluate(()=>{
+    resumeCommands();
+    pushData('tool',{messageId:'first',id:'cmd',name:'shell'},4);
+    pushData('replay_end',{});
+  });
+  assert.match(await visibleText(page,'.codex-command'),/npm test/);
+  await page.evaluate(()=>pushData('done',{messageId:'first',isError:true,error:'failure visible'},5));
+  await rows.waitFor({state:'detached'});
+  assert.match(await visibleAnswer(page),/failure visible/);
+  assert.equal(await page.locator('.codex-work[open]').count(),0);
+  assert.equal(await page.locator('.chat-tool[data-state=interrupted]').count(),1);
   assert.deepEqual(errors,[]);
 });
