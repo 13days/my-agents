@@ -213,3 +213,51 @@ test('Codex turn records include pre-prompt compaction once and supersede thread
   assert.equal(data.estimateUsd,0.0002);
   assert.deepEqual(watch.usage(),data);
 });
+
+test('context usage reads only metering records and preserves the thread total across compaction and appends',t=>{
+  const {file,id,sessions}=fixture(t);
+  const event=(type,p={})=>record('event_msg',{type,...p});
+  const tokens=(input,cached,output)=>({input_tokens:input,cached_input_tokens:cached,output_tokens:output,total_tokens:input+output});
+  const model='gpt-6.3-astra', first=tokens(9000,6000,1000), last=tokens(1000,400,100);
+  const request=(turn_id,usage,thread)=>record('token_usage_record',{model,turn_id,usage,turn_token_usage:usage,thread_token_usage:thread});
+  fs.writeFileSync(file,[event('task_started',{turn_id:'a',model_context_window:20000}),user('private question'),
+    request('a',first,first),event('token_count',{info:{last_token_usage:first,total_token_usage:first,model_context_window:20000}}),
+    event('task_complete'),event('token_count',{info:null,rate_limits:{plan:'private'}}),''].join('\n'));
+  const a=sessions.contextUsage(id);
+  assert.equal(a.latest.tokens,10000);
+  assert.equal(a.latest.window,20000);
+  assert.equal(a.total.tokens,10000);
+  assert.doesNotMatch(JSON.stringify(a),/private|prompt|rate_limits/);
+  const append=[event('task_started',{turn_id:'b',model_context_window:8000}),request('b',last,tokens(10000,6400,1100)),
+    event('token_count',{info:{last_token_usage:{total_tokens:500},total_token_usage:first,model_context_window:8000}}),''].join('\n');
+  fs.appendFileSync(file,append);
+  const original=fs.readSync; let bytes=0;
+  fs.readSync=(...args)=>{const n=original(...args);bytes+=n;return n;};
+  try {
+    const b=sessions.contextUsage(id);
+    assert.equal(b.latest.tokens,500);
+    assert.equal(b.latest.window,8000);
+    assert.equal(b.total.tokens,11100);
+    assert.equal(b.total.cached,6400);
+    assert.equal(b.total.estimateUsd,(3600*8+6400*.4+1100*40)/1e6);
+    assert.equal(a.latest.tokens,10000);
+    assert.deepEqual(sessions.contextUsage(id),b);
+    assert.ok(bytes<=Buffer.byteLength(append)+1);
+  } finally { fs.readSync=original; }
+  fs.writeFileSync(file,event('token_count',{info:{model_context_window:0,last_token_usage:{input_tokens:4,output_tokens:2},total_token_usage:tokens(80,50,9)}})+'\n');
+  const c=sessions.contextUsage(id);
+  assert.equal(c.latest.tokens,6);
+  assert.equal(c.latest.window,undefined);
+  assert.equal(c.total.tokens,89);
+  assert.equal(c.total.estimateUsd,undefined);
+});
+
+test('context usage distinguishes invalid data, missing counters and explicit zero',t=>{
+  const {file,id,sessions}=fixture(t);
+  const append=info=>fs.appendFileSync(file,record('event_msg',{type:'token_count',info})+'\n');
+  append({model_context_window:100,last_token_usage:{total_tokens:-1},total_token_usage:{input_tokens:'12'}});
+  assert.equal(sessions.contextUsage(id),null);
+  append({last_token_usage:{total_tokens:0},model_context_window:200});
+  assert.equal(sessions.contextUsage(id).latest.tokens,0);
+  assert.equal(sessions.contextUsage(id).total,undefined);
+});

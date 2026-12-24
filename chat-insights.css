@@ -49,8 +49,21 @@
 .reply-plan > div > div { display:flex; align-items:baseline; gap:.5rem; padding-block:.2rem; overflow-wrap:anywhere; }
 .reply-plan [aria-current] { color:var(--text); font-weight:550; }
 .reply-plan small { flex:none; }
-.session-input-usage { flex-basis:100%; color:var(--muted); font-size:.82rem; white-space:pre-line; overflow-wrap:anywhere; }
+.session-input-usage { min-width:0; flex-basis:100%; color:var(--muted); font-size:.82rem; white-space:pre-line; overflow-wrap:anywhere; }
 .session-input-usage:empty { display:none; }
+.session-usage-panel {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:.38rem; max-width:42rem;
+  border:1px solid var(--border); border-radius:10px; padding:.8rem 1rem;
+  background:var(--panel); font-variant-numeric:tabular-nums;
+}
+.session-usage-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:.2rem .8rem; color:var(--text); }
+.session-usage-heading:not(:first-child) { border-top:1px solid var(--border-strong); padding-top:.75rem; margin-top:.35rem; }
+.session-usage-panel small { display:flex; gap:.1rem .85rem; flex-wrap:wrap; color:var(--muted); font-size:.76rem; line-height:1.6; }
+.session-usage-panel small span { max-width:100%; }
+.session-usage-panel progress { appearance:none; display:block; width:100%; height:.5rem; accent-color:var(--accent); border:0; background:var(--border-strong); border-radius:1rem; overflow:hidden; }
+.session-usage-panel progress::-webkit-progress-bar { background:var(--border-strong); }
+.session-usage-panel progress::-moz-progress-bar { background:var(--accent); border-radius:inherit; }
+.session-usage-panel progress::-webkit-progress-value { background:var(--accent); border-radius:inherit; }
 
 /* Show live work even when earlier siblings failed. */
 /* An inline-size query container has no intrinsic width. In a short reply the

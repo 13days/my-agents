@@ -2171,6 +2171,11 @@ async function readSessionFolders() {
 }
 function localSessionDocument({ id, kind, lang }) {
   if (!validLinkSession(id) || Object.hasOwn(Object.prototype,id)) return null;
+  if (kind === 'usage') {
+    if (!HISTORY_WORKER) return historyWorker.read('sessionDocument', {id,kind}, {cache:false});
+    if (sessionStore.read()[id]?.deleted || !isCodexSession(id)) return null;
+    return {id,engine:'codex',contextUsage:codexSessions.contextUsage(id)};
+  }
   if (kind === 'detail') return sessionDetail(id, lang);
   if (kind === 'replay') return sessionReplay(id);
   return null;
@@ -2185,7 +2190,7 @@ async function conversationDocument(id, kind, lang) {
   const input = { id, kind, lang };
   let doc;
   if (owner === self || owner === 'local') {
-    doc = localSessionDocument(input);
+    doc = await localSessionDocument(input);
   } else {
     const peer = clusterNetwork?.peer(owner) || registry.node(owner)?.peer;
     try {
@@ -2194,6 +2199,10 @@ async function conversationDocument(id, kind, lang) {
     } catch (error) {
       if (kind === 'replay') throw Object.assign(new Error(T(lang,'sesReplayUnavailable')), {status:503});
     }
+  }
+  if (kind === 'usage') {
+    if (doc?.id !== id || doc.engine !== 'codex') return null;
+    return {id,engine:'codex',contextUsage:doc.contextUsage || null,machineId:owner === 'local' ? self : owner};
   }
   if (doc) return { ...doc, machineId:owner === 'local' ? self : owner };
   if (kind !== 'detail' || !(row || metadata || saved || run)) return null;
@@ -4576,7 +4585,9 @@ const server = http.createServer(async (req, res) => {
         return r ? sendJSON(res, 200, r) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
       }
       if (req.method === 'GET' && parts.length === 3) {
-        const d = await conversationDocument(decodeURIComponent(parts[2]), 'detail', lang);
+        const usage = url.searchParams.get('view') === 'usage';
+        if (usage) res.setHeader('Cache-Control', 'no-store');
+        const d = await conversationDocument(decodeURIComponent(parts[2]), usage ? 'usage' : 'detail', lang);
         return d ? sendJSON(res, 200, d) : sendJSON(res, 404, { error: T(lang, 'errNotFound') });
       }
       return sendJSON(res, 405, { error: 'method not allowed' });

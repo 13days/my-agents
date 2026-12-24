@@ -80,6 +80,7 @@ if (prompt!=='active') output({type:'turn.completed'});
  fs.writeFileSync(path.join(codexPath,'rollout-test-'+codexId+'.jsonl'),[
    event('session_meta',{id:codexId,cwd:project}),event('turn_context',{model:'custom-model'}),countEvent(90,50,50,past),
    countEvent(100,52,55),countEvent(100,52,55),
+   event('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:15},model_context_window:100}}),
  ].join('\n')+'\n');
  const viewer = `http://127.0.0.1:${ports[0]}/api/sessions`;
  const check = new URLSearchParams({ machineId: ids[1], sessionId: sid, path: project, engine: 'claude' });
@@ -106,6 +107,12 @@ if (prompt!=='active') output({type:'turn.completed'});
  assert.equal(detail.machineId, ids[1]);
  assert.equal(detail.hasTranscript, true);
  assert.equal(detail.name, 'Remote title');
+ const usageView = await (await fetch(viewer+'/'+codexId+'?view=usage')).json();
+ assert.equal(usageView.machineId,ids[1]);
+ assert.equal(usageView.contextUsage?.latest.tokens,15);
+ assert.equal(usageView.contextUsage?.latest.window,100);
+ assert.equal(usageView.contextUsage?.total.tokens,155);
+ assert.deepEqual(Object.keys(usageView).sort(),['contextUsage','engine','id','machineId']);
  const replay = await (await fetch(viewer + '/' + sid + '/replay')).json();
  assert.equal(replay.machineId, ids[1]);
  assert.equal(replay.captured, true);

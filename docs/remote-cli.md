@@ -370,7 +370,9 @@ Codex 原始 `text` 事件可在每条助手消息的首段附带 `codexPhase`�
 
 授权禁止读取工具输出时，消息历史及任务事件只返回子任务的标识、类型与状态。原始执行轨迹包含工具结果，因此该授权不能读取 `sessions.replay`。
 
-网页将「规划」「监控」和「子任务」分别放在对应回复下。规划来自已加载的 Claude 任务工具或 Codex `update_plan` 记录，显示截至该回复的进度。缺少早期步骤时可加载更早的消息。完整执行记录仍使用 `jobs list`。网页「详情」中的「上下文用量」按需查询请求诊断。
+网页将「规划」「监控」和「子任务」分别放在对应回复下。规划来自已加载的 Claude 任务工具或 Codex `update_plan` 记录，显示截至该回复的进度。缺少早期步骤时可加载更早的消息。完整执行记录仍使用 `jobs list`。网页「详情」中的「上下文用量」优先读取 Codex 原生记录。缺少记录时回退到请求诊断。
+
+使用 `my-agents remote sessions get SESSION_ID --query view=usage` 按原详情权限从执行机查询 Codex 用量。返回 `id`、`engine`、`machineId` 和 `contextUsage`，不含对话正文。`latest.tokens` 是最近一次上报的上下文数量，`latest.window` 是已知窗口容量，二者的比值只代表该次快照。`total.tokens` 是当前原生线程累计量，优先取包含压缩请求的线程计数，旧记录使用累计快照。它可能与采用每日快照差额的工作报告不同。`cached` 已含在输入里，`reasoning` 已含在输出里。只有可计价记录与累计输入输出一致时才返回 `total.estimateUsd`。缺少数据时字段可省略，整个会话无计量记录时 `contextUsage` 为 null。
 
 ## 飞书与企业微信的接收节点
 

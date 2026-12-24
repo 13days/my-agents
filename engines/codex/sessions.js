@@ -1,5 +1,5 @@
 const ChatTasks = require('../../conversation-state').replyTasks;
-const { createTurnUsage } = require('./turn-usage');
+const { createTurnUsage, createContextUsage } = require('./turn-usage');
 const { createActivities } = require('./activities');
 const { toolModel } = require('../../core/tool-model');
 const fs = require('fs');
@@ -57,6 +57,10 @@ const SKIP_MESSAGES = codexSkipFor(
 const SKIP_HISTORY = codexSkipFor(
   new Set(['session_meta', 'turn_context', 'event_msg', 'response_item','world_state','token_usage_record']),
   { event_msg: new Set(['task_started', 'task_complete', 'thread_settings_applied','item_completed','token_count','turn_aborted']) },
+);
+const SKIP_CONTEXT = codexSkipFor(
+  new Set(['turn_context','token_usage_record','event_msg']),
+  { event_msg:new Set(['task_started','thread_settings_applied','token_count']) },
 );
 const SKIP_STATS = codexSkipFor(
   new Set(['turn_context', 'event_msg']),
@@ -242,6 +246,21 @@ function createCodexSessions({ home } = {}) {
     return { id, engine: 'codex', project: state.project, ...(state.transcriptModel && { transcriptModel: state.transcriptModel }), messages: annotateMessageTimings(structuredClone(state.out)) };
   }
 
+  // On-demand, independent from the message cache. Even the first read of
+  // a large thread skips prompts, images, tool outputs and compacted bodies.
+  const contextCache = new Map();
+  function contextUsage(id) {
+    const fp = pathFor(id);
+    if (!fp) return null;
+    const state = updateRecords(fp,contextCache.get(fp),createContextUsage,
+      (state,{ts,kind,p})=>state.read(kind,p,messageTimestamp(ts || p.timestamp)), {skip:SKIP_CONTEXT});
+    contextCache.delete(fp);
+    if (!state) return null;
+    contextCache.set(fp,state);
+    if (contextCache.size>4) contextCache.delete(contextCache.keys().next().value);
+    return state.snapshot();
+  }
+
   // Token usage per day/model plus the most recent subscription quota snapshot.
   const statsCache = new Map();
   function fileStats(fp) {
@@ -300,6 +319,6 @@ function createCodexSessions({ home } = {}) {
     return fp ? fileStats(fp)?.work || [] : [];
   }
   const invalidate = () => { fileCache = { at: 0, files: new Map() }; };
-  return { list, messages, pathFor, provider, stats, files, usageDays, invalidate };
+  return { list, messages, pathFor, provider, stats, files, usageDays, contextUsage, invalidate };
 }
 module.exports = { createCodexSessions, codexRecord, codexUserText, codexAssistantText, toolOutput, SKIP_MESSAGES, stripGatewayContext, SKIP_SEARCH, codexSkipFor };

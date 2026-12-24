@@ -1181,3 +1181,46 @@ test('Codex reply footer uses turn data, never thread totals, and keeps internal
   assert.ok(await footer.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.deepEqual(errors,[]);
 });
+
+test('Codex detail context usage works without proxy capture, refreshes and tolerates unknown windows', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  const requests=[];
+  let usage={latest:{tokens:1500,window:6000,model:'native-model'},total:{tokens:24000,input:22000,cached:20000,output:2000,estimateUsd:1.25}};
+  await page.route('**/api/sessions/native-1?*',r=>{
+    requests.push(new URL(r.request().url()).searchParams.get('view'));
+    return r.fulfill({json:{id:'native-1',engine:'codex',machineId:'mac',contextUsage:usage}});
+  });
+  await page.route('**/api/inspector?*',r=>{requests.push('inspector');return r.fulfill({json:{items:[]}});});
+  await page.evaluate(()=>{
+    const root=document.createElement('div');root.className='session-detail-actions';
+    document.querySelector('#render').replaceChildren(root);
+    ChatInsights.contextUsage(root,{sessionId:'native-1',machineId:'mac',engine:'codex'},api,rt);
+  });
+  const button=page.getByRole('button',{name:'上下文用量'}),info=page.locator('.session-input-usage');
+  const check=async()=>{
+    await button.click();
+    await page.waitForFunction(()=>!document.querySelector('.session-detail-actions button').disabled);
+    return info.innerText();
+  };
+  assert.deepEqual(requests,[]);
+  const text=await check();
+  assert.match(text,/1,500.*6,000/s);
+  assert.match(text,/25%/);
+  assert.match(text,/会话累计.*24,000.*1\.25/s);
+  assert.doesNotMatch(text,/暂无匹配|未提供当前窗口/);
+  assert.deepEqual(requests,['usage']);
+  await page.setViewportSize({width:320,height:700});
+  await page.evaluate(()=>{applyFontScale(150);applyTheme('paper');});
+  assert.ok(await info.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  usage={latest:{tokens:3300}};
+  const next=await check();
+  assert.match(next,/3,300/);
+  assert.doesNotMatch(next,/%|24,000|1\.25/);
+  usage=null;
+  assert.match(await check(),/暂无.*用量/);
+  assert.deepEqual(requests,['usage','usage','usage','inspector']);
+  await page.route('**/api/inspector?*',r=>r.fulfill({json:{items:[{sessionId:'native-1',engine:'codex',purpose:'model_request',status:200,
+    ts:'2026-12-20T12:00:00Z',usage:{input_tokens:600,cache_read_input_tokens:500,cache_creation_input_tokens:0}}]}}));
+  assert.match(await check(),/最近捕获.*1,100/s);
+  assert.deepEqual(errors,[]);
+});

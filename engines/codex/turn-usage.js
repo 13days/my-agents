@@ -87,4 +87,68 @@ function createTurnUsage({resumed=false}={}) {
   }
   return {read,reset,snapshot};
 }
-module.exports={createTurnUsage};
+
+// A context snapshot can shrink after compaction. It is independent of
+// cumulative billing counters, and may contain only total_tokens.
+const validCount = n => Number.isSafeInteger(n) && n >= 0;
+function usageCounts(raw) {
+  if (!raw) return;
+  const tokens = raw.total_tokens ?? (validCount(raw.input_tokens) && validCount(raw.output_tokens)
+    ? raw.input_tokens + raw.output_tokens : undefined);
+  if (!validCount(tokens)) return;
+  const {input_tokens:input, cached_input_tokens:cached, output_tokens:output, reasoning_output_tokens:reasoning} = raw;
+  return {tokens, ...(validCount(input) && {input}), ...(validCount(output) && {output}),
+    ...(validCount(cached) && cached <= input && {cached}),
+    ...(validCount(reasoning) && reasoning <= output && {reasoning})};
+}
+
+function createContextUsage() {
+  const meter = createTurnUsage();
+  let latest, thread, legacy, model, window, turn;
+  let pricedInput = 0, pricedOutput = 0, cost = 0;
+  function record(raw, at, capacity) {
+    const data = usageCounts(raw);
+    if (!data) return;
+    latest = {tokens:data.tokens, ...(model && {model}), ...(at && {at}),
+      ...(validCount(capacity) && capacity>0 && {window:capacity})};
+  }
+  function read(kind,p,at) {
+    if (kind==='event_msg' && p.type==='task_started') {
+      const previous = meter.snapshot();
+      if (previous?.estimateUsd != null) {
+        pricedInput += previous.input;
+        pricedOutput += previous.output;
+        cost += previous.estimateUsd;
+      }
+      turn = p.turn_id;
+      window = p.model_context_window;
+    }
+    if (kind==='token_usage_record' && turn && p.turn_id && turn!==p.turn_id) return;
+    meter.read(kind,p);
+    const settings = kind==='turn_context' || kind==='token_usage_record' ? p : p.thread_settings;
+    if (typeof settings?.model==='string') model=settings.model;
+    if (kind==='token_usage_record') {
+      thread = usageCounts(p.thread_token_usage) || thread;
+      record(p.usage,at,window);
+    } else if (kind==='event_msg' && p.type==='token_count' && p.info) {
+      legacy = usageCounts(p.info.total_token_usage) || legacy;
+      // Codex reports a new last_token_usage after compaction, even if
+      // total_token_usage did not change. Never discard this snapshot.
+      record(p.info.last_token_usage,at,p.info.model_context_window ?? window);
+    }
+  }
+  function snapshot() {
+    const total = thread || legacy;
+    if (!latest && !total) return null;
+    // A partial file or an unpriced turn must not masquerade as a full quote.
+    const current = meter.snapshot();
+    const priced = current?.estimateUsd != null;
+    const input = pricedInput + (priced ? current.input : 0);
+    const output = pricedOutput + (priced ? current.output : 0);
+    const complete = total && total.input===input && total.output===output && total.tokens===input+output && total.tokens>0;
+    return { ...(latest && {latest:{...latest}}), ...(total && {total:{...total,
+      ...(complete && {estimateUsd:cost+(priced ? current.estimateUsd : 0)})}}) };
+  }
+  return {read,snapshot};
+}
+module.exports={createTurnUsage,createContextUsage};

@@ -493,13 +493,69 @@
     for (const panel of box.querySelectorAll('.reply-monitors')) panel.refresh();
     scheduleExpiry(box,view.monitorRows || [],()=>refresh(view,box));
   }
+  function showContext(node,usage,tr) {
+    const valid=n=>Number.isSafeInteger(n) && n>=0;
+    const count=n=>n.toLocaleString('en-US');
+    const {latest,total}=usage || {};
+    const panel=el('div'); panel.className='session-usage-panel';
+    function heading(label,value) {
+      const row=el('div'); row.className='session-usage-heading';
+      row.append(el('strong',label),el('span',value));
+      panel.append(row);
+    }
+    if (valid(latest?.tokens)) {
+      const capacity=latest.window;
+      const hasWindow=valid(capacity) && capacity>0;
+      const label=tr('最近一次上下文','Latest context','直近のコンテキスト');
+      const amount=count(latest.tokens)+(hasWindow?' / '+count(capacity):'')+' tokens';
+      const percent=hasWindow ? Number((latest.tokens/capacity*100).toFixed(1))+'%' : '';
+      heading(label,[amount,percent].filter(Boolean).join(' · '));
+      if (hasWindow) {
+        const bar=el('progress');
+        bar.max=capacity; bar.value=Math.min(latest.tokens,capacity);
+        bar.setAttribute('aria-label',label); bar.setAttribute('aria-valuetext',amount);
+        panel.append(bar);
+      }
+      const at=new Date(latest.at);
+      const when=latest.at && Number.isFinite(at.getTime()) ? at.toLocaleString(document.documentElement.lang) : '';
+      const note=[latest.model,when].filter(Boolean).join(' · ');
+      if (note) panel.append(el('small',note));
+    }
+    if (valid(total?.tokens)) {
+      const cost=total.estimateUsd;
+      const price=Number.isFinite(cost) && cost>=0
+        ? ' · '+tr('API 估算','API estimate','API 概算')+' '+(cost>0 && cost<.0001?'< $0.0001':'$'+cost.toFixed(cost<1?4:2)) : '';
+      heading(tr('会话累计','Session total','会話の累計'),count(total.tokens)+' tokens'+price);
+      const fields=[[total.input,tr('输入','Input','入力')],[total.cached,tr('其中缓存命中','of which cached','うちキャッシュ')],
+        [total.output,tr('输出','Output','出力')],[total.reasoning,tr('其中推理','of which reasoning','うち推論')]];
+      const note=el('small');
+      for (const [n,label] of fields) if (valid(n)) note.append(el('span',label+' '+count(n)));
+      if (note.childElementCount) panel.append(note);
+    }
+    if (!panel.childElementCount) return false;
+    node.replaceChildren(panel);
+    return true;
+  }
   function contextUsage(actions, view, api, tr) {
     const context = el('div'); context.className = 'session-input-usage';
     context.setAttribute('role','status');
     const inspect = button(tr('上下文用量','Context usage','コンテキスト使用量'),async () => {
       const { sessionId, machineId, engine } = view;
       const valid = () => inspect.isConnected;
-      inspect.disabled = true; context.textContent = tr('查询请求诊断…','Checking inspector…','リクエストを確認中…');
+      inspect.disabled = true;
+      context.textContent = tr('正在读取用量…','Loading usage…','使用量を取得中…');
+      if (engine === 'codex') {
+        try {
+          const result=await api('GET','sessions/'+encodeURIComponent(sessionId)+'?view=usage');
+          if (!valid()) return;
+          if (result.id===sessionId && result.engine===engine && result.machineId===machineId &&
+              showContext(context,result.contextUsage,tr)) {
+            inspect.disabled=false;
+            return;
+          }
+        } catch { /* Older execution nodes can still have matching captures. */ }
+        if (!valid()) return;
+      }
       const lines = [];
       try {
         const result = await api('GET','inspector?' + new URLSearchParams({ sessionId, machineId }));
@@ -511,8 +567,10 @@
           const total = inputUsage(record,sessionId);
           if (total !== null) lines.push(tr('最近捕获的模型输入（含缓存）','Latest captured input incl. cache','直近の入力（キャッシュ含む）') + ` · ${total.toLocaleString()} tokens · ${request.ts}`);
           else lines.push(tr('最近请求没有完整输入计数','Incomplete input counts','入力数の記録が不完全です'));
+        } else if (engine==='codex') {
+          lines.push(tr('此会话暂无可用的用量记录，请在下一次模型回复后重试。','No usage recorded for this session yet. Try again after the next model reply.','この会話の使用量はまだありません。次の応答後に再度お試しください。'));
         } else lines.push(tr('此机器暂无匹配的模型请求','No matching requests on this machine','このマシンに該当するリクエストはありません'));
-        lines.push(tr('未提供当前窗口占用率或压缩阈值','Window utilization and compaction threshold unavailable','使用率・圧縮しきい値は不明です'));
+        if (engine!=='codex') lines.push(tr('未提供当前窗口占用率或压缩阈值','Window utilization and compaction threshold unavailable','使用率・圧縮しきい値は不明です'));
       } catch { lines.push(tr('请求诊断暂不可读','Inspector unavailable','リクエスト情報を取得できません')); }
       finally { if (valid()) { inspect.disabled = false; context.textContent = lines.join('\n'); } }
     });
