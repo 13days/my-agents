@@ -95,6 +95,10 @@ const SCHEMAS = {
       mode: { type: 'string', enum: ['insert', 'queue', 'steer'] },
     },
   },
+  'chat.steer-queued': {
+    type:'object', required:['jobId','activeMessageId','messageId'],
+    properties:{jobId:{type:'string'},activeMessageId:{type:'string'},messageId:{type:'string'}},
+  },
   'chat.receipt': {
     type:'object', required:['messageId'],
     properties:{ messageId:{type:'string'}, sessionId:{type:'string'}, jobId:{type:'string'}, machineId:{type:'string'} },
@@ -225,7 +229,8 @@ group('chat', [
   ['receipt','GET','chat/receipt','按原消息 ID 向执行机核实是否已接收；unknown 不表示未投递，不重发','?messageId=...&machineId=...&sessionId=...&jobId=...'],
   ['watch','GET','chat/:id/events','从执行机跟踪正文、工具和可用的输出 token 进度，指定 jobId 只读该代任务','?machineId=...&jobId=...&after=jobId:seq'],
   ['effort','POST','chat/:id/effort','变更当前代理任务后续模型请求的推理强度，applied=false 时保留原设置','jobId, effort (low|medium|high|xhigh，空字符串恢复默认)'],
-  ['send','POST','chat/:id/input','向运行中的会话发送补充消息。网页中托管 Codex 默认打断当前回复并发送，独立终端沿用原队列。投递未知时先核对记录','prompt, messageId, ' + imageParams + ', mode? (insert/queue/steer), jobId?, resumeIfClosed?'],
+  ['send','POST','chat/:id/input','向运行中的会话发送补充消息。网页中 Codex 默认排队，托管任务可以显式打断，投递未知时先核对记录','prompt, messageId, ' + imageParams + ', mode? (insert/queue/steer), jobId?, resumeIfClosed?'],
+  ['steer-queued','POST','chat/:id/steer-queued','中断指定的托管 Codex 回复，优先执行同任务中已排队的消息。只传原标识，不重发正文。结果未知时查看原任务事件','jobId, activeMessageId (当前回复), messageId (已排队消息)'],
   ['stop','POST','chat/:id/stop','停止会话任务。网页仅为可停止的托管任务显示停止按钮，接入原终端时自动同步。远程运行中的会话需等待关闭回执；可传入列表 stopTarget 的两个标识和 nativeAttached=false 以限定当前轮次；失联执行器仅限面板主人且必须传三项','jobId?, messageId?, nativeAttached?'],
   ['permission','POST','chat/:id/permission','回答指定任务的待处理审批请求','id, behavior, jobId?'],
   ['clear-pending','POST','chat/:id/clear-pending','清理待接收输入；需断开远端会话时等待关闭回执','ids[]'],

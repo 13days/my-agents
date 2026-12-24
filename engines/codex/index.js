@@ -64,6 +64,7 @@ function createCodexEngine({ toolbox = null, sessions, nativeSessions = null, ca
         ready: runner.ready,
         routed: !!proxy,
         submit: (id, input, steer, onAccept) => runner.submit(id, codexTurnInput(input), steer, onAccept),
+        steerQueued: runner.steerQueued,
         stop() {
           stopping = true;
           runner.stop();

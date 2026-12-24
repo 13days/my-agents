@@ -32,7 +32,22 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
   if (msg.type === 'user') require('node:fs').appendFileSync(process.env.MY_AGENTS_HOME + '/fixture-inputs', process.pid + ':' + msg.uuid + '\\n');
 });
 `, {mode:0o755});
-  const env = { ...process.env, HOME: home, CLAUDE_CLI:fake, MY_AGENTS_HOME: home, DSH_CLI: dsh, CLAUDE_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), MY_AGENTS_BIND: '127.0.0.1', MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '0', PORT: String(ports[i]), PROXY_PORT: String(proxyPorts[i]) }; envs.push(env);
+  const codex = path.join(home,'fake-codex');
+  fs.writeFileSync(codex,`#!/usr/bin/env node
+if (process.argv.includes('--version')) {console.log('codex-cli 0.177.4');process.exit()}
+const output=x=>console.log(JSON.stringify(x));
+const write=x=>require('node:fs').appendFileSync(process.env.MY_AGENTS_HOME+'/codex-turns',x+'\\n');
+const prompt=require('node:fs').readFileSync(0,'utf8').trim();
+write(prompt);
+if (prompt==='active') {
+ process.on('SIGINT',()=>{write('interrupt');process.exit(0)});
+ setInterval(()=>{},1000);
+}
+output({type:'thread.started',thread_id:'c97bc809-0572-4a95-82b3-730bbbeb34cc'});
+output({type:'turn.started'});
+if (prompt!=='active') output({type:'turn.completed'});
+`,{mode:0o755});
+  const env = { ...process.env, HOME: home, CODEX_CLI:codex, CLAUDE_CLI:fake, MY_AGENTS_HOME: home, DSH_CLI: dsh, CLAUDE_DIR: path.join(home, 'claude'), CLAUDE_CONFIG_DIR: path.join(home, 'claude'), CODEX_HOME: path.join(home, 'codex'), MY_AGENTS_BIND: '127.0.0.1', MY_AGENTS_NO_PROXY_SETUP: '1', MY_AGENTS_BACKGROUND_SERVICE: '0', PORT: String(ports[i]), PROXY_PORT: String(proxyPorts[i]) }; envs.push(env);
   const child = spawn(process.execPath,[path.join(__dirname,'..','server.js')],{env,stdio:['ignore','ignore','pipe']}); child.stderr.on('data', bytes => { const lines = bytes.toString().split('\n').filter(line => /集群执行连接|集群运行通道|ReferenceError|TypeError/.test(line)); errors.push(...lines); }); children.push(child);
  }
  let states;
@@ -300,6 +315,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
  const replaced = await post(1, 'health/restart', { component:'coordination', generation:first.coordination.generation });
  assert.notEqual((await replaced.json()).pid,first.coordination.pid);
  assert.equal((await components()).execution.pid,first.execution.pid);
+ const codexLaunch=await open(await post(0,'chat',{engine:'codex',model:'gpt-5',cwd:project,machineId:ids[1],prompt:'active',messageId:'codex-active'}));
+ const queuePath='chat/'+codexLaunch.meta.sessionId+'/';
+ const queueJob=codexLaunch.meta.jobId;
+ for(const prompt of ['older','picked']) await post(0,queuePath+'input',{jobId:queueJob,messageId:'codex-'+prompt,mode:'queue',prompt});
+ await codexLaunch.reader.cancel();
  await launch.reader.cancel();
  await new Promise(resolve => { children[0].once('exit',resolve); children[0].kill('SIGTERM'); });
  const history = await (await post(2,'sessions/'+sessionId+'/messages?pending=1')).json();
@@ -363,6 +383,22 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
  assert.equal((await (await post(2,chat+'stop',{jobId:replacement.meta.jobId})).json()).stopped,true);
  await replacement.reader.cancel();
  assert.deepEqual(fs.readFileSync(inputs,'utf8').trim().split('\n').map(line=>line.split(':')[1]),['direct-first','direct-second','direct-third']);
+
+ // Steer a message from C after A has exited. B owns the only queue.
+ const command={jobId:queueJob,activeMessageId:'codex-active',messageId:'codex-picked'};
+ const steerPath=queuePath+'steer-queued';
+ assert.equal((await request(2,steerPath,command,token)).status,403);
+ assert.equal((await request(2,steerPath,{...command,activeMessageId:'wrong-turn'})).status,409);
+ assert.equal((await request(2,steerPath,{...command,jobId:'wrong-job'})).status,409);
+ const replies=await Promise.all([1,2].map(i=>request(i,steerPath,command)));
+ assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+ const output=path.join(dir,ids[1],'codex-turns');
+ for(let i=0;i<160&&!fs.readFileSync(output,'utf8').includes('older');i++) await sleep(30);
+ assert.deepEqual(fs.readFileSync(output,'utf8').trim().split('\n'),['active','interrupt','picked','older']);
+ const snapshot=await open(await post(2,queuePath+'events?jobId='+queueJob+'&machineId='+ids[1]));
+ assert.match(snapshot.text,/queued_steer/);
+ assert.equal((snapshot.text.match(/event: input/g)||[]).length,3);
+ await snapshot.reader.cancel();
 
  // IM allocates an ID before the first turn, even when no native transcript exists.
  const provisional = require('node:crypto').randomUUID();

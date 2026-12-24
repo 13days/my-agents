@@ -30,6 +30,13 @@ test('catalog covers panel route families and statically addressed web actions',
   assert.equal(match('POST','schedules/example/run').access, 'manage');
   assert.match(match('POST','chat/example/stop').summary, /关闭回执/);
   const { allowed, validateInput } = require('../remote/catalog');
+  const queued = match('POST','chat/example/steer-queued');
+  assert.equal(queued.name,'chat.steer-queued');
+  assert.equal(allowed(queued,'manage'),true);
+  assert.equal(allowed(queued,'manage',{operationGroups:['jobs']}),false);
+  for (const role of ['read','project','projects']) assert.equal(allowed(queued,role),false);
+  assert.equal(validateInput(queued,{jobId:'job',messageId:'pending'}).valid,false);
+  assert.equal(validateInput(queued,{jobId:'job',messageId:'pending',activeMessageId:'active'}).valid,true);
   const receipt = match('GET','chat/receipt'), watch = match('GET','chat/example/events');
   assert.equal(receipt.name,'chat.receipt');
   assert.equal(validateInput(receipt,{},new URLSearchParams()).valid,false);

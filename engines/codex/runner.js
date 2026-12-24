@@ -185,6 +185,11 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     get pendingCount() { return queue.pendingCount; },
     get interrupted() { return queue.interrupted; },
     get running() { return !!child; },
+    steerQueued(messageId,activeMessageId) {
+      if (!queue.steerQueued(messageId,activeMessageId)) return false;
+      emit('status',{kind:'queued_steer',messageId,activeMessageId});
+      return true;
+    },
     submit(id, input, steer = false, onAccept) {
       if (stopped) throw inputClosed();
       queue.submit(id, { prompt: input.prompt, images: input.images }, steer, onAccept);

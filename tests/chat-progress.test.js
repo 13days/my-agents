@@ -65,8 +65,12 @@ async function visibleText(page, selector) {
   const row = page.locator(selector);
   assert.ok((await row.textContent()).trim(), selector + ' must already have content');
   await row.waitFor({state:'visible'});
-  await page.waitForFunction(s => document.querySelector(s)?.innerText.trim(), selector);
-  return row.innerText();
+  // The native refresh can replace the row between a wait and a second read.
+  const painted = await page.waitForFunction(s => {
+    const text = document.querySelector(s)?.innerText;
+    return text?.trim() ? text : false;
+  }, selector);
+  return painted.jsonValue();
 }
 
 function visibleAnswer(page) {
@@ -808,33 +812,49 @@ test('Codex interaction: a background command opens the matching process and lon
   assert.deepEqual(errors,[]);
 });
 
-test('mobile: default Codex send interrupts the current reply without stopping the job or queueing', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+test('mobile: Codex queues first, then a tap interrupts for that exact message without resubmission', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
   const {page,send,errors}=await openLiveTurn(t,'codex');
   const writes=[];
-  await page.route(url=>url.pathname==='/api/chat/saved-0/input',route=>{
-    const body=route.request().postDataJSON(); writes.push(body);
-    return route.fulfill({status:202,json:{ok:true,messageId:body.messageId}});
+  let release;
+  const gate=new Promise(resolve=>release=resolve);
+  await page.route(url=>url.pathname.startsWith('/api/chat/saved-0/'),async route=>{
+    const body=route.request().postDataJSON(),path=new URL(route.request().url()).pathname;
+    writes.push({path,body});
+    if(path.endsWith('/steer-queued'))await gate;
+    await route.fulfill({status:202,json:{ok:true,messageId:body.messageId}});
   });
   const submit=page.locator('#chat-send'), prompt=page.locator('#chat-prompt');
-  assert.equal(await submit.getAttribute('aria-label'),'中断当前回复并发送');
-  assert.equal(await submit.innerText(),'');
+  assert.equal(await submit.getAttribute('aria-label'),'排队发送');
   await prompt.fill('新的要求');
   await prompt.press('Enter');
   assert.equal(writes.length,0);
   await submit.tap();
   await page.waitForFunction(()=>chatView.run.turns.size===2 && !chatView.deliveryRun);
   assert.equal(writes.length,1);
-  assert.equal(writes[0].jobId,'job');
-  assert.equal(writes[0].mode,'steer');
-  const id=writes[0].messageId;
-  await send('input',{id,mode:'steer',prompt:'新的要求'});
-  assert.match(await page.locator('.chat-progress-label').last().textContent(),/中断/);
+  assert.equal(writes[0].body.mode,'queue');
+  const id=writes[0].body.messageId;
+  const action=page.locator('.chat-steer-queued');
+  assert.equal(await action.count(),0);
+  await send('replay_end',{});
+  await send('input',{id,mode:'queue',activeMessageId:'first',prompt:'新的要求'});
+  await action.waitFor();
+  assert.match(await action.innerText(),/打断并发送/);
+  await page.evaluate(()=>{applyTheme('orca');applyFontScale(150);});
+  await page.setViewportSize({width:320,height:812});
+  assert.ok(await action.evaluate(e=>e.clientHeight>=44&&e.parentElement.scrollWidth<=e.parentElement.clientWidth+1));
+  await Promise.all([page.waitForRequest(req=>req.url().includes('/steer-queued')),action.tap()]);
+  await action.evaluate(button=>button.click());
+  release();
+  await page.waitForFunction(()=>document.querySelector('.chat-steer-queued')?.disabled);
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1],{path:'/api/chat/saved-0/steer-queued',body:{jobId:'job',messageId:id,activeMessageId:'first'}});
+  await send('status',{kind:'queued_steer',messageId:id,activeMessageId:'first'});
   await send('done',{interrupted:true});
   await send('turn',{id,messageId:id});
   await send('text',{messageId:id,text:'已按新要求执行'});
   await send('done',{messageId:id});
-  await page.locator('.chat-activity').waitFor({state:'detached'});
-  assert.match(await page.locator('.assistant').first().textContent(),/已按补充消息继续/);
+  await page.waitForFunction(()=>!document.querySelector('.chat-activity'));
+  assert.equal(await action.count(),0);
   assert.equal(await page.locator('.assistant .chat-message-body').last().textContent(),'已按新要求执行');
   assert.equal(await submit.getAttribute('aria-label'),'发送');
   assert.deepEqual(errors,[]);
@@ -962,5 +982,30 @@ test('update dialog distinguishes the staged page from the service, fits narrow 
   }
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(errors,[]);
+});
+
+test('Codex queued controls follow the active turn across replay, competing taps and lost responses', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const events=[...firstTurn,...['a','b'].map((id,i)=>['input',{id,mode:'queue',prompt:'same',activeMessageId:'first'},3+i])];
+  const {page,errors}=await openMobileJournal(t,events);
+  const buttons=page.locator('.chat-steer-queued');
+  assert.equal(await buttons.count(),2);
+  let calls=0;
+  await page.route(url=>url.pathname.endsWith('/steer-queued'),route=>{calls++;return route.fulfill({status:503,json:{error:'offline',delivery:'unknown'}});});
+  await buttons.last().press('Enter');
+  await page.waitForFunction(()=>document.querySelector('.assistant:last-of-type')?.innerText.includes('待核对'));
+  assert.equal(await page.locator('.chat-steer-queued:enabled').count(),0);
+  await page.evaluate(()=>{
+    pushData('status',{kind:'queued_steer',messageId:'b',activeMessageId:'first'},5);
+    pushData('done',{messageId:'first',interrupted:true},6);
+    pushData('turn',{id:'b'},7);
+  });
+  await page.waitForFunction(()=>chatView.run.activeId==='b');
+  assert.equal(await buttons.count(),1);
+  assert.equal(await buttons.isEnabled(),true);
+  assert.equal(calls,1);
+  assert.deepEqual(await page.locator('.assistant').evaluateAll(nodes=>nodes.map(e=>e.actionMessage.messageId)),['first','b','a']);
+  await page.evaluate(()=>pushData('stopped',{},8));
+  await buttons.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
 });

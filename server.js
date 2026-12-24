@@ -2509,6 +2509,7 @@ function executionHandlers() {
       return run.job.page(after,wait);
     },
     stop:control('chat.stop',(id,input) => manager.stop(id,input)),
+    steerQueued:control('chat.steer-queued',(id,input) => manager.steerQueued(id,input)),
     effort:control('chat.effort',(id,input) => manager.setEffort(id,input)),
     clear:control('chat.clear-pending',(id,input) => manager.clearPendingInputs(id,input)),
     permission:control('chat.permission',(id,input) => { manager.respondPermission(id,input.id,input.behavior,input.jobId); return true; }),
@@ -3989,15 +3990,19 @@ const server = http.createServer(async (req, res) => {
         let input;
         try { input = JSON.parse(await readBody(req, 30 * 1024 * 1024)); } catch { return sendJSON(res, 400, { error: 'JSON 格式无效或请求过大' }); }
         if (typeof input.gatewayContext === 'string' && input.context === undefined) input.context = input.gatewayContext;
-        const method = new Map([['input','input'],['effort','effort'],['clear-pending','clear'],['permission','permission']]).get(parts[3]);
+        const method = new Map([['input','input'],['effort','effort'],['clear-pending','clear'],['permission','permission'],['steer-queued','steerQueued']]).get(parts[3]);
+        if (method === 'steerQueued' && ![input?.jobId,input?.activeMessageId,input?.messageId].every(value=>typeof value==='string' && /^[\w-]{1,100}$/.test(value))) {
+          return sendJSON(res,400,{error:'需要原任务、当前回复和排队消息的标识',delivery:'not_sent'});
+        }
         if (parts.length === 4 && method) {
           const target = await execution.control(id,input.jobId);
           if (target) {
             const result = await execution.call(target,method,{sessionId:id,input,grantId:grant?.id});
             if (method === 'input') return sendJSON(res,202,{ok:true,...result});
             if (method === 'clear') return sendJSON(res,200,{detachedInputs:result});
-            return sendJSON(res,200,method === 'effort' ? result : {ok:true});
+            return sendJSON(res,200,method === 'effort' || method === 'steerQueued' ? result : {ok:true});
           }
+          if (method === 'steerQueued') return sendJSON(res,200,await manager.steerQueued(id,input));
         }
         if (parts.length === 4 && parts[3] === 'effort') {
           if (!input?.jobId) return sendJSON(res, 400, { error:'请指定当前任务' });

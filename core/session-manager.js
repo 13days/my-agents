@@ -442,12 +442,34 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       throw Object.assign(httpError(409, '此连接暂不支持运行中插入消息'), { delivery:'not_sent' });
     }
     const submitted = input.mode ? { ...turn, mode: input.mode } : turn;
-    const delivery = run.session.submit(turn.messageId, submitted, !insert && input.mode !== 'queue', () => { const data = { id: turn.messageId, prompt: turn.prompt, images: turn.images, mode: input.mode, timestamp: new Date().toISOString() }; run.job.publish('input', data); history.record?.(run.id, 'input', data); }, waitForDelivery);
+    const delivery = run.session.submit(turn.messageId, submitted, !insert && input.mode !== 'queue', () => {
+      const data = { id:turn.messageId, prompt:turn.prompt, images:turn.images, mode:input.mode, timestamp:new Date().toISOString() };
+      if (input.mode === 'queue' && run.engine === 'codex' && run.session.steerQueued && !run.session.nativeAttached &&
+          run.session.currentId && run.session.currentId !== turn.messageId) data.activeMessageId = run.session.currentId;
+      run.job.publish('input', data);
+      history.record?.(run.id, 'input', data);
+    }, waitForDelivery);
     const receipt = () => {
       history.touch(run.id, { prompt: turn.prompt });
       return { messageId: turn.messageId };
     };
     return waitForDelivery && delivery?.then ? delivery.then(receipt) : receipt();
+  }
+
+  async function steerQueued(id, {jobId,messageId,activeMessageId} = {}) {
+    admitWork();
+    const run = runs.get(id);
+    if (!jobId || !messageId || !activeMessageId || activeMessageId === messageId ||
+        !live(run) || run.id !== id || run.job.meta.jobId !== jobId || run.engine !== 'codex' ||
+        run.stopped || run.stopping || run.localStop || run.closing || run.session.nativeAttached ||
+        !run.session.steerQueued || run.session.currentId !== activeMessageId ||
+        !run.job.queuedInputs().some(input=>input.id===messageId)) {
+      throw httpError(409,'当前回复或排队消息已变化，未打断');
+    }
+    if (!await run.session.steerQueued(messageId,activeMessageId)) {
+      throw httpError(409,'当前回复已结束、正在中断或消息已离开队列');
+    }
+    return {ok:true,jobId,messageId,activeMessageId};
   }
 
   // A web follow-up carries the job the tab was following. Only a refusal before
@@ -630,7 +652,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   }
 
   return {
-    start, send, setEffort, joinRunning, continueInput, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, bindModelProgress, get, current, busy, resolveId, sweepStalled,
+    start, send, setEffort, joinRunning, continueInput, steerQueued, stop, clearPendingInputs, respondPermission, pendingPermissions, watch, warn, bindModelProgress, get, current, busy, resolveId, sweepStalled,
     activeWorktreePaths: () => [...preparations.values()].map(p => p.cwd)
       .concat([...runs.values()].filter(live).map(run => run.job.meta.cwd)).filter(Boolean),
     tasks: () => runStore?.list() || [...preparations.values()],

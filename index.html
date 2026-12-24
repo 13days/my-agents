@@ -6101,9 +6101,8 @@ function updateChatSendState(v) {
   const running = !!v.run && Array.from(v.run.turns.values()).some(turn => !turn.finished);
   for (const row of document.querySelectorAll('#list .item.active[data-sid]')) paintSessionActivity(row);
   const native = !!(v.run?.nativeAttached || v.run?.taskState?.nativeAttached);
-  const delivery = running && chatInputMode(v,v.run,true);
-  const sendLabel = delivery === 'steer' ? rt('中断当前回复并发送', 'Interrupt this reply and send', '現在の応答を中断して送信')
-    : delivery === 'insert' ? rt('插入消息', 'Insert message', 'メッセージを挿入')
+  const delivery = running && chatInputMode(v,v.run);
+  const sendLabel = delivery === 'insert' ? rt('插入消息', 'Insert message', 'メッセージを挿入')
     : delivery === 'queue' ? rt('排队发送', 'Queue message', '順番に送信') : rt('发送', 'Send', '送信');
   const send = $('#chat-send');
   const queue = delivery === 'queue';
@@ -6113,7 +6112,7 @@ function updateChatSendState(v) {
   const hint = native && delivery === 'insert'
     ? rt('发送到原终端，终端就绪时接收', 'Deliver to the terminal when ready', '端末が受信可能になった時点で反映')
     : queue ? rt('当前回复结束后发送', 'Send after this reply', '応答が終わったら送信') : sendLabel;
-  send.title = delivery !== 'steer' && canInterruptChat(v) && $('#chat-prompt')?.enterKeyHint !== 'enter'
+  send.title = canInterruptChat(v) && $('#chat-prompt')?.enterKeyHint !== 'enter'
     ? hint + ' · ' + rt('Ctrl+Enter 中断当前回复并发送', 'Ctrl+Enter to interrupt and send', 'Ctrl+Enter で中断して送信')
     : hint;
   updateChatStopControl(v);
@@ -6408,8 +6407,8 @@ async function sendChat(mode = 'auto') {
     run.turns.set(turn.id, turn);
     if (run.nativeAttached) v.followRevision = '';
     if (busy) {
-      const pending = chatInputMode(v,run,busy,mode);
-      turn.phaseCopy = pending === 'steer' ? interruptPending : pending === 'insert' ? ['等待 Claude 接收补充', 'Waiting for Claude to receive input', 'Claude による追加入力の受信待ち'] : ['已排队', 'Queued', '送信待ち'];
+      const pending = chatInputMode(v,run,mode);
+      turn.phaseCopy = pending === 'steer' ? interruptPending : pending === 'insert' ? ['等待 Claude 接收补充', 'Waiting for Claude to receive input', 'Claude による追加入力の受信待ち'] : ['正在提交排队请求', 'Submitting to queue', 'キューに追加中'];
       turn.label.textContent = turn.phase;
     }
     turn.awaitingReceipt = true;
@@ -6417,7 +6416,7 @@ async function sendChat(mode = 'auto') {
       await run.ready;
       if (run.stopped) throw new Error(rt('本轮已停止，消息尚未投递', 'Turn stopped before delivery', 'このターンは停止しました。メッセージは未送信です'));
       // The first meta can identify an attached terminal after the user clicked Send.
-      const delivery = chatInputMode(v,run,busy,mode);
+      const delivery = chatInputMode(v,run,mode);
       const target = { sessionId:v.sessionId, machineId:run.machineId || v.machineId, jobId:run.jobId };
       const postInput = m => api('POST', `chat/${encodeURIComponent(target.sessionId)}/input`, { prompt, images, cwd: v.cwd, messageId: turn.id, mode: m, jobId: target.jobId, resumeIfClosed: true });
       let receipt;
@@ -6462,11 +6461,10 @@ async function sendChat(mode = 'auto') {
   return streamChat(v, { turn, prompt, images, model, effort });
 }
 const interruptPending = ['正在中断上一轮', 'Interrupting previous reply', '前の応答を中断中'];
-function chatInputMode(v,run,busy,mode='auto') {
+function chatInputMode(v,run,mode='auto') {
   const native = run?.nativeAttached || run?.taskState?.nativeAttached;
   if (mode !== 'auto' && !(native && mode === 'steer')) return mode;
-  if (supportsLiveInput(v)) return 'insert';
-  return busy && !native && v.engine === 'codex' && can(v.engine,'steer','restart') ? 'steer' : 'queue';
+  return supportsLiveInput(v) ? 'insert' : 'queue';
 }
 // A disconnected write is not a refusal. A 2xx with a truncated receipt is ambiguous too.
 function chatDeliveryUnknown(error) {
@@ -6587,7 +6585,48 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     for (const item of run.turns.values()) if (!item.finished && item.answer.text) item.paint();
   }
   const visible = () => state.type === 'sessions' && chatView === v && !!$('#chat-messages');
+  // Queue controls belong to accepted inputs, never to the draft or a copy of its text.
+  const queuedActions = run.queuedActions ||= new Set();
+  run.queueSynced = false;
+  function canPromote(item) {
+    return visible() && v.run === run && run.jobId && run.activeId && run.activeId !== item.id &&
+      item.queued && !item.nativeConfirmed && !item.finished && !run.nativeAttached && !run.taskState?.nativeAttached &&
+      run.queueSynced && !run.reconnecting && !run.subscriptionClosed && !run.stopped && !run.ended &&
+      !v.stopRequest && !run.promoting && !abort.signal.aborted;
+  }
+  function refreshQueueActions() {
+    for (const item of queuedActions) {
+      if (item.finished || item.nativeConfirmed) {
+        item.queueButton.remove(); queuedActions.delete(item); continue;
+      }
+      const btn = item.queueButton;
+      const label = rt('打断并发送','Interrupt and send','中断して送信');
+      if (btn.textContent !== label) btn.textContent = label;
+      btn.disabled = !canPromote(item);
+      btn.onclick = () => promoteQueued(item);
+    }
+  }
+  async function promoteQueued(item) {
+    if (!canPromote(item)) return;
+    const data = {jobId:run.jobId,messageId:item.id,activeMessageId:run.activeId};
+    run.promoting = data;
+    refreshQueueActions();
+    const pending = () => run.promoting === data && !item.finished && !item.nativeConfirmed && run.activeId === data.activeMessageId;
+    try {
+      await api('POST','chat/'+encodeURIComponent(run.sessionId)+'/steer-queued',data,{signal:AbortSignal.timeout(12000)});
+      if (pending()) chatDeliveryPhase(item,interruptPending);
+    } catch (error) {
+      if (!pending()) return;
+      if (chatDeliveryUnknown(error)) {
+        chatDeliveryPhase(item,['打断结果待核对，请勿重发','Interrupt unconfirmed. Do not resend.','中断結果は未確認です。再送しないでください']);
+      } else {
+        run.promoting = null;
+        if (visible()) toast(error.message,false);
+      }
+    } finally { run.updateStatus?.(); }
+  }
   const updateStatus = () => {
+    refreshQueueActions();
     const active = pendingChatTurn(run);
     if (active && !run.reconnecting && !run.terminalContinued) status.dataset.activity = active.upstreamWait ? 'waiting' : 'running';
     else delete status.dataset.activity;
@@ -6696,6 +6735,14 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (run.activeId === current.id) run.activeId = '';
         current.phaseCopy = ['已排队，等待上一轮结束', 'Queued until the previous turn finishes', '前の応答が終わるまで待機中'];
         current.label.textContent = current.phase;
+        if (payload.activeMessageId && v.engine === 'codex' && !run.nativeAttached && !current.queueButton) {
+          // A joined stream can start at the input receipt, after the original turn.
+          run.activeId ||= payload.activeMessageId;
+          const button = current.queueButton = document.createElement('button');
+          button.type = 'button'; button.className = 'chat-steer-queued';
+          current.activity.append(button);
+          queuedActions.add(current);
+        }
       }
       if (current && !current.nativeConfirmed && payload.mode === 'steer' && v.engine === 'codex' && !run.nativeAttached) {
         current.phaseCopy = interruptPending;
@@ -6775,6 +6822,8 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       return;
     }
     if (kind === 'replay_end') {
+      run.queueSynced = true;
+      refreshQueueActions();
       if (shown) $('#chat-messages')?.refreshLinks?.();
       if (paused && run.restoring) { run.restoring = false; resolveReady(); updateStatus(); }
       run.replayed = true;
@@ -6782,6 +6831,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       return;
     }
     if (kind === 'turn') {
+      run.promoting = null;
       const previous = run.turns.get(run.activeId);
       const current = run.turns.get(payload.id);
       if (current && previous !== current && previous?.nativeConfirmed && !previous.finished) previous.passOutput();
@@ -6791,6 +6841,15 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         v.historyPendingTurn = current;
         current.nativeConfirmed = true; current.startedAt = Date.parse(payload.timestamp) || current.startedAt; current.phaseCopy = ['正在思考', 'Thinking', '考え中']; current.label.textContent = current.phase; current.article.classList.add('is-streaming'); }
       updateChatSendState(v); updateStatus(); return;
+    }
+    if (kind === 'status' && payload.kind === 'queued_steer') {
+      const queued = run.turns.get(payload.messageId);
+      if (queued?.queued && !queued.nativeConfirmed && !queued.finished && run.activeId === payload.activeMessageId) {
+        run.promoting = payload;
+        chatDeliveryPhase(queued,interruptPending);
+        refreshQueueActions();
+      }
+      return;
     }
     if (kind === 'idle') { run.activeId = ''; updateChatSendState(v); updateStatus(); return; }
     if (kind === 'warning') {
@@ -6979,8 +7038,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         const response = await fetch(resume ? `/api/chat/${encodeURIComponent(sessionId)}/events${params}` : '/api/chat', {
           method: resume ? 'GET' : 'POST', headers: resume ? (run.lastSeq && jobId ? { 'Last-Event-ID': `${jobId}:${run.lastSeq}` } : undefined) : { 'Content-Type': 'application/json' },
           body: resume ? undefined : JSON.stringify({ prompt, images, cwd: v.cwd, worktree: v.worktreeEnabled !== false, model: run.model, effort: run.effort,
-            ...(v.sessionId && !v.draftId && !v.switchMachine ? { joinRunning:true, jobId:v.modelState?.jobId,
-              ...(v.modelState?.jobId && chatModelMode(v)==='panel' && chatInputMode(v,run,true)==='steer' && {mode:'steer'}) } : {}),
+            ...(v.sessionId && !v.draftId && !v.switchMachine ? { joinRunning:true, jobId:v.modelState?.jobId } : {}),
             machineId: v.machineId, workspaceId: v.workspaceId, switchMachine: !!v.switchMachine, ...(v.draftId ? { draftId: v.draftId } : { sessionId: v.sessionId }), messageId: turn.id, accountId: can(v.engine, 'accounts') ? (v.switchMachine ? chatRouteChoice(v) : v.accountId) : undefined, engine: v.engine }), signal: abort.signal,
         });
         if (!response.ok) throw await responseError(response);
@@ -7018,7 +7076,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (run.lastSeq !== before) attempt = 0;
       if (!run.lastSeq && turn && !turn.finished) waitForInput = turn.id;
       const delay = Math.min(30000, 1000 * 2 ** attempt++);
-      run.reconnecting = true; refreshLiveTasks();
+      run.reconnecting = true; run.queueSynced = false; refreshQueueActions(); refreshLiveTasks();
       run.statusCopy = [`连接中断，${Math.round(delay / 1000)} 秒后重连…`, `Connection lost; reconnecting in ${Math.round(delay / 1000)}s…`, `接続が切れました。${Math.round(delay / 1000)} 秒後に再接続します…`];
       if (visible()) status.textContent = run.lastStatus;
       await sleep(delay);

@@ -170,7 +170,9 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 面板主人可用 `GET /api/sessions/:id/model-state` 查询会话模型。传 `view=control` 只确认执行方式和上次的模型选择，传 `view=request` 只查最近调用记录。省略参数会同时返回两者。`mode=unknown` 表示本次无法确认，不能据此判断会话由面板控制。
 
-`chat active` 返回本机管理或执行的运行中会话 ID，执行节点使用引擎已确认的会话 ID。面板主人可在 `GET /api/chat/status` 加上 `?cluster=1` 获取集群去重后的 `running` 和各节点的 `sources`。节点的 `requests` 仅表示代理请求，`unavailable` 表示本次未取得状态。网页中，托管 Codex 正在回复时，按 Enter 或点击发送会中断当前轮，沿用原线程处理新消息。触屏回车仍换行。Claude Code 默认插入补充消息，支持中断的托管会话也可以用 Ctrl+Enter。原生 Codex 终端和只支持排队的引擎仍显示「排队」。
+`chat active` 返回本机管理或执行的运行中会话 ID，执行节点使用引擎已确认的会话 ID。面板主人可在 `GET /api/chat/status` 加上 `?cluster=1` 获取集群去重后的 `running` 和各节点的 `sources`。节点的 `requests` 仅表示代理请求，`unavailable` 表示本次未取得状态。网页中，Codex 正在回复时点击「排队」或按 Enter 会排在当前轮之后。托管 Codex 接收消息后可以在对应的「已排队」旁点击「打断并发送」。选中消息会在当前轮退出后优先开始，其他排队项的顺序不变。Ctrl+Enter 可以直接打断并发送草稿。触屏回车、Shift+Enter 换行。Claude Code 默认插入补充，原生 Codex 终端和仅支持排队的引擎保持原策略。
+
+要让已排队的消息优先执行，使用 `my-agents remote chat steer-queued SESSION_ID --job-id JOB_ID --active-message-id ACTIVE_ID --message-id QUEUED_ID`。对应 `POST /api/chat/:id/steer-queued`，需要聊天管理权限。`activeMessageId` 是最近开始、尚未结束的当前轮标识，`messageId` 取同任务已接收、尚未开始的排队输入标识。只传标识，不要重新提交正文或附件。过时的任务或轮次、已开始的消息、正在停止的任务都会拒绝操作。回执不明时只续读原任务的事件，核对 `status.kind=queued_steer` 和对应的 `turn`，不要自动重试。独立终端和旧执行器不支持此操作。
 
 远程调用用 `chat send SESSION_ID --job-id JOB_ID --message-id MESSAGE_ID --mode steer --prompt ...` 打断当前托管回复，显式指定 `--mode queue` 可等待当前回复完成。网页断线时通过 `chat start` 接续，只有 `joinRunning:true` 且 `jobId` 与当前托管 Codex 任务一致时，`mode:steer` 才会中断它。未指定任务时沿用原接续策略，代次冲突时拒绝投递。请勿用停止整个任务再重发的方式模拟中断。
 

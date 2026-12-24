@@ -289,7 +289,7 @@ test('Claude replay never assigns orphan output across user boundaries or failed
   assert.ok(packets.every(p=>!p.followUpOwner));
 });
 
-test('Codex follow-up steers the existing job once, even when its receipt is lost',async()=>{
+test('Codex follow-up queues on the existing job once, even when its receipt is lost',async()=>{
   const b=browser((req,n)=>n===1 ? failed('unknown',503) : accepted());
   b.v.engine='codex';
   b.ctx.supportsLiveInput=()=>false;
@@ -298,7 +298,7 @@ test('Codex follow-up steers the existing job once, even when its receipt is los
   run.turns.set('active',{finished:false});
   await b.ctx.sendChat(); await run.inputChain;
   assert.equal(b.writes().length,1);
-  assert.equal(b.writes()[0].body.mode,'steer');
+  assert.equal(b.writes()[0].body.mode,'queue');
   assert.equal(b.writes()[0].body.jobId,meta.jobId);
   assert.equal(b.requests[1].path,'/api/chat/receipt');
   assert.equal(b.requests[1].query.messageId,mid);
@@ -323,7 +323,7 @@ test('Codex checks terminal ownership after ready and respects explicit queue an
   }
 });
 
-test('a detached Codex tab only requests steer on a known panel job',async()=>{
+test('a detached Codex tab never requests an implicit interrupt',async()=>{
   for (const kind of ['panel','terminal','unknown','unbound']) {
     const b=browser(()=>reply());
     b.v.engine='codex';
@@ -336,6 +336,6 @@ test('a detached Codex tab only requests steer on a known panel job',async()=>{
     assert.equal(b.writes().length,1);
     const body=b.writes()[0].body;
     assert.equal(body.joinRunning,true);
-    assert.equal(body.mode,kind==='panel'?'steer':undefined,kind);
+    assert.notEqual(body.mode,'steer',kind);
   }
 });

@@ -61,3 +61,32 @@ test('engines that cannot interrupt keep the active turn running', () => {
   assert.deepEqual(interrupts, []);
   assert.equal(queue.pendingCount, 1);
 });
+
+test('queued Codex input can interrupt only its expected turn, with original payload and remaining order', async()=>{
+  const starts=[], stops=[];
+  const q=createTurnQueue({start:e=>starts.push(e),interrupt:e=>stops.push(e.id)});
+  const payload={prompt:'same',images:[{data:'kept'}]};
+  q.submit('current',{});q.submit('normal',{});q.submit('pick',payload);q.submit('last',{});
+  assert.equal(q.steerQueued('pick','obsolete'),false);
+  assert.equal(q.steerQueued('missing','current'),false);
+  assert.equal(q.steerQueued('pick','current'),true);
+  assert.equal(q.steerQueued('pick','current'),false);
+  assert.equal(q.steerQueued('last','current'),false);
+  assert.deepEqual(stops,['current']);
+  assert.equal(q.pendingCount,3);assert.equal(starts.length,1);
+  assert.equal(q.finish().interrupted,true);await tick();
+  assert.equal(starts[1].payload,payload);
+  assert.equal(q.steerQueued('last','current'),false);
+  q.finish();await tick();q.finish();await tick();q.finish();await tick();
+  assert.deepEqual(starts.map(e=>e.id),['current','pick','normal','last']);
+});
+test('an unavailable or refused queued interrupt leaves the original order intact',async()=>{
+  for(const allowed of [false,true]){
+    const q=createTurnQueue({start(){},canInterrupt:()=>allowed,interrupt:()=>{assert.ok(allowed);return false;}});
+    q.submit('current',{});q.submit('older',{});q.submit('newer',{});
+    assert.equal(q.steerQueued('newer','current'),false);
+    assert.equal(q.interrupted,false);
+    q.finish();await tick();assert.equal(q.currentId,'older');
+    q.stop();assert.equal(q.steerQueued('newer','older'),false);
+  }
+});

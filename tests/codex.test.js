@@ -414,3 +414,22 @@ test('Codex rollout observation uses yielded command names, skips oversized line
   begin();run(43);read('test');
   assert.equal(states.length,1);
 });
+
+test('promoting a queued Codex message resumes the same thread once and preserves earlier pending inputs', async()=>{
+  const {spawnImpl,spawned}=fakeSpawn(({child},n)=>{
+    if(n===1) {emitLines(child,[{type:'thread.started',thread_id:'thread-queued'},{type:'turn.started'}]);return;}
+    emitLines(child,[{type:'turn.completed'}]);
+    child.stdout.end();setImmediate(()=>child.emit('close',0,null));
+  });
+  let idle;const done=new Promise(resolve=>idle=resolve);
+  const events=[], runner=createCodexRunner({cli:'codex',cwd:'/work',spawnImpl,onIdle:idle,emit:(kind,data)=>events.push({kind,...data})});
+  runner.submit('first',{prompt:'start'});await runner.ready;
+  runner.submit('second',{prompt:'two'});runner.submit('third',{prompt:'three'});
+  assert.equal(runner.steerQueued('third','first'),true);
+  assert.equal(spawned[0].child.killedWith,'SIGINT');
+  await done;
+  assert.deepEqual(spawned.map(s=>s.input),['start','three','two']);
+  assert.ok(spawned.slice(1).every(s=>s.args.includes('resume') && s.args.includes('thread-queued')));
+  assert.deepEqual(events.filter(e=>e.kind==='queued_steer').map(e=>[e.activeMessageId,e.messageId]),[['first','third']]);
+  assert.deepEqual(events.filter(e=>e.kind==='done').map(e=>e.interrupted),[true,false,false]);
+});

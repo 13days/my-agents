@@ -201,6 +201,10 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
         const send = (method, params = {}) => connection.peer.call(method, { sid, ...params }).catch(e => { if (!done) options.emit('warning', { warning: `${host.label}：${e.message}` }); });
         return {
           ready, proxyMode: opened?.proxyMode, routed: !!opened?.routed, nativeAttached: !!opened?.nativeAttached,
+          ...(info.runtimeCapabilities?.steerQueued && engine.id === 'codex' && !opened?.nativeAttached ? {
+            steerQueued: (messageId,activeMessageId) => !done && connection.peer.call('session.steerQueued',
+              {sid,messageId,activeMessageId},{timeout:6000}),
+          } : {}),
           ...(info.runtimeCapabilities?.liveEffort ? {
             setEffort: effort => connection.peer.call('session.effort', { sid, effort }, { timeout:5000 }),
           } : {}),

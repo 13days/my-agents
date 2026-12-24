@@ -776,3 +776,26 @@ test('remote writer refusal reaches the original daemon only after a confirmed n
   assert.equal(run.job.meta.nativeAttached,true);
   assert.deepEqual(run.job.events.filter(e=>e.event==='text').map(e=>e.data.text),['echo:hello']);
 });
+
+test('legacy remote Codex steering checks the active turn at both ends and never resubmits',async t=>{
+  const engine=echoEngine(),sent=[],signals=[];
+  engine.id='codex';
+  engine.open=async opts=>{
+    const queue=require('../core/turn-queue').createTurnQueue({
+      start(entry){opts.emit('turn',{id:entry.id});},interrupt(entry){signals.push(entry.id);}
+    });
+    return {ready:Promise.resolve('node-thread'),
+      submit(id,input,steer,accept){sent.push(id);queue.submit(id,input,steer,accept);},
+      steerQueued:queue.steerQueued,get currentId(){return queue.currentId;},get pendingCount(){return queue.pendingCount;},
+      get busy(){return !!queue.currentId;},stop(){opts.onClosed();},close(){opts.onClosed();}};
+  };
+  const {manager,hubPeer}=await connected(engine);t.after(()=>{manager.shutdown();hubPeer.close();});
+  const {sessionId,run}=await manager.start({engine:'codex',node:'devbox',cwd:os.tmpdir(),messageId:'node-active',prompt:'active'});
+  const data={jobId:run.job.meta.jobId,activeMessageId:'node-active',messageId:'node-next'};
+  await manager.send(sessionId,{...data,mode:'queue',prompt:'next'},true);
+  assert.equal(await run.session.steerQueued(data.messageId,'stale'),false);
+  await manager.steerQueued(sessionId,data);
+  await assert.rejects(manager.steerQueued(sessionId,data),{status:409});
+  assert.deepEqual(sent,['node-active','node-next']);
+  assert.deepEqual(signals,['node-active']);
+});
