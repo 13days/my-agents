@@ -32,7 +32,7 @@ function browser(respond, { draft = false, lang = 'zh' } = {}) {
     can:()=>false, chatModelMode:()=> 'terminal', chatModelChoice:()=>'', supportsLiveInput:()=>true, chatPageCache:new Map(),
     saveChatModel:noop, renderChat:noop, registerChatInSidebar(){v.sessionId ||= 'draft-local';},
     adoptChatSessionId(view,payload){ view.sessionId = payload.sessionId; }, localStorage:{getItem:()=>null}, effortKey:()=>'',
-    refreshRoutes:noop, updateChatSendState:noop, paintChatAttachments:noop, syncChatDraftButtons:noop, resetChatModelPicker:noop,
+    refreshRoutes:noop, observeLiveTask:noop, updateChatSendState:noop, paintChatAttachments:noop, syncChatDraftButtons:noop, resetChatModelPicker:noop,
     refreshChatModelState:noop, paintChatModel:noop, orderStartedTurn:noop, refreshSessionList:noop, restoreChatPosition:noop,
     createChatTurn(view,text,images,id = mid) {
       const turn = { id, user:{text}, answer:{text:'',tools:[]}, label:{}, get phase(){return ctx.rt(...this.phaseCopy);}, phaseCopy:['waiting'],

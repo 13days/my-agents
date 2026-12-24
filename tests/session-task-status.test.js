@@ -100,7 +100,7 @@ async function launchPanel(t, { viewport = { width: 1280, height: 800 }, isMobil
     folders: initialFolders || { folders: [], marks: {} },
   };
 
-  await page.route('**/*', async route => {
+  await context.route('**/*', async route => {
     const reqUrl = new URL(route.request().url());
     const url = reqUrl.pathname;
     if (url === '/sessions' || url.startsWith('/sessions/')) return route.fulfill({ contentType: 'text/html', body: html });
@@ -328,4 +328,133 @@ test('collapsed folder task completing in background and mobile drawer + reduced
   assert.equal((await indicatorStyle(page, 'sess-a')).completed, false);
 
   assert.deepEqual(errors, []);
+});
+
+test('a stale tab cannot write a viewed completion back while updating an unrelated task',()=>{
+  const {storage,tracker:a,factory}=loadTracker();
+  a.observe(['read','linked'],true);
+  a.observe(['read','linked'],false);
+  const b=factory(storage);
+  assert.equal(a.markViewed(['read','linked']),true);
+  b.observe(['other'],true);
+  b.observe(['other'],false);
+  const reloaded=factory(storage);
+  assert.equal(reloaded.status(['read','linked']),'idle');
+  assert.equal(reloaded.status(['other']),'completed');
+  assert.equal(a.markViewed('other'),true);
+  assert.equal(factory(storage).status('other'),'idle');
+});
+
+test('an old running observation cannot finish twice after another window has read it',()=>{
+  const {storage,tracker:a,factory}=loadTracker();
+  a.observe('task',true);
+  const b=factory(storage);
+  a.observe('task',false);
+  a.markViewed('task');
+  assert.equal(b.observe('task',false),'idle');
+  assert.equal(factory(storage).status('task'),'idle');
+  assert.equal(b.observe('task',true),'running');
+  assert.equal(b.observe('task',false),'completed');
+});
+
+test('two tabs: opening the finished session clears both lists, including after another task runs and a reload', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,state}=await launchPanel(t,{initialRunning:['sess-a']});
+  await pollNow(page);
+  state.running.clear(); await pollNow(page);
+  assert.equal((await indicatorStyle(page,'sess-a')).completed,true);
+  const viewer=await page.context().newPage();
+  viewer.on('pageerror',e=>errors.push(e.message));
+  await viewer.goto('http://panel.test/sessions',{waitUntil:'domcontentloaded'});
+  await viewer.waitForSelector('#list [data-sid="sess-a"].session-completed',{timeout:5000});
+  await page.evaluate(()=>stopRoutePoll());
+  await viewer.click('#list [data-sid="sess-a"]');
+  await viewer.waitForSelector('#chat-messages');
+  assert.equal((await indicatorStyle(viewer,'sess-a')).completed,false);
+  // The other tab has had no new activity sample yet.
+  await page.waitForSelector('#list [data-sid="sess-a"].session-completed',{state:'detached'});
+
+  state.running.add('sess-b');await pollNow(page);
+  state.running.clear();await pollNow(page);
+  assert.equal((await indicatorStyle(page,'sess-a')).completed,false);
+  assert.equal((await indicatorStyle(page,'sess-b')).completed,true);
+  await viewer.click('#list [data-sid="sess-c"]');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.waitForSelector('#list [data-sid="sess-b"].session-completed');
+  await pollNow(page);
+  assert.equal((await indicatorStyle(page,'sess-a')).completed,false);
+  state.running.add('sess-a');await pollNow(page);
+  state.running.clear();await pollNow(page);
+  assert.equal((await indicatorStyle(page,'sess-a')).completed,true);
+  assert.deepEqual(errors,[]);
+});
+
+test('a stale directory row on list re-render must not recreate a dot for a viewed result', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,state}=await launchPanel(t,{initialRunning:['sess-a']});
+  await pollNow(page);
+  state.running.clear();await pollNow(page);
+  await page.click('#list [data-sid="sess-a"]');
+  await page.waitForSelector('#chat-messages');
+  await page.click('#list [data-sid="sess-b"]');
+  await page.waitForFunction(()=>state.current==='sess-b');
+  // At startup, directory rows and cached routes can still refer to the old run.
+  await page.evaluate(()=>{
+    stopRoutePoll();
+    activitySources.clear();
+    state.items.find(x=>x.key==='sess-a').running=true;
+    renderList();
+  });
+  await pollNow(page);
+  assert.equal((await indicatorStyle(page,'sess-a')).completed,false);
+  assert.deepEqual(errors,[]);
+});
+
+test('a delayed poll cannot undo a newer read or finish a newer run',()=>{
+  const {storage,tracker,factory}=loadTracker();
+  tracker.observe('task',true,{sampledAt:1});
+  tracker.observe('task',false,{sampledAt:2});
+  tracker.markViewed('task');
+  const tab=factory(storage);
+  assert.equal(tab.observe('task',true,{sampledAt:3}),'idle');
+  const at=Date.now()+100;
+  assert.equal(tab.observe('task',true,{sampledAt:at}),'running');
+  assert.equal(tracker.observe('task',false,{sampledAt:at-1}),'running');
+  assert.equal(tab.observe('task',false,{sampledAt:at+1}),'completed');
+});
+
+test('a legacy record is still readable and the tracker tolerates unavailable storage',()=>{
+  const saved=createMemoryStorage();
+  saved.setItem('panel-session-task-status-v1',JSON.stringify({running:['A'],completed:['B']}));
+  const {tracker}=loadTracker(saved);
+  assert.equal(tracker.status('a'),'running');
+  assert.equal(tracker.status('b'),'completed');
+  const blocked=loadTracker({getItem(){throw Error('blocked');},setItem(){throw Error('blocked');}}).tracker;
+  assert.equal(blocked.observe('a',true),'running');
+  assert.equal(blocked.observe('a',false),'completed');
+  assert.equal(blocked.markViewed('a'),true);
+  assert.equal(blocked.status('a'),'idle');
+});
+
+test('an unavailable executor is not a completion and a viewed live result survives a late poll', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launchPanel(t,{initialRunning:['sess-a']});
+  await page.click('#list [data-sid="sess-a"]');
+  await page.waitForSelector('#chat-messages');
+  await pollNow(page);
+  const values=await page.evaluate(()=>{
+    stopRoutePoll();
+    const v=chatView;
+    const status=()=>sessionTaskTracker.status(v.sessionId);
+    syncSessionTaskStates([{id:'mac',unavailable:true}],Date.now());
+    const unavailable=status();
+    const run=v.run={turns:new Map(),abort:new AbortController()};
+    const started=Date.now()-1;
+    observeLiveTask(v,run,false);
+    const done=status();
+    v.run=null;
+    state.current='sess-b';
+    syncSessionTaskStates([{id:'mac',running:['sess-a'],requests:[]}],started);
+    syncSessionTaskStates([{id:'mac',running:[],requests:[]}],Date.now());
+    return [unavailable,done,status()];
+  });
+  assert.deepEqual(values,['running','idle','idle']);
+  assert.deepEqual(errors,[]);
 });

@@ -4543,80 +4543,100 @@ function sessionActive(ids, machine, fallback, now = Date.now()) {
   return !activitySources.has(machine) && fallback;
 }
 const SESSION_TASK_STATUS_KEY = 'panel-session-task-status-v1';
-function createSessionTaskTracker(storage = globalThis.localStorage) {
+function createSessionTaskTracker(storage) {
+  // Storage can be unavailable in a private window. Retain in-page state then.
+  if (storage === undefined) { try { storage = globalThis.localStorage; } catch {} }
   const MAX_ENTRIES = 200;
-  const runningIds = new Set();
-  const completedIds = new Set();
+  const runningIds = new Set(), completedIds = new Set(), changes = new Map();
   const norm = ids => [...new Set((Array.isArray(ids) ? ids : [ids]).filter(Boolean).map(id => String(id).toLowerCase()))];
-  const trim = set => { while (set.size > MAX_ENTRIES) set.delete(set.values().next().value); };
-  const persist = () => {
+  const trim = set => { while (set.size > MAX_ENTRIES) set.delete(set.keys().next().value); };
+  let saved, batch = false, dirty = false;
+
+  // Read the current value, not event.newValue: queued storage events can
+  // already be stale. Never publish an old tab's unrelated unread entries.
+  function refresh() {
+    if (batch || !storage) return false;
     try {
-      trim(runningIds); trim(completedIds);
-      storage?.setItem?.(SESSION_TASK_STATUS_KEY, JSON.stringify({ running: [...runningIds], completed: [...completedIds] }));
+      const raw = storage.getItem(SESSION_TASK_STATUS_KEY);
+      if (saved === raw) return false;
+      const data = JSON.parse(raw || 'null');
+      runningIds.clear(); completedIds.clear(); changes.clear();
+      if (Array.isArray(data?.running)) for (const id of norm(data.running)) runningIds.add(id);
+      if (Array.isArray(data?.completed)) for (const id of norm(data.completed)) if (!runningIds.has(id)) completedIds.add(id);
+      if (Array.isArray(data?.changes)) for (const pair of data.changes) {
+        if (Array.isArray(pair) && typeof pair[0] === 'string' && Number.isFinite(pair[1])) changes.set(pair[0],pair[1]);
+      }
+      saved = raw;
+      return true;
+    } catch { return false; }
+  }
+  function persist() {
+    if (batch || !dirty) return;
+    dirty = false;
+    trim(runningIds); trim(completedIds); trim(changes);
+    try {
+      const raw = JSON.stringify({ running:[...runningIds], completed:[...completedIds], changes:[...changes] });
+      storage?.setItem(SESSION_TASK_STATUS_KEY,raw);
+      saved = raw;
     } catch {}
-  };
-  try {
-    const saved = JSON.parse(storage?.getItem?.(SESSION_TASK_STATUS_KEY) || 'null');
-    if (Array.isArray(saved?.running)) for (const id of saved.running) if (id) runningIds.add(String(id).toLowerCase());
-    if (Array.isArray(saved?.completed)) for (const id of saved.completed) if (id && !runningIds.has(String(id).toLowerCase())) completedIds.add(String(id).toLowerCase());
-  } catch {}
+  }
+  function changed(keys, at = Date.now()) {
+    for (const key of keys) { changes.delete(key); changes.set(key,at); }
+    dirty = true;
+    persist();
+  }
+  function status(ids) {
+    const keys = norm(ids);
+    if (keys.some(key => runningIds.has(key))) return 'running';
+    return keys.some(key => completedIds.has(key)) ? 'completed' : 'idle';
+  }
+  function clear(ids, includeRunning) {
+    refresh();
+    const keys = norm(ids);
+    let removed = false;
+    for (const key of keys) {
+      if (includeRunning && runningIds.delete(key)) removed = true;
+      if (completedIds.delete(key)) removed = true;
+    }
+    if (removed) changed(keys);
+    return removed;
+  }
+  refresh();
   return {
-    observe(ids, running, { viewed = false } = {}) {
+    refresh, status,
+    // A poll over a long list performs one storage read and at most one write.
+    batch(fn) {
+      refresh();
+      batch = true;
+      try { fn(); } finally { batch = false; persist(); }
+    },
+    observe(ids, running, { viewed = false, sampledAt } = {}) {
+      refresh();
       const keys = norm(ids);
       if (!keys.length) return 'idle';
-      let dirty = false;
-      if (running) {
-        for (const key of keys) {
-          if (!runningIds.has(key)) { runningIds.add(key); dirty = true; }
-          if (completedIds.delete(key)) dirty = true;
-        }
-        if (dirty) persist();
-        return 'running';
-      }
-      let wasRunning = false;
+      // A poll dispatched before a read or a newer transition cannot undo it.
+      if (sampledAt != null && keys.some(key => changes.get(key) > sampledAt)) return status(keys);
+      const previous = status(keys);
+      const next = running ? 'running' : viewed ? 'idle' : previous === 'running' ? 'completed' : previous;
+      if (previous === next && (!running || keys.every(key => runningIds.has(key)))) return next;
       for (const key of keys) {
-        if (runningIds.delete(key)) { wasRunning = true; dirty = true; }
+        if (next === 'running') runningIds.add(key); else runningIds.delete(key);
+        if (next === 'completed') completedIds.add(key); else completedIds.delete(key);
       }
-      if (viewed) {
-        for (const key of keys) if (completedIds.delete(key)) dirty = true;
-        if (dirty) persist();
-        return 'idle';
-      }
-      if (wasRunning) {
-        for (const key of keys) if (!completedIds.has(key)) { completedIds.add(key); dirty = true; }
-      }
-      if (dirty) persist();
-      return keys.some(key => completedIds.has(key)) ? 'completed' : 'idle';
+      changed(keys,sampledAt);
+      return next;
     },
-    markViewed(ids) {
-      let dirty = false;
-      for (const key of norm(ids)) if (completedIds.delete(key)) dirty = true;
-      if (dirty) persist();
-      return dirty;
-    },
+    markViewed: ids => clear(ids,false),
+    forget: ids => clear(ids,true),
     rename(previous, next) {
       const oldKey = norm(previous)[0], newKey = norm(next)[0];
       if (!oldKey || !newKey || oldKey === newKey) return;
-      let dirty = false;
-      if (runningIds.delete(oldKey)) { runningIds.add(newKey); dirty = true; }
-      if (completedIds.delete(oldKey)) { completedIds.add(newKey); dirty = true; }
-      if (dirty) persist();
+      refresh();
+      if (runningIds.delete(oldKey)) { runningIds.add(newKey); completedIds.delete(newKey); }
+      else if (completedIds.delete(oldKey)) { if (!runningIds.has(newKey)) completedIds.add(newKey); }
+      else return;
+      changed([oldKey,newKey]);
     },
-    forget(ids) {
-      let dirty = false;
-      for (const key of norm(ids)) {
-        if (runningIds.delete(key)) dirty = true;
-        if (completedIds.delete(key)) dirty = true;
-      }
-      if (dirty) persist();
-      return dirty;
-    },
-    status(ids) {
-      const keys = norm(ids);
-      if (keys.some(key => runningIds.has(key))) return 'running';
-      if (keys.some(key => completedIds.has(key))) return 'completed';
-      return 'idle';
-    }
   };
 }
 const sessionTaskTracker = createSessionTaskTracker();
@@ -4642,16 +4662,43 @@ function isSessionViewed(stages) {
   }
   return false;
 }
-function syncSessionTaskStates() {
-  if (state.type !== 'sessions') return;
-  for (const group of ConversationState.sessionGroups(state.items || [])) {
-    const stages = group.stages ? group.stages.map(stage => stage.key) : [group.key];
-    const running = stages.some(key => {
-      const view = key === chatView.sessionId ? chatView : chatPageCache.get(key)?.view;
-      return !!pendingChatTurn(view?.run);
-    }) || sessionActive(stages, group.machineId || '', !!group.running || stages.some(key => routeOf(key)?.running));
-    sessionTaskTracker.observe(stages, running, { viewed: isSessionViewed(stages) });
+function hasPendingSessionTurn(key) {
+  const view = key === chatView.sessionId ? chatView : chatPageCache.get(key)?.view;
+  return !!pendingChatTurn(view?.run);
+}
+function syncSessionTaskStates(sources, sampledAt) {
+  if (state.type !== 'sessions' || splitFrame) return;
+  // Directory rows and proxy routing hints can outlive a task. They may
+  // paint a spinner but cannot announce a new completion. Only use fresh
+  // activity, never turn an offline executor into a successful idle sample.
+  const available = new Set(), active = new Set();
+  for (const source of sources) {
+    if (source.unavailable) continue;
+    available.add(source.id);
+    for (const id of [...source.running,...source.requests]) active.add(id);
   }
+  sessionTaskTracker.batch(() => {
+    for (const group of ConversationState.sessionGroups(state.items || [])) {
+      const stages = group.stages ? group.stages.map(stage => stage.key) : [group.key];
+      const running = stages.some(key => active.has(key));
+      for (const key of stages) active.delete(key);
+      if (!running) {
+        if (!available.has(group.machineId || 'local')) continue;
+        if (sessionTaskTracker.status(stages)==='idle') continue;
+        if (stages.some(hasPendingSessionTurn)) continue;
+      }
+      sessionTaskTracker.observe(stages, running, {viewed:isSessionViewed(stages),sampledAt});
+    }
+    // The first status response may arrive before the session directory.
+    for (const id of active) sessionTaskTracker.observe(id,true,{sampledAt});
+  });
+}
+function observeLiveTask(v, run, running) {
+  // A historical turn replayed during reconnect isn't a new task. A finishing
+  // turn must not clear the indicator for a queued or replacement turn.
+  if (!v.sessionId || v.run !== run || (run.reconnect && !run.replayed) || (!running && pendingChatTurn(run))) return;
+  const stages = sessionStageIds(v.sessionId);
+  sessionTaskTracker.observe(stages,running,{viewed:isSessionViewed(stages)});
 }
 function paintSessionRows(id) {
   if (!id) return;
@@ -4673,6 +4720,7 @@ function markVisibleSessionsViewed() {
 }
 async function pollActivity(epoch) {
   if (document.hidden || epoch !== sessionListEpoch || state.type !== 'sessions') return;
+  const sampledAt = Date.now();
   const controller = activityController = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 4500);
   let sources;
@@ -4680,12 +4728,20 @@ async function pollActivity(epoch) {
   catch { /* Expire stale samples even when the panel itself is unreachable. */ }
   finally { clearTimeout(timeout); }
   if (epoch !== sessionListEpoch || state.type !== 'sessions' || document.hidden) return;
-  if (Array.isArray(sources)) applyActivity(sources);
-  syncSessionTaskStates();
+  if (Array.isArray(sources)) {
+    applyActivity(sources);
+    syncSessionTaskStates(sources,sampledAt);
+  }
   activityTimer = setTimeout(() => pollActivity(epoch), 2500);
   document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity);
   updateChatStopControl(chatView);
 }
+window.addEventListener('storage', event => {
+  if (splitFrame || (event.key !== SESSION_TASK_STATUS_KEY && event.key !== null)) return;
+  if (!sessionTaskTracker.refresh() || state.type !== 'sessions') return;
+  markVisibleSessionsViewed();
+  document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity);
+});
 function startRoutePoll() {
   if (splitFrame) return;
   stopRoutePoll();
@@ -4729,7 +4785,7 @@ async function refreshSessionList() {
     const focused = list.contains(document.activeElement) ? document.activeElement : null;
     const focusedId = focused?.closest('.session-row')?.querySelector('[data-sid]')?.dataset.sid;
     const focusedGroup = focused?.closest('[data-group-key]')?.dataset.groupKey;
-    state.items = items; syncSessionTaskStates(); renderList(); list.scrollTop = scroll;
+    state.items = items; renderList(); list.scrollTop = scroll;
     $('#chat-settings-panel')?.projects?.refresh();
     const selected = listedConversation(state.current);
     if ($('#chat-messages')) {
@@ -4826,14 +4882,8 @@ function routeOptions(current) {
 function paintSessionActivity(el) {
   const id = el.dataset.sid, info = routeOf(id);
   const stages = el.dataset.stages?.split(' ') || [id];
-  const running = stages.some(key => {
-    const view = key === chatView.sessionId ? chatView : chatPageCache.get(key)?.view;
-    return !!pendingChatTurn(view?.run);
-  }) || sessionActive(stages, el.dataset.machine, el.dataset.running === 'true' || stages.some(key => routeOf(key)?.running));
-  const status = typeof sessionTaskTracker !== 'undefined'
-    ? sessionTaskTracker.observe(stages, running, { viewed: isSessionViewed(stages) })
-    : (running ? 'running' : 'idle');
-  const completed = status === 'completed';
+  const running = stages.some(hasPendingSessionTurn) || sessionActive(stages, el.dataset.machine, el.dataset.running === 'true' || stages.some(key => routeOf(key)?.running));
+  const completed = !running && typeof sessionTaskTracker !== 'undefined' && sessionTaskTracker.status(stages) === 'completed';
   el.classList.toggle('session-running', running);
   el.classList.toggle('session-completed', completed);
   const source = activitySources.get(el.dataset.machine);
@@ -4847,7 +4897,7 @@ function paintSessionActivity(el) {
     executor && !executor.connected && rt('控制面板已断开', 'Controller disconnected', '制御パネル切断中')].filter(Boolean).join(' · ');
 }
 function paintRoutes() {
-  syncSessionTaskStates();
+  if (!splitFrame) markVisibleSessionsViewed();
   document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity);
   const chip = $('#chat-live');
   if (chip && chatView) {
@@ -6855,6 +6905,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       return;
     }
     if (kind === 'turn') {
+      observeLiveTask(v,run,true);
       run.promoting = null;
       const previous = run.turns.get(run.activeId);
       const current = run.turns.get(payload.id);
@@ -7007,6 +7058,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     }
     if (kind === 'done') {
       current.finish(payload.stopped || payload.terminalInterrupted || payload.terminalTakeover ? run.lastStatus : payload.continued ? rt('已与补充消息一同处理', 'Handled with the follow-up', '追加入力と一緒に処理しました') : payload.interrupted ? rt('已按补充消息继续', 'Continued with follow-up input', '追加の入力で続行しました') : payload.isError ? '⚠ ' + (payload.error || rt('本轮执行失败', 'Turn failed', 'このターンは失敗しました')) : '', payload);
+      observeLiveTask(v,run,false);
       updateChatSendState(v); refreshSessionList();
     }
     if (kind === 'error') { current.finish('⚠ ' + (payload.error || 'Error'), payload); updateChatSendState(v); }
@@ -7148,10 +7200,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (!sessionActive(stages, v.machineId || '', false)) sessionTaskTracker.forget(stages);
     }
     if (v.run === run) { v.run = null; if (run.nativeAttached && visible()) { v.followRevision = ''; paintNativeQueue(v, null, v.messages); } }
-    if (v.sessionId && state.type === 'sessions' && typeof syncSessionTaskStates === 'function') {
-      syncSessionTaskStates();
-      paintSessionRows(v.sessionId);
-    }
+    if (v.sessionId && state.type === 'sessions' && typeof paintSessionRows === 'function') paintSessionRows(v.sessionId);
     delete status.dataset.activity;
     updateChatSendState(v); if (visible()) { status.finalCopy = run.lastStatus ? run.statusCopy : ['完成', 'Done', '完了']; status.textContent = rt(...status.finalCopy); }
     if (visible() && failure?.code === 'CODEX_WRITER_BUSY' && !run.metaSeen && !reconnect && v.sessionId && !v.switchMachine && !images?.length) {
