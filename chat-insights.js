@@ -75,6 +75,114 @@
     const sec = Math.floor(ms / 1000);
     return sec >= 60 ? Math.floor(sec/60)+'m '+sec%60+'s' : sec+'s';
   }
+  // Live managed turns and read-only transcript followers share the same
+  // presentation. No timer or execution control belongs to a history row.
+  function claudeWork(article, startedAt, tools, tr, awaitingTool=false) {
+    article.classList.add('claude-working');
+    if (Number.isFinite(startedAt)) {
+      let clock=article.querySelector('.claude-elapsed');
+      if (!clock) {
+        clock=el('div'); clock.className='claude-elapsed';
+        clock.setAttribute('aria-live','off');
+        article.prepend(clock);
+      }
+      const sec=Math.max(0,Math.floor((Date.now()-startedAt)/1000));
+      const h=Math.floor(sec/3600), m=Math.floor(sec/60)%60, s=sec%60;
+      const duration=(hr,min,second)=>(h?h+hr:'')+(m || h?m+min:'')+s+second;
+      const value=tr('已工作 '+duration(' 小时 ',' 分 ',' 秒'),'Working for '+duration('h ','m ','s'),'作業中 '+duration('時間 ','分 ','秒'));
+      if (clock.textContent!==value) clock.textContent=value;
+    }
+    const trace=article.querySelector('.chat-tool-trace');
+    if (!tools?.length || !trace?.count) return;
+    let line=trace.count.querySelector('.claude-tool-line');
+    if (!line) {
+      line=el('span'); line.className='claude-tool-line';
+      line.insertAdjacentHTML('afterbegin',icon('terminal'));
+      line.append(el('span'),el('span'));
+      trace.count.insertBefore(line,trace.count.lastChild);
+    }
+    // The history reader marks calls without a receipt as interrupted. Only
+    // describe them as active while the matching native turn is in tool use.
+    const current=tools.findLast(tool=>tool.state==='running' || (awaitingTool && tool.state==='interrupted'));
+    const latest=current || tools.at(-1), n=tools.length;
+    const bash=tools.every(tool=>tool.name==='Bash');
+    const count=bash
+      ? tr((current?'已启动 ':'已执行 ')+n+' 条命令',(current?'Started ':'Ran ')+n+(n===1?' command':' commands'),'コマンド '+n+' 件')
+      : tr('已调用 '+n+' 次工具',n+(n===1?' tool call':' tool calls'),'ツール呼び出し '+n+' 回');
+    // Never put a raw shell command, tool arguments or results in the summary.
+    const description=text(latest.input?.description).replace(/\s+/g,' ') || latest.name || 'Tool';
+    const caption=line.lastElementChild;
+    if (caption.previousElementSibling.textContent!==count) caption.previousElementSibling.textContent=count;
+    if (caption.textContent!==description) caption.textContent=caption.title=description;
+  }
+  function endClaudeWork(article) {
+    if (!article?.classList.contains('claude-working')) return;
+    article.classList.remove('claude-working');
+    article.querySelector('.claude-elapsed')?.remove();
+    article.querySelector('.claude-tool-line')?.remove();
+  }
+
+  function followClaude(box,view,observed,tr) {
+    if (!box || view.engine!=='claude') return;
+    const messages=view.messages || [], last=messages.at(-1);
+    const prompt=last?.role==='user'?last:messages.at(-2);
+    const signal=last?.claudeActivity, now=Date.now();
+    const elapsed=now-Date.parse(signal?.at);
+    // The proxy may go idle while a local tool runs. Bridge short gaps only
+    // for a fresh turn signal, never revive an abandoned tool from old history.
+    const fresh=elapsed>=0 && elapsed<12000;
+    const run=view.run, active=run?.turns?.get(run.activeId);
+    const attached=run?.nativeAttached && active && !active.finished && !active.article?.isConnected &&
+      prompt?.relayMessageId===active.id && !run.terminalContinued;
+    const external=!run && observed && !observed.hidden;
+    const live=last && !view.partialHistory && !last.interrupted && !last.noResponse &&
+      signal?.phase!=='finished' && (attached || external || (fresh && (!run || run.terminalContinued))) &&
+      (last.role==='user' || last.role==='assistant' && (signal || !last.text && last.tools?.length));
+    const previous=box.claudeFollower;
+    const expanded=previous?.row.classList.contains('is-expanded-window');
+    const row=live && (expanded ? previous.row : box.firstElementChild.querySelector(':scope > article.chat-message:last-of-type'));
+    const start=Date.parse(signal?.startedAt || (prompt?.role==='user' ? prompt.timestamp : undefined));
+    const keepOpen=row && row!==previous?.row && previous?.start===start && previous.article.querySelector('.chat-tool-trace[open]');
+    if (previous && (!row || row!==previous.row || row.historyRecord!==last)) {
+      endClaudeWork(previous.article);
+      previous.article.removeAttribute('aria-busy');
+      previous.activity.remove();
+      if (previous.article!==previous.row) previous.article.remove();
+      box.claudeFollower=null;
+    }
+    if (!row || row.historyRecord!==last) return;
+    if (!box.claudeFollower) {
+      const article=last.role==='assistant' ? row : el('div');
+      if (article!==row) { article.className='claude-pending'; row.after(article); }
+      const activity=el('div'), dots=el('span'), label=el('span');
+      activity.className='chat-activity'; activity.setAttribute('role','status');
+      dots.className='chat-activity-dots'; dots.setAttribute('aria-hidden','true');
+      label.className='chat-progress-label';
+      activity.append(dots,label);
+      article.setAttribute('aria-busy','true');
+      article.append(activity);
+      box.claudeFollower={row,article,activity,label,start};
+      if (keepOpen) {
+        globalThis.ChatWindow?.show(row);
+        const trace=article.querySelector('.chat-tool-trace');
+        if (trace) {
+          trace.open=true;
+          for (const tool of keepOpen.querySelectorAll('.chat-tool[open]')) {
+            const replacement=trace.tools.get(tool.dataset.toolId);
+            if (replacement) replacement.open=true;
+          }
+        }
+      }
+    }
+    const {article,label}=box.claudeFollower;
+    const awaitingTool=signal?.phase==='tools' || (signal?.phase==='waiting' && last.tools?.some(t=>t.state==='interrupted'));
+    claudeWork(article,start,last.tools,tr,awaitingTool);
+    const phase=external && observed.dataset.activity==='waiting' ? observed.textContent
+      : awaitingTool ? tr('正在执行工具','Running tools','ツールを実行中')
+      : tr('思考中','Thinking','考え中');
+    if (label.textContent!==phase) label.textContent=phase;
+  }
+
   function tickTasks(box) {
     if (!box) return;
     const now = Date.now();
@@ -640,7 +748,7 @@
       if (box.isConnected) repaint();
     }, Math.min(due - now, 2147483647));
   }
-  const api = { replyTasks, tickTasks, appendCodexText, codexReply, codexCommands, shellTitle, revealStep, setupCodexLog, groupCommands, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
+  const api = { replyTasks, tickTasks, claudeWork, endClaudeWork, followClaude, appendCodexText, codexReply, codexCommands, shellTitle, revealStep, setupCodexLog, groupCommands, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.ChatInsights = api;
 })();

@@ -555,7 +555,7 @@ test('mobile: only the confirmed output turn animates across queue, insertion an
     ['input',{id:'next',prompt:'more',mode:'insert'},6]],'claude');
   const replies=page.locator('.assistant'), dots=page.locator('.chat-activity-dots:visible');
   assert.equal(await dots.count(),1);
-  assert.match(await replies.first().innerText(),/Bash 已完成/);
+  assert.match(await replies.first().innerText(),/已执行 1 条命令[\s\S]*Bash[\s\S]*思考中/);
   assert.match(await replies.nth(1).innerText(),/已排队/);
   await page.evaluate(()=>pushData('turn',{id:'next',inserted:true},7));
   await page.waitForFunction(()=>chatView.run?.lastSeq===7);
@@ -1292,5 +1292,98 @@ test('Codex history keeps timestamps and status below plain, interrupted, stage 
   assert.equal(await replies.nth(3).locator('[data-chat-action]:visible').count(),0);
   assert.equal(await replies.last().locator(':scope > .chat-message-label time').count(),1);
   assert.equal(await page.locator('.chat-transcript > .user > .chat-message-label time').count(),1);
+  assert.deepEqual(errors,[]);
+});
+
+test('Claude: a live tool-only transcript keeps the elapsed clock and latest command between proxy requests', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  const start=new Date(Date.now()-81000).toISOString();
+  const user={role:'user',text:'question',timestamp:start};
+  const tools=Array.from({length:38},(_,i)=>({id:'b'+i,name:'Bash',state:'done',
+    input:{command:'private command',description:'检查任务 '+(i+1)},output:'private result'}));
+  const last={role:'assistant',text:'',timestamp:new Date(Date.now()-4000).toISOString(),durationMs:77000,tools,
+    claudeActivity:{phase:'thinking',at:new Date().toISOString(),startedAt:start}};
+  await page.evaluate(({user,last})=>{
+    stopRoutePoll();
+    state.current=chatView.sessionId='saved-0';chatView.engine='claude';
+    window.showClaude=(messages,busy)=>{
+      chatView.messages=messages;
+      applyActivity([{id:'mac',running:[],requests:busy?['saved-0']:[],executors:[]}]);
+      renderChat();
+    };
+    showClaude([user,last],true);
+  },{user,last});
+  const reply=page.locator('.chat-transcript > article.assistant').last();
+  await reply.scrollIntoViewIfNeeded();
+  const line=reply.locator('.claude-tool-line'),clock=reply.locator('.claude-elapsed');
+  assert.doesNotMatch(await reply.innerText(),/未收到文字回复|耗时|private/);
+  await line.waitFor();
+  assert.match(await line.innerText(),/38 条命令.*检查任务 38/s);
+  assert.match(await clock.innerText(),/已工作 1 分 \d+ 秒/);
+  assert.match(await reply.locator('.chat-activity').innerText(),/思考中/);
+  assert.equal(await reply.locator('.chat-activity-dots:visible').count(),1);
+  assert.equal(await page.locator('#chat-stop').isVisible(),false);
+  const before=await clock.innerText();
+  await page.waitForFunction(text=>document.querySelector('.claude-elapsed')?.innerText!==text,before);
+  await page.evaluate(()=>{applyActivity([{id:'mac',running:[],requests:[],executors:[]}]);updateChatStopControl(chatView);});
+  assert.equal(await clock.isVisible(),true,'a gap between requests does not settle a fresh transcript');
+  await line.tap();
+  assert.equal(await reply.locator('.chat-tool:visible').count(),38);
+  await reply.locator('.chat-tool > summary').first().click();
+  await page.evaluate(()=>{
+    const box=document.querySelector('#chat-messages'), parent=box.firstElementChild;
+    const old=chatView.messages.at(-1);
+    const next={...old,claudeActivity:{...old.claudeActivity,phase:'tools',at:new Date().toISOString()},
+      tools:[...old.tools,{id:'next',name:'Bash',state:'interrupted',input:{description:'新命令'}}]};
+    parent.querySelector('article.assistant').remove();
+    chatView.messages[1]=next;
+    appendChatMessage(parent,'assistant','',next,'claude',true);
+    updateChatStopControl(chatView);
+  });
+  assert.equal(await reply.locator('.chat-tool-trace[open]').count(),1);
+  assert.equal(await reply.locator('.chat-tool[open][data-tool-id=b0]').count(),1);
+  await line.scrollIntoViewIfNeeded();
+  assert.match(await visibleText(page,'.assistant .claude-tool-line'),/已启动 39 条命令.*新命令/s);
+  assert.match(await reply.locator('.chat-activity').textContent(),/正在执行工具/);
+  await reply.locator('.chat-tool-trace > summary').press('Enter');
+  for (const theme of ['orca','paper','light']) {
+    await page.setViewportSize({width:320,height:780});
+    await page.evaluate(theme=>{applyTheme(theme);applyFontScale(150);},theme);
+    assert.ok(await reply.evaluate(r=>r.scrollWidth<=r.clientWidth+1));
+    assert.ok(await line.evaluate(r=>r.getBoundingClientRect().height>0));
+  }
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert.equal(await reply.locator('.chat-activity-dots').evaluate(e=>getComputedStyle(e,'::before').animationName),'none');
+  await page.evaluate(user=>showClaude([user],true),user);
+  assert.equal(await page.locator('.claude-elapsed:visible').count(),1);
+  await page.evaluate(({user,last})=>showClaude([user,{...last,text:'已完成',claudeActivity:{phase:'finished'}}],true),{user,last});
+  assert.equal(await page.locator('.claude-elapsed').count(),0);
+  assert.equal(await page.locator('.chat-activity:visible').count(),0);
+  assert.match(await reply.innerText(),/已完成/);
+  await page.evaluate(({user,last})=>showClaude([user,{...last,claudeActivity:{phase:'tools',at:'2025-01-01T00:00:00Z'}}],false),{user,last});
+  assert.equal(await page.locator('.claude-elapsed').count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('Claude: managed tool progress shows the latest safe description, then restores normal history on done', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,send}=await openLiveTurn(t,'claude');
+  await send('tool',{id:'one',name:'Bash',input:{command:'secret args',description:'检查分支'}});
+  await send('tool',{id:'two',name:'Bash',input:{command:'private args',description:'运行测试'}});
+  const reply=page.locator('.assistant'), line=reply.locator('.claude-tool-line');
+  assert.equal(await reply.locator('.claude-elapsed').count(),1);
+  assert.match(await line.innerText(),/2 条命令.*运行测试/s);
+  assert.match(await reply.locator('.chat-activity').innerText(),/2 个并行/);
+  await send('tool_result',{id:'two',output:'secret result'});
+  assert.match(await line.innerText(),/检查分支/);
+  await send('tool_result',{id:'one',output:'ok'});
+  assert.match(await reply.locator('.chat-activity').innerText(),/思考中/);
+  assert.doesNotMatch(await reply.innerText(),/secret|private|未收到文字回复/);
+  await send('permission',{id:'allow',tool:'Bash',input:{}});
+  assert.match(await reply.locator('.chat-activity').innerText(),/等待授权/);
+  await send('permission_resolved',{id:'allow'});
+  await send('done',{durationMs:82000,finalText:'最后的回答'});
+  assert.equal(await reply.locator('.claude-elapsed,.claude-tool-line,.chat-activity').count(),0);
+  assert.match(await reply.innerText(),/工具调用（2）/);
+  assert.equal(await reply.locator('.chat-message-body').innerText(),'最后的回答');
   assert.deepEqual(errors,[]);
 });

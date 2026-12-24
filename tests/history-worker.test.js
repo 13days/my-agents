@@ -166,3 +166,31 @@ test('Codex resume pages before cloning old image payloads under a bounded worke
   assert.equal(page.messages.at(-1).text,'question 89');
   assert.equal((await read({before:58,limit:1})).messages[0].images[0].data.length,1024*1024);
 });
+
+test('Claude transcript activity distinguishes an outstanding command and a pending model call from the end of a turn',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ma-claude-progress-')),project=path.join(dir,'projects','demo');
+  const id='11111111-1111-4111-8111-111111111111',fp=path.join(project,id+'.jsonl');
+  fs.mkdirSync(project,{recursive:true});
+  const worker=createHistoryWorker(path.join(__dirname,'../server.js'),{env:{...process.env,CLAUDE_DIR:dir,CODEX_HOME:path.join(dir,'codex'),MY_AGENTS_HOME:path.join(dir,'panel'),MY_AGENTS_NO_PROXY_SETUP:'1'}});
+  t.after(async()=>{await worker.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const at=n=>new Date(1700000000000+n*1000).toISOString();
+  const add=(n,row)=>fs.appendFileSync(fp,JSON.stringify({sessionId:id,timestamp:at(n),...row})+'\n');
+  const read=async()=> (await worker.read('messages',{id,page:{limit:1}},{cache:false})).messages.at(-1);
+  add(0,{type:'user',message:{role:'user',content:'prompt'}});
+  add(77,{type:'assistant',message:{role:'assistant',stop_reason:'tool_use',content:[{type:'tool_use',name:'Bash',id:'cmd',input:{description:'检查列表'}}]}});
+  assert.deepEqual((await read()).claudeActivity,{phase:'tools',startedAt:at(0),at:at(77)});
+  add(78,{type:'user',message:{role:'user',content:[{type:'tool_result',tool_use_id:'cmd',content:'ok'}]}});
+  add(80,{type:'api-request',input:'private'});
+  add(81,{type:'assistant',isSidechain:true,message:{stop_reason:'end_turn',content:[]}});
+  const active=await read();
+  assert.deepEqual(active.claudeActivity,{phase:'thinking',startedAt:at(0),at:at(80)});
+  assert.equal(active.tools[0].state,'done');
+  add(82,{type:'assistant',message:{role:'assistant',stop_reason:'end_turn',content:[{type:'text',text:'final'}]}});
+  assert.equal((await read()).claudeActivity.phase,'finished');
+  add(83,{type:'system',subtype:'turn_duration',durationMs:83000});
+  assert.equal((await read()).claudeActivity.phase,'finished');
+  add(84,{type:'api-request'});
+  assert.equal((await read()).claudeActivity.phase,'finished','late request metadata must not reopen a finished turn');
+  add(85,{type:'user',message:{role:'user',content:'new prompt'}});
+  assert.equal((await read()).claudeActivity,undefined);
+});

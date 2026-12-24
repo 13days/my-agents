@@ -206,3 +206,42 @@
 @media (any-pointer:coarse), (max-width:700px) {
   .chat-tool-trace.codex-work summary, .codex-log .chat-tool[data-shell] > summary, .codex-command { min-height:44px; }
 }
+
+/* Claude's response and each individual tool have different lifetimes. */
+.claude-working > .chat-message-label,
+.claude-working > .chat-tool-trace > summary > :not(.claude-tool-line),
+.claude-working > .chat-activity .chat-activity-dots i { display:none; }
+.claude-pending { padding:12px 15px; }
+.claude-elapsed {
+  color:var(--muted); font-size:.8125rem; line-height:1.6; padding:.25rem 0;
+  font-variant-numeric:tabular-nums; margin-bottom:.3rem;
+}
+.claude-working > .chat-tool-trace > summary {
+  display:flex; align-items:center; list-style:none; width:100%; min-width:0;
+  min-height:2rem; cursor:pointer; color:var(--text); font-size:.8125rem;
+}
+.claude-working > .chat-tool-trace > summary::-webkit-details-marker { display:none; }
+.claude-working > .chat-tool-trace > summary::after {
+  content:''; width:.42rem; height:.42rem; margin-inline:.65rem .2rem;
+  border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); flex:none;
+}
+.claude-working > .chat-tool-trace[open] > summary::after { transform:rotate(45deg); }
+.claude-working > .chat-tool-trace > summary:is(:hover,:focus-visible) { color:var(--accent2); }
+.claude-tool-line { display:flex; align-items:center; min-width:0; gap:.5rem; }
+.claude-tool-line .svg-icon { width:1rem; height:1rem; flex:none; color:var(--muted); }
+.claude-tool-line span:first-of-type { flex:none; font-variant-numeric:tabular-nums; }
+.claude-tool-line span:last-child { color:var(--muted); font-size:.75rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.claude-working > .chat-activity { display:flex; align-items:center; padding:.45rem 0; gap:.55rem; font-size:.8125rem; }
+.claude-working > .chat-activity .chat-activity-dots { display:inline-flex; }
+.claude-working > .chat-activity .chat-activity-dots::before {
+  content:''; width:.85rem; height:.85rem; box-sizing:border-box; border-radius:50%;
+  border:2px solid var(--accent); border-inline-end-color:transparent; animation:folder-spin .9s linear infinite;
+}
+.claude-working > .chat-activity .chat-progress-label { color:var(--text); }
+.claude-working > .chat-activity .chat-progress-metrics:empty { display:none; }
+@media (prefers-reduced-motion:reduce) {
+  .claude-working > .chat-activity .chat-activity-dots::before { animation:none; }
+}
+@media (any-pointer:coarse) {
+  .claude-working > .chat-tool-trace > summary { min-height:44px; }
+}

@@ -6035,7 +6035,12 @@ function startChatHistoryFollow(v) {
       v.messages = messages; v.truncated = historyBefore > 0; v.historyBefore = historyBefore;
       restoreChatPosition(box, position); box.refreshLinks?.();
     } catch { /* Read-only observation retries; it never replays input. */ }
-    finally { if (!stopped && visible()) timer = setTimeout(tick, 500); }
+    finally {
+      if (!stopped && visible()) {
+        timer = setTimeout(tick, 500);
+        if (!document.hidden && v.engine==='claude') globalThis.ChatInsights?.followClaude?.($('#chat-messages'),v,$('#chat-observed'),rt);
+      }
+    }
   }
   // Let the selected cached view paint first; rapid navigation need not start a read.
   timer = setTimeout(tick, 500);
@@ -6245,6 +6250,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
   // An inserted input takes over output before Claude settles earlier IDs.
   // Keep their event bindings alive for late tools, errors and the real done.
   turn.passOutput = () => {
+    if (v.engine==='claude') ChatInsights.endClaudeWork(article);
     article.classList.remove('is-streaming');
     article.removeAttribute('aria-busy');
     if (node.codexTrace) ChatInsights.codexCommands(node,v,rt);
@@ -6256,11 +6262,12 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     }
   };
   turn.showProgress = (phase, generating) => {
+    if (v.engine==='claude' && article.hasAttribute('aria-busy')) ChatInsights.claudeWork(article,turn.startedAt,answer.tools,rt);
     if (node.codexTrace) activity.classList.toggle('has-command', phase === turn.phase && !!node.activeCommands?.size);
     if (label.textContent !== phase) label.textContent = phase;
     const count = [generating || characters && characters + rt(' 字符',' chars',' 文字'), tokens && tokens + ' tokens'].filter(Boolean).join(' · ');
     const seconds = Math.max(0, Math.floor((Date.now() - turn.startedAt) / 1000));
-    const value = [count, seconds + 's'].filter(Boolean).join(' · ');
+    const value = v.engine==='claude' ? count : [count, seconds + 's'].filter(Boolean).join(' · ');
     if (metrics.textContent !== value) metrics.textContent = value;
   };
   v.historyPendingTurn = turn;
@@ -6303,6 +6310,7 @@ function createChatTurn(v, prompt, images, id = ConversationState.createChatId()
     article.querySelector('.chat-upstream-retry')?.remove();
     if (timing.isError || timing.error) article.querySelector('.chat-warning')?.remove();
     turn.finished = true; article.classList.remove('is-streaming', 'is-waiting'); article.removeAttribute('aria-busy'); activity.remove();
+    if (v.engine==='claude') ChatInsights.endClaudeWork(article);
     if (node.codexFooter) node.codexFooter.prepend(article.querySelector('.chat-message-label'));
     const trace = article.querySelector('.chat-tool-trace'); if (trace) trace.open = false;
     turn.transcriptText = answer.text; // Status/error notices below are not native assistant text.
@@ -6372,6 +6380,7 @@ function updateChatStopControl(v) {
     observed.dataset.activity = wait ? 'waiting' : 'running';
     if (observed.textContent !== label) observed.textContent = label;
   }
+  if (v.engine==='claude') globalThis.ChatInsights?.followClaude?.($('#chat-messages'),v,observed,rt);
   button.hidden = turn ? !managedStopAvailable(run, turn) : !(external && observedStopTarget(v, item));
   button.disabled = !!v.stopRequest;
   button.title = v.stopRequest ? rt('正在处理…', 'Stopping…', '処理中…')
@@ -7029,7 +7038,9 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         const name = latest.name || 'Tool', n = running.length;
         if (n) current.phaseCopy = [`正在执行 ${name}`, `Running ${name}`, `${name} を実行中`]
           .map((phase,i) => n > 1 ? phase + ' · ' + [`${n} 个并行`, `${n} parallel`, `${n} 件並行`][i] : phase);
-        else if (current.node.codexTrace && latest.state === 'done') {
+        else if (v.engine==='claude' && latest.state==='done') {
+          current.phaseCopy = ['思考中','Thinking','考え中'];
+        } else if (current.node.codexTrace && latest.state === 'done') {
           current.phaseCopy = ['等待回复','Awaiting reply','応答待ち'];
         } else {
           const failed = latest.state === 'error';
@@ -7307,7 +7318,7 @@ function chatToolTrace(body) {
       ChatInsights.setupCodexLog(trace,rt);
       paintCodexHeading(trace,body.timing);
     }
-    badge.className = 'chat-tool-model'; trace.count.append(document.createTextNode(''), badge);
+    badge.className = 'chat-tool-model'; trace.count.append(document.createElement('span'), badge);
   }
   return trace;
 }
@@ -7392,13 +7403,15 @@ function paintChatTiming(body, message) {
   let meta = label.querySelector('.chat-message-meta');
   if (!meta) { meta = document.createElement('span'); meta.className = 'chat-message-meta'; label.append(meta); }
   meta.replaceChildren();
+  const unfinished = message.claudeActivity && message.claudeActivity.phase!=='finished';
   const timestamp = message.timestamp && new Date(message.timestamp);
   if (timestamp && Number.isFinite(timestamp.getTime())) {
     const time = document.createElement('time'); time.dateTime = timestamp.toISOString();
     time.textContent = timestamp.toLocaleString(LANGS.find(item => item.code === lang)?.locale || 'zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
-    time.title = (message.role === 'user' ? rt('发送时间：', 'Sent at: ', '送信日時：') : rt('回复时间：', 'Replied at: ', '応答日時：')) + timestamp.toLocaleString(lang); meta.append(time);
+    time.title = (message.role === 'user' ? rt('发送时间：', 'Sent at: ', '送信日時：') : unfinished
+      ? rt('最近记录时间：','Last recorded at: ','最終記録時刻：') : rt('回复时间：', 'Replied at: ', '応答日時：')) + timestamp.toLocaleString(lang); meta.append(time);
   }
-  if (message.role === 'assistant' && Number.isFinite(message.durationMs) && message.durationMs >= 0) {
+  if (!unfinished && message.role === 'assistant' && Number.isFinite(message.durationMs) && message.durationMs >= 0) {
     const duration = document.createElement('span'); const seconds = message.durationMs / 1000;
     duration.className = 'chat-duration';
     duration.textContent = rt('耗时 ', 'Took ', '所要時間 ') + (seconds >= 60 ? `${Math.floor(seconds / 60)}${rt('分', 'm ', '分')}${Math.floor(seconds % 60)}${rt('秒', 's', '秒')}` : `${seconds.toFixed(1)}${rt('秒', 's', '秒')}`);
@@ -7407,7 +7420,8 @@ function paintChatTiming(body, message) {
   if (message.role === 'assistant' && !message.text?.trim() && message.tools?.length && !message.interrupted && !body.parentElement.hasAttribute('aria-busy')) {
     const tool = message.tools.at(-1), note = document.createElement('span');
     const state = tool.state === 'done' ? rt('已完成','done','完了') : tool.state === 'error' ? rt('失败','failed','失敗') : rt('未收到结果','no result received','結果未受信');
-    note.textContent = (tool.name || 'Tool') + ' ' + state + (message.noResponse ? '' : ' · ' + rt('未收到文字回复','No written reply received','テキスト応答未受信'));
+    note.textContent = unfinished ? rt('等待新的执行记录','Waiting for an activity update','実行記録の更新待ち')
+      : (tool.name || 'Tool') + ' ' + state + (message.noResponse ? '' : ' · ' + rt('未收到文字回复','No written reply received','テキスト応答未受信'));
     meta.append(note);
   }
   if (message.noResponse && !message.text) {

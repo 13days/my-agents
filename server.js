@@ -833,30 +833,45 @@ function sessionMessages(id, options = {}) {
   const messages = [];
   const monitors = monitorState(id), tasks = ChatTasks.create();
   const toolsById = new Map(), nativeUsers = new Set(), dropped = new Set();
-  let previousInterrupted, transcriptModel;
+  let previousInterrupted, transcriptModel, claudeActivity, startedAt;
+  // The transcript also belongs to interactive clients. A tool receipt ends
+  // that call only. Keep the most recent turn signal separate from message time.
+  function progress(phase, at) {
+    if (!startedAt || (claudeActivity?.phase === 'finished' && phase !== 'finished')) return;
+    if (at || phase === 'finished') claudeActivity = {phase, startedAt, at};
+  }
+  function beginTurn(at) {
+    startedAt = at;
+    claudeActivity = undefined;
+  }
   const ok = forEachLine(fp, line => {
     let d; try { d = JSON.parse(line); } catch { return; }
     consumeMonitorRow(monitors, d);
     tasks.claude(d);
     const relay = claudeRelayMessage(d);
     if (d.isSidechain || d.isCompactSummary || (d.isMeta && !relay)) return;
+    const timestamp = messageTimestamp(d.timestamp);
+    if (d.type === 'api-request') progress('thinking',timestamp);
+    if (d.type === 'call-started') progress('tools',timestamp);
+    if (d.type === 'result') progress('finished',timestamp);
     if (d.type === 'system' && d.subtype === 'turn_duration') {
+      progress('finished',timestamp);
       const last = messages.at(-1); const duration = d.durationMs ?? d.duration_ms;
       if (last?.role === 'assistant' && typeof duration === 'number' && duration >= 0) last.durationMs = duration;
     }
     if (relay && d.type === 'attachment') {
-      const timestamp = messageTimestamp(d.timestamp);
+      beginTurn(timestamp);
       messages.push({ role: 'user', text: relay.text, images: [], source: relay.source, relayMessageId: relay.relayMessageId, ...(timestamp ? { timestamp } : {}) });
       return;
     }
     if (!d.message) return;
-    const timestamp = messageTimestamp(d.timestamp);
     if (d.type === 'user') {
       for (const block of Array.isArray(d.message.content) ? d.message.content : []) {
         const tool = block.type === 'tool_result' && toolsById.get(block.tool_use_id);
         if (tool) {
           tool.output = clipToolOutput(block.content); tool.state = block.is_error ? 'error' : 'done';
           tasks.result(tool, timestamp, d.toolUseResult || d.tool_use_result);
+          progress('waiting',timestamp);
         }
       }
       const t = relay?.text || transcriptUserText(d.message.content);
@@ -878,10 +893,12 @@ function sessionMessages(id, options = {}) {
           messages.push(previousInterrupted.get(id) || { role: 'user', id, text: '', interrupted: true, timestamp });
         }
       }
+      if (t || images.length) beginTurn(timestamp);
       if ((t || images.length) && d.uuid) nativeUsers.add(d.uuid);
       if (t || images.length) messages.push({ role: 'user', text: t, images, ...(handoffLength && { handoffLength }), ...(relay ? { source: relay.source, relayMessageId: relay.relayMessageId } : {}), ...(timestamp ? { timestamp } : {}) });
     } else if (d.type === 'assistant' && Array.isArray(d.message.content)) {
       if (noResponseMarker(d.message)) {
+        progress('finished',timestamp);
         const last = messages.at(-1);
         if (last?.role === 'assistant') { if (!last.text) last.noResponse = true; }
         else messages.push({ role: 'assistant', text: '', tools: [], noResponse: true, timestamp });
@@ -897,6 +914,9 @@ function sessionMessages(id, options = {}) {
           tools.push(tool); toolsById.set(b.id, tool);
         }
       }
+      if (tools.length || d.message.stop_reason === 'tool_use') progress('tools',timestamp);
+      else if (d.isApiErrorMessage || (add && d.message.stop_reason)) progress('finished',timestamp);
+      else if (add && claudeActivity?.phase !== 'finished') claudeActivity = undefined;
       if (!add && !tools.length) return;
       const model = d.message.model;
       if (add && !d.parent_tool_use_id && !d.isApiErrorMessage && typeof model === 'string' && model && model !== '<synthetic>') {
@@ -913,6 +933,8 @@ function sessionMessages(id, options = {}) {
     visible = messages.filter(m => !m.interrupted || !nativeUsers.has(m.id));
     visible = restoreInterruptedInputs(id, visible);
   }
+  const tail = visible.at(-1);
+  if (tail && claudeActivity && !tail.interrupted) tail.claudeActivity = claudeActivity;
   const value = { id, project, monitors: [...monitors.items.values()], ...(transcriptModel && { transcriptModel }), messages: annotateMessageTimings(visible) };
   sessionMessageCache.delete(fp);
   sessionMessageCache.set(fp, { revision, value });
