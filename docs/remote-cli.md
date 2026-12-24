@@ -183,7 +183,11 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 先运行 `my-agents remote panel health`，读取目标 `components` 的 `generation`。例如 `my-agents remote panel restart-component --component web --generation 3` 对应 `POST /api/health/restart`，JSON 为 `{"component":"web","generation":3}`。必须使用当前代次，不要照抄示例数字。该命令只作用于所连接的面板，不能通过普通 `manage`、项目或只读配对凭证调用。返回新进程状态；超时先复查，不盲重试。
 
 - 可选 `web`、`proxy`、`im`、`coordination`；没有 `execution`。`idle` 未启动、单机未配置、忙碌、过时代次、无多数派的协调服务或正在部署时拒绝不安全的切换（409）。网关就绪后还要检查实际渠道连接，协调服务就绪后仍要等有效租约。
-- `updates apply` 对兼容的单组件 Git 变更只等待该组件，其他更新整机排空。独立 Web 切换后刷新页面即可；不会停止正在执行的 CLI。系统服务重启仍可能中断执行。
+### 面板更新与草稿恢复
+
+1. 用 `my-agents remote updates check` 检查当前安装来源，核对 `target`。用 `my-agents remote updates apply --target <target>` 提交该版本。两个 POST 均需 manage 或 owner。检查不会替换已有安排。Git 更新仍在 queued 且未进入切换时，可以明确提交新目标替换它。准备失败时原安排保留。
+2. 用 `my-agents remote updates status` 只读核实（read）。`web.id` 标识当前提供的页面内容，`web.commit` 为其 Git 提交或 npm 版本。`current` 对应完成切换的发布。若 `web.commit` 已到 `job.target` 且 `job.phase` 仍为 queued，说明新页面已经可用，后台仍在处理旧任务。`waitingFor`、`tasks`、`blockers` 给出当时的组件和占用快照。完整生效后再核对 `panel health` 中的进程构建、就绪和节点连接。请求断线时先查状态，勿重复发送。
+3. 兼容的界面会独立切换，聊天页自动保存草稿并刷新，分屏按原会话读取。首次从旧客户端迁移时，旧标签页需刷新一次。输入法选词、图片处理中、投递回执未确认、共享编辑、切机中或草稿无法安全写入时保留当前页面。其他页面可在更新窗口手动刷新。后台或协议需要一起升级时，原执行服务在空闲后自动切换。不要强制重启持有任务的服务。
 
 网页输入区的圆形方块按钮直接停止当前托管任务及其排队消息。跨机器操作时，读取会话列表中 `stopTarget` 的 `jobId` 和 `messageId`，连同 `nativeAttached: false` 提交给 `POST /api/chat/:id/stop`。仅在返回 `stopped: true` 后确认已停止。若任务已切换，请刷新列表，避免误停下一轮。网页接入独立终端时隐藏停止按钮，切换页面后自动恢复同步。原终端继续运行。
 

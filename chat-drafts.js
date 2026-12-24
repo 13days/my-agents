@@ -75,7 +75,27 @@
         return false;
       }
     }
-    return { save, read, remove, version, volatile: id => memory.has(id) };
+    // A background UI swap must never evict a draft that only exists in this tab.
+    function checkpoint() {
+      for (const [id,raw] of memory) {
+        try {
+          const s = getStorage();
+          s.setItem(key(id),raw);
+          if (s.getItem(key(id)) !== raw) return false;
+          memory.delete(id);
+        } catch { return false; }
+      }
+      return true;
+    }
+    function recover(entries) {
+      for (const [id, raw] of entries) {
+        if (typeof id !== 'string' || typeof raw !== 'string' || getStorage().getItem(key(id))) continue;
+        memory.set(id,raw);
+        read(id); // Reapply the same validation and expiry as a normal draft.
+      }
+      checkpoint();
+    }
+    return { save, read, remove, version, checkpoint, pending:()=>new Map(memory), recover, volatile: id => memory.has(id) };
   }
 
   function bind(cache, view, refresh, warn) {
@@ -149,7 +169,21 @@
       };
     }
     function dispose() { disposed = true; clearTimeout(timer); cache.remove(id); }
-    return { mount, capture, sync, take, rekey, dispose };
+    function checkpoint(allowBackup = false) {
+      capture();
+      if (disposed || !input) return true;
+      if (cache.volatile(id)) return allowBackup || cache.checkpoint();
+      // If storage was cleared behind our back, save the visible draft again.
+      const saved = cache.read(id);
+      if (content(snapshot) && (saved.text !== snapshot.text || saved.start !== snapshot.start || saved.end !== snapshot.end ||
+          saved.direction !== snapshot.direction || saved.images.length !== snapshot.images.length ||
+          saved.images.some((image,i)=>image.data !== snapshot.images[i].data || image.mimeType !== snapshot.images[i].mimeType))) {
+        if (!cache.save(id,snapshot)) return allowBackup;
+        version = cache.version(id);
+      }
+      return true;
+    }
+    return { mount, capture, sync, take, rekey, dispose, checkpoint };
   }
   if (typeof module !== 'undefined' && module.exports) { module.exports = { store, bind }; return; }
   if (root.frameElement?.matches('iframe.split-frame') && root.parent.ChatDrafts) {
@@ -157,5 +191,54 @@
     return;
   }
   const cache = store(() => root.sessionStorage);
-  root.ChatDrafts = { bind: (...args) => bind(cache, ...args), remove: cache.remove };
+  // sessionStorage is smaller than the allowed image payload. Keep an overflow
+  // record only for an actual refresh. The per-tab receipt never contains text.
+  async function transfer(token, entries) {
+    const db = await new Promise((resolve,reject)=>{
+      const open = indexedDB.open('panel-refresh-drafts',1);
+      open.onupgradeneeded = () => open.result.createObjectStore('pending').createIndex('expiry','until');
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise((resolve,reject)=>{
+        const tx = db.transaction('pending','readwrite'), store = tx.objectStore('pending');
+        const expired = store.index('expiry').openKeyCursor(IDBKeyRange.upperBound(Date.now()));
+        expired.onsuccess = () => {
+          const cursor = expired.result;
+          if (cursor) { store.delete(cursor.primaryKey); cursor.continue(); }
+        };
+        let read;
+        if (entries) store.put({entries,until:Date.now()+600000},token);
+        else { read = store.get(token); store.delete(token); }
+        tx.oncomplete = () => resolve(read?.result);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  }
+  async function backup() {
+    if (cache.checkpoint()) return null;
+    const entries = cache.pending();
+    const token = Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
+    await transfer(token,entries);
+    return {
+      token, discard:()=>transfer(token).catch(()=>{}),
+      current() {
+        const current = cache.pending();
+        return current.size === entries.size && [...entries].every(([id,raw])=>current.get(id)===raw);
+      },
+    };
+  }
+  async function recover() {
+    let token;
+    try {
+      token = JSON.parse(sessionStorage.getItem('panel.refresh.v1'))?.overflow;
+      if (!/^[a-f0-9]{32}$/.test(token)) return;
+      const row = await transfer(token);
+      if (row?.until > Date.now()) cache.recover(row.entries);
+    } catch {
+      if (token) console.warn('Unable to recover the previous temporary draft backup');
+    }
+  }
+  root.ChatDrafts = { ready:recover(), backup, bind: (...args) => bind(cache, ...args), remove: cache.remove, checkpoint:cache.checkpoint };
 })(globalThis);

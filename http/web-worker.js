@@ -6,7 +6,9 @@ const path = require('node:path');
 const { buildInfo } = require('../core/build-info');
 const { files } = require('./web-assets');
 const { pairApprovalHtml } = require('../core/pair-ui');
-const root = path.resolve(__dirname, '..');
+const staged = !!process.argv[2];
+const root = staged ? process.argv[2] : path.resolve(__dirname, '..');
+const digest = require('node:crypto').createHash('sha256');
 const themes = require('./panel-themes').loadPanelThemes(path.join(root, 'themes'));
 const pages = new Map();
 function add(url, body, type) {
@@ -16,16 +18,35 @@ function read(file) {
   if (fs.realpathSync(file) !== file) throw Error('拒绝加载符号链接资源');
   return fs.readFileSync(file);
 }
-const index = themes.render(read(path.join(root, 'index.html')).toString());
+let index = themes.render(read(path.join(root, 'index.html')).toString());
 if (!index.includes('id="panelThemes"') || !themes.themes.length) throw Error('面板资源不完整');
-add('/page', index, 'text/html; charset=utf-8');
-add('/access', read(path.join(__dirname, 'panel-access.html')), 'text/html; charset=utf-8');
+
+add('/access', read(path.join(root, 'http/panel-access.html')), 'text/html; charset=utf-8');
 add('/themes', JSON.stringify({ themes: themes.themes }), 'application/json; charset=utf-8');
 for (const name of files) {
   const type = name.endsWith('.png') ? 'image/png' : (name.endsWith('.css') ? 'text/css' : 'text/javascript') + '; charset=utf-8';
   add('/asset/' + name, read(path.join(root, name)), type);
 }
 for (const [url, asset] of themes.assets) add('/asset' + url, read(asset.file), asset.type);
+// Check browser syntax in the candidate before signalling ready. No page code runs in Node.
+if (staged || process.env.MY_AGENTS_WEB_CANDIDATE === '1') {
+  const {Script} = require('node:vm');
+  for (const [,attrs,body] of index.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    if (/type=["'](?:application\/json|module)["']/.test(attrs)) continue;
+    const src = /src=["'](\/[^"'?]+)/.exec(attrs)?.[1];
+    if (src && !pages.has('/asset'+src)) throw Error('页面脚本未列入公开资源');
+    new Script(src ? pages.get('/asset'+src).body.toString() : body, {filename:src || 'index.html'});
+  }
+}
+// A content ID avoids a second reload when the daemon catches up with a staged page.
+digest.update(index);
+for (const url of [...pages.keys()].sort()) {
+  const {body} = pages.get(url);
+  digest.update(JSON.stringify([url,body.length])).update(body);
+}
+const assetId = digest.digest('hex').slice(0,32);
+index = index.replace('<meta name="panel-assets" content="">', '<meta name="panel-assets" content="'+assetId+'">');
+add('/page', index, 'text/html; charset=utf-8');
 process.once('disconnect', () => process.exit(0));
 process.once('message', ({ socketPath, secret, protocol, build }) => {
   if (protocol !== 1 || build?.protocolVersion !== buildInfo.protocolVersion || !secret) process.exit(1);
@@ -52,5 +73,5 @@ process.once('message', ({ socketPath, secret, protocol, build }) => {
     res.writeHead(200, { 'Content-Type':page.type, 'Content-Length':page.body.length });
     res.end(page.body);
   });
-  server.listen(socketPath, () => process.send({ protocol, pid:process.pid, build:buildInfo, ready:true }));
+  server.listen(socketPath, () => process.send({ protocol, pid:process.pid, build:buildInfo, assetId, staged, ready:true }));
 });

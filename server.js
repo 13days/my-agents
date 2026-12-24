@@ -5017,7 +5017,7 @@ const panelNetwork = HISTORY_WORKER ? null : require('./http/panel-network').cre
 });
 const panelUpdates = HISTORY_WORKER ? null : require('./core/panel-updates').createPanelUpdates({
   dir: DATA_DIR, components,
-  setDraining, busy: () => restartBlockers().length > 0,
+  setDraining, busy: restartBlockers, tasks: panelTaskCounts,
   restart: backgroundPanel || typeof process.execve === 'function' && process.platform !== 'win32' ? () => stopPanel(0, !backgroundPanel) : null,
   notify: require('./core/update-notices').createUpdateNotices({ dir: DATA_DIR, cluster, network: clusterNetwork, recipient() {
     // Reservation remains coordinator-only, but delivery belongs to the channel receiver.

@@ -59,3 +59,17 @@ test('restoring a draft keeps all twenty images',()=>{
   draft.capture();
   assert.deepEqual(reload().read('a').images,view.attachments);
 });
+test('a live update checkpoints the last keystroke, refuses volatile drafts and retries after space returns',()=>{
+  const {draft,input,storage,cache,reload}=setup();
+  const set=storage.setItem;
+  input.value='最后一笔';input.dispatchEvent(new Event('input'));
+  assert.equal(draft.checkpoint(),true);
+  assert.equal(reload().read('a').text,'最后一笔');
+  storage.setItem=()=>{throw Error('quota')};
+  input.value+='，还有附件';
+  assert.equal(draft.checkpoint(),false);
+  assert.equal(cache.checkpoint(),false);
+  storage.setItem=set;
+  assert.ok(cache.checkpoint());
+  assert.equal(reload().read('a').text,input.value);
+});

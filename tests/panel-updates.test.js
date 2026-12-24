@@ -205,3 +205,31 @@ test('update dialog tracks foreground work, preserves checks during status polli
   await applying;
   assert.equal(progress.hidden, true);
 });
+
+test('queue keeps the approved build across failed replacements, and failed Web candidates never install',async t=>{
+  const dir=temp(t), from='a'.repeat(40), first='b'.repeat(40), second='c'.repeat(40);
+  let now=0, target=first, approved=false, attempts=0, installs=0;
+  const installer={source:async()=>'git',github:async()=>({value:target,newer:true}),npm:async()=>({}),
+    async prepare(kind,id) { if(id===second&&!approved)throw Error('offline'); },
+    async install(){installs++;}};
+  const components={release:()=>from,canSwitch:async()=>false,status:()=>({web:{generation:1}}),
+    webStatus:()=>({commit:from}),stageWeb:async()=>{attempts++;if(target===second)throw Error('bad candidate');return true;}};
+  const updates=createPanelUpdates({dir,installer,components,now:()=>now+=20000,busy:()=>['running']});
+  t.after(()=>updates.stop());
+  await updates.check(true);updates.apply(first);
+  await waitFor(()=>attempts===1);
+  target=second;
+  assert.equal((await updates.check(true)).job.target,first);
+  updates.apply(second);
+  await waitFor(()=>updates.status().job.phase!=='preparing');
+  assert.equal(updates.status().job.target,first);
+  assert.equal(updates.status().job.phase,'queued');
+  assert.equal(updates.status().replacementError,'offline');
+  assert.throws(()=>reserveDuringUpdate(dir),{status:409});
+  approved=true;
+  updates.apply(second);
+  await waitFor(()=>attempts===2);
+  assert.equal(updates.status().job.phase,'failed');
+  assert.equal(installs,0);
+  function reserveDuringUpdate(dir){return require('../core/self-heal/node-update').reserveDeployment(dir);}
+});

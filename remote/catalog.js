@@ -299,7 +299,11 @@ group('assistant', [
 ]);
 group('agent-auth',[['start','POST','agent-auth/start','发起外部 Agent 设备码配对','name?, clientHost?, role?, publicKey?, coldStart?'],['inspect','GET','agent-auth/inspect/:code','查询配对核对码公开信息','','read'],['poll','POST','agent-auth/poll','轮询配对审批状态并一次性换取凭据','deviceCode'],['fulfill','POST','agent-auth/fulfill','冷启动向暗号板回传端到端加密凭据','userCode, sealed'],['approve','POST','agent-auth/approve','批准外部 Agent 接入','userCode, role?, workspaceId?'],['deny','POST','agent-auth/deny','拒绝外部 Agent 接入','userCode']]);
 group('selfheal',[['status','GET','selfheal','自愈状态：故障、修复、上线进度和配置，区分 node.runningCommit 与 node.diskCommit','','read'],['config','PUT','selfheal','调整自愈配置','enabled?, autoFix?, threshold?, maxPerDay?, engine?'],['fix','POST','selfheal/fix/:id','立即为某个故障起草修复'],['review','POST','selfheal/review','批准、驳回或暂缓修复','id, decision'],['deploy','POST','selfheal/deploy','把指定提交灰度上线到所有节点','target']]);
-group('updates',[['status','GET','updates','当前安装与更新状态','','read'],['check','POST','updates/check','检查 GitHub / npm'],['apply','POST','updates/apply','纯 Web 兼容更新热切换，其他更新排空后重启','target']]);
+group('updates',[
+  ['status','GET','updates','查看已生效的界面、后台版本、更新目标和当前等待原因','','read'],
+  ['check','POST','updates/check','检查 GitHub / npm，保留已安排的更新','','manage'],
+  ['apply','POST','updates/apply','安装指定版本，兼容界面可先切换。再次指定新版可替换排队中的 Git 更新','target','manage'],
+]);
 group('usage', ['stats','usage','wrapped','voyage','statusline','live'].map(n=>[n,'GET',n,'读取 '+n+' 用量或回顾',n==='wrapped'?'?machineId, days':['stats','voyage'].includes(n)?'?machineId':'','read']));
 group('reports', [
   ['machines','GET','reports/machines','列出各电脑及支持的报告','','read'],

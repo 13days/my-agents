@@ -162,3 +162,89 @@ test('full restart verification requires all active children, not just the daemo
   delete health.components.web;
   assert.equal(componentsLoaded(health,commit),false);
 });
+
+test('a Web release with fix notes and tests switches during a task, but shared scripts still block',async t=>{
+  const {web,base,components,remote,change,installer}=fixture(t);
+  await web.start(base);
+  fs.mkdirSync(path.join(remote,'docs/fixes'),{recursive:true});
+  fs.mkdirSync(path.join(remote,'tests'));
+  fs.writeFileSync(path.join(remote,'docs/fixes/example.md'),'notes');
+  fs.writeFileSync(path.join(remote,'tests/feature.test.js'),'// fixture');
+  const target=change('panel.css','\n/* theme */');
+  await installer.github(base,true);
+  assert.equal(await components.canSwitch(base,target),'web');
+  const shared=change('conversation-state.js','\n');
+  await installer.github(base,true);
+  assert.equal(await components.canSwitch(base,shared),false);
+  assert.equal(await components.canStageWeb(base,shared),false);
+});
+
+test('mixed Git release serves pinned assets while busy, preserves execution and later restarts once',async t=>{
+  const {web,dir,base,components,change,installer,build,remote}=fixture(t);
+  await web.start(base);
+  const before=web.processStatus();
+  fs.writeFileSync(path.join(remote,'core/chat-job.js'),'throw Error("must not execute")');
+  const target=change('index.html','\n<!-- staged fixture -->');
+  let busy=true, restarts=0;
+  const updates=createPanelUpdates({dir,components,build,installer,busy:()=>busy?['running']:[],
+    restart:()=>{restarts++;}});
+  t.after(()=>updates.stop());
+  await updates.check(true);updates.apply(target);
+  for(let n=0;n<300&&web.processStatus().pid===before.pid&&updates.status().job.phase!=='failed';n++)await sleep(30);
+  const state=updates.status();
+  assert.equal(state.job.phase,'queued',state.job.error);
+  assert.equal(state.web.commit,target);
+  assert.deepEqual(state.blockers,['running']);
+  assert.notEqual(web.processStatus().pid,before.pid);
+  assert.notEqual(state.web.id,before.assetId);
+  assert.equal(state.current.commit,base);
+  assert.equal(components.status().execution.build.gitCommit,base);
+  assert.equal(await installer.head(),base);
+  assert.equal(restarts,0);
+  assert.throws(()=>reserveDeployment(dir),{status:409});
+  const server=require('node:http').createServer((req,res)=>web.serve(res,'/page')).listen(0,'127.0.0.1');
+  t.after(()=>server.close());
+  await require('node:events').once(server,'listening');
+  const html=await (await fetch('http://127.0.0.1:'+server.address().port)).text();
+  assert.ok(html.includes('staged fixture')&&html.includes(state.web.id));
+  busy=false;
+  for(let n=0;n<300&&!restarts;n++)await sleep(30);
+  assert.equal(restarts,1,updates.status().job.error);
+  assert.equal(await installer.head(),target);
+  await web.restart(target);
+  assert.equal(web.processStatus().assetId,state.web.id);
+});
+
+test('incompatible Web contracts and malformed staged assets keep the live generation',async t=>{
+  const {web,base,components,remote,change,installer}=fixture(t);
+  await web.start(base);
+  const before=web.processStatus(), file=path.join(remote,'index.html'), html=fs.readFileSync(file,'utf8');
+  fs.writeFileSync(file,html.replace('name="panel-api" content="1"','name="panel-api" content="2"'));
+  const incompatible=change('index.html','\n');
+  await installer.github(base,true);
+  assert.equal(await components.canSwitch(base,incompatible),false);
+  assert.equal(await components.canStageWeb(base,incompatible),false);
+  fs.writeFileSync(file,html.replace('id="panelThemes"','id="absent"'));
+  const broken=change('server.js','// mixed');
+  await installer.github(base,true);
+  await assert.rejects(components.stageWeb('git',base,broken),/Web/);
+  assert.equal(web.processStatus().pid,before.pid);
+  assert.equal(web.processStatus().assetId,before.assetId);
+  assert.equal(await installer.head(),base);
+});
+
+test('npm UI snapshot uses the installed renderer and requires unchanged shared modules',async t=>{
+  const {web,base,components,remote,dir,installer}=fixture(t);
+  await web.start(base);
+  const prepare=async()=>remote;
+  const before=web.processStatus();
+  fs.appendFileSync(path.join(remote,'panel.css'),'/* npm */');
+  assert.ok(await components.stageWeb('npm','1.1.0','1.2.0',prepare));
+  assert.equal(components.webStatus().commit,'1.2.0');
+  assert.notEqual(components.webStatus().id,before.assetId);
+  fs.appendFileSync(path.join(remote,'feishu-help.js'),'// shared');
+  assert.equal(await components.stageWeb('npx','1.1.0','1.3.0',prepare),false);
+  assert.equal(components.webStatus().commit,'1.2.0');
+  assert.equal(components.release(),base);
+  assert.equal(await installer.head(),base);
+});
