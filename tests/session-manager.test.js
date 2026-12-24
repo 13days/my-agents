@@ -757,3 +757,37 @@ test('only pinned steering can interrupt a managed Codex job during joinRunning'
     assert.deepEqual(calls.slice(1),[['second-message',nativeAttached?'queue':'steer',!nativeAttached],['third-message','queue',false],['unbound-message','queue',false]]);
   }
 });
+
+test('steerQueued binds the queued input to its live managed Codex job and active message',async t=>{
+  for (const nativeAttached of [true,false]){
+    const {manager,registry,opened}=setup(),adapter=fakeEngine('codex','discovered',opened),calls=[];
+    let active='';
+    adapter.open=async options=>({
+      ready:Promise.resolve('queued-thread'),busy:true,nativeAttached,
+      submit(id,input,steer,accept){if(!active){active=id;options.emit('turn',{id});}accept?.();},
+      get currentId(){return active;},
+      steerQueued(id,current){calls.push([id,current]);return calls.length===1;},
+      stop(){options.onClosed();}
+    });
+    registry.register(adapter); t.after(()=>manager.shutdown());
+    const {sessionId,run}=await manager.start({engine:'codex',prompt:'first',messageId:'active-id'});
+    const jobId=run.job.meta.jobId, messageId='pending-id', activeMessageId='active-id';
+    await manager.send(sessionId,{jobId,messageId,prompt:'ping',mode:'queue'});
+    const data={jobId,messageId,activeMessageId};
+    for(const invalid of [{jobId:'stale'},{activeMessageId:'old-message'},{messageId:'unknown-id'},{activeMessageId:''}]){
+      await assert.rejects(manager.steerQueued(sessionId,{...data,...invalid}),{status:409});
+    }
+    const event=run.job.events.find(e=>e.event==='input'&&e.data.id===messageId);
+    assert.equal(event.data.activeMessageId,nativeAttached?undefined:activeMessageId);
+    assert.equal(calls.length,0);
+    if (!nativeAttached){
+      await manager.steerQueued(sessionId,data);
+      assert.deepEqual(calls,[[messageId,activeMessageId]]);
+      assert.equal(run.job.events.filter(e=>e.event==='input').length,2);
+    }
+    await assert.rejects(manager.steerQueued(sessionId,data),{status:409});
+    run.stopping=true;
+    await assert.rejects(manager.steerQueued(sessionId,data),{status:409});
+    assert.equal(calls.length,nativeAttached?0:2);
+  }
+});

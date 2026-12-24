@@ -107,7 +107,7 @@ test('Enter inserts a Claude follow-up (including attached native terminals) and
   assert.deepEqual(modes, [['Keep my message', 'insert'], ['right now', 'steer'], ['original terminal', 'insert']]);
 });
 
-test('Codex desktop Enter and the submit button interrupt, while composition and Shift+Enter stay local', async () => {
+test('Codex Enter and submit queue by default, Ctrl+Enter explicitly interrupts', async () => {
   const {ctx,prompt}=fixture(true), run=ctx.chatView.run;
   ctx.chatView.engine='codex';
   ctx.can=(engine,key,value)=>engine==='codex' && key==='steer' && value==='restart';
@@ -124,7 +124,10 @@ test('Codex desktop Enter and the submit button interrupt, while composition and
   await run.inputChain;
   prompt.value='via button';
   await form.requestSubmit(); await run.inputChain;
-  assert.deepEqual(writes,[['Keep my message','steer'],['via button','steer']]);
+  prompt.value='explicit';
+  prompt.onkeydown({key:'Enter',ctrlKey:true,preventDefault(){}});
+  await run.inputChain;
+  assert.deepEqual(writes,[['Keep my message','queue'],['via button','queue'],['explicit','steer']]);
 });
 
 test('existing conversations only inherit their own model, including an explicit default', () => {
@@ -248,10 +251,10 @@ test('composer keeps one submit action and distinguishes live input from queued 
   ctx.can=(engine,key,value)=>engine==='codex' && key==='steer' && value==='restart';
   ctx.chatView.run.nativeAttached=false;
   ctx.updateChatSendState(ctx.chatView);
-  assert.equal(send.icon,true);
-  assert.equal(label.textContent,'');
-  assert.match(send['aria-label'],/中断.*发送/);
-  assert.doesNotMatch(send.title,/Ctrl|排队/);
+  assert.equal(send.icon,false);
+  assert.equal(label.textContent,'排队');
+  assert.match(send['aria-label'],/排队/);
+  assert.match(send.title,/Ctrl/);
   ctx.chatView.run = null;
   ctx.updateChatSendState(ctx.chatView);
   assert.equal(send.icon, true);

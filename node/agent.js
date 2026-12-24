@@ -7,7 +7,7 @@ const VERSION = require('../package.json').version;
 // controller for executor-owned jobs (execution.*).
 //
 // Calls (hub → node): hello, engine.owns, host.resolveDir, session.open,
-// session.submit, session.stop, session.close, session.permission.
+// session.submit, session.steerQueued, session.stop, session.close, session.permission.
 // `session.open` may carry `routeEnv` pointing the engine at the hub's proxy; its base
 // URL (ANTHROPIC_BASE_URL, or the MY_AGENTS_CODEX_BASE path) is put on this node's relay (node/relay.js) back over the same link.
 // Notifications (node → hub): session.event, session.idle, session.ready,
@@ -42,7 +42,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
     machineRestart: false,
   };
   peer.handle('hello', () => ({
-    runtimeCapabilities: { directExecution: directExecution ? 1 : 0, stopReceipt:true, validatesResumeDir: !!runtime, liveEffort: !!runtime, reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
+    runtimeCapabilities: { steerQueued:true, directExecution: directExecution ? 1 : 0, stopReceipt:true, validatesResumeDir: !!runtime, liveEffort: !!runtime, reasoningEffort: true, executorProxy: executorProxy && runtime ? 1 : 0, sessionRecovery: !!runtime, recovery, toolbox: !!toolbox, reports: Object.keys(reports || {}) }, build: require('../core/build-info').buildInfo, nativeAccounts:!!nativeLogins, id, label, platform: host.platform, version: VERSION, home: host.homeDir(), worktrees: typeof host.createWorktree === 'function',
     ...(typeof host.lanOrigin === 'function' ? { lanOrigin: host.lanOrigin() || '' } : {}),
     engines: engines.map(engine => {
       let cli = null;
@@ -143,6 +143,13 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
       else peer.notify('session.accepted', { sid, turnId, state: state(session) });
     } : undefined);
     return state(session);
+  });
+  peer.handle('session.steerQueued', ({sid,messageId,activeMessageId}) => {
+    admitWork();
+    const record = writable(sid), session = sessions.get(sid);
+    if (record?.closed || !session?.steerQueued || stopping.has(session) || session.nativeAttached ||
+        !activeMessageId || session.currentId !== activeMessageId) return false;
+    return session.steerQueued(messageId,activeMessageId);
   });
   if (runtime) peer.handle('session.effort', ({ sid, effort }) => {
     const record = writable(sid), session = sessions.get(sid);

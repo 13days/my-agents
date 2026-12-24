@@ -38,6 +38,23 @@ function createTurnQueue({ start, forward, interrupt, canInterrupt = () => true,
       }
       pump();
     },
+    // Reuse the accepted entry. Submitting its ID again would be a no-op,
+    // while issuing a new ID would run the same input twice.
+    steerQueued(id, activeId) {
+      if (stopped || !isOpen() || !current || current.id !== activeId || current.interrupted ||
+          !interrupt || !canInterrupt(current)) return false;
+      const at = pending.findIndex(item => item.id === id && !item.forwarded && !item.steer);
+      if (at < 0 || pending.some(item=>item.forwarded || item.steer)) return false;
+      const active = current;
+      active.interrupted = true;
+      try {
+        if (interrupt(active) === false) { active.interrupted = false; return false; }
+      } catch (error) { active.interrupted = false; throw error; }
+      const [selected] = pending.splice(at,1);
+      selected.steer = true;
+      pending.unshift(selected);
+      return true;
+    },
     acknowledgeForwarded(id) {
       // A result and the next acknowledgement can arrive in a single stdout chunk.
       if (!current && pending[0]?.forwarded) pump();
