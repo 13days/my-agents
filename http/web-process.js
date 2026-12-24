@@ -28,7 +28,7 @@ function createWebProcess({ worker = path.join(__dirname, 'web-worker.js') } = {
     }, Math.min(30000, 200 * 2 ** Math.min(failures++, 8)));
     retry.unref();
   }
-  function launch(expected) {
+  function launch(expected, assets) {
     const secret = crypto.randomBytes(32).toString('hex');
     const win = process.platform === 'win32';
     // Keep below macOS' sockaddr_un limit even with a long per-user TMPDIR.
@@ -43,8 +43,8 @@ function createWebProcess({ worker = path.join(__dirname, 'web-worker.js') } = {
     if (!win && Buffer.byteLength(socketPath) >= 104) { cleanup(); throw Error('Web 临时目录路径过长'); }
     let child;
     try {
-      child = fork(worker, [], { execArgv:[], stdio:['ignore','ignore','inherit','ipc'],
-        env:{ PATH:process.env.PATH, SystemRoot:process.env.SystemRoot, MY_AGENTS_BUILD_COMMIT:process.env.MY_AGENTS_BUILD_COMMIT } });
+      child = fork(worker, assets ? [assets.directory] : [], { execArgv:[], stdio:['ignore','ignore','inherit','ipc'],
+        env:{ MY_AGENTS_WEB_CANDIDATE:live ? '1' : '0', PATH:process.env.PATH, SystemRoot:process.env.SystemRoot, MY_AGENTS_BUILD_COMMIT:process.env.MY_AGENTS_BUILD_COMMIT } });
     } catch (error) { cleanup(); throw error; }
     const slot = { child, socketPath, secret, generation:++generation, active:0 };
     children.add(slot);
@@ -68,12 +68,15 @@ function createWebProcess({ worker = path.join(__dirname, 'web-worker.js') } = {
       });
       child.once('message', msg => {
         if (stopped || slot.retiring || !child.connected || msg?.protocol !== 1 || msg.pid !== child.pid || !msg.ready ||
-            msg.build?.protocolVersion !== buildInfo.protocolVersion || expected && msg.build.gitCommit !== expected) {
+            msg.build?.protocolVersion !== buildInfo.protocolVersion || expected && msg.build.gitCommit !== expected ||
+            assets && (!msg.staged || !msg.assetId)) {
           return fail(Error('Web 构建或协议不匹配，未切换'));
         }
         clearTimeout(timeout);
         const old = live;
         slot.build = msg.build;
+        slot.assetId = msg.assetId;
+        slot.assetCommit = assets ? assets.target : msg.build.gitCommit || msg.build.version;
         live = slot;
         if (old) retire(old);
         setTimeout(() => { if (slot === live) failures = 0; }, 30000).unref();
@@ -82,10 +85,10 @@ function createWebProcess({ worker = path.join(__dirname, 'web-worker.js') } = {
       child.send({ socketPath, secret, protocol:1, build:buildInfo }, error => { if (error) fail(error); });
     });
   }
-  function start(expected) {
+  function start(expected, assets) {
     if (stopped || starting) return Promise.reject(Error('Web 服务正在切换或已停止'));
     clearTimeout(retry); retry = null;
-    starting = Promise.resolve().then(() => { if (stopped) throw Error('Web 已停止'); return launch(expected); }).finally(() => { starting = null; recover(); });
+    starting = Promise.resolve().then(() => { if (stopped) throw Error('Web 已停止'); return launch(expected, assets); }).finally(() => { starting = null; recover(); });
     return starting;
   }
   function serve(res, route, data) {
@@ -114,8 +117,9 @@ function createWebProcess({ worker = path.join(__dirname, 'web-worker.js') } = {
   }
   return {
     start, restart:start, serve,
+    stage: (target, directory) => start(undefined, {target,directory}),
     processStatus: () => ({ generation:live?.generation ?? generation, pid:live?.child.pid || null, ready:!!live,
-      build:live?.build || null, active:live?.active || 0, state:stopped ? 'stopped' : starting ? 'starting' : live ? 'ready' : 'failed' }),
+      build:live?.build || null, assetId:live?.assetId, assetCommit:live?.assetCommit, active:live?.active || 0, state:stopped ? 'stopped' : starting ? 'starting' : live ? 'ready' : 'failed' }),
     async stop() {
       stopped = true; clearTimeout(retry); live = null;
       await Promise.all([...children].map(slot => { retire(slot); return slot.closed; }));

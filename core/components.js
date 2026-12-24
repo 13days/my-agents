@@ -4,6 +4,7 @@ const { randomInt } = require('node:crypto');
 const { buildInfo } = require('./build-info');
 const { git, reserveDeployment } = require('./self-heal/node-update');
 const { webChange } = require('../http/web-assets');
+const { boundary, withWebRelease } = require('../http/web-release');
 
 const conflict = message => Object.assign(Error(message), { status:409 });
 const sha = /^[a-f0-9]{40}$/;
@@ -41,35 +42,74 @@ function createComponents({ root, dir, web, proxy, im, coordination, imBusy, pro
     ['core/proxy-process-worker.js','proxy'], ['channels/im-worker.js','im'],
     ['channels/wecom-socket.js','im'], ['core/coordination-worker.js','coordination'],
   ]);
-  async function classify(from, target) {
-    if (!sha.test(from) || !sha.test(target) || from === target) return false;
+  async function inspect(from, target) {
+    const blocked = {component:false, stage:false};
+    if (!sha.test(from) || !sha.test(target) || from === target) return blocked;
     await run('merge-base', '--is-ancestor', from, target);
-    // Include both sides of renames and reject symlinks, submodules and deletions.
     const changes = (await run('diff', '--no-renames', '--raw', '-z', from, target, '--')).split('\0');
-    if (!changes[0] || changes.pop() !== '') return false;
-    let role;
+    if (!changes[0] || changes.pop() !== '') return blocked;
+    const roles = new Set();
+    let compatible = true;
     for (let i = 0; i < changes.length; i += 2) {
-      if (!/^:(?:100644|000000) 100644 \w+ \w+ [AM]$/.test(changes[i]) || !changes[i+1]) return false;
       const file = changes[i+1];
-      const next = webChange(file) ? 'web' : exclusive.get(file);
-      if (!next || (role && role !== next)) return false;
-      role = next;
+      // Both sides of a rename are checked. Never ignore special files, even under docs.
+      if (!/^:(?:100644|000000) 100644 \w+ \w+ [AM]$/.test(changes[i]) || !file) return blocked;
+      if (/^(?:docs\/.+\.md|tests\/.+\.test\.js)$/.test(file)) continue;
+      if (boundary.includes(file)) compatible = false;
+      if (file === 'index.html') {
+        const html = await run('show',target+':index.html');
+        if (!html.includes('<meta name="panel-api" content="1">')) return blocked;
+      }
+      roles.add(webChange(file) ? 'web' : exclusive.get(file) || 'execution');
     }
-    return role;
+    // A documentation-only release can also be confirmed by the stateless Web worker.
+    const role = roles.size ? [...roles][0] : 'web';
+    return { component:roles.size <= 1 && role !== 'execution' ? role : false, stage:compatible && roles.has('web') };
   }
+  async function classify(from,target) { return (await inspect(from,target)).component; }
   async function checkDisk(target) {
     if (!sha.test(target) || await run('rev-parse','HEAD') !== target || await run('status','--porcelain','--untracked-files=normal')) {
       throw conflict('磁盘版本已变化或工作区不干净，拒绝加载新进程');
     }
   }
-  async function canSwitch(from, target) {
-    if (release !== from) return false;
-    const role = await classify(from, target);
-    if (!role || !services[role].processStatus) return false;
+  async function plan(from,target) {
+    if (release !== from) return {};
+    const result = await inspect(from,target);
+    if (!result.component && !result.stage) return {};
     const disk = await run('rev-parse','HEAD');
-    if (disk !== from && disk !== target) return false;
+    if (disk !== from && disk !== target) return {};
     await checkDisk(disk);
-    return role;
+    return result;
+  }
+  async function canSwitch(from, target) {
+    const {component} = await plan(from,target);
+    return component && services[component].processStatus ? component : false;
+  }
+  async function canStageWeb(from,target) { return !!(await plan(from,target)).stage; }
+  function webStatus() {
+    const s = web.processStatus();
+    return s.ready && s.assetId ? {id:s.assetId, commit:s.assetCommit} : null;
+  }
+  async function stageWeb(source, from, target, preparePackage) {
+    if (!web.stage || !available('web')) return false;
+    if (source === 'git') {
+      if (!await canStageWeb(from,target)) return false;
+    } else if (!preparePackage || !['npm','npx'].includes(source)) return false;
+    return withWebRelease(root,source,target,preparePackage,async directory=>{
+      if (!available('web')) return false;
+      if (source === 'git') {
+        if (release !== from) return false;
+        const disk = await run('rev-parse','HEAD');
+        if (disk !== from && disk !== target) return false;
+        await checkDisk(disk);
+      }
+      changing = true;
+      try {
+        const before = web.processStatus();
+        await web.stage(target,directory);
+        return web.processStatus().generation > before.generation && webStatus()?.commit === target;
+      } finally { changing = false; }
+    });
   }
   function available(component) {
     if (changing || stopping()) return false;
@@ -126,6 +166,6 @@ function createComponents({ root, dir, web, proxy, im, coordination, imBusy, pro
       } finally { changing = false; }
     } finally { unlock(); }
   }
-  return { status, restart, blockers, healthy:() => !unavailable(status()).length, classify, canSwitch, available, activate, release:() => release };
+  return { status, restart, blockers, healthy:() => !unavailable(status()).length, classify, canSwitch, canStageWeb, webStatus, stageWeb, available, activate, release:() => release };
 }
 module.exports = { createComponents };

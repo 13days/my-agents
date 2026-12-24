@@ -2,6 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="panel-api" content="1">
+<meta name="panel-assets" content="">
 <script type="text/javascript">
 // Remove even malformed share fragments before loading panel resources. Never persist them.
 function takeShareFragment() {
@@ -5139,7 +5141,7 @@ const CHAT_WORKSPACE_MODE_KEY = 'panel-chat-workspace-mode';
 function startChatDraft() {
   chatView = { sessionId: '', cwd: '', ...conversationSearch.draftLocation(), messages: [],
     worktreeEnabled: localStorage.getItem(CHAT_WORKSPACE_MODE_KEY) !== 'shared',
-    engine: knownEngine(localStorage.getItem('panel-chat-engine')) };
+    engine: knownEngine(localStorage.getItem('panel-chat-engine')), ...panelRefresh.launch() };
   chatChrome(ui('新对话', 'New chat', '新しいチャット'), '');
   renderChat();
 }
@@ -5719,7 +5721,7 @@ function renderChat(position = null) {
   if (v.detachedInputs?.length) paintNativeQueue(v, null, v.messages);
   $('#chat-prompt').oninput = () => syncChatDraftButtons(v);
   updateChatSendState(v);
-  if (!position && !splitFrame && !splitWorkspace?.multiple() && !touchKeyboard) $('#chat-prompt').focus({ preventScroll: true });
+  if (!position && !touchKeyboard && (splitFrame ? parent.restorePanelFocus?.(v.sessionId) : !splitWorkspace?.multiple())) $('#chat-prompt').focus({ preventScroll: true });
   restoreChatPosition(box, position);
   startChatHistoryFollow(v);
 }
@@ -8704,35 +8706,137 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// The old document remains usable until all its panes can be restored by read-only requests.
+const panelRefresh = (() => {
+  const key = 'panel.refresh.v1';
+  const asset = () => document.querySelector('meta[name="panel-assets"]')?.content;
+  let composing = false, lastEdit = 0, reloading = false, retry, restore, revision = 0;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    if (saved?.id === asset() && Date.now()-saved.at < 60000) {
+      restore = saved;
+      if (!splitFrame) globalThis.ChatDrafts?.ready.then(()=>sessionStorage.removeItem(key));
+    }
+  } catch {}
+  document.addEventListener('compositionstart', () => { composing = true; },true);
+  document.addEventListener('compositionend', () => { composing = false; lastEdit = Date.now(); },true);
+  document.addEventListener('input', () => { lastEdit = Date.now(); },true);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) chatView?.autoDraft?.capture();
+  });
+  globalThis.checkpointPanel = () => {
+    if (composing || Date.now()-lastEdit < 1200 || state.editing || expandedWindow ||
+        document.querySelector('dialog[open]:not(#updates-dialog)') || globalThis.collaborationView?.selected()) return false;
+    for (const v of new Set([chatView,...Array.from(chatPageCache.values(),p=>p.view)])) {
+      if (!v) continue;
+      if (v.readingImages || v.changingModel || v.stopRequest || v.deliveryRun || v.switchMachine || v.effortChange ||
+          v.run && !v.run.metaSeen && !v.run.reconnect || v.historyPendingTurn?.unverified ||
+          [...(v.run?.turns?.values() || [])].some(turn=>turn.awaitingReceipt || turn.delivery === 'unknown')) return false;
+      if (v.autoDraft && !v.autoDraft.checkpoint(true)) return false;
+    }
+    return true;
+  };
+  async function request(id, manual = false) {
+    const current = ++revision;
+    clearTimeout(retry);
+    if (splitFrame || reloading || !asset() || asset() === id || !/^[a-f0-9]{32}$/.test(id || '') || document.hidden) return;
+    // Editors outside chat have their own save lifecycle. Only switch them on an explicit click.
+    if (!manual && state.type !== 'sessions') return;
+    const later = () => { if (current === revision) retry = setTimeout(()=>request(id,manual),1800); };
+    const frames = () => [...document.querySelectorAll('iframe.split-frame')];
+    const safe = () => !document.hidden && (manual || state.type === 'sessions') &&
+      globalThis.checkpointPanel() && frames().every(f=>f.contentWindow?.checkpointPanel?.());
+    let backup;
+    try {
+      if (!safe()) return later();
+      let previous;
+      try { previous = JSON.parse(sessionStorage.getItem(key)); } catch {}
+      if (previous?.id === id && Date.now()-previous.at < 30000) return later();
+      backup = await ChatDrafts.backup();
+      if (current !== revision || (backup && (!safe() || !backup.current()))) return later();
+      const saved = {id,at:Date.now(),overflow:backup?.token,focus:frames().find(f=>document.activeElement===f)?.dataset.session};
+      if (state.type === 'sessions' && !chatView.sessionId && document.querySelector('.chat-launch')) {
+        const {cwd,workspaceId,machineId,engine,worktreeEnabled} = chatView;
+        saved.launch = {cwd,workspaceId,machineId,engine,worktreeEnabled};
+      }
+      sessionStorage.setItem(key,JSON.stringify(saved));
+      reloading = true;
+      location.reload();
+    } catch { reloading = false; later(); }
+    finally { if (!reloading || current !== revision) backup?.discard(); }
+  }
+  return {
+    request,
+    launch() {
+      const value = restore?.launch;
+      if (!value) return;
+      delete restore.launch;
+      const {cwd,workspaceId,machineId,engine,worktreeEnabled} = value;
+      return {cwd,workspaceId,machineId,engine:knownEngine(engine),worktreeEnabled};
+    },
+    focus(id) {
+      if (!id || restore?.focus !== id) return false;
+      delete restore.focus;
+      return true;
+    }
+  };
+})();
+
+globalThis.restorePanelFocus = panelRefresh.focus;
+
 const updateView = (() => {
   const open = $('#updates-open'), dialog = $('#updates-dialog'), check = $('#updates-check'), apply = $('#updates-apply');
   let data = {}, working = '', checkPending = false, failure = '', timer, pageBuild = '';
   const phase = () => data.job?.phase;
   const active = () => ['preparing','queued','installing','installed','restarting'].includes(phase());
   const build = () => data.current?.commit || data.current?.version;
-  const canReload = () => pageBuild && build() !== pageBuild && phase() === 'done' && !data.target;
+  const canReload = () => {
+    const id = document.querySelector?.('meta[name="panel-assets"]')?.content;
+    return id && data.web?.id ? data.web.id !== id : pageBuild && build() !== pageBuild && phase() === 'done' && !data.target;
+  };
+  const staged = () => data.web?.commit && data.web.commit === data.job?.target;
+  function waitingMessage() {
+    const blockers = data.blockers || [];
+    const reasons = [];
+    if (blockers.includes('running')) {
+      const n = data.tasks?.running;
+      reasons.push(n ? rt(n+' 个任务',n+' active task(s)',n+' 件のタスク') : rt('运行中的任务','active tasks','実行中のタスク'));
+    }
+    if (blockers.some(x=>['proxy','upstream'].includes(x))) reasons.push(rt('模型请求','model requests','モデルリクエスト'));
+    if (blockers.some(x=>['feishu','wecom','imPending','im'].includes(x))) reasons.push(rt('消息收发','message delivery','メッセージ送受信'));
+    if (blockers.some(x=>['chatInput','preparing','executing','executorPreparation'].includes(x))) reasons.push(rt('任务启动或输入确认','task startup or delivery','タスク開始または入力確認'));
+    const detail = reasons.join(rt('、',', ','、'));
+    const header = data.replacementError ? rt('新目标准备失败，原更新仍保留。','The new target failed. The earlier update is still scheduled. ','新しい更新を準備できなかったため、前の予約を保持しています。') :
+      staged() ? rt('新版界面已上线。','The new interface is live. ','新しい画面が利用できます。') :
+      data.waitingFor === 'proxy' ? rt('正在更新模型代理。','Updating the model proxy. ','モデルプロキシを更新しています。') :
+      data.waitingFor === 'im' ? rt('正在更新消息服务。','Updating messaging. ','メッセージサービスを更新しています。') :
+      rt('正在后台更新。','Updating in the background. ','バックグラウンドで更新中です。');
+    return header + (detail ? rt('等'+detail+'结束后自动切换后台服务，可关闭窗口。','The service will switch after '+detail+' finish. You can close this window.',detail+'の終了後にサービスが切り替わります。この画面は閉じられます。') :
+      rt('服务将在就绪后自动切换，可继续使用。','You can keep working while the service switches.','準備でき次第切り替わります。そのまま作業を続けられます。'));
+  }
   const value = (channel, record) => record?.value ? (channel === 'git' ? record.value.slice(0, 8) : 'v' + record.value) : record?.error || '—';
   function render() {
-    const available = !!data.target, running = active();
+    const running = active(), available = !!data.target && (!running || data.target !== data.job.target);
+    const replaceable = phase()==='queued' && data.source==='git' && available;
     const checking = working === 'check' || checkPending;
-    const label = available ? rt('有可用更新', 'Update available', '更新があります') : rt('检查更新', 'Check for updates', '更新を確認');
+    const label = canReload() ? rt('刷新页面','Reload page','ページを再読み込み') : available ? rt('有可用更新', 'Update available', '更新があります') : rt('检查更新', 'Check for updates', '更新を確認');
     open.title = open.ariaLabel = label;
     open.querySelector('span').textContent = label;
-    open.classList.toggle('has-update', available);
+    open.classList.toggle('has-update', available || !!canReload());
     $('#updates-title').textContent = rt('面板更新', 'Panel updates', 'パネルの更新');
     $('#updates-close').ariaLabel = rt('关闭', 'Close', '閉じる');
     check.textContent = rt('重新检查', 'Check again', '再確認');
-    apply.textContent = canReload() ? rt('刷新页面', 'Reload page', 'ページを再読み込み') : rt('更新当前面板', 'Update this panel', 'このパネルを更新');
-    apply.hidden = !canReload() && (!available || running || phase() === 'manual' || !['git','npm','npx'].includes(data.source));
-    check.disabled = working || running;
-    apply.disabled = working;
+    apply.textContent = !canReload() && replaceable ? rt('更新到此版本','Use this version','この版に更新') : canReload() ? rt('刷新页面', 'Reload page', 'ページを再読み込み') : rt('更新当前面板', 'Update this panel', 'このパネルを更新');
+    apply.hidden = !canReload() && (!available || (running && !replaceable) || phase() === 'manual' || !['git','npm','npx'].includes(data.source));
+    check.disabled = !!working || (running && phase() !== 'queued');
+    apply.disabled = !!working;
     if (!dialog.open) return;
     const release = data.source === 'git' ? data.github : data.npm;
     const msg = failure || (running ? ({
       preparing: rt('正在后台准备新版，当前任务会继续运行。', 'Preparing the update while tasks continue.', 'バックグラウンドで新版を準備しています。現在のタスクは続行します。'),
-      queued: rt('新版已就绪。当前任务和代理请求结束后会自动安装，可以关闭此窗口。', 'Update ready. Installation starts when active tasks and proxy requests finish. You can close this dialog.', '新版を準備できました。現在のタスクとプロキシリクエストの終了後に自動でインストールします。この画面は閉じられます。'),
+      queued: waitingMessage(),
       installing: rt('正在安装更新…', 'Installing update…', '更新をインストール中…'),
-      installed: rt('已安装。当前任务和代理请求结束后会自动切换到新版。', 'Installed. The panel will switch when active work finishes.', 'インストールしました。現在のタスクとプロキシリクエストの終了後に新版へ切り替わります。'),
+      installed: waitingMessage(),
       restarting: rt('正在切换到新版本…', 'Switching to the new build…', '新版に切り替え中…')
     })[phase()] : working === 'apply' ? rt('正在提交更新…', 'Scheduling update…', '更新を予約中…') :
       checking ? rt('正在检查…', 'Checking…', '確認中…') :
@@ -8746,18 +8850,22 @@ const updateView = (() => {
     $('#updates-progress').hidden = !!failure || !(checking || working === 'apply' || ['preparing','installing','restarting'].includes(phase()));
     const rows = [[rt('当前运行', 'Running', '実行中のバージョン'), data.current ? 'v' + data.current.version + (data.current.commit ? ' · ' + data.current.commit.slice(0,8) : '') : '—'],
       ['GitHub · main', value('git', data.github)], ['npm · latest', value('npm', data.npm)]];
+    if (data.web?.commit && data.web.commit !== build()) {
+      rows[0][0] = rt('后台服务','Service','サービス');
+      rows.splice(1,0,[rt('当前界面','Interface','画面'),data.web.commit.slice(0,8)]);
+    }
     const builds = $('#updates-builds');
     builds.replaceChildren(...rows.flatMap(([label, text]) => {
       const dt = document.createElement('dt'), dd = document.createElement('dd');
       dt.textContent = label; dd.textContent = text; return [dt, dd];
     }));
-    $('#updates-note').textContent = data.source === 'git' ? rt('此面板跟随 GitHub main，可在任务运行时安排更新。', 'This panel follows GitHub main. You can schedule an update during a task.', 'このパネルは GitHub の main に追従します。タスクを実行中でも更新を予約できます。') :
+    $('#updates-note').textContent = data.source === 'git' ? rt('跟随 GitHub main。界面自动刷新前会保存对话草稿。', 'Tracking GitHub main. Chat drafts are saved before the page refreshes.', 'GitHub main に追従し、画面の自動更新前に下書きを保存します。') :
       ['npm','npx'].includes(data.source) ? rt('此面板跟随 npm 正式版，可在任务运行时安排更新。', 'This panel follows npm releases. You can schedule an update during a task.', 'このパネルは npm の正式版に追従します。タスクを実行中でも更新を予約できます。') :
       data.source ? rt('请使用原安装方式更新此面板。', 'Update this panel using the original installation method.', '元のインストール方法でパネルを更新してください。') : '';
   }
   function schedule() {
     clearTimeout(timer);
-    if (!splitFrame && !document.hidden) timer = setTimeout(() => request('status'), active() && dialog.open ? 2500 : dialog.open && !data.checkedAt ? 4000 : 60000);
+    if (!splitFrame && !document.hidden) timer = setTimeout(() => request('status'), active() ? 2500 : dialog.open && !data.checkedAt ? 4000 : 30000);
   }
   async function request(action) {
     if (working) {
@@ -8771,6 +8879,7 @@ const updateView = (() => {
         await api('POST', 'updates/' + action, action === 'apply' ? { target: data.target } : {});
       data = next;
       pageBuild ||= build();
+      if (typeof panelRefresh !== 'undefined') panelRefresh.request(['installing','restarting'].includes(phase()) ? null : data.web?.id);
       failure = '';
     } catch (e) {
       if (action !== 'status' || dialog.open && !active()) failure = e.message;
@@ -8789,7 +8898,7 @@ const updateView = (() => {
     if (event.target === dialog && (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom)) dialog.close();
   };
   check.onclick = () => request('check');
-  apply.onclick = () => canReload() ? location.reload() : request('apply');
+  apply.onclick = () => canReload() ? panelRefresh.request(data.web?.id,true) : request('apply');
   if (!splitFrame) {
     setTimeout(() => request('status'), 1000);
     document.addEventListener('visibilitychange', () => { clearTimeout(timer); if (!document.hidden) request('status'); });
@@ -8893,12 +9002,13 @@ if (splitFrame) {
   });
   splitButton.onclick = () => splitWorkspace.choose(null);
 }
-if (!splitFrame) initialEngineLoad = loadEngines().then(() => {
+if (!splitFrame) initialEngineLoad = Promise.all([loadEngines(),globalThis.ChatDrafts?.ready]).then(() => {
   const savedResource = localStorage.getItem('panel-resource-engine');
   state.resourceEngine = hasEngine(savedResource) && can(savedResource, 'resources') ? savedResource : defaultResourceEngine();
   updateWorkspaceChrome();
 });
 if (!splitFrame) (async () => {
+  await globalThis.ChatDrafts?.ready;
   if (firstSection !== 'sessions') await initialEngineLoad;
   await restoreRoute();
   await initialEngineLoad;

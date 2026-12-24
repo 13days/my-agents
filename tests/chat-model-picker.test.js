@@ -12,7 +12,7 @@ test('new chats remember the last explicit workspace choice across reloads and e
     const buttons = ['isolated', 'shared'].map(workspace => ({ dataset:{workspace}, setAttribute() {} }));
     const ctx = vm.createContext({
       localStorage: { getItem:key=>stored.get(key) ?? null, setItem:(key,value)=>stored.set(key,value) },
-      conversationSearch: { draftLocation:()=>({}) }, knownEngine:()=>engine,
+      conversationSearch: { draftLocation:()=>({}) }, panelRefresh: { launch:()=>({}) }, knownEngine:()=>engine,
       chatChrome(){}, renderChat(){}, ui:zh=>zh, document:{querySelectorAll:()=>buttons},
     });
     vm.runInContext(html.slice(html.indexOf('const CHAT_WORKSPACE_MODE_KEY'),html.indexOf('function openNewChat(')) +

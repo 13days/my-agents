@@ -866,6 +866,131 @@ test('mobile: Codex queues first, then a tap interrupts for that exact message w
   assert.deepEqual(errors,[]);
 });
 
+test('live panel refresh waits for IME and restores only unsent text, selection and images without a POST', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  const id='b'.repeat(32);
+  let writes=0, loads=0;
+  page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.startsWith('/api/chat'))writes++;});
+  await page.route('**/sessions',route=>{
+    loads++;
+    const html=require(root+'/http/panel-themes').loadPanelThemes(path.join(root,'themes')).render(read('index.html'));
+    return route.fulfill({contentType:'text/html',body:html.replace('<meta name="panel-assets" content="">','<meta name="panel-assets" content="'+id+'">')});
+  });
+  await page.route('**/api/updates*',route=>route.fulfill({json:{source:'git',current:{version:'1',commit:'old'},
+    web:{id,commit:'new'},job:{phase:'queued',target:'new'},target:'new',blockers:['running']}}));
+  const input=page.locator('#chat-prompt');
+  await input.fill('正在输入');
+  await input.evaluate(el=>{
+    el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    chatView.attachments=[{mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}];
+    document.querySelector('meta[name=panel-assets]').content='a'.repeat(32);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(1700);
+  assert.equal(loads,0);
+  await input.evaluate(el=>{
+    el.value+='中文';el.dispatchEvent(new Event('input',{bubbles:true}));
+    el.setSelectionRange(1,4,'backward');
+    el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+  });
+  await page.waitForFunction(()=>document.querySelector('meta[name=panel-assets]')?.content==='b'.repeat(32),null,{timeout:8000});
+  await page.waitForFunction(()=>document.querySelector('#chat-prompt')?.value==='正在输入中文');
+  assert.deepEqual(await input.evaluate(el=>[el.selectionStart,el.selectionEnd,el.selectionDirection,chatView.attachments.length]),[1,4,'backward',1]);
+  assert.equal(writes,0);assert.equal(loads,1);assert.deepEqual(errors,[]);
+});
+
+test('hot refresh keeps both split drafts and reconnects an active job using GET only', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  page.setDefaultTimeout(15000);
+  await page.setViewportSize({width:1180,height:800});
+  const id='c'.repeat(32), calls=[];
+  let latest='a'.repeat(32);
+  const base=require(root+'/http/panel-themes').loadPanelThemes(path.join(root,'themes')).render(read('index.html'));
+  await page.route(/\/sessions(?:\/saved-0)?$/,route=>route.fulfill({contentType:'text/html',
+    body:base.replace('<meta name="panel-assets" content="">','<meta name="panel-assets" content="'+latest+'">')}));
+  await page.route('**/api/sessions/saved-0/messages*',route=>route.fulfill({json:{engine:'codex',project:'/work/design',
+    machineId:'mac',messages:[],liveReplay:true,jobId:'active-job'}}));
+  await page.route('**/api/chat/**',route=>{
+    if (new URL(route.request().url()).pathname === '/api/chat/status' && route.request().method()==='GET') return route.fallback();
+    calls.push([route.request().method(),route.request().url()]);
+    return route.fulfill({contentType:'text/event-stream',body:'event: meta\ndata: {"jobId":"active-job","sessionId":"saved-0","engine":"codex","machineId":"mac"}\n\nevent: replay_end\ndata: {}\n\nevent: end\ndata: {}\n\n'});
+  });
+  await page.route('**/api/updates*',route=>route.fulfill({json:{web:{id:latest,commit:'next'},current:{commit:'old'},
+    job:{phase:'queued',target:'next'},source:'git',target:'next',tasks:{running:1},blockers:['running']}}));
+  await page.evaluate(()=>sessionStorage.setItem('panel-split-layout-v1',JSON.stringify({axis:'x',ratio:.5,first:'',second:'saved-0'})));
+  await page.reload({waitUntil:'domcontentloaded'});
+  const primary=page.locator('#chat-prompt'), other=page.frameLocator('iframe.split-frame').locator('#chat-prompt');
+  await primary.fill('左边未发送');
+  await other.fill('右边未发送');
+  await other.evaluate(el=>el.setSelectionRange(1,3));
+  const before=calls.length;
+  await page.evaluate(()=>{chatView.readingImages=true;});
+  latest=id;
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForTimeout(2200);
+  assert.equal(await primary.inputValue(),'左边未发送');
+  await page.evaluate(()=>{chatView.readingImages=false;});
+  await page.waitForFunction(()=>document.querySelector('meta[name=panel-assets]')?.content==='c'.repeat(32));
+  await page.waitForFunction(()=>document.querySelector('#chat-prompt')?.value==='左边未发送');
+  assert.equal(await other.inputValue(),'右边未发送');
+  assert.deepEqual(await other.evaluate(el=>[el.selectionStart,el.selectionEnd]),[1,3]);
+  await page.frames().find(f=>f.url().endsWith('/saved-0')).waitForFunction(()=>!chatView.run);
+  assert.ok(calls.length>before && calls.every(([method,url])=>method==='GET'&&url.includes('/saved-0/events')&&url.includes('active-job')),JSON.stringify(calls));
+  assert.deepEqual(errors,[]);
+});
+
+test('oversized drafts use a one-use backup when session storage runs out during a hot update', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  page.setDefaultTimeout(15000);
+  const id='d'.repeat(32);
+  await page.route('**/sessions',route=>route.fulfill({contentType:'text/html',
+    body:require(root+'/http/panel-themes').loadPanelThemes(path.join(root,'themes')).render(read('index.html'))
+      .replace('<meta name="panel-assets" content="">','<meta name="panel-assets" content="'+id+'">')}));
+  await page.route('**/api/updates*',route=>route.fulfill({json:{web:{id,commit:'new'},current:{commit:'new'},job:{phase:'done'}}}));
+  await page.evaluate(()=>{
+    const set=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value) {
+      if (key.startsWith('panel.autodraft.')) throw Error('quota');
+      return set.call(this,key,value);
+    };
+    document.querySelector('meta[name=panel-assets]').content='a'.repeat(32);
+    const el=document.querySelector('#chat-prompt');
+    el.value='附件保留';el.setSelectionRange(2,3);
+    chatView.attachments=[{mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}];
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(()=>document.querySelector('meta[name=panel-assets]')?.content==='d'.repeat(32),null,{timeout:8000});
+  await page.waitForFunction(()=>document.querySelector('#chat-prompt')?.value==='附件保留');
+  assert.deepEqual(await page.evaluate(()=>[chatView.attachments.length,document.querySelector('#chat-prompt').selectionStart]),[1,2]);
+  await page.evaluate(()=>{chatView.autoDraft.take();document.querySelector('#chat-prompt').value='';chatView.attachments=[];});
+  await page.reload({waitUntil:'domcontentloaded'});
+  assert.equal(await page.locator('#chat-prompt').inputValue(),'');
+  assert.deepEqual(errors,[]);
+});
+
+test('update dialog distinguishes the staged page from the service, fits narrow layouts and uses live blockers', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  await page.route('**/api/updates**',route=>route.fulfill({json:{source:'git',current:{version:'1.0.0',commit:'11111111'},
+    web:{id:'a'.repeat(32),commit:'22222222'},job:{phase:'queued',target:'22222222'},target:'22222222',
+    github:{value:'22222222'},npm:{value:'1.0.0'},tasks:{running:2},blockers:['running']}}));
+  await page.evaluate(()=>{
+    document.querySelector('meta[name=panel-assets]').content='a'.repeat(32);
+    document.querySelector('#updates-open').click();
+  });
+  await page.waitForFunction(()=>document.querySelector('#updates-message').innerText.includes('2 个任务'));
+  const dialog=page.locator('#updates-dialog');
+  assert.doesNotMatch(await dialog.innerText(),/代理请求|模型请求/);
+  assert.deepEqual(await dialog.locator('dd').allTextContents(),['v1.0.0 · 11111111','22222222','22222222','v1.0.0']);
+  for (const [width,theme] of [[320,'light'],[1080,'dark'],[375,'paper']]) {
+    await page.setViewportSize({width,height:600});
+    await page.evaluate(theme=>{applyTheme(theme);document.documentElement.style.fontSize='150%';},theme);
+    assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth && d.getBoundingClientRect().right<=innerWidth));
+  }
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(errors,[]);
+});
+
 test('Codex queued controls follow the active turn across replay, competing taps and lost responses', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
   const events=[...firstTurn,...['a','b'].map((id,i)=>['input',{id,mode:'queue',prompt:'same',activeMessageId:'first'},3+i])];
   const {page,errors}=await openMobileJournal(t,events);
