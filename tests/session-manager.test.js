@@ -734,3 +734,26 @@ test('Claude summary counters cannot update a different compaction, a normal req
   const rows=run.job.events.filter(e=>e.data.kind==='model_progress');
   assert.deepEqual(rows.map(e=>[e.data.messageId,e.data.phase,e.data.characters]),[['first-turn','compacting',40],['first-turn','compacting',60]]);
 });
+
+test('only pinned steering can interrupt a managed Codex job during joinRunning',async t=>{
+  for(const nativeAttached of [false,true]){
+    const {manager,registry,opened}=setup(), calls=[];
+    const adapter=fakeEngine('codex','discovered',opened);
+    adapter.capabilities.steer='restart';
+    adapter.open=async options=>({
+      ready:Promise.resolve('test-codex-id'),busy:true,nativeAttached,
+      submit(id,input,steer,accept){calls.push([id,input.mode,steer]);accept?.();},
+      stop(){options.onClosed();}
+    });
+    registry.register(adapter); t.after(()=>manager.shutdown());
+    const {run,sessionId}=await manager.start({engine:'codex',prompt:'first'});
+    const jobId=run.job.meta.jobId;
+    const input={sessionId,jobId,engine:'codex',prompt:'new request',mode:'steer',messageId:'second-message'};
+    await assert.rejects(manager.joinRunning({...input,jobId:'stale-job'}),{status:409});
+    await manager.joinRunning(input);
+    await manager.joinRunning(input);
+    await manager.joinRunning({...input,messageId:'third-message',mode:'queue'});
+    await manager.joinRunning({...input,messageId:'unbound-message',jobId:undefined});
+    assert.deepEqual(calls.slice(1),[['second-message',nativeAttached?'queue':'steer',!nativeAttached],['third-message','queue',false],['unbound-message','queue',false]]);
+  }
+});

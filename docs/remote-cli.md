@@ -170,7 +170,9 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 面板主人可用 `GET /api/sessions/:id/model-state` 查询会话模型。传 `view=control` 只确认执行方式和上次的模型选择，传 `view=request` 只查最近调用记录。省略参数会同时返回两者。`mode=unknown` 表示本次无法确认，不能据此判断会话由面板控制。
 
-`chat active` 返回本机管理或执行的运行中会话 ID，执行节点使用引擎已确认的会话 ID。面板主人可在 `GET /api/chat/status` 加上 `?cluster=1` 获取集群去重后的 `running` 和各节点的 `sources`。节点的 `requests` 仅表示代理请求，`unavailable` 表示本次未取得状态。网页运行时，发送箭头补充当前任务，标有「排队」时会等当前回复结束。支持中断的托管会话可用 Ctrl+Enter 打断当前回复并发送。
+`chat active` 返回本机管理或执行的运行中会话 ID，执行节点使用引擎已确认的会话 ID。面板主人可在 `GET /api/chat/status` 加上 `?cluster=1` 获取集群去重后的 `running` 和各节点的 `sources`。节点的 `requests` 仅表示代理请求，`unavailable` 表示本次未取得状态。网页中，托管 Codex 正在回复时，按 Enter 或点击发送会中断当前轮，沿用原线程处理新消息。触屏回车仍换行。Claude Code 默认插入补充消息，支持中断的托管会话也可以用 Ctrl+Enter。原生 Codex 终端和只支持排队的引擎仍显示「排队」。
+
+远程调用用 `chat send SESSION_ID --job-id JOB_ID --message-id MESSAGE_ID --mode steer --prompt ...` 打断当前托管回复，显式指定 `--mode queue` 可等待当前回复完成。网页断线时通过 `chat start` 接续，只有 `joinRunning:true` 且 `jobId` 与当前托管 Codex 任务一致时，`mode:steer` 才会中断它。未指定任务时沿用原接续策略，代次冲突时拒绝投递。请勿用停止整个任务再重发的方式模拟中断。
 
 `jobs input` 和 `chat send` 向运行中的远端任务补充消息时会等待投递回执。`jobs show` 查看整个任务；同一任务还有待执行消息时，前一条完成不代表任务结束。查指定轮次用 `jobs result` 并传 `messageId`。`jobs stop` 和 `chat stop` 停止已运行的远端会话时等待执行机关闭回执，发送停止信号本身不算成功。超时或断线时先核对原任务，恢复连接后按原目标重试停止，不要重新投递输入。
 

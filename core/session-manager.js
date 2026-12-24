@@ -404,7 +404,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   }
 
   // An open tab can lose the event stream while the underlying CLI is still busy.
-  // Only explicit web follow-ups can join it. Never restart or steer on a stale view.
+  // An interrupting web follow-up must identify the exact managed job.
   async function joinRunning(input) {
     const id = input.sessionId, run = current(id);
     if (!live(run) || run.id !== id || run.stopped || run.stopping || run.closing || !busy(id)) return null;
@@ -419,7 +419,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     if (input.effort !== undefined && input.effort !== meta.effort && (input.effort || input.jobId)) {
       await setEffort(id, { jobId:meta.jobId, effort:input.effort });
     }
-    const mode = !meta.nativeAttached && registry.get(run.engine)?.capabilities.liveInput ? 'insert' : 'queue';
+    const capabilities = registry.get(run.engine)?.capabilities;
+    const interrupt = input.mode === 'steer' && input.jobId && input.jobId === meta.jobId &&
+      run.engine === 'codex' && capabilities?.steer === 'restart' && !meta.nativeAttached;
+    const mode = interrupt ? 'steer' : !meta.nativeAttached && capabilities?.liveInput ? 'insert' : 'queue';
     await send(id, { ...input, mode, jobId:meta.jobId }, true);
     return run;
   }

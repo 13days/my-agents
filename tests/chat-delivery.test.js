@@ -288,3 +288,54 @@ test('Claude replay never assigns orphan output across user boundaries or failed
   b.ctx.associateClaudeFollowUps(packets);
   assert.ok(packets.every(p=>!p.followUpOwner));
 });
+
+test('Codex follow-up steers the existing job once, even when its receipt is lost',async()=>{
+  const b=browser((req,n)=>n===1 ? failed('unknown',503) : accepted());
+  b.v.engine='codex';
+  b.ctx.supportsLiveInput=()=>false;
+  b.ctx.can=(engine,key,value)=>engine==='codex'&&key==='steer'&&value==='restart';
+  const run=following(b);
+  run.turns.set('active',{finished:false});
+  await b.ctx.sendChat(); await run.inputChain;
+  assert.equal(b.writes().length,1);
+  assert.equal(b.writes()[0].body.mode,'steer');
+  assert.equal(b.writes()[0].body.jobId,meta.jobId);
+  assert.equal(b.requests[1].path,'/api/chat/receipt');
+  assert.equal(b.requests[1].query.messageId,mid);
+  assert.equal(b.turns[0].delivery,'accepted');
+});
+
+test('Codex checks terminal ownership after ready and respects explicit queue and queue-only engines',async()=>{
+  for (const kind of ['native','taskNative','queue','other','idle']) {
+    const b=browser(()=>Response.json({messageId:mid}));
+    b.v.engine=kind==='other'?'deepseek':'codex';
+    b.ctx.can=(engine,key,value)=>engine==='codex'&&key==='steer'&&value==='restart';
+    b.ctx.supportsLiveInput=()=>false;
+    const run=following(b);
+    run.turns.set('active',{finished:kind==='idle'});
+    let resolve;
+    run.ready=new Promise(done=>{resolve=done;});
+    await b.ctx.sendChat(kind==='queue'?'queue':'auto');
+    if (kind==='native') run.nativeAttached=true;
+    if (kind==='taskNative') run.taskState={nativeAttached:true};
+    resolve(); await run.inputChain;
+    assert.deepEqual(b.writes().map(req=>req.body.mode),['queue'],kind);
+  }
+});
+
+test('a detached Codex tab only requests steer on a known panel job',async()=>{
+  for (const kind of ['panel','terminal','unknown','unbound']) {
+    const b=browser(()=>reply());
+    b.v.engine='codex';
+    b.ctx.chatModelMode=()=>kind==='unbound'?'panel':kind;
+    b.ctx.chatEffortChoice=()=>'';
+    b.ctx.can=(engine,key,value)=>engine==='codex'&&key==='steer'&&value==='restart';
+    b.ctx.supportsLiveInput=()=>false;
+    b.v.modelState={engine:'codex',sessionId:b.v.sessionId,jobId:kind==='unbound'?undefined:meta.jobId};
+    await b.ctx.sendChat();
+    assert.equal(b.writes().length,1);
+    const body=b.writes()[0].body;
+    assert.equal(body.joinRunning,true);
+    assert.equal(body.mode,kind==='panel'?'steer':undefined,kind);
+  }
+});

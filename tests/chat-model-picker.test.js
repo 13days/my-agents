@@ -107,6 +107,26 @@ test('Enter inserts a Claude follow-up (including attached native terminals) and
   assert.deepEqual(modes, [['Keep my message', 'insert'], ['right now', 'steer'], ['original terminal', 'insert']]);
 });
 
+test('Codex desktop Enter and the submit button interrupt, while composition and Shift+Enter stay local', async () => {
+  const {ctx,prompt}=fixture(true), run=ctx.chatView.run;
+  ctx.chatView.engine='codex';
+  ctx.can=(engine,key,value)=>engine==='codex' && key==='steer' && value==='restart';
+  const writes=[], form={requestSubmit(){return form.onsubmit({preventDefault(){}});}};
+  ctx.$=id=>id==='#chat-form'?form:prompt;
+  ctx.touchKeyboard=false;
+  ctx.createChatTurn=()=>({id:prompt.value,label:{}});
+  ctx.updateChatSendState=()=>{};
+  ctx.api=async(method,path,input)=>{writes.push([input.prompt,input.mode]);return {messageId:input.messageId};};
+  Object.assign(run,{model:'new-model',inputChain:Promise.resolve(),jobId:'job',metaSeen:true});
+  vm.runInContext(html.slice(html.indexOf('  const submitChat = mode =>'),html.indexOf("  v.attachments ||= [];")),ctx);
+  for(const flags of [{isComposing:true},{keyCode:229},{shiftKey:true}]) prompt.onkeydown({key:'Enter',...flags,preventDefault(){assert.fail('keep newline or IME');}});
+  prompt.onkeydown({key:'Enter',preventDefault(){}});
+  await run.inputChain;
+  prompt.value='via button';
+  await form.requestSubmit(); await run.inputChain;
+  assert.deepEqual(writes,[['Keep my message','steer'],['via button','steer']]);
+});
+
 test('existing conversations only inherit their own model, including an explicit default', () => {
   const { ctx } = fixture(false);
   const a = { engine: 'claude', sessionId: 'a' }, b = { engine: 'claude', sessionId: 'b' };
@@ -225,6 +245,13 @@ test('composer keeps one submit action and distinguishes live input from queued 
   ctx.updateChatSendState(ctx.chatView);
   assert.equal(send.icon, false);
   assert.equal(label.textContent, '排队');
+  ctx.can=(engine,key,value)=>engine==='codex' && key==='steer' && value==='restart';
+  ctx.chatView.run.nativeAttached=false;
+  ctx.updateChatSendState(ctx.chatView);
+  assert.equal(send.icon,true);
+  assert.equal(label.textContent,'');
+  assert.match(send['aria-label'],/中断.*发送/);
+  assert.doesNotMatch(send.title,/Ctrl|排队/);
   ctx.chatView.run = null;
   ctx.updateChatSendState(ctx.chatView);
   assert.equal(send.icon, true);

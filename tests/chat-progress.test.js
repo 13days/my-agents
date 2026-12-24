@@ -12,7 +12,8 @@ async function launch(t) {
   const page = await browser.newPage({locale:'zh-CN',hasTouch:true,isMobile:true,viewport:{width:375,height:812}});
   page.setDefaultTimeout(5000);
   const html = require(root+'/http/panel-themes').loadPanelThemes(path.join(root,'themes')).render(read('index.html'));
-  const engines = ['codex','claude','deepseek'].map(id => ({id,label:id,capabilities:{accounts:true,images:true}}));
+  const engines = ['codex','claude','deepseek'].map(id => ({id,label:id,capabilities:{accounts:true,images:true,
+    ...(id==='codex' && {steer:'restart'})}}));
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const items = [{key:'saved-0',engine:'claude',cwd:'/work/design',machineId:'mac'}];
@@ -773,6 +774,8 @@ test('Codex interaction: a background command opens the matching process and lon
     }
   });
   const work=page.locator('.codex-work'), log=work.locator('.codex-log');
+  // Enqueuing SSE frames does not mean the reader has consumed the full history.
+  await page.waitForFunction(()=>document.querySelectorAll('.codex-log .chat-tool[data-state=done]').length===28,undefined,{timeout:15000});
   await work.locator(':scope > summary').tap();
   assert.equal(await log.count(),1);
   await page.waitForFunction(()=>document.querySelector('.codex-log').scrollTop>0);
@@ -802,5 +805,37 @@ test('Codex interaction: a background command opens the matching process and lon
   await item.waitFor();
   assert.equal(await item.getAttribute('data-key'),'job32');
   assert.match(await item.innerText(),/path32/);
+  assert.deepEqual(errors,[]);
+});
+
+test('mobile: default Codex send interrupts the current reply without stopping the job or queueing', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,send,errors}=await openLiveTurn(t,'codex');
+  const writes=[];
+  await page.route(url=>url.pathname==='/api/chat/saved-0/input',route=>{
+    const body=route.request().postDataJSON(); writes.push(body);
+    return route.fulfill({status:202,json:{ok:true,messageId:body.messageId}});
+  });
+  const submit=page.locator('#chat-send'), prompt=page.locator('#chat-prompt');
+  assert.equal(await submit.getAttribute('aria-label'),'中断当前回复并发送');
+  assert.equal(await submit.innerText(),'');
+  await prompt.fill('新的要求');
+  await prompt.press('Enter');
+  assert.equal(writes.length,0);
+  await submit.tap();
+  await page.waitForFunction(()=>chatView.run.turns.size===2 && !chatView.deliveryRun);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].jobId,'job');
+  assert.equal(writes[0].mode,'steer');
+  const id=writes[0].messageId;
+  await send('input',{id,mode:'steer',prompt:'新的要求'});
+  assert.match(await page.locator('.chat-progress-label').last().textContent(),/中断/);
+  await send('done',{interrupted:true});
+  await send('turn',{id,messageId:id});
+  await send('text',{messageId:id,text:'已按新要求执行'});
+  await send('done',{messageId:id});
+  await page.locator('.chat-activity').waitFor({state:'detached'});
+  assert.match(await page.locator('.assistant').first().textContent(),/已按补充消息继续/);
+  assert.equal(await page.locator('.assistant .chat-message-body').last().textContent(),'已按新要求执行');
+  assert.equal(await submit.getAttribute('aria-label'),'发送');
   assert.deepEqual(errors,[]);
 });
