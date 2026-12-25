@@ -305,3 +305,49 @@ test('orca preview colors match the workspace', () => {
   const colors = Object.fromEntries(Array.from(css.matchAll(/--([\w-]+):\s*(#[\da-f]{6})\b/gi), ([,name,value]) => [name,value]));
   assert.deepEqual(preview, ['bg','surface-library','text','accent'].map(name => colors[name]));
 });
+
+test('Orca assistant Markdown keeps bright headers, compact rows and scrollable wide tables scoped to replies', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const browser=await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1000,height:800}});
+  const md='<h1>执行结果</h1><h2>请求分布</h2><ul><li>运行 <strong>完成</strong></li></ul>'+
+    '<table><thead><tr><th>模型</th><th>请求量</th><th>用途</th></tr></thead>'+
+    '<tbody><tr><td><code>demo-model</code></td><td>1,200</td><td>摘要</td></tr></tbody></table>';
+  await page.setContent('<!doctype html><main id="render" class="wide"><div class="chat-transcript"><article class="chat-message user"><div class="chat-message-body">提问</div></article>'+
+    '<article class="chat-message assistant"><div class="chat-message-body">'+md+'</div><footer>时间</footer></article></div>'+
+    '<table class="usage"><tr><th>报告</th></tr></table></main>');
+  await page.addStyleTag({path:path.join(root,'panel.css')});
+  await page.addStyleTag({path:path.join(root,'themes/orca.css')});
+  const inspect=skin=>page.evaluate(async skin=>{
+    document.documentElement.dataset.skin=skin;
+    // Wait for content-visibility:auto to lay out the message after a skin switch.
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const css=s=>getComputedStyle(document.querySelector(s));
+    const body=css('.assistant .chat-message-body'), th=css('.assistant th');
+    return {ink:body.color,list:css('li').color,header:th.color,weight:Number(th.fontWeight),
+      size:parseFloat(body.fontSize),tableSize:parseFloat(css('td').fontSize),heading:parseFloat(css('h2').fontSize),
+      row:document.querySelector('tbody td').getBoundingClientRect().height,
+      report:css('.usage th').color,user:css('.user .chat-message-body').fontSize,footer:css('footer').color};
+  },skin);
+  const base=await inspect('dark'), night=await inspect('orca');
+  assert.equal(night.list,night.ink);
+  assert.notEqual(night.header,night.report);
+  assert.ok(night.header.match(/\d+/g).every(n=>Number(n)>=245));
+  assert.ok(night.ink.match(/\d+/g).every(n=>Number(n)>=245));
+  assert.ok(night.weight>=600 && night.size>=14 && night.tableSize>=13);
+  assert.ok(night.heading>night.size && night.heading<=night.size*1.25);
+  assert.ok(night.row>=32 && night.row<=38);
+  assert.equal(night.user,base.user);
+  assert.notEqual(night.ink,night.footer);
+  assert.deepEqual(await inspect('dark'),base);
+  await inspect('orca');
+  await page.setViewportSize({width:320,height:740});
+  const widths=await page.evaluate(()=>{
+    document.documentElement.style.fontSize='150%';
+    const table=document.querySelector('.assistant table');
+    table.querySelector('code').textContent='abc123'.repeat(45);
+    table.scrollLeft=100;
+    return [document.documentElement.scrollWidth,innerWidth,table.scrollLeft,getComputedStyle(table).overflowX];
+  });
+  assert.ok(widths[0]<=widths[1]+1 && widths[2]>0 && widths[3]==='auto',widths.join(','));
+});

@@ -34,6 +34,42 @@
   background:var(--hover); border-color:var(--border-strong); color:var(--text);
 }
 
+/* Keep the brighter reading surface local to answers, including expanded replies. */
+[data-skin="orca"] .chat-transcript > .chat-message.assistant { max-width:100%; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body {
+  color:#f8f9fc;
+  font: .875rem/1.6 ui-monospace, Menlo, var(--mono);
+}
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body :is(h1,h2,h3,h4,h5,h6) {
+  color:#fff; font-weight:600; letter-spacing:normal; line-height:1.35;
+  margin:1em 0 .5em; padding:0; border:0;
+}
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body h1 { font-size:1.286em; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body h2 { font-size:1.143em; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body h3 { font-size:1.071em; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body :is(h4,h5,h6) { font-size:1em; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body :is(ul,ol) { margin:.6em 0 .6em 1.5em; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body li { margin:.2em 0; color:inherit; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body hr { margin:1.2em 0; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body blockquote { color:#d9e0eb; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body > :first-child { margin-top:0; }
+
+/* Keep the scroll container on the table, including in narrow split panes. */
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body table {
+  width:fit-content; margin:.9em 0; border-collapse:separate; border-spacing:0;
+  border:1px solid #393e47; border-radius:7px; font-size:.929em;
+}
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body :is(th,td) {
+  font-size:inherit; line-height:1.625; color:inherit;
+  padding:.46em .65em; min-width:6em; overflow-wrap:break-word;
+  border:0; border-inline-end:1px solid #353a43; border-bottom:1px solid #353a43;
+}
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body th {
+  background:#30343c; color:#fff; font-weight:600; word-break:keep-all;
+}
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body tr > :last-child { border-inline-end:0; }
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body tbody tr:last-child > td { border-bottom:0; }
+
 /* Links, inline code chips and fenced code blocks follow Orca's native chat markdown tokens. */
 [data-skin="orca"] #render a {
   color:var(--accent);
@@ -60,6 +96,15 @@
   --syntax-keyword:#cfa0f7; --syntax-string:#98d38d; --syntax-name:#7cb3fa;
   --syntax-literal:#e2c08d; --syntax-note:#8e94a0; --syntax-removed:#ff6568;
 }
+
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body code:not(pre code) {
+  padding:.04em .18em; font-size:.95em; line-height:inherit; color:#eef0f4;
+  -webkit-box-decoration-break:slice; box-decoration-break:slice;
+}
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body td:first-child > code:only-child {
+  display:inline-block; width:max-content; max-width:19em; line-height:1.45; vertical-align:middle;
+}
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body a :is(strong,code) { color:inherit; }
 
 /* Tool traces, activity indicators and stage separators. */
 [data-skin="orca"] .chat-tool-trace > summary { color:var(--muted); }
