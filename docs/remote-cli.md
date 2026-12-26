@@ -352,6 +352,10 @@ my-agents remote accounts claude-check --account-id ACCOUNT_ID
 
 接入成功后，在对话中选择该账号或将它设为首选。原有默认账号和轮换保持不变。`configSource` 标明配置来自 `claude`、`codex` 或 `deepseek`。`sourceLabels` 列出已接入来源，`localEnabled` 表示本机授权。执行机优先用本机登录，也可以直连同一集群里的其他来源。只接入一台时，该机需要保持在线。要撤销本机授权，把 `enabled` 改为 `false`，其他来源仍可用。
 
+Codex 使用「故障切换」且首选为配置代理时，只有已启用且在 `order` 中的备用账号参与接替。自动选模型时按每个账号重新取默认值；手选模型保留原 ID。明确的模型不可用拒绝可换账号，普通 HTTP 400、无效图片、上下文超限或投递结果未知不自动换账号。全局手动或会话固定不跨账号。若原线路不兼容历史，建议在当前会话切回上次成功的账号。
+
+`sessions messages` 可在原用户消息上返回 `failureCode`：`model_unavailable`、`no_available_model`、`provider_rejected`、`invalid_encrypted_content`、`invalid_image`、`context_length_exceeded` 或 `request_too_large`。只作提示；缺失不表示成功。核实终态用原执行机的 `jobs result` 和对应 `--message-id`，不要靠重复提交判断。
+
 ### 对话用量与模型偏好
 
 Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮用量记录（`reported=true`），缺少时取配置模型。不同请求的模型不同时标为 `multiple`。`input` 包含 `cached`，`output` 包含 `reasoning`，总量只加输入和输出。`estimateUsd` 表示按请求长度和 `tier` 估算的美元 API 费用，缺少用量、可用单价或计费信息时可以省略。工作报告默认使用同一套内置价，用户为工作报告单独设置的参考价优先。

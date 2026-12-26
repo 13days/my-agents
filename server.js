@@ -2269,17 +2269,8 @@ async function machineHistoryPage(id, page) {
   if (saved?.engine !== 'deepseek' || !saved.messages?.length) {
     const history = attachToolModels(id, await historyWorker.read('messages', { id, page }, { cache: false }));
     if (!history?.messages || page.inputsOnly || saved?.engine !== 'codex') return history;
-    const {withInputFailures,isPayloadFailure} = require('./core/conversations');
-    let inputs = saved.messages || [];
-    // Older checkpoints did not persist the reason. Recover the last known
-    // rejection from the executor's own journal on initial load only.
-    if (!page.since && page.before === undefined && runStore.find(id)?.state === 'failed') {
-      const events = manager.get(id)?.job.events || [];
-      const last = events.findLast(e=>['input','turn','done','error','stopped'].includes(e.event));
-      if (isPayloadFailure(last?.data?.error) && last.data.messageId) {
-        inputs = inputs.map(m=>m.id === last.data.messageId ? {...m,failureCode:'request_too_large',failedAt:last.data.timestamp} : m);
-      }
-    }
+    const {withInputFailures} = require('./core/conversations');
+    const inputs = await conversations.recoverInputFailures(id,saved.messages || [],runStore);
     return {...history,messages:withInputFailures(history.messages,inputs)};
   }
   return checkpointPage(saved, page);

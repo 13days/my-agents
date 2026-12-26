@@ -223,11 +223,19 @@ function createHarnessProviders(options) {
         if (status < 200 || status >= 300) {
           // A truncated rejection is not proof the turn was rejected. Read
           // to EOF before handing off, and never return an upstream error body.
+          const inspect = engine === 'codex' && endpoint === 'responses' && [400,404].includes(status);
+          const parts = [];
           let bytes = 0;
           for await (const part of response) {
             if ((bytes += part.length) > 1024*1024) return fail(res,422);
+            if (inspect) parts.push(part);
           }
           if (response.complete === false) return fail(res,422);
+          if (inspect) {
+            const rejection = require('../engines/codex/rejection');
+            const code = rejection.classify(Buffer.concat(parts,bytes));
+            if (code || status === 400) return rejection.reject(res,code || 'provider_rejected',status);
+          }
           // The source maps ambiguous upstream failures to 422. A relay
           // 502/503 means it could not deliver the request to that source.
           if ([401,403,429].includes(status) || (!target.local && [502,503].includes(status)) || read && status >= 500) continue;

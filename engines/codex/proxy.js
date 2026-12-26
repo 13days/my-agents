@@ -1,4 +1,5 @@
 const budget = require('./image-budget');
+const rejection = require('./rejection');
 const { WIRE_LIMIT, READ_LIMIT, fitToolHistory, rejectLargeRequest } = require('./payload');
 const { requestUpstream } = require('../../core/upstreams');
 const crypto = require('crypto');
@@ -303,7 +304,11 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
       };
       const switchAccount = async (status, retryAfter) => {
         if (!pooled || !selectedAccount || !relay.resolve || res.headersSent || res.destroyed) return false;
-        relay.rejected?.(selectedAccount, status, retryAfter);
+        // A model-specific rejection excludes this route for this request only.
+        // It is not evidence that other models on that account are unhealthy.
+        if (status === 'model') {
+          if (selectedAccount.mode !== 'failover' || selectedAccount.explicit) return false;
+        } else relay.rejected?.(selectedAccount, status, retryAfter);
         if (selectedAccount.label || selectedAccount.accountId) failedAccounts.add(selectedAccount.label || selectedAccount.accountId.slice(-8));
         if (!excluded.includes(selectedAccount.id)) excluded.push(selectedAccount.id);
         const next = await relay.resolve(route.mode, sessionId, excluded, forcedAccount).catch(onResolveError);
@@ -328,8 +333,17 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
       const attemptInfo = attemptCount++ ? { ...reserveCapture(), sessionId, method: req.method, requestOrder: info.id, routing: { ...info.routing, attempt: attemptCount } } : info;
       let outgoing = body;
       const requested = info.routing.requestedModel;
-      const preference = pooled && turn && requested && (defaultModel === '*' || defaultModel === requested) && (selectedAccount?.preferredModel || await relay.fallbackModel?.(selectedAccount?.accountId));
+      const automatic = pooled && turn && (defaultModel === '*' || (requested && defaultModel === requested));
+      let preference = automatic && selectedAccount?.preferredModel;
+      if (automatic && !preference) {
+        try { preference = await relay.fallbackModel?.(selectedAccount?.accountId); } catch { /* no catalog */ }
+      }
       if (res.destroyed) return;
+      if (managed && automatic && !requested.trim() && !preference) {
+        if (await switchAccount('model')) return send();
+        if (!res.destroyed) return rejection.reject(res,'no_available_model');
+        return;
+      }
       attemptInfo.routing.actualModel = preference || requested;
       // Each retry starts with the original CLI payload, never the previous account's settings.
       const effort = managed ? resolveEffort(override, startup, selectedAccount?.preferredEffort, relay.fallbackEffort?.()) : undefined;
@@ -361,7 +375,10 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
         const code = response.statusCode;
         const egressFailure = !!egressId && code === 502;
         const oversized = (managed || compact) && code === 413;
-        const buffered = oversized || egressFailure || (pooled && !!selectedAccount && retryableStatus(code) && !!relay.resolve);
+        const checkModel = managed && !trace && selectedAccount?.mode === 'failover' &&
+          !selectedAccount.explicit && (code === 400 || code === 404) &&
+          (!response.headers['content-encoding'] || response.headers['content-encoding'] === 'identity');
+        const buffered = checkModel || oversized || egressFailure || (pooled && !!selectedAccount && retryableStatus(code) && !!relay.resolve);
         const stream = String(response.headers['content-type'] || '').includes('event-stream');
         // Some subscription endpoints omit the SSE content type. Only valid
         // Responses data frames can advance the turn, never HTTP headers.
@@ -406,6 +423,7 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
             fallback.failed.delete(egressId);
             fallback.preferred = egressId;
           }
+          const rejectionBody = checkModel && !captureTruncated ? Buffer.concat(captured, capturedBytes) : null;
           finishCapture(false);
           if (!buffered || res.destroyed) return;
           if (oversized) {
@@ -424,6 +442,15 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
               }
             }
             return rejectLargeRequest(res, true);
+          }
+          if (checkModel) {
+            const reason = rejectionBody && rejection.classify(rejectionBody);
+            if (reason === 'model_unavailable' && await switchAccount('model')) return send();
+            if (res.destroyed) return;
+            if (reason) return rejection.reject(res, reason, code);
+            if (!rejectionBody) return rejection.reject(res, 'provider_rejected');
+            res.writeHead(code, {'content-type':response.headers['content-type'] || 'application/json'});
+            return res.end(rejectionBody);
           }
           if (egressFailure && await useEgress()) return send();
           if (await switchAccount(code, response.headers['retry-after'])) return send();

@@ -206,6 +206,9 @@ const ERROR_HINTS = [
 ];
 function explainCodexError(error) {
   if (!error) return error;
+  const { hints, failureCode } = require('./rejection');
+  const code = failureCode(error);
+  if (code) return hints[code];
   // Codex returns the complete HTTP 400 envelope in turn.failed.
   if (typeof error === 'string' && error.includes('request_too_large')) {
     try {

@@ -7477,11 +7477,22 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
       body.innerHTML = messageLinks(text.slice(timing.handoffLength + 1)).replace(/\n/g, '<br>');
       body.prepend(details);
     }
-    if (role === 'user' && timing.failureCode === 'request_too_large') {
-      const notice = document.createElement('small');
-      notice.className = 'chat-warning';
-      notice.textContent = rt('请求过大，本轮失败。请压缩上下文或减少图片后重试。','Request too large. Compact the conversation or reduce the images and retry.','リクエストが大きすぎます。履歴を圧縮するか画像を減らして再試行してください。');
-      body.append(notice);
+    if (role === 'user' && timing.failureCode) {
+      const reasons = {
+        request_too_large:['请求过大，本轮失败。请压缩上下文或减少图片后重试。','Request too large. Compact the conversation or reduce the images and retry.','リクエストが大きすぎます。履歴を圧縮するか画像を減らして再試行してください。'],
+        model_unavailable:['本轮模型不可用，请切换账号或模型。','Model unavailable. Switch account or model.','モデルを利用できません。アカウントまたはモデルを変更してください。'],
+        no_available_model:['未找到可用模型，请检查账号和默认模型。','No model available. Check the account and default model.','利用可能なモデルがありません。アカウントと既定モデルを確認してください。'],
+        provider_rejected:['代理拒绝了请求（HTTP 400），请检查输入或切回之前的账号。','Request rejected (HTTP 400). Check the input or switch back to the previous account.','リクエストが拒否されました（HTTP 400）。入力を確認するか以前のアカウントに戻してください。'],
+        context_length_exceeded:['上下文超过模型限制，请压缩对话。','Context limit exceeded. Compact the conversation.','コンテキスト上限を超えました。会話を圧縮してください。'],
+        invalid_image:['图片输入被拒绝，请检查格式和大小。','Image rejected. Check format and size.','画像の形式とサイズを確認してください。'],
+        invalid_encrypted_content:['当前线路无法使用这段历史，请切回之前的账号。','History incompatible. Switch back to the previous account.','履歴に互換性がありません。以前のアカウントに戻してください。'],
+      };
+      if (Object.hasOwn(reasons,timing.failureCode)) {
+        const notice = document.createElement('small');
+        notice.className = 'chat-warning';
+        notice.textContent = rt(...reasons[timing.failureCode]);
+        body.append(notice);
+      }
     }
     if (history && role === 'assistant') globalThis.ChatInsights?.replyTasks(body,timing,chatView,rt);
   };

@@ -144,6 +144,45 @@ test('late tool evidence does not reopen a completed checkpoint',t=>{
   store.flush();
 });
 
+test('Codex proxy failures survive reload by turn, not by repeated prompt, without storing upstream details', t=>{
+  const {store,dir}=fixture(t), id='codex-saved';
+  const {withInputFailures}=require('../core/conversations');
+  const {explainCodexError}=require('../engines/codex/runner');
+  const at=n=>new Date(n*1000).toISOString();
+  store.put(id,{engine:'codex'});
+  for(const [i,code] of ['model_unavailable','no_available_model','provider_rejected','context_length_exceeded','invalid_image','invalid_encrypted_content',null].entries()) {
+    const messageId=`turn-${i}`;
+    store.record(id,'input',{id:messageId,prompt:'continue',timestamp:at(i*10)});
+    const raw=JSON.stringify({error:{code,message:'sensitive-error'}});
+    const error=code && explainCodexError(raw);
+    if(code)assert.doesNotMatch(error,/sensitive-error|[{}]/);
+    store.record(id,'done',{messageId,timestamp:at(i*10+6),isError:!!code,error});
+  }
+  const saved=createConversations({dir}).get(id);
+  assert.doesNotMatch(JSON.stringify(saved),/sensitive-error/);
+  const messages=Array.from({length:7},(_,i)=>({role:'user',text:'continue',timestamp:at(i*10+1)}));
+  assert.deepEqual(withInputFailures(messages,saved.messages).map(m=>m.failureCode),
+    ['model_unavailable','no_available_model','provider_rejected','context_length_exceeded','invalid_image','invalid_encrypted_content',undefined]);
+  assert.equal(withInputFailures([{...messages[0],messageId:'different'}],saved.messages)[0].failureCode,undefined);
+});
+
+test('older Codex failures are recovered per delivery from closed jobs, not the latest successful reply', async t=>{
+  const {store,dir}=fixture(t), id='prior-thread';
+  const at=n=>new Date(n*1000).toISOString();
+  const messages=['first','second','third','unknown'].map((key,i)=>({role:'user',text:'continue',id:key,timestamp:at(i*10)}));
+  store.put(id,{engine:'codex',messages});
+  const job={id:'legacy-run',sessionId:id,engine:'codex',state:'completed',messageIds:messages.map(m=>m.id),uncertainIds:['unknown']};
+  const run=path.join(dir,'runs',job.id);fs.mkdirSync(run,{recursive:true});
+  const rows=messages.map((m,i)=>JSON.stringify({event:'done',data:{messageId:m.id,timestamp:at(i*10+5),
+    ...(i===2?{}:{isError:true,error:'{"error":{"message":"配置的代理不可用（HTTP 400）"}}'})}}));
+  fs.writeFileSync(path.join(run,'events.jsonl'),'x'.repeat(600000)+'\n'+rows.join('\n')+'\n');
+  const projected=await store.recoverInputFailures(id,messages,{byDelivery:()=>job});
+  assert.deepEqual(projected.map(m=>m.failureCode),['provider_rejected','provider_rejected',undefined,undefined]);
+  assert.ok(!store.get(id).messages.some(m=>m.failureCode));
+  const other=await store.recoverInputFailures(id,messages,{byDelivery:()=>({...job,sessionId:'unrelated'})});
+  assert.ok(!other.some(m=>m.failureCode));
+});
+
 test('payload failure remains attached to the right input across native reloads', t=>{
   const {store,dir}=fixture(t);
   const id='codex-test';

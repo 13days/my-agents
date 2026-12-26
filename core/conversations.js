@@ -68,10 +68,14 @@ function createConversations({ dir, publish = () => {} }) {
     if (input && ['turn','text','done'].includes(event) && input.delivery === 'pending') input.delivery = 'delivered';
     if (input && (data.notStarted || data.notDelivered || data.interrupted)) input.delivery = 'interrupted';
     const outcome = event === 'done' ? turnOutcome(data) : null;
-    if (input && row.engine === 'codex' && (event === 'error' || outcome?.state === 'failed') &&
-        isPayloadFailure(data.error)) {
-      input.failureCode = 'request_too_large';
-      input.failedAt = data.timestamp;
+    if (input && row.engine === 'codex' && event === 'turn') input.turnStartedAt = data.timestamp;
+    if (input && row.engine === 'codex' && data.messageId && (event === 'error' || outcome?.state === 'failed') &&
+        !data.notStarted && !data.notDelivered && !data.interrupted && data.delivery !== 'unknown') {
+      const code = codexFailureCode(data.error);
+      if (code) {
+        input.failureCode = code;
+        input.failedAt = data.timestamp;
+      }
     }
     if (input && outcome?.state === 'completed') {
       delete input.failureCode;
@@ -115,7 +119,27 @@ function createConversations({ dir, publish = () => {} }) {
     }
     if (['done','error','stopped'].includes(event)) flush();
   }
-  return { get, put, merge, read, record, flush };
+  // Older checkpoints predate failureCode. Inspect only the bounded tail of
+  // closed local jobs, never raw inputs or a different generation's journal.
+  async function recoverInputFailures(id, messages, runs) {
+    const jobs = new Map();
+    const result = messages.slice();
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role !== 'user' || !m.id || m.failureCode || m.turnStartedAt) continue;
+      const job = runs.byDelivery(m.id);
+      if (job?.sessionId !== id || job.engine !== 'codex' || !['completed','failed'].includes(job.state) ||
+          !job.messageIds?.includes(m.id) || job.uncertainIds?.includes(m.id) || !/^[\w-]{8,100}$/.test(job.id)) continue;
+      if (!jobs.has(job.id) && jobs.size < 4) {
+        const file = path.join(dir,'runs',job.id,'events.jsonl');
+        jobs.set(job.id, await readFailureTail(file).catch(() => null));
+      }
+      const failure = jobs.get(job.id)?.get(m.id);
+      if (failure) result[i] = {...m, ...failure};
+    }
+    return result;
+  }
+  return { get, put, merge, read, record, flush, recoverInputFailures };
 }
 // Bound catch-up traffic even when the coordinator is an older panel that
 // rewrites its entire checkpoint file for each record. Live puts stay separate.
@@ -142,23 +166,63 @@ function createCheckpointMirror({ self, read, target }) {
     } finally { running = false; }
   };
 }
+async function readFailureTail(file) {
+  const handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    const {size} = await handle.stat();
+    const buffer = Buffer.alloc(Math.min(size,512 * 1024));
+    const start = size - buffer.length;
+    const {bytesRead} = await handle.read(buffer,0,buffer.length,start);
+    if (bytesRead !== buffer.length) return;
+    const lines = buffer.toString('utf8').split('\n');
+    if (start) lines.shift();
+    const failures = new Map(), starts = new Map();
+    for (const line of lines) {
+      if (!/"event":"(?:turn|error|done|stopped)"/.test(line)) continue;
+      let row;
+      try { row = JSON.parse(line); } catch { continue; }
+      const {event,data} = row || {};
+      if (event === 'turn') { if (data?.id) starts.set(data.id,data.timestamp); continue; }
+      const id = data?.messageId;
+      if (!id || !['done','error','stopped'].includes(event)) continue;
+      const failed = event === 'error' || (event === 'done' && turnOutcome(data).state === 'failed');
+      const failureCode = failed && !data.interrupted && !data.notStarted && !data.notDelivered && data.delivery !== 'unknown' && codexFailureCode(data.error);
+      if (failureCode) failures.set(id,{failureCode,failedAt:data.timestamp,turnStartedAt:starts.get(id)});
+      else failures.delete(id);
+    }
+    return failures;
+  } finally { await handle.close(); }
+}
 function isPayloadFailure(error) {
   return /\b413 Payload Too Large\b|\brequest_too_large\b|请求超过代理大小限制|上游拒绝了过大的请求/i.test(error || '');
+}
+
+const rejection = require('../engines/codex/rejection');
+function codexFailureCode(error) {
+  return isPayloadFailure(error) ? 'request_too_large' : rejection.failureCode(error);
 }
 
 // Native Codex records task_complete even for rejected requests. Never add
 // synthetic assistant messages or modify transcript offsets / fork digests.
 function withInputFailures(messages, checkpoint = []) {
-  const result = messages.slice();
+  const result = messages.slice(), matches = new Map();
   for (const input of checkpoint) {
-    if (input.role !== 'user' || input.failureCode !== 'request_too_large') continue;
-    const start = Date.parse(input.timestamp), end = Date.parse(input.failedAt);
-    const hits = messages.filter(m => m.role === 'user' && (m.id ? m.id === input.id :
-      Date.parse(m.timestamp) >= start && Date.parse(m.timestamp) <= end &&
-      (input.text ? String(m.text || '').trim().endsWith(input.text.trim()) : m.images?.length)));
+    if (input.role !== 'user' || !input.id || !(input.failureCode === 'request_too_large' || Object.hasOwn(rejection.hints,input.failureCode))) continue;
+    const start = Date.parse(input.turnStartedAt || input.timestamp), end = Date.parse(input.failedAt);
+    const hits = messages.filter(m => {
+      if (m.role !== 'user') return false;
+      const id = m.messageId || m.id;
+      if (id) return id === input.id;
+      const time = Date.parse(m.timestamp);
+      if (!(start <= time && time <= end) || input.truncated) return false;
+      const text = String(m.text || '').trim(), prompt = String(input.text || '').trim();
+      return prompt ? text === prompt || text.endsWith('\n' + prompt) : !text && !!m.images?.length;
+    });
     if (hits.length !== 1) continue;
-    result[messages.indexOf(hits[0])] = {...hits[0], failureCode:input.failureCode};
+    const i = messages.indexOf(hits[0]);
+    matches.set(i, matches.has(i) ? null : input.failureCode);
   }
+  for (const [i,failureCode] of matches) if (failureCode) result[i] = {...messages[i], failureCode};
   return result;
 }
-module.exports={createConversations,createCheckpointMirror,withInputFailures,isPayloadFailure};
+module.exports={createConversations,createCheckpointMirror,withInputFailures,isPayloadFailure,codexFailureCode};

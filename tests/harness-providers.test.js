@@ -29,7 +29,7 @@ async function node(t, id) {
     }
     if (state.status !== 200) {
       res.writeHead(state.status, {location: '/untrusted', 'set-cookie':'secret=private'});
-      return res.end('sensitive-error');
+      return res.end(state.body ?? 'sensitive-error');
     }
     if (req.method === 'GET') return res.end(JSON.stringify({ data: [{ id:'alpha' }, { id:'beta' }] }));
     if (body.stream) {
@@ -275,6 +275,70 @@ test('temporary source proof expires, cannot switch engines and cannot survive r
   await pool.configureHarness('codex',id,{enabled:true});
   assert.equal((await call(second)).status,401);
   assert.equal((await call(grant())).status,200);
+});
+
+test('explicitly ordered Codex backups remain selectable after the preferred Harness is rejected',async t=>{
+  const n=await node(t,'local'); n.configure(); n.login('origin');
+  n.pool.importCodex({OPENAI_API_KEY:'backup'});
+  const backup=n.pool.codexRoute('chatgpt').accountId, id=await enable(n);
+  n.pool.setRouting({mode:'failover',selected:id,order:[id,backup]});
+  const first=n.pool.codexRoute('chatgpt','thread'); assert.equal(first.accountId,id);
+  assert.equal(n.pool.codexRoute('chatgpt','thread',[first.id])?.accountId,backup);
+  n.pool.pinCodex('fixed',id); assert.equal(n.pool.codexRoute('chatgpt','fixed',[first.id]),null);
+  n.pool.setRouting({mode:'manual',selected:id}); assert.equal(n.pool.codexRoute('chatgpt','thread',[first.id]),null);
+});
+
+test('Codex recovers from a complete model rejection, but never replays invalid input or a fixed route', async t => {
+  const {createCodexProxy} = require('../engines/codex/proxy');
+  const n = await node(t,'local'); n.configure(); n.login('origin');
+  const calls = [];
+  const backup = await listen(t,async (req,res)=>{
+    const chunks=[]; for await(const chunk of req) chunks.push(chunk);
+    calls.push(JSON.parse(Buffer.concat(chunks))); res.end('{"object":"response"}');
+  });
+  n.pool.importCodex({OPENAI_API_KEY:'backup',base_url:backup});
+  const second=n.pool.codexRoute('chatgpt').accountId, first=await enable(n);
+  n.pool.setRouting({mode:'failover',selected:first,order:[first,second]});
+  const proxy=createCodexProxy({relay:{token:'test',resolve:n.pool.resolveCodex, fallbackModel:async ()=>'alternate'}});
+  const endpoint=await listen(t,proxy.handle);
+  const send=(id,auto=true)=>post({upstream:endpoint+'/backend-api/codex',headers:{authorization:'Bearer test','session-id':id,
+    ...(auto && {'x-my-agents-default-model':'beta'})}},{model:'beta',input:'one'});
+  n.state.status=400;
+  for(const code of ['context_length_exceeded','invalid_request_error','invalid_image']) {
+    n.state.body=JSON.stringify({error:{code,message:'sensitive-error: unsupported parameter for model'}});
+    const response=await send('thread'); assert.equal(response.status,400);
+    const text=await response.text(); assert.doesNotMatch(text,/sensitive-error/);
+    if(code==='context_length_exceeded')assert.match(text,/context_length_exceeded/);
+    assert.equal(calls.length,0);
+  }
+  n.state.body=JSON.stringify({error:{code:'model_not_found',message:'sensitive-error'}});
+  n.pool.pinCodex('fixed',first);
+  const fixed=await send('fixed');assert.equal(fixed.status,400);assert.doesNotMatch(await fixed.text(),/sensitive-error/);
+  assert.equal(calls.length,0);
+  assert.equal((await send('thread')).status,200);
+  assert.equal((await send('explicit-model',false)).status,200);
+  assert.deepEqual(calls,[{model:'alternate',input:'one'},{model:'beta',input:'one'}]);
+});
+
+test('Codex route without a model uses account defaults and never delivers an empty model', async t => {
+  const {createCodexProxy}=require('../engines/codex/proxy');
+  const received=[];
+  const upstream=await listen(t,async(req,res)=>{
+    const chunks=[]; for await(const chunk of req)chunks.push(chunk);
+    received.push([req.url, JSON.parse(Buffer.concat(chunks)).model]);res.end('{}');
+  });
+  const routes=['first','second'].map(id=>({id,accountId:id,mode:'failover',upstream:upstream+'/'+id,headers:{}}));
+  let available=true;
+  const proxy=createCodexProxy({relay:{token:'test',resolve:async (mode,sid,excluded)=>routes.find(r=>!excluded.includes(r.id)),
+    fallbackModel:async id=>{ if(id==='first')throw Error('catalog unavailable');return available?'default-b':''; }}});
+  const url=await listen(t,proxy.handle);
+  const send=()=>post({upstream:url+'/backend-api/codex',headers:{authorization:'Bearer test','session-id':'thread','x-my-agents-default-model':'*'}},{input:'one'});
+  assert.equal((await send()).status,200);
+  assert.deepEqual(received,[['/second/responses','default-b']]);
+  available=false;
+  const result=await send(); assert.equal(result.status,400);
+  assert.equal((await result.json()).error.code,'no_available_model');
+  assert.equal(received.length,1);
 });
 
 test('existing default accounts do not rotate into an activated proxy, and pins never fall through after disconnect',async t=>{

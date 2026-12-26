@@ -1424,6 +1424,25 @@ test('Claude: completed replies show a single footer with usage, timing and acti
   assert.deepEqual(errors,[]);
 });
 
+test('mobile: Codex model failure survives repaint without changing the next input or partial answer', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const {page,errors}=await launch(t);
+  await page.setViewportSize({width:320,height:780});
+  await page.evaluate(()=>{
+    chatView.engine='codex';chatView.sessionId='saved-0';
+    chatView.messages=[{role:'user',text:'continue',failureCode:'model_unavailable'},
+      {role:'assistant',text:'partial'}, {role:'user',text:'continue',failureCode:'no_available_model'},
+      {role:'user',text:'continue'}];
+    renderChat();renderChat();
+  });
+  const notices=page.locator('.chat-message.user .chat-warning');
+  assert.equal(await notices.count(),2);
+  assert.match(await notices.first().textContent(),/模型|model/i);
+  assert.equal(await page.locator('.chat-message.user').last().locator('.chat-warning').count(),0);
+  assert.equal(await page.locator('.chat-message.assistant').count(),1);
+  assert.match(await page.locator('.chat-message.assistant').textContent(),/partial/);
+  assert.deepEqual(errors,[]);
+});
+
 test('Codex payload notice survives a history repaint without becoming assistant content', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
   const {page,errors}=await launch(t);
   await page.evaluate(()=>{

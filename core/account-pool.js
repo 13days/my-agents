@@ -224,7 +224,10 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     let candidates = codexEntries(mode, !subscriptionOnly).map(entry => routeFor(entry, mode)).filter(route => route.headers && !excluded.includes(route.id) && (explicit || config.mode === 'manual' || (vault.preference('codex-health:' + route.accountId)?.cooldownUntil || 0) <= now()));
     if (explicit) candidates = candidates.filter(route => route.accountId === explicit).map(route => ({ ...route, explicit: true }));
     else if (!subscriptionOnly && config.mode !== 'round-robin' && isHarness(config.selected)) {
-      candidates = candidates.filter(row => row.accountId === config.selected);
+      // A discovered provider is opt-in, not a reason to discard the user's
+      // explicitly ordered backups. Never expand a pin or an implicit pool.
+      candidates = candidates.filter(row => row.accountId === config.selected ||
+        (config.mode === 'failover' && config.order.includes(row.accountId)));
     } else candidates = candidates.filter(row => !row.harness);
     if (!candidates.length) return null;
     if (explicit) return candidates[0];
