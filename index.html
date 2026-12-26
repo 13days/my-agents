@@ -4860,7 +4860,7 @@ function routeGlobalLabel() {
   const r = chatView?.engine === 'codex' && routeInfo ? { ...routeInfo, ...(routeInfo.codexRouting || {}) } : routeInfo; if (!r) return rt('全局路由', 'Global route', '全体のルーティング');
   const m = ROUTE_MODES[r.mode] || [r.mode, r.mode];
   const sel = r.mode === 'manual' && r.accounts.find(a => a.id === r.selected);
-  return `${rt('跟随全局', 'Follow global', '全体の設定に従う')} · ${rt(...m)}${sel ? ' · ' + sel.name : ''}`;
+  return `${rt('跟随全局', 'Follow global', '全体の設定に従う')} · ${rt(...m)}${sel ? ' · ' + routeAccountLabel(sel) : ''}`;
 }
 function routeOf(id) {
   const r = routeInfo; if (!r || !id) return null;
@@ -4876,9 +4876,16 @@ function chatRouteChoice(v) {
   if (!v.sessionId || v.switchMachine && v.handoffAccount !== undefined) return (v.switchMachine ? v.handoffAccount : v.accountId) || '';
   return routeInfo?.routes?.[v.sessionId.toLowerCase()] || '';
 }
+function routeAccountLabel(account) {
+  const name = account.email || account.routeName || account.name;
+  const via = account.harness ? account.sourceLabels : account.via;
+  if (!via?.length) return name;
+  const machines = via.join(rt('、', ', ', '、'));
+  return name + ' · ' + rt('经 ' + machines, 'via ' + machines, machines + ' 経由');
+}
 function routeOptions(current) {
   const r = routeInfo, opts = [`<option value="">${esc(routeGlobalLabel())}</option>`];
-  for (const a of (r ? r.accounts : []).filter(a => (!a.engine || a.engine === (chatView?.engine === 'deepseek' ? 'claude' : chatView?.engine || 'claude')) && (a.enabled || a.id === current))) opts.push(`<option value="${esc(a.id)}"${a.id === current ? ' selected' : ''}${a.enabled ? '' : ' disabled'}>📌 ${esc(a.email || a.name)}</option>`);
+  for (const a of (r ? r.accounts : []).filter(a => (!a.engine || a.engine === (chatView?.engine === 'deepseek' ? 'claude' : chatView?.engine || 'claude')) && (a.enabled || a.id === current))) opts.push(`<option value="${esc(a.id)}"${a.id === current ? ' selected' : ''}${a.enabled ? '' : ' disabled'}>${esc(routeAccountLabel(a))}</option>`);
   return opts.join('');
 }
 function paintSessionActivity(el) {
@@ -7469,6 +7476,12 @@ function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engi
       details.append(title, text.slice(0, timing.handoffLength));
       body.innerHTML = messageLinks(text.slice(timing.handoffLength + 1)).replace(/\n/g, '<br>');
       body.prepend(details);
+    }
+    if (role === 'user' && timing.failureCode === 'request_too_large') {
+      const notice = document.createElement('small');
+      notice.className = 'chat-warning';
+      notice.textContent = rt('请求过大，本轮失败。请压缩上下文或减少图片后重试。','Request too large. Compact the conversation or reduce the images and retry.','リクエストが大きすぎます。履歴を圧縮するか画像を減らして再試行してください。');
+      body.append(notice);
     }
     if (history && role === 'assistant') globalThis.ChatInsights?.replyTasks(body,timing,chatView,rt);
   };

@@ -269,7 +269,7 @@ group('accounts', [
 ]);
 group('proxy', [
   ['status','GET','proxy','账号代理状态'], ['save','PUT','proxy','保存代理设置','mode, accounts, selected?'],
-  ['sessions','GET','proxy/sessions','会话的首选账号和实际模型请求使用的账号'], ['pin','PUT','proxy/sessions/:id','设置会话首选账号，Claude 兼容代理从下一次模型请求生效','engine, accountId'],
+  ['sessions','GET','proxy/sessions','会话首选账号、代理依赖的机器和实际请求账号'], ['pin','PUT','proxy/sessions/:id','设置会话首选账号，Claude 兼容代理从下一次模型请求生效','engine, accountId'],
   ['models','GET','proxy/models','读取可用模型、账号首选和引擎默认推理强度','?engine, accountId, sessionId, refresh'],
   ['account-model','PUT','proxy/account-model','设置账号首选模型或推理强度。至少传一项，空字符串清除对应项','engine, accountId, model?, effort? (low|medium|high|xhigh)'],
   ['defaults','GET','proxy/default-models','各引擎默认模型和推理强度'],

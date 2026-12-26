@@ -1878,7 +1878,9 @@ async function setClaudeSessionRouteCluster(sessionId, accountId, { interrupt = 
 }
 function combinedAccountSessions() {
   const claude = accountRouter.sessions(), codex = accountPool.codexStatus();
-  return { ...claude, codexRouting: { mode: codex.mode, selected: codex.selected, pins: codex.manualRoutes, lastAccounts: codex.routes }, accounts: [...claude.accounts.map(a => ({ ...a, engine: 'claude' })), ...codex.accounts.map(a => ({ ...a, engine: 'codex' }))], routes: { ...claude.routes, ...codex.manualRoutes }, items: [...claude.items, ...codexProxy.sessions(), ...subscriptionProxy.sessions(), ...codexBridge.sessions()] };
+  const labels = new Map(accountPool.claudeStatus().accounts.map(({id,routeName,via,harness,sourceLabels}) =>
+    [id,{routeName,via,harness,sourceLabels}]));
+  return { ...claude, codexRouting: { mode: codex.mode, selected: codex.selected, pins: codex.manualRoutes, lastAccounts: codex.routes }, accounts: [...claude.accounts.map(a => ({ ...a, ...labels.get(a.id), engine: 'claude' })), ...codex.accounts.map(a => ({ ...a, engine: 'codex' }))], routes: { ...claude.routes, ...codex.manualRoutes }, items: [...claude.items, ...codexProxy.sessions(), ...subscriptionProxy.sessions(), ...codexBridge.sessions()] };
 }
 const codexModelCatalog = require('./core/model-catalog').createModelCatalog({ load: async accountId => (await checkCodexPool(accountId)).catalog });
 function codexModelAccount({accountId, sessionId} = {}) {
@@ -2264,7 +2266,22 @@ async function machineHistoryPage(id, page) {
   const native = await readHarnessHistory(id, page);
   if (native) return native.unchanged ? native : attachToolModels(id, pageSessionMessages(native, page));
   const saved = conversations.get(id);
-  if (saved?.engine !== 'deepseek' || !saved.messages?.length) return attachToolModels(id, await historyWorker.read('messages', { id, page }, { cache: false }));
+  if (saved?.engine !== 'deepseek' || !saved.messages?.length) {
+    const history = attachToolModels(id, await historyWorker.read('messages', { id, page }, { cache: false }));
+    if (!history?.messages || page.inputsOnly || saved?.engine !== 'codex') return history;
+    const {withInputFailures,isPayloadFailure} = require('./core/conversations');
+    let inputs = saved.messages || [];
+    // Older checkpoints did not persist the reason. Recover the last known
+    // rejection from the executor's own journal on initial load only.
+    if (!page.since && page.before === undefined && runStore.find(id)?.state === 'failed') {
+      const events = manager.get(id)?.job.events || [];
+      const last = events.findLast(e=>['input','turn','done','error','stopped'].includes(e.event));
+      if (isPayloadFailure(last?.data?.error) && last.data.messageId) {
+        inputs = inputs.map(m=>m.id === last.data.messageId ? {...m,failureCode:'request_too_large',failedAt:last.data.timestamp} : m);
+      }
+    }
+    return {...history,messages:withInputFailures(history.messages,inputs)};
+  }
   return checkpointPage(saved, page);
 }
 function checkpointPage(saved, page) {

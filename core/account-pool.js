@@ -20,17 +20,19 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     await harness.configure(engine, id, input);
     install();
   }
-  function observe() {
+  function localProxies() {
     // Only the origin can attest that a loopback account is its built-in bridge.
     // Never infer this from a display name, port or URL alone.
-    const local = accounts.exportAccounts().map(account => {
+    return accounts.exportAccounts().map(account => {
       if (!subscriptionBridge?.token || account.token !== subscriptionBridge.token || account.authType !== 'bearer') return account;
       const url = new URL(account.url);
       if (url.protocol !== 'http:' || !['127.0.0.1','localhost','[::1]'].includes(url.hostname) ||
           url.port !== String(subscriptionBridge.port) || url.pathname.replace(/\/$/, '') !== '/codex-subscription' || url.search || url.hash) return account;
       return { ...account, panelSubscription: true };
     });
-    vault.observe({ label: identity().label, claude: local, codex: codex.read() });
+  }
+  function observe() {
+    vault.observe({ label: identity().label, claude: localProxies(), codex: codex.read() });
     for(const auth of claude.readAll?.() || [claude.read()])if(auth)vault.importClaude(auth);
     for(const auth of codex.readAll?.() || [])if(auth)vault.importCodex(auth);
   }
@@ -46,6 +48,7 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
       const bridge = !localBridge && loopback(account.url), live = sources.get(source.id);
       return {
         ...account, id: `cluster:${source.id}:${account.id}`, name: `${account.name} · ${source.label || source.id}`,
+        routeName: account.name, ...(bridge && {via:[source.label || source.id]}),
         sourceNode: source.id, shared: true, replicated: !bridge, requiresBridge: bridge,
         ...(localBridge ? { url: `http://127.0.0.1:${subscriptionBridge.port}/codex-subscription`,
           token: subscriptionBridge.token, authType: 'bearer', env: {}, delegateAccount: undefined } : {}),
@@ -152,7 +155,10 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
   }
   function claudeStatus() {
     const status = accounts.status();
-    const list = [...status.accounts.filter(row => !row.managed && !row.harness), ...Object.values(vault.claudeAccounts()).filter(row => !row.deleted).map(row => {
+    const local = new Set(localProxies().filter(a=>!a.panelSubscription && loopback(a.url)).map(a=>a.id));
+    const list = [...status.accounts.filter(row => !row.managed && !row.harness).map(row=>({
+      ...row, routeName:row.routeName || row.name, ...(local.has(row.id) && {via:[identity().label || identity().id]})
+    })), ...Object.values(vault.claudeAccounts()).filter(row => !row.deleted).map(row => {
       const auth = vault.credential(row.id, row.auth);
       return { id:row.id, name:row.name, origin:row.origin, enabled:row.enabled, mode:'subscription', managed:true, available:claudeCredentials.available(auth,now()), renewable:!!auth.claudeAiOauth.refreshToken, expiresAt:auth.claudeAiOauth.expiresAt ? new Date(auth.claudeAiOauth.expiresAt).toISOString() : '' };
     })];

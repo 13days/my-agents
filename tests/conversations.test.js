@@ -143,3 +143,23 @@ test('late tool evidence does not reopen a completed checkpoint',t=>{
   assert.equal(store.get(id).messages.at(-1).tools[0].state,'done');
   store.flush();
 });
+
+test('payload failure remains attached to the right input across native reloads', t=>{
+  const {store,dir}=fixture(t);
+  const id='codex-test';
+  store.put(id,{engine:'codex'});
+  const at=n=>new Date(n*1000).toISOString();
+  store.record(id,'input',{id:'first',prompt:'continue',timestamp:at(1)});
+  store.record(id,'done',{messageId:'first',timestamp:at(12),isError:true,error:'unexpected status 413 Payload Too Large: secret'});
+  store.record(id,'input',{id:'second',prompt:'continue',timestamp:at(15)});
+  store.record(id,'done',{messageId:'second',timestamp:at(20)});
+  const saved=createConversations({dir}).get(id);
+  assert.equal(saved.messages[0].failureCode,'request_too_large');
+  assert.ok(!JSON.stringify(saved).includes('secret'));
+  const native=[2,16].map(n=>({role:'user',text:'continue',timestamp:at(n)}));
+  const {withInputFailures}=require('../core/conversations');
+  const result=withInputFailures(native,saved.messages);
+  assert.equal(result[0].failureCode,'request_too_large');
+  assert.equal(result[1].failureCode,undefined);
+  assert.equal(native[0].failureCode,undefined);
+});

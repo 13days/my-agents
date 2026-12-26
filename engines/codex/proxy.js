@@ -1,3 +1,4 @@
+const { WIRE_LIMIT, READ_LIMIT, fitToolHistory, rejectLargeRequest } = require('./payload');
 const { requestUpstream } = require('../../core/upstreams');
 const crypto = require('crypto');
 const { resolveEffort, applyEffort } = require('../../core/reasoning-effort');
@@ -219,10 +220,22 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
     Object.assign(info, { sessionId, method: req.method, routing: { mode: 'passthrough', reason: route.mode === 'chatgpt' ? 'codex_subscription' : 'codex_api_key', attempt: 1, requestedModel: '', actualModel: '' } });
     const chunks = [];
     let size = 0, upstream, cancelAttempt;
-    req.on('data', c => { size += c.length; if (size > 32 * 1024 * 1024) { res.writeHead(413); res.end(); req.destroy(); } else chunks.push(c); });
+    const canReduce = managed && !req.headers['content-encoding'];
+    const limit = canReduce ? READ_LIMIT : WIRE_LIMIT;
+    req.on('data', c => {
+      if (size > limit) return;
+      size += c.length;
+      if (size <= limit) chunks.push(c);
+      else {
+        chunks.length = 0;
+        if (managed) rejectLargeRequest(res);
+        else res.writeHead(413).end();
+      }
+    });
     req.on('end', () => {
-      if (res.destroyed) return;
-      const body = Buffer.concat(chunks);
+      if (res.destroyed || res.writableEnded || size > limit) return;
+      let body = Buffer.concat(chunks, size);
+      chunks.length = 0;
       const started = Date.now();
       const override = managed && sessionId ? liveEffort('codex', sessionId) : undefined;
       const startup = managed && (inheritEffort || trace?.inheritEffort) ? 'auto' : undefined;
@@ -232,6 +245,14 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
         info.routing.effort = reasoningEffort(payload);
         if (typeof payload.model === 'string') info.routing.requestedModel = info.routing.actualModel = payload.model;
       } catch {}
+      if (canReduce && payload) {
+        const omitted = fitToolHistory(payload, size);
+        if (omitted) {
+          info.routing.omittedToolImages = omitted;
+          body = Buffer.from(JSON.stringify(payload));
+        }
+      }
+      if (body.length > WIRE_LIMIT) return rejectLargeRequest(res);
       if (turn && sessionId) { const e = live.get(sessionId) || { inflight: 0 }; e.inflight++; e.lastAt = Date.now(); live.set(sessionId, e); res.on('close', () => { e.inflight = Math.max(0, e.inflight - 1); e.lastAt = Date.now(); }); }
       const headers = {};
       for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k.toLowerCase()) && k.toLowerCase() !== TRACE_HEADER) headers[k] = v;
@@ -301,6 +322,7 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
         outgoing = Buffer.from(JSON.stringify(attempt));
         attemptInfo.routing.effort = reasoningEffort(attempt);
       } else attemptInfo.routing.effort = reasoningEffort(payload);
+      if (managed && outgoing.length > WIRE_LIMIT) return rejectLargeRequest(res);
       if (outgoing.length) headers['content-length'] = outgoing.length;
       observation?.begin({ ...attemptInfo, purpose: trace?.purpose || (turn ? 'model_request' : 'other'), upstreamId: selectedAccount?.accountId || '', upstreamName: selectedAccount?.label || '', model: attemptInfo.routing.actualModel });
       attemptInfo.routing.egress = egressId || (delegatedURL ? 'remote' : 'local');
@@ -320,7 +342,8 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
         if (saved || res.destroyed) return response.destroy();
         const code = response.statusCode;
         const egressFailure = !!egressId && code === 502;
-        const buffered = egressFailure || (pooled && !!selectedAccount && retryableStatus(code) && !!relay.resolve);
+        const oversized = managed && code === 413;
+        const buffered = oversized || egressFailure || (pooled && !!selectedAccount && retryableStatus(code) && !!relay.resolve);
         const stream = String(response.headers['content-type'] || '').includes('event-stream');
         // Some subscription endpoints omit the SSE content type. Only valid
         // Responses data frames can advance the turn, never HTTP headers.
@@ -367,6 +390,7 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
           }
           finishCapture(false);
           if (!buffered || res.destroyed) return;
+          if (oversized) return rejectLargeRequest(res, true);
           if (egressFailure && await useEgress()) return send();
           if (await switchAccount(code, response.headers['retry-after'])) return send();
           if (res.destroyed) return;

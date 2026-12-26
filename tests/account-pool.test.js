@@ -515,3 +515,18 @@ test('Codex egress preference respects current membership, exclusion and relay h
   f.nodes.delete('b'); await node.pool.refresh();
   assert.equal(node.pool.egress([],'b').id,'a');
 });
+
+test('route labels distinguish portable credentials from loopback services on both machines', async t=>{
+  const f=fixture(t), a=f.add('a'), b=f.add('b');
+  a.router.save({mode:'manual',selected:'local',accounts:[
+    {id:'local',name:'Local',url:'http://127.0.0.1:8123',token:'secret'},
+    {id:'api',name:'Remote · 1',url:'https://example.org',token:'secret'}
+  ]});
+  await a.pool.refresh();await b.pool.refresh();
+  for(const node of [a,b]){
+    const list=node.pool.claudeStatus().accounts;
+    assert.deepEqual(list.find(x=>x.routeName==='Local')?.via,['a']);
+    assert.equal(list.find(x=>x.name.startsWith('Remote')).routeName,'Remote · 1');
+    assert.equal(list.find(x=>x.name.startsWith('Remote')).via,undefined);
+  }
+});

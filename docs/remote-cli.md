@@ -479,3 +479,5 @@ my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID --aft
 - `session/cancel` 只停止本进程正在观察且取得回执的任务。可同时传 jobId 防止延迟取消命中新一轮。无匹配返回 cancelled=false。观察断开后使用原 jobId 查询或显式执行 `jobs stop`。
 
 适配层的回放范围见[引擎兼容性检查](engine-compatibility.md)。
+
+查询 `GET /api/proxy/sessions` 时，账号的 `routeName` 是不带来源后缀的名称。回环代理的 `via` 和 Harness 的 `sourceLabels` 表示依赖的服务机器或候选机器。凭证来源和实际网络出口可能不同，不能从账号名推断执行位置。托管 Codex 请求遇到不可缩减的大小限制时，应先压缩上下文或减少附件，避免原样重试。

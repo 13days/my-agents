@@ -1423,3 +1423,18 @@ test('Claude: completed replies show a single footer with usage, timing and acti
   assert.equal(await page.locator('#chat-prompt').inputValue(),'> 最终答复\n\n');
   assert.deepEqual(errors,[]);
 });
+
+test('Codex payload notice survives a history repaint without becoming assistant content', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const {page,errors}=await launch(t);
+  await page.evaluate(()=>{
+    chatView.engine='codex';chatView.sessionId='saved-0';
+    chatView.messages=[{role:'user',text:'continue',failureCode:'request_too_large'},{role:'user',text:'continue'}];
+    renderChat();renderChat();
+  });
+  const notices=page.locator('.chat-message.user .chat-warning');
+  await notices.first().waitFor();
+  assert.equal(await notices.count(),1);
+  assert.match(await notices.first().textContent(),/请求过大|Request too large/);
+  assert.equal(await page.locator('.chat-message.assistant').count(),0);
+  assert.deepEqual(errors,[]);
+});

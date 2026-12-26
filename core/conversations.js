@@ -68,6 +68,15 @@ function createConversations({ dir, publish = () => {} }) {
     if (input && ['turn','text','done'].includes(event) && input.delivery === 'pending') input.delivery = 'delivered';
     if (input && (data.notStarted || data.notDelivered || data.interrupted)) input.delivery = 'interrupted';
     const outcome = event === 'done' ? turnOutcome(data) : null;
+    if (input && row.engine === 'codex' && (event === 'error' || outcome?.state === 'failed') &&
+        isPayloadFailure(data.error)) {
+      input.failureCode = 'request_too_large';
+      input.failedAt = data.timestamp;
+    }
+    if (input && outcome?.state === 'completed') {
+      delete input.failureCode;
+      delete input.failedAt;
+    }
     if (event === 'text' || event === 'tool' || outcome?.finalText) {
       let reply = messages.findLast(m => m.role === 'assistant' && m.id === key);
       if (!reply) {
@@ -133,4 +142,23 @@ function createCheckpointMirror({ self, read, target }) {
     } finally { running = false; }
   };
 }
-module.exports={createConversations,createCheckpointMirror};
+function isPayloadFailure(error) {
+  return /\b413 Payload Too Large\b|\brequest_too_large\b|请求超过代理大小限制|上游拒绝了过大的请求/i.test(error || '');
+}
+
+// Native Codex records task_complete even for rejected requests. Never add
+// synthetic assistant messages or modify transcript offsets / fork digests.
+function withInputFailures(messages, checkpoint = []) {
+  const result = messages.slice();
+  for (const input of checkpoint) {
+    if (input.role !== 'user' || input.failureCode !== 'request_too_large') continue;
+    const start = Date.parse(input.timestamp), end = Date.parse(input.failedAt);
+    const hits = messages.filter(m => m.role === 'user' && (m.id ? m.id === input.id :
+      Date.parse(m.timestamp) >= start && Date.parse(m.timestamp) <= end &&
+      (input.text ? String(m.text || '').trim().endsWith(input.text.trim()) : m.images?.length)));
+    if (hits.length !== 1) continue;
+    result[messages.indexOf(hits[0])] = {...hits[0], failureCode:input.failureCode};
+  }
+  return result;
+}
+module.exports={createConversations,createCheckpointMirror,withInputFailures,isPayloadFailure};

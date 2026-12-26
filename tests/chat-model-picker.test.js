@@ -324,3 +324,17 @@ test('live effort is acknowledged before inserting the next message, with no det
   assert.equal(run.effort,'xhigh');
   assert.deepEqual(calls,[['chat/existing-session/effort','job','xhigh'],['chat/existing-session/input','job','insert']]);
 });
+
+test('the route picker distinguishes credential origin from required forwarding',()=>{
+  const accounts=[
+    {id:'api',name:'API · Laptop',routeName:'API',enabled:true},
+    {id:'bridge',name:'Local · Laptop',routeName:'Local',via:['Laptop'],enabled:true},
+    {id:'native',name:'Native',harness:true,sourceLabels:['Desk','Laptop'],enabled:true}
+  ];
+  const ctx=vm.createContext({routeInfo:{accounts,mode:'manual',selected:'api'},chatView:{engine:'claude'},rt:zh=>zh,esc:s=>s,ROUTE_MODES:{manual:['手动']}});
+  vm.runInContext(html.slice(html.indexOf('function routeGlobalLabel('),html.indexOf('function paintSessionActivity(')),ctx);
+  const options=ctx.routeOptions('bridge');
+  assert.doesNotMatch(options,/API · Laptop|📌/);
+  assert.match(options,/Local · 经 Laptop/);
+  assert.match(options,/Native · 经 Desk、Laptop/);
+});

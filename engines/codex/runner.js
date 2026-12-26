@@ -127,7 +127,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
       } else if (msg.type === 'error' && msg.message) {
         // Retain the last real failure for CLIs which exit without turn.failed.
         if (!codexNotice(msg.message) && !completed && !connectionRetry(msg.message)) failed = msg.message;
-        warn(msg.message);
+        warn(typeof msg.message === 'string' && msg.message.includes('request_too_large') ? explainCodexError(msg.message) : msg.message);
       }
     };
     proc.stdout.setEncoding('utf8');
@@ -206,6 +206,13 @@ const ERROR_HINTS = [
 ];
 function explainCodexError(error) {
   if (!error) return error;
+  // Codex returns the complete HTTP 400 envelope in turn.failed.
+  if (typeof error === 'string' && error.includes('request_too_large')) {
+    try {
+      const detail = JSON.parse(error)?.error;
+      if (detail?.code === 'request_too_large' && typeof detail.message === 'string') return detail.message;
+    } catch {}
+  }
   if (/already has an active writer/i.test(error)) return '原 Codex 会话正被占用，请在原终端核对进度后继续。';
   const login = codexLoginHint(error);
   if (login !== error) return login;
