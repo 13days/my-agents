@@ -1,3 +1,4 @@
+const budget = require('./image-budget');
 const { WIRE_LIMIT, READ_LIMIT, fitToolHistory, rejectLargeRequest } = require('./payload');
 const { requestUpstream } = require('../../core/upstreams');
 const crypto = require('crypto');
@@ -220,38 +221,55 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
     Object.assign(info, { sessionId, method: req.method, routing: { mode: 'passthrough', reason: route.mode === 'chatgpt' ? 'codex_subscription' : 'codex_api_key', attempt: 1, requestedModel: '', actualModel: '' } });
     const chunks = [];
     let size = 0, upstream, cancelAttempt;
-    const canReduce = managed && !req.headers['content-encoding'];
+    const compact = pooled && !relayedEgress && req.method === 'POST' && /\/responses\/compact(?:\?|$)/.test(req.url);
+    const canReduce = (managed || compact) && !req.headers['content-encoding'];
     const limit = canReduce ? READ_LIMIT : WIRE_LIMIT;
-    req.on('data', c => {
+    const cancelled = () => res.destroyed || res.writableEnded;
+    const collect = c => {
       if (size > limit) return;
       size += c.length;
-      if (size <= limit) chunks.push(c);
+      if (canReduce && size > budget.START && typeof req.iterator === 'function') {
+        req.pause();
+        req.off('data',collect);
+        req.off('end',complete);
+        chunks.push(c);
+        budget.readLarge(req,info.routing,cancelled,chunks).then(payload => {
+          if (!cancelled()) return dispatch(Buffer.from(JSON.stringify(payload)),payload);
+        }).catch(() => {
+          req.resume();
+          if (!cancelled()) rejectLargeRequest(res);
+        });
+      } else if (size <= limit) chunks.push(c);
       else {
         chunks.length = 0;
         if (managed) rejectLargeRequest(res);
         else res.writeHead(413).end();
       }
-    });
-    req.on('end', () => {
-      if (res.destroyed || res.writableEnded || size > limit) return;
-      let body = Buffer.concat(chunks, size);
+    };
+    const complete = () => {
+      if (cancelled() || size > limit) return;
+      const body = Buffer.concat(chunks,size);
       chunks.length = 0;
+      let payload;
+      try { payload = JSON.parse(body.toString()); } catch {}
+      dispatch(body,payload).catch(() => { if (!cancelled()) rejectLargeRequest(res); });
+    };
+    const dispatch = async (body,payload) => {
       const started = Date.now();
       const override = managed && sessionId ? liveEffort('codex', sessionId) : undefined;
       const startup = managed && (inheritEffort || trace?.inheritEffort) ? 'auto' : undefined;
-      let payload;
-      try {
-        payload = JSON.parse(body.toString());
-        info.routing.effort = reasoningEffort(payload);
-        if (typeof payload.model === 'string') info.routing.requestedModel = info.routing.actualModel = payload.model;
-      } catch {}
-      if (canReduce && payload) {
-        const omitted = fitToolHistory(payload, size);
-        if (omitted) {
-          info.routing.omittedToolImages = omitted;
-          body = Buffer.from(JSON.stringify(payload));
-        }
-      }
+      info.routing.effort = reasoningEffort(payload);
+      if (typeof payload?.model === 'string') info.routing.requestedModel = info.routing.actualModel = payload.model;
+      let resizedRetry = false;
+      const reduce = async target => {
+        await budget.reduceFurther(payload,info.routing,cancelled);
+        const reduced = Buffer.from(JSON.stringify(payload));
+        const omitted = fitToolHistory(payload,reduced.length,target);
+        if (omitted) info.routing.omittedToolImages = (info.routing.omittedToolImages || 0) + omitted;
+        return omitted ? Buffer.from(JSON.stringify(payload)) : reduced;
+      };
+      if (canReduce && payload && body.length > budget.TARGET) body = await reduce(budget.TARGET);
+      if (cancelled()) return;
       if (body.length > WIRE_LIMIT) return rejectLargeRequest(res);
       if (turn && sessionId) { const e = live.get(sessionId) || { inflight: 0 }; e.inflight++; e.lastAt = Date.now(); live.set(sessionId, e); res.on('close', () => { e.inflight = Math.max(0, e.inflight - 1); e.lastAt = Date.now(); }); }
       const headers = {};
@@ -342,7 +360,7 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
         if (saved || res.destroyed) return response.destroy();
         const code = response.statusCode;
         const egressFailure = !!egressId && code === 502;
-        const oversized = managed && code === 413;
+        const oversized = (managed || compact) && code === 413;
         const buffered = oversized || egressFailure || (pooled && !!selectedAccount && retryableStatus(code) && !!relay.resolve);
         const stream = String(response.headers['content-type'] || '').includes('event-stream');
         // Some subscription endpoints omit the SSE content type. Only valid
@@ -390,7 +408,23 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
           }
           finishCapture(false);
           if (!buffered || res.destroyed) return;
-          if (oversized) return rejectLargeRequest(res, true);
+          if (oversized) {
+            // Only a complete rejection before any downstream output proves
+            // the request was refused. Never retry the same bytes or route-hop.
+            if (!resizedRetry && canReduce && payload && !res.headersSent) {
+              resizedRetry = true;
+              const previousSavings = info.routing.savedBytes || 0;
+              const previousOmissions = info.routing.omittedToolImages || 0;
+              const smaller = await reduce(Math.floor(body.length / 2)).catch(() => null);
+              if (cancelled()) return;
+              const changed = info.routing.savedBytes > previousSavings || info.routing.omittedToolImages > previousOmissions;
+              if (changed && smaller && smaller.length < body.length) {
+                body = smaller;
+                return send();
+              }
+            }
+            return rejectLargeRequest(res, true);
+          }
           if (egressFailure && await useEgress()) return send();
           if (await switchAccount(code, response.headers['retry-after'])) return send();
           if (res.destroyed) return;
@@ -441,7 +475,9 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
       attemptRequest.end(outgoing);
       };
       if (fallback) useEgress().then(() => { if (!res.destroyed) send(); }); else send();
-    });
+    };
+    req.on('end',complete);
+    req.on('data',collect);
     res.on('close', () => {
       if (!res.writableFinished) {
         cancelAttempt?.();
