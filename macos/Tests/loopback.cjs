@@ -29,6 +29,20 @@ async function run() {
     }
     assert.equal(req.method,'GET');
     switch (url.pathname) {
+    case '/api/sessions/repeated-cursor/messages':
+      return json({historyBefore:20,inputs:[]});
+    case '/api/sessions/outline/messages':
+      if (url.searchParams.get('view') === 'inputs') {
+        const before = url.searchParams.get('before');
+        assert.equal(url.searchParams.get('limit'),'160');
+        if (!before) return json({historyBefore:160,inputs:[{index:160,text:''},{index:164,text:'继续'}]});
+        assert.equal(before,'160');
+        return json({historyBefore:0,inputs:[{index:0,text:'开始'},{index:2,text:'继续'}]});
+      }
+      assert.equal(url.searchParams.get('view'),'chat');
+      assert.equal(url.searchParams.get('before'),'12');
+      return json({id:'outline',historyBefore:0,messages:[{role:'user',text:'开始'},
+        {role:'assistant',text:'回复'},{role:'user',text:'继续'}]});
     case '/api/health': return json({ready:true});
     case '/api/chat/receipt':
       assert.equal(url.searchParams.get('messageId'),writes[0]);

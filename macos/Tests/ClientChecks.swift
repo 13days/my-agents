@@ -14,9 +14,25 @@ import Foundation
         testStreamingParts()
         testLiveCommandSequence()
         testCompactRuns()
-        print("12 client checks passed")
+        testAppearance()
+        testQuestionNavigation()
+        print("14 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
+            let entries = try await workspace.panel.questions(session: "outline")
+            assert(entries.map(\.id) == [0,2,160,164])
+            assert(entries[1].text == entries[3].text && entries[2].text == "图片消息")
+            let page = try await workspace.panel.transcriptWindow(session:"outline",before:12,limit:14,target:entries[1])
+            assert(page.messages[2].id == "history-2" && page.messages[2].user)
+            do {
+                let changed = Question(index:2, text:"其他内容",sent:nil)
+                _ = try await workspace.panel.transcriptWindow(session:"outline",before:12,limit:14,target:changed)
+                fatalError("stale target accepted")
+            } catch is PanelError {}
+            do {
+                _ = try await workspace.panel.questions(session:"repeated-cursor")
+                fatalError("non-decreasing cursor accepted")
+            } catch is PanelError {}
             workspace.connected = true
             workspace.ready = true
             let chat = workspace.selected
@@ -287,5 +303,26 @@ import Foundation
         var item = ChatMessage(user:false,text:"")
         item.tools = [call("Bash"),call("Bash"),call("Agent"),call("Bash"),call("AskUserQuestion")]
         assert(item.presentation(engine:"claude",live:true).steps == [.tools(0..<2),.tools(2..<3),.tools(3..<4),.tools(4..<5)])
+    }
+    static func testAppearance() {
+        let standard = ChatStyle(dark:true)
+        assert(standard.size == 14 && standard.mono && standard.column == 960)
+        assert(ChatStyle(dark:false,points:4, width:"full").size == 12)
+        assert(ChatStyle(dark:false,points:100,width:"comfortable").column == 736)
+        assert(standard.canvas != ChatStyle(dark:false).canvas)
+        assert(standard.bubble != standard.canvas)
+    }
+
+    @MainActor static func testQuestionNavigation() {
+        for current in 0..<111 {
+            let ticks = Question.ticks(count:111, height:650, active:current)
+            assert(ticks.count == 20 && ticks.first == 0 && ticks.last == 110)
+            assert(ticks.contains(current) && Set(ticks).count == ticks.count && ticks.sorted() == ticks)
+        }
+        assert(Question.ticks(count:0, height:99, active:0).isEmpty)
+        let chat = ThreadState(SessionRow(Record()))
+        chat.before = 124
+        chat.history = [ChatMessage(user:true,text:"继续"),ChatMessage(user:false,text:"回复"),ChatMessage(user:true,text:"继续")]
+        assert(Question.loaded(in:chat).map(\.id) == [124,126])
     }
 }

@@ -3,45 +3,60 @@ import SwiftUI
 struct Welcome: View {
     let store: Workspace
     let chat: ThreadState
+    @Environment(\.chatStyle) private var style
+
     var body: some View {
-        VStack(spacing: 12) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 74,height: 74)
-                .shadow(color: Color.iris.opacity(0.2), radius: 16, y: 7)
-            Text("开始新的对话").font(.system(size: 27,weight: .semibold))
-            HStack(spacing: 5) {
+        VStack(spacing: 15) {
+            Text("开始新对话").font(.system(size: 24, weight: .semibold)).foregroundStyle(style.strong)
+            HStack(spacing: 4) {
                 ForEach(store.engines) { engine in
-                    Button {
-                        store.setEngine(engine.id, on: chat)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: engine.symbol).foregroundStyle(engine.tint)
-                            Text(engine.label)
+                    let active = chat.row.engine == engine.id
+                    Button { store.setEngine(engine.id, on: chat) } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: engine.symbol).foregroundStyle(style.engineColor(engine.id))
+                            Text(engine.label).lineLimit(1).foregroundStyle(active ? style.strong : style.muted)
                         }
-                        .font(.system(size: 13,weight: .medium)).padding(.horizontal, 13).padding(.vertical, 8)
-                        .background(chat.row.engine == engine.id ? Color.iris.opacity(0.11) : .clear, in: Capsule())
-                        .overlay(Capsule().strokeBorder(chat.row.engine == engine.id ? .iris.opacity(0.32) : Color.secondary.opacity(0.22)))
-                    }.buttonStyle(.plain)
+                        .font(.system(size: 13, weight: .medium))
+                        .padding(.horizontal, 11).frame(height: 29)
+                        .background(active ? style.bubble : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(active ? style.outline : .clear))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
                 }
-            }.padding(.top,5)
-        }
+            }
+        }.padding(.horizontal, 16)
     }
 }
 
 struct QuickFolders: View {
     let store: Workspace
     let chat: ThreadState
+    @Environment(\.chatStyle) private var style
+
     var body: some View {
         let folders = store.recentFolders.filter { !$0.hasPrefix("/private/tmp/") && !$0.hasPrefix("/tmp/") }
-        HStack(spacing: 15) {
-            Text(folders.isEmpty ? "选择项目" : "最近项目").foregroundStyle(.secondary)
-            ForEach(Array(folders.prefix(3)), id: \.self) { folder in
-                Button { store.setDirectory(folder, on: chat) } label: {
-                    Label(folder.lastFolder, systemImage: "folder").lineLimit(1).truncationMode(.middle)
-                }.buttonStyle(.plain).help(folder).foregroundStyle(chat.row.cwd == folder ? Color.iris : .secondary)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(folders.isEmpty ? "工作目录" : "最近项目").font(.system(size: 12, weight: .medium))
+                Spacer()
+                Button { store.directoryPicker(chat) } label: {
+                    Label("打开目录", systemImage: "folder.badge.plus")
+                }.buttonStyle(QuietButton()).help("选择其他项目 ⌘O")
+            }.padding(.leading, 9).foregroundStyle(style.muted)
+            ForEach(Array(folders.prefix(3)), id: \.self) { path in
+                Button { store.setDirectory(path, on: chat) } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "folder").foregroundStyle(style.faint)
+                        Text(path.lastFolder).fontWeight(.medium).foregroundStyle(style.ink).lineLimit(1)
+                        Text(((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath)
+                            .foregroundStyle(style.faint).lineLimit(1).truncationMode(.middle).layoutPriority(-1)
+                        Spacer()
+                        if chat.row.cwd == path { Image(systemName: "checkmark").foregroundStyle(style.accent) }
+                    }.frame(maxWidth: .infinity, minHeight: 22, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(QuietButton()).help(path)
             }
-            Button { store.directoryPicker(chat) } label: { Image(systemName: "folder.badge.plus") }
-                .buttonStyle(.plain).help("选择其他项目 ⌘O")
-        }.font(.callout).padding(.top, 20).padding(.horizontal, 35)
+        }
+        .frame(maxWidth: min(style.column, 666)).padding(.horizontal, 26).padding(.top, 20)
     }
 }
 
@@ -51,7 +66,8 @@ struct Composer: View {
     var stop: (StopTarget) -> Void
     @State private var options = false
     @FocusState private var focused: Bool
-    @Environment(\.colorScheme) var scheme
+    @Environment(\.chatStyle) private var style
+
     var disabled: Bool {
         !store.ready || !store.connected || chat.sending || chat.awaitingReceipt ||
         (chat.draft.trimmed.isEmpty && chat.pictures.isEmpty) || (chat.row.running && chat.row.target == nil)
@@ -61,76 +77,106 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: 9) {
             if chat.active {
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    if !chat.progressText.isEmpty { Text(chat.progressText).font(.callout).foregroundStyle(.secondary) }
+                    ProgressView().controlSize(.small).tint(style.accent)
+                    Text(chat.progressText).font(.system(size: 13)).foregroundStyle(style.ink)
                     Spacer()
                     if let target = chat.stop {
-                        Button("停止", systemImage: "stop.fill", role: .destructive) { stop(target) }.controlSize(.small)
+                        Button { stop(target) } label: {
+                            Label("停止", systemImage: "stop.fill").foregroundStyle(style.danger)
+                        }.buttonStyle(QuietButton())
                     }
-                }.padding(.horizontal, 5)
+                }.padding(.horizontal, 4)
             }
-            VStack(alignment: .leading, spacing: 12) {
-                if !chat.pictures.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack {
-                            ForEach(chat.pictures) { image in
-                                if let ns = NSImage(data: image.data) {
-                                    Image(nsImage: ns).resizable().aspectRatio(contentMode: .fill)
-                                        .frame(width: 58, height: 48).clipShape(RoundedRectangle(cornerRadius: 7))
-                                        .overlay(alignment: .topTrailing) {
-                                            Button { chat.pictures.removeAll { $0.id == image.id } } label: {
-                                                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
-                                                    .foregroundStyle(.white, .black.opacity(0.6))
-                                            }.buttonStyle(.plain)
-                                        }
-                                }
-                            }
-                        }
-                    }.scrollIndicators(.hidden)
-                }
-                TextField(chat.row.running ? "补充消息…" : "输入任务、问题或代码…", text: $chat.draft, axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(2...8).font(.system(size: 15)).focused($focused)
+            VStack(alignment: .leading, spacing: 10) {
+                if !chat.pictures.isEmpty { attachments }
+                TextField("", text: $chat.draft,
+                          prompt: Text(chat.row.running ? "补充消息…" : "输入任务、问题或代码…").foregroundColor(style.faint),
+                          axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(2...8).font(style.prose).focused($focused)
+                    .accessibilityLabel("消息输入框")
                     .onSubmit { chat.draft += "\n" }
                     .disabled(chat.sending && chat.job.isEmpty)
-                    .frame(minHeight: chat.isNew ? 74 : 46, alignment: .topLeading)
-                HStack(spacing: 12) {
-                    Button { store.attach(chat) } label: { Image(systemName: "paperclip").font(.body) }
-                        .help("添加图片").disabled(chat.sending)
-                    if chat.isNew {
-                        Button { store.directoryPicker(chat) } label: {
-                            Label(chat.row.cwd.lastFolder.or("选择目录"), systemImage: "folder")
-                                .lineLimit(1).truncationMode(.middle)
-                        }.help(chat.row.cwd)
-                        Button { chat.worktree.toggle() } label: {
-                            Image(systemName: "arrow.triangle.branch")
-                                .foregroundStyle(chat.worktree ? Color.iris : Color.secondary)
-                            if chat.worktree { Text("独立工作区") }
-                        }.help(chat.worktree ? "使用独立 Git 工作区" : "使用原目录，点按改为独立 Git 工作区")
-                    }
-                    Button { options.toggle() } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "slider.horizontal.3")
-                            Text(chat.model.or(store.accountLabel(chat))).lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "chevron.down").font(.caption2)
-                        }
-                    }.popover(isPresented: $options) { ModelOptions(store: store, chat: chat) }
-                        .help("账号、模型与推理强度").disabled(chat.active)
-                    Spacer(minLength: 2)
-                    if !chat.active { Text("⌘↩").monospaced().foregroundStyle(.tertiary) }
-                    Button { store.send(chat) } label: {
-                        Image(systemName: chat.row.running && chat.row.engine == "codex" ? "text.badge.plus" : "arrow.up")
-                            .font(.system(size: 16, weight: .semibold)).frame(width: 32,height: 32)
-                            .foregroundStyle(.white).background(disabled ? Color.secondary.opacity(0.42) : .iris, in: Circle())
-                    }.keyboardShortcut(.return, modifiers: .command).disabled(disabled).help("发送 ⌘↩")
-                }.font(.callout).buttonStyle(.plain).foregroundStyle(.secondary)
+                    .frame(minHeight: chat.isNew ? 62 : 40, alignment: .topLeading)
+                    .padding(.horizontal, 5)
+                controls
             }
-            .padding(.leading, 17).padding(.trailing, 12).padding(.top, 16).padding(.bottom, 11)
-            .background(Color(nsColor: scheme == .dark ? .controlBackgroundColor : .textBackgroundColor), in: RoundedRectangle(cornerRadius: 19))
-            .overlay(RoundedRectangle(cornerRadius: 19).stroke(focused ? Color.iris.opacity(0.6) : Color.secondary.opacity(0.27),lineWidth:1))
-            .shadow(color: .black.opacity(scheme == .dark ? 0.16 : 0.06),radius: 12, y: 4)
+            .padding(.horizontal, 10).padding(.top, 13).padding(.bottom, 9)
+            .background(style.lifted, in: RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(focused ? style.accent.opacity(0.62) : style.outline))
+            .shadow(color: .black.opacity(style.dark ? 0.05 : 0.045), radius: 4, y: 2)
         }
         .onAppear { focused = true }
         .onChange(of: store.focusInput) { focused = true }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 3) {
+            Button { store.attach(chat) } label: { Image(systemName: "plus").font(.system(size: 15, weight: .medium)) }
+                .help("添加图片").accessibilityLabel("添加图片").disabled(chat.sending)
+            if chat.isNew {
+                Button { store.directoryPicker(chat) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder")
+                        Text(chat.row.cwd.lastFolder.or("选择目录")).lineLimit(1).truncationMode(.middle)
+                    }
+                }.help(chat.row.cwd)
+                Button { chat.worktree.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.triangle.branch")
+                        if chat.worktree { Text("独立工作区").lineLimit(1) }
+                    }.foregroundStyle(chat.worktree ? style.accent : style.muted)
+                }.help(chat.worktree ? "使用独立 Git 工作区" : "使用原目录，点按改为独立 Git 工作区")
+                    .accessibilityLabel("独立 Git 工作区")
+                    .accessibilityAddTraits(chat.worktree ? .isSelected : [])
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                    Text(chat.row.folder).lineLimit(1).truncationMode(.middle)
+                }.font(.system(size: 12)).foregroundStyle(style.faint).help(chat.row.cwd)
+                if !chat.row.branch.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.branch")
+                        Text(chat.row.branch).lineLimit(1).truncationMode(.middle)
+                    }.font(.system(size: 11.5)).foregroundStyle(style.faint)
+                        .padding(.leading, 6).help(chat.row.branch).layoutPriority(-1)
+                }
+            }
+            Spacer(minLength: 6)
+            Button { options.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "slider.horizontal.3")
+                    Text(chat.model.or(store.accountLabel(chat))).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.down").font(.system(size: 9))
+                }
+            }.popover(isPresented: $options) { ModelOptions(store: store, chat: chat).buttonStyle(.automatic) }
+                .help("账号、模型与推理强度").disabled(chat.active)
+            Button { store.send(chat) } label: {
+                Image(systemName: chat.row.running && chat.row.engine == "codex" ? "text.badge.plus" : "arrow.up")
+                    .font(.system(size: 15, weight: .semibold)).frame(width: 29,height: 29)
+                    .foregroundStyle(disabled ? style.faint : style.accentInk)
+                    .background(disabled ? style.chip : style.accent, in: Circle())
+            }.buttonStyle(.plain).keyboardShortcut(.return, modifiers: .command)
+                .disabled(disabled).help("发送 ⌘↩").accessibilityLabel("发送")
+        }.buttonStyle(QuietButton())
+    }
+
+    private var attachments: some View {
+        ScrollView(.horizontal) {
+            HStack {
+                ForEach(chat.pictures) { image in
+                    if let ns = NSImage(data: image.data) {
+                        Image(nsImage: ns).resizable().aspectRatio(contentMode: .fill)
+                            .frame(width: 58, height: 48).clipShape(RoundedRectangle(cornerRadius: 7))
+                            .overlay(alignment: .topTrailing) {
+                                Button { chat.pictures.removeAll { $0.id == image.id } } label: {
+                                    Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, .black.opacity(0.6))
+                                }.buttonStyle(.plain).help("移除图片")
+                            }
+                    }
+                }
+            }
+        }.scrollIndicators(.hidden)
     }
 }
 

@@ -17,6 +17,7 @@ final class Workspace {
     var search = ""
     var filter = "全部"
     var focusSearch = false
+    var findInChat = false
     var focusInput = 0
     private var activeIDs = Set<String>()
     private var chats: [String:ThreadState] = [:]

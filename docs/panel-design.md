@@ -2,6 +2,14 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-28 · Mac 1.2 聊天外观和提问导航
+
+[原生客户端](../macos/README.md)默认以聊天方式打开智能体。参考 Orca 1.4.324 的[聊天外观](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts)、[用户气泡](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/messages/rows/NativeChatUserBubble.tsx)和[消息导航](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/viewport/rail/NativeChatMessageRail.tsx)，独立实现 SwiftUI 布局。蓝灰深色和亮色沿用统一的侧栏、浮层、正文、代码和选中色。用户消息宽度限制为正文的 80%，助手正文直接放在画布上。输入栏与对话共用阅读宽度。字号、字体和宽度通过本机偏好控制，不读取其他应用的配置。
+
+[右侧导航](../macos/Sources/MyAgents/QuestionRail.swift)在短会话逐条显示刻度，长会话保留首尾和当前位置，最多 20 条。悬停展示可滚动的完整提问列表，点击或用 ⌘F 查找。[提问索引](../macos/Sources/MyAgents/Questions.swift)按现有 `sessions.messages` 的 `view=inputs` 反向分页，使用消息位置区分相同文本。跳转到较早的提问时核验用户消息与时间或文字，只读加载相邻记录。历史阅读与实际会话分开，继续生成时仍沿用原会话、草稿、代理和任务代次。未新增控制接口或更改权限。
+
+本地检查覆盖深色宽窗、浅色窄窗、搜索与悬停预览、跨页跳转、返回最新、同名提问、图片占位、索引失效和游标停滞。用临时样例在原生窗口中验证第 9 条提问的定位，另只读核验两种引擎的历史位置。未在其他操作系统或远端执行机实测。
+
 ## 2026-12-28 · Mac 1.1.2 以正文分隔工具摘要
 
 运行中保留计时和助手原话。参考 Orca 1.4.324 的[分组范围](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/native-chat/transcript/folding/native-chat-work-run.ts)、[摘要状态](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/native-chat/tools/native-chat-tool-run-header.ts)与[展开交互](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/tools/runs/NativeChatToolRun.tsx)，每段连续工具调用默认显示一行。类别按首次出现顺序计数，任务、提问和显式后台启动单列。末尾活动组显示最近调用的短说明，网页地址只保留主机名。成功、失败和缺失回执有不同标记。单次调用可直接展开详情，多次调用先展开列表再查看选中项。组内新增调用不清除展开状态。

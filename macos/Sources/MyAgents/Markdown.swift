@@ -141,8 +141,8 @@ struct MarkdownTable: Equatable {
 
     // Short labels retain their natural width. Long prose receives the extra
     // room and wraps. If even the minimums don't fit, scroll only this table.
-    func widths(available: CGFloat) -> [CGFloat] {
-        let font = NSFont.systemFont(ofSize: 13)
+    func widths(available: CGFloat, pointSize: CGFloat = 13, monospaced: Bool = true) -> [CGFloat] {
+        let font = monospaced ? NSFont.monospacedSystemFont(ofSize: pointSize, weight: .regular) : NSFont.systemFont(ofSize: pointSize)
         func measure(_ value: String) -> CGFloat {
             let sample = String(value.prefix(100)) as NSString
             return min(520, ceil(sample.size(withAttributes: [.font:font]).width) + 30)

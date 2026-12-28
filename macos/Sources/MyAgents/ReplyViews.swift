@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TurnProcess: View {
+    @Environment(\.chatStyle) private var style
     let item: ChatMessage
     let turn: ReplyTurn
     let live: Bool
@@ -18,7 +19,7 @@ struct TurnProcess: View {
                     TimelineView(.periodic(from: start, by: 1)) { tick in
                         let elapsed = Int(tick.date.timeIntervalSince(start) * 1000)
                         Text("已工作 " + ReplyTurn.duration(elapsed))
-                            .monospacedDigit().font(.callout).foregroundStyle(.secondary)
+                            .monospacedDigit().font(.callout).foregroundStyle(style.faint)
                     }
                 }
                 timeline
@@ -33,15 +34,15 @@ struct TurnProcess: View {
                         Text(item.durationMs > 0 ? "已工作 " + ReplyTurn.duration(item.durationMs) : "执行过程")
                             .monospacedDigit()
                         let failures = item.tools.filter { $0.state == "error" }.count
-                        if failures > 0 { Text("\(failures) 次失败").foregroundStyle(.red) }
+                        if failures > 0 { Text("\(failures) 次失败").foregroundStyle(style.danger) }
                     }
-                    .font(.callout).foregroundStyle(.secondary).contentShape(Rectangle())
+                    .font(.callout).foregroundStyle(style.faint).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 if open {
                     timeline.padding(.leading, 15)
                         .overlay(alignment: .leading) {
-                            Capsule().fill(.secondary.opacity(0.25)).frame(width: 2)
+                            Capsule().fill(style.outline).frame(width: 2)
                         }
                 }
             }
@@ -88,6 +89,7 @@ struct TurnProcess: View {
 }
 
 private struct ToolRunButton: View {
+    @Environment(\.chatStyle) private var style
     let label: ToolRunLabel
     let open: Bool
     let toggle: () -> Void
@@ -98,9 +100,9 @@ private struct ToolRunButton: View {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: label.symbol).frame(width: 14)
                 Text(verbatim: label.text)
-                    .foregroundStyle(label.live ? Color.primary : .secondary)
+                    .foregroundStyle(label.live ? style.ink : style.faint)
                     .lineLimit(2).layoutPriority(1)
-                if label.failures > 0 { Text("\(label.failures) 次失败").foregroundStyle(.red).fixedSize() }
+                if label.failures > 0 { Text("\(label.failures) 次失败").foregroundStyle(style.danger).fixedSize() }
                 if label.missing > 0 { Text("\(label.missing) 次未确认").fixedSize() }
                 if label.succeeded { Image(systemName: "checkmark").font(.caption) }
                 if !label.preview.isEmpty {
@@ -111,7 +113,7 @@ private struct ToolRunButton: View {
                 Spacer(minLength: 0)
             }
             .font(.system(size: 13))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(style.faint)
             .frame(minHeight: 22)
             .contentShape(Rectangle())
         }
@@ -123,6 +125,7 @@ private struct ToolRunButton: View {
 }
 
 struct ReplyActions: View {
+    @Environment(\.chatStyle) private var style
     let engine: Engine
     let item: ChatMessage
     let answer: String
@@ -134,19 +137,19 @@ struct ReplyActions: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 14) {
                 actions
-                Divider().frame(height: 12)
+                style.outline.frame(width: 1, height: 12)
                 attribution
             }.fixedSize()
             VStack(alignment: .leading, spacing: 7) {
                 actions
                 attribution
             }
-        }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+        }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(style.faint)
     }
 
     private var attribution: some View {
         HStack(spacing: 6) {
-            Image(systemName: engine.symbol).foregroundStyle(engine.tint)
+            Image(systemName: engine.symbol).foregroundStyle(style.engineColor(engine.id))
             Text(engine.label).fontWeight(.medium).fixedSize()
             if !item.model.isEmpty {
                 Text(item.model).lineLimit(1).truncationMode(.middle).help(item.model)
