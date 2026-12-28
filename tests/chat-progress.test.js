@@ -1530,3 +1530,76 @@ test('Claude: history follows activity inline, folds only when settled and searc
   assert.ok(await row.evaluate(r=>r.scrollWidth<=r.clientWidth+1));
   assert.deepEqual(errors,[]);
 });
+
+test('compact chat loads only the visible image and expanded results, retaining pagination and retry', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const {page,errors}=await launch(t);
+  const {chatHistoryPage}=require('../http/chat-history');
+  const id='saved-0', details=[], reads=[];
+  const messages=Array.from({length:18},(_,i)=>({role:i%2?'assistant':'user',text:'row '+i}));
+  const image={mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='+' '.repeat(66000)};
+  messages[12].images=[image];
+  messages[17].text='paragraph\n\n'.repeat(80);
+  messages[17].tools=['one','two'].map(id=>({id,name:'Read',state:'done',input:{},output:id.repeat(1000)}));
+  await page.route('**/api/sessions/saved-0/messages?*',route=>{
+    const q=new URL(route.request().url()).searchParams, before=Number(q.get('before')||18), limit=Number(q.get('limit'));
+    const view=q.get('view'),start=Math.max(0,before-limit);
+    if(q.has('since'))return route.fulfill({json:{unchanged:true}});
+    if(view==='chat-detail'){
+      details.push(before);
+      if(details.length===1)return route.fulfill({status:503,json:{error:'test'}});
+    }else reads.push([limit,view]);
+    return route.fulfill({json:chatHistoryPage({id,engine:'claude',revision:'r1',truncated:start>0,historyBefore:start,messageCount:18,messages:messages.slice(start,before)},view)});
+  });
+  await page.evaluate(async()=>{await openSessionChat('saved-0');});
+  assert.deepEqual(reads,[[6,'chat']]);
+  assert.equal(await page.locator('.chat-transcript > article.chat-message').count(),6);
+  assert.deepEqual(details,[]);
+  const expand=idx=>page.evaluate(i=>{
+    const row=document.querySelectorAll('.chat-tool')[i];
+    row.open=true;row.populateForSearch();
+  },idx);
+  await expand(0);
+  await page.waitForFunction(()=>document.querySelector('.chat-tool-output')?.textContent.includes('读取失败'));
+  await page.evaluate(()=>{document.querySelector('.chat-tool').open=false;});
+  await expand(0);await expand(1);
+  await page.waitForFunction(()=>document.querySelectorAll('.chat-tool-output')[1]?.textContent.length===3000);
+  assert.deepEqual(details,[18,18]);
+  await page.locator('#chat-older').scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>document.querySelector('.chat-image-gallery img')?.naturalWidth===1);
+  assert.deepEqual(details,[18,18,13]);
+  await page.locator('.chat-image-gallery button').click();
+  await page.locator('.chat-image-dialog[open]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#chat-older').click();
+  await page.waitForFunction(()=>chatView.messages.length===18);
+  assert.deepEqual(reads,[[6,'chat'],[12,'chat']]);
+  assert.equal(await page.locator('#chat-older').count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('live Markdown reuses stable paragraphs and matches full rendering across edits, fences and completion', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  const result=await page.evaluate(async()=>{
+    const turn=createChatTurn(chatView,'test',[],'stream-test');
+    const paint=async text=>{
+      turn.answer.text=text;turn.paint();await new Promise(requestAnimationFrame);
+      return turn.node.innerHTML===md(text,'',undefined,chatView.sessionId);
+    };
+    const prefix='## 标题\n\n一段 **文字**\n\n- one\n- two\n\n'.repeat(115);
+    const matches=[await paint(prefix+'a')];
+    const first=turn.node.firstElementChild;
+    for (const tail of ['ab','abc\n\nmore','abc\n\nmore text','abc\n\n| a | b |\n|---|---|\n| 1 | 2 |']) matches.push(await paint(prefix+tail));
+    const reused=first===turn.node.firstElementChild;
+    for (const text of ['rewrite','<img onerror=boom>\n\n'+prefix+'next',prefix+'![QR](test)']) matches.push(await paint(text));
+    await paint(prefix+'```js\nconst v=1;\n\nmore');
+    const fence=turn.node.querySelector('pre code')?.textContent;
+    await paint(prefix+'final');
+    turn.finish();
+    return {matches,reused,fence,final:turn.node.innerHTML===md(prefix+'final',chatView.sessionId,undefined,chatView.sessionId)};
+  });
+  assert.ok(result.matches.every(Boolean),JSON.stringify(result));
+  assert.ok(result.reused);
+  assert.equal(result.fence,'const v=1;\n\nmore');
+  assert.ok(result.final);
+  assert.deepEqual(errors,[]);
+});

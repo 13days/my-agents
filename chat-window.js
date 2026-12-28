@@ -134,5 +134,41 @@
     root.querySelectorAll('.chat-window-cold').forEach(show);
   }
 
-  globalThis.ChatWindow = { enabled, defer, sync, disconnect, show, find };
+  // Share a read across the expanded tools and images of one row. Failures
+  // are retryable on the next user action. No payload is saved to disk.
+  const details = new WeakMap(), waiting = [];
+  // Browser Find opens every disclosure. Hand a free slot directly to the
+  // next row, even when the previous read failed.
+  let available = 3;
+  async function readDetail(api, path) {
+    if (available) available--;
+    else await new Promise(resolve => waiting.push(resolve));
+    try { return await api('GET', path); }
+    finally {
+      if (waiting.length) waiting.shift()();
+      else available++;
+    }
+  }
+  async function detail(api, session, message) {
+    const { before, key } = message.detailRef;
+    if (!session || !Number.isSafeInteger(before) || before < 1 || !key) throw Error('history');
+    const prior = details.get(message);
+    if (prior?.session === session) return prior.read;
+    const read = readDetail(api, 'sessions/' + encodeURIComponent(session) +
+      '/messages?source=transcript&view=chat-detail&before=' + before + '&limit=1').then(page => {
+      const row = page.messages?.[0];
+      if (page.id !== session || page.liveReplay || page.checkpoint || page.historyBefore !== before-1 ||
+          page.messages?.length !== 1 || row?.role !== message.role ||
+          row.detailRef?.before !== before || row.detailRef.key !== key) throw Error('history changed');
+      return row;
+    });
+    details.set(message, {session,read});
+    try { return await read; }
+    catch (error) {
+      if (details.get(message)?.read === read) details.delete(message);
+      throw error;
+    }
+  }
+
+  globalThis.ChatWindow = { enabled, defer, sync, disconnect, show, find, detail };
 })();

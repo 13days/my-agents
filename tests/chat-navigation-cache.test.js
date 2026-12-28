@@ -300,3 +300,20 @@ test('replay keeps each question with its reply when a later interrupt runs ahea
   assert.deepEqual(order,[interrupt.userNode.parentElement,interrupt.article]);
   assert.deepEqual(scrolled,[false]);
 });
+
+test('cached refresh stays compact and cannot replace a page loaded while it was pending',async()=>{
+  let respond,url;
+  const c=setupRefresh(async(method,path)=>{url=path;return new Promise(r=>{respond=r;});});
+  const v=c.chatView;
+  v.historyBefore=100;v.messages=[{role:'user',text:'last'}];v.revision='one';
+  const reading=c.refreshOpenChat();
+  const q=new URL(url,'http://test/').searchParams;
+  assert.equal(q.get('limit'),'6');
+  assert.equal(q.get('view'),'chat');
+  v.historyBefore=99;v.messages.unshift({role:'user',text:'older'});
+  respond({messages:[{role:'user',text:'new'}],revision:'two',historyBefore:101});
+  await reading;
+  assert.equal(c.renders,0);
+  assert.equal(v.revision,'one');
+  assert.equal(v.messages[0].text,'older');
+});

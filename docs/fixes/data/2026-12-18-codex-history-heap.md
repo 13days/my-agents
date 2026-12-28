@@ -17,3 +17,7 @@
 ## 回归与防复发
 
 `node --test --test-name-pattern='Codex resume pages' tests/history-worker.test.js`：[真实线程测试](../../../tests/history-worker.test.js)用 96 MiB 老生代、58 张合成旧图和 90 条新输入，修前 ERR_WORKER_OUT_OF_MEMORY，修后返回末页 80 条、正确偏移和旧页完整图片。线上应核对新续接和线程重启情况，不能自动重放原请求。
+
+### 2026-12-28 · 相关问题
+
+[大历史打开慢](2026-12-28-chat-history-performance.md)发生在已经分页的单页内。新方案缩小网页首次读取范围并延后大字段传输，保留此处的克隆前分页和非网页读取语义。

@@ -1520,6 +1520,20 @@ function readClaudeTool(type, name, scope, lang) {
 function sendJSON(res, code, obj) {
   const data = JSON.stringify(obj);
   if (data.length > 16384 && /\bgzip\b/i.test(res.req?.headers?.['accept-encoding'] || '')) {
+    // History and directory reads can be several MiB. Keep the execution
+    // loop available for stream events, control requests and heartbeats.
+    if (data.length >= 65536 && res.req.method === 'GET') {
+      return new Promise(resolve => {
+        zlib.gzip(data, { level: 1 }, (error, zipped) => {
+          if (!res.destroyed && !res.writableEnded) {
+            res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', Vary:'Accept-Encoding',
+              ...(!error && { 'Content-Encoding':'gzip' }) });
+            res.end(error ? data : zipped);
+          }
+          resolve();
+        });
+      });
+    }
     const zipped = zlib.gzipSync(data, { level: 1 });
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
     return res.end(zipped);
@@ -2064,6 +2078,7 @@ async function listPanelSessions() {
     return { ...row, stopTarget, upstreamWait:wait ? { messageId, ...wait } : undefined };
   });
 }
+const { chatHistoryPage } = require('./http/chat-history');
 const readHarnessHistory = require('./engines/deepseek/history').createHarnessHistory(DATA_DIR);
 const { createSessionLinks, validId: validLinkSession } = require('./core/session-links');
 const { buildMergePayload, buildDuplicatePayload, createSessionMergeStore } = require('./core/session-merge');
@@ -2094,7 +2109,7 @@ if (HISTORY_WORKER) {
           return monitorIndex(transcriptFiles(1).sessionFiles).filter(item => !metadata[item.sessionId]?.deleted);
         },
         sessionDocument: localSessionDocument,
-        messages: ({ id, page }) => sessionHistoryPage(id, page),
+        messages: ({ id, page }) => chatHistoryPage(sessionHistoryPage(id, page), page?.chatView),
         sessionLinks: input => linkArchive.sync(input),
         sessionMedia: async ({ id }) => sessionStore.read()[id]?.deleted ? [] : (await readReplies(id))?.media || [],
         toolbox: input => readToolbox(registry.adapter(input.engine), input), voyage: voyageData, activity: activityReport, work: workReport, stats: readStats, usage: usageCounts, wrapped: wrappedStats, live: liveSnapshot, search: searchTranscripts, captureOwners, sessionPreviews: readSessionPreviews, sessionUserPage: readSessionUserPage };
@@ -4612,7 +4627,11 @@ const server = http.createServer(async (req, res) => {
           if (base) return sendJSON(res, 200, historyForGrant(base,grant));
         }
         const { directoryItem, metadata, saved, owner } = await sessionHistoryLocation(id);
-        const page = { ...(inputsOnly && { inputsOnly:true }), since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
+        // Project local native rows in the worker, before cloning into the
+        // daemon. Peers keep their existing RPC and grants are filtered first.
+        const view = url.searchParams.get('view');
+        const projectLocal = !grant && (owner === machineId() || owner === 'local') && (view === 'chat' || view === 'chat-detail');
+        const page = { ...(projectLocal && {chatView:view}), ...(inputsOnly && { inputsOnly:true }), since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
         // A queued prompt belongs to the controller until the executor starts the turn.
         // It can change without changing the native transcript's revision.
         const includePending = !inputsOnly && page.before === undefined && url.searchParams.get('pending') === '1';
@@ -4638,7 +4657,8 @@ const server = http.createServer(async (req, res) => {
           const failure = state.lastCodexLoginFailure(diagnosticRun.job.events, r.messages);
           if (failure) lastLoginFailure = { at: failure.timestamp, hint: state.codexLoginHint(failure.error, codexLoginSource(diagnosticRun)) };
         }
-        return sendJSON(res, 200, { ...historyForGrant(r,grant), queuedInputs, effort: previousEffort(id, running?.job.meta || record?.jobMeta), modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, workspaceId:metadata?.workspaceId || saved?.workspaceId || directoryItem?.workspaceId, worktree: metadata?.worktree || saved?.worktree || directoryItem?.worktree || r.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
+        const history = projectLocal ? r : chatHistoryPage(historyForGrant(r,grant), view);
+        return sendJSON(res, 200, { ...history, queuedInputs, effort: previousEffort(id, running?.job.meta || record?.jobMeta), modelChoice: previousModelChoice(id, running?.job.meta || record?.jobMeta), engine: r.engine || metadata?.engine || saved?.engine || directoryItem?.engine, project: directoryItem?.project || r.project, machineId: owner, workspaceId:metadata?.workspaceId || saved?.workspaceId || directoryItem?.workspaceId, worktree: metadata?.worktree || saved?.worktree || directoryItem?.worktree || r.worktree || null, ...(!following && page.before === undefined ? { detachedInputs: runStore.detachedInputs(id) } : {}), lastLoginFailure });
       }
       if (req.method === 'GET' && parts.length === 4 && parts[3] === 'replay') {
         const r = await conversationDocument(decodeURIComponent(parts[2]), 'replay', lang);

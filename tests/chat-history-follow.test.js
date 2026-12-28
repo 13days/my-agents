@@ -183,3 +183,24 @@ test('native refresh only fills absent timing for unambiguous, unchanged replies
   assert.equal(three.timestamp,'2020-02-01');
   assert.equal(four.durationMs,undefined);
 });
+
+test('compact transcript follow keeps its six-message window and discards stale reads after paging back',async()=>{
+  const s=setup();
+  s.view.historyBefore=50; s.view.truncated=true; s.view.followRevision='seen';
+  let respond;
+  s.incoming(()=>new Promise(resolve=>{respond=resolve;}));
+  const reading=s.next(); await Promise.resolve();
+  const q=new URL(s.calls[0][1],'http://test/').searchParams;
+  assert.equal(q.get('limit'),'6');
+  assert.equal(q.get('view'),'chat');
+  assert.equal(q.get('since'),'seen');
+  s.view.historyBefore=38;
+  s.view.messages.unshift(...Array.from({length:12},(_,i)=>user('old '+i)));
+  respond({messages:[user('changed')],revision:'late',messageCount:53});
+  await reading;
+  assert.equal(s.view.messages.length,14);
+  assert.equal(s.view.followRevision,'seen');
+  s.incoming({unchanged:true});
+  await s.next();
+  assert.equal(new URL(s.calls[1][1],'http://test/').searchParams.get('limit'),'14');
+});
