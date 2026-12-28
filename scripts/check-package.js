@@ -5,6 +5,11 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const { execFileSync, spawn } = require('node:child_process');
 const net = require('node:net');
 const { once } = require('node:events');
+// Synchronous CLI probes can block this test past the isolated server's
+// keep-alive timeout. Avoid reusing a stale socket across those probes.
+const fetch = (url, options = {}) => globalThis.fetch(url, {
+  ...options, headers: { ...options.headers, connection: 'close' },
+});
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'my-agents-package-'));
 async function freePort() {
   const server = net.createServer(); server.listen(0, '127.0.0.1'); await once(server, 'listening');
