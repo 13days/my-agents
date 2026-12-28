@@ -24,8 +24,10 @@ struct Transcript: View {
                             }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).disabled(chat.loading)
                         }
                         ForEach(chat.history) { item in
-                            MessageView(store: store, chat: chat, item: item)
-                            .id(item.id)
+                            let current = chat.active && item.id == chat.history.last?.id && !item.user
+                            MessageView(store: store, chat: chat, item: item, live: current) {
+                                scroll.scrollTo(item.id, anchor: .top)
+                            }.id(item.id)
                         }
                         Color.clear.frame(height: 1).id("last")
                             .background(GeometryReader { geo in
@@ -70,41 +72,32 @@ struct MessageView: View {
     let store: Workspace
     let chat: ThreadState
     let item: ChatMessage
-    @State private var expanded = false
+    let live: Bool
+    let scrollToStart: () -> Void
     @State private var fetching = false
     @State private var preview: Picture?
 
     var body: some View {
         let engine = store.engine(chat.row.engine)
-        VStack(alignment: item.user ? .trailing : .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                if !item.user {
+        let turn = item.user ? ReplyTurn(answer: item.text) : item.presentation(engine: engine.id, live: live)
+        VStack(alignment: item.user ? .trailing : .leading, spacing: 11) {
+            if item.user {
+                HStack(spacing: 8) {
+                    Text("你").fontWeight(.medium)
+                    Text(item.time).foregroundStyle(.secondary)
+                    if !item.text.isEmpty { CopyButton(text: item.text) }
+                }.font(.callout)
+            } else {
+                HStack(spacing: 7) {
                     Image(systemName: engine.symbol).foregroundStyle(engine.tint)
                     Text(engine.label).fontWeight(.semibold)
-                    if !item.model.isEmpty { Text(item.model).lineLimit(1).foregroundStyle(.secondary) }
-                } else {
-                    Text("你").fontWeight(.medium)
+                    if !item.model.isEmpty {
+                        Text(item.model).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
-                Text(item.time).foregroundStyle(.secondary)
-                if !item.text.isEmpty { CopyButton(text: item.text) }
-            }.font(.callout)
-            if !item.tools.isEmpty {
-                DisclosureGroup(isExpanded: $expanded) {
-                    VStack(alignment:.leading,spacing: 9) {
-                        ForEach(item.tools) { tool in
-                            ToolDetail(tool: tool, fetching: fetching, fetch: fetch)
-                        }
-                    }.padding(.vertical, 8)
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "wrench.and.screwdriver")
-                        Text("\(item.tools.count) 次工具调用")
-                        Text(item.tools.last?.name ?? "").lineLimit(1)
-                        let failed = item.tools.filter { $0.state == "error" }.count
-                        if failed > 0 { Text("\(failed) 次失败").foregroundStyle(.red) }
-                    }.font(.callout).foregroundStyle(.secondary)
+                if !turn.steps.isEmpty || live || item.durationMs > 0 {
+                    WorkSummary(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch)
                 }
-                .padding(11).background(.primary.opacity(0.035),in:RoundedRectangle(cornerRadius: 10))
             }
             if item.hasDeferredImage {
                 Button(fetching ? "正在读取…" : "显示图片", systemImage: "photo", action: fetch).disabled(fetching)
@@ -130,10 +123,18 @@ struct MessageView: View {
                         .background(Color.iris.opacity(0.105), in: RoundedRectangle(cornerRadius: 16))
                         .padding(.leading,48)
                 }
-            } else if !item.text.isEmpty {
-                MarkdownText(text: item.text).equatable()
+            } else {
+                if !turn.answer.isEmpty {
+                    MarkdownText(text: turn.answer).equatable()
+                }
+                if !live {
+                    ReplyActions(item: item, answer: turn.answer, scrollToStart: scrollToStart) {
+                        let quote = turn.answer.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+                        chat.draft = quote + "\n\n" + chat.draft
+                        store.focusInput += 1
+                    }
+                }
             }
-            if !item.usage.isEmpty { Text(item.usage).font(.caption).foregroundStyle(.tertiary) }
             if item.interrupted { Label("已中断",systemImage:"stop.circle").font(.callout).foregroundStyle(.secondary) }
         }
         .frame(maxWidth:.infinity,alignment:item.user ? .trailing : .leading)
@@ -170,6 +171,8 @@ struct ToolDetail: View {
                 Image(systemName: tool.state == "error" ? "xmark.circle" : tool.state == "done" ? "checkmark.circle" : "clock")
                     .foregroundStyle(tool.state == "error" ? Color.red : Color.secondary)
                 Text(tool.name).monospaced()
+                if !tool.label.isEmpty { Text(tool.label).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                if tool.state == "error" { Text("失败").foregroundStyle(.red) }
             }.font(.callout)
         }
     }
@@ -177,6 +180,7 @@ struct ToolDetail: View {
 
 struct CopyButton: View {
     let text: String
+    var hint = "复制"
     @State private var copied = false
     var body: some View {
         Button {
@@ -185,7 +189,7 @@ struct CopyButton: View {
             copied = true
             Task { try? await Task.sleep(for:.seconds(1.2)); copied = false }
         } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc").foregroundStyle(.secondary) }
-        .buttonStyle(.plain).help("复制")
+        .buttonStyle(.plain).help(hint).accessibilityLabel(hint)
     }
 }
 
@@ -222,8 +226,13 @@ struct MarkdownText: View, Equatable {
 }
 
 private func inlineText(_ text: String) -> Text {
-    let formatted = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-    return Text(formatted ?? AttributedString(text))
+    guard var formatted = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    else { return Text(verbatim: text) }
+    for run in formatted.runs where run.inlinePresentationIntent?.contains(.code) == true {
+        formatted[run.range].font = .system(size: 13, design: .monospaced)
+        formatted[run.range].backgroundColor = Color.secondary.opacity(0.12)
+    }
+    return Text(formatted)
 }
 
 private struct MarkdownBlockView: View, Equatable {
@@ -233,10 +242,20 @@ private struct MarkdownBlockView: View, Equatable {
         switch block {
         case .text(let text):
             let content = text
-                .replacingOccurrences(of: #"(?m)^#{1,5} (.+)$"#,with:"**$1**",options:.regularExpression)
                 .replacingOccurrences(of: #"(?m)^- "#,with:"• ",options:.regularExpression)
             inlineText(content).font(.system(size: 14))
                 .lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        case .heading(let level, let text):
+            inlineText(text).font(.system(size: level == 1 ? 18 : level == 2 ? 16 : 15, weight: .semibold))
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        case .quote(let text):
+            inlineText(text).font(.system(size: 14)).lineSpacing(4).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Capsule().fill(.secondary.opacity(0.45)).frame(width: 3) }
+        case .rule:
+            Divider()
         case .code(let language, let text):
             CodeBlock(text: text, title: language.or("代码"))
         case .table(let table):

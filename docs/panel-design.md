@@ -2,6 +2,12 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-28 · Mac 客户端按轮显示执行过程
+
+[原生消息视图](../macos/Sources/MyAgents/ReplyViews.swift)参考 Orca 1.4.324 的[轮次折叠](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/native-chat/transcript/folding/native-chat-turn-fold.ts)、[工具分组](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/tools/runs/native-chat-tool-run-label.ts)和[回复操作](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/messages/actions/NativeChatAgentControls.tsx)。SwiftUI 使用本服务已有的消息边界。运行中展示按顺序排列的进度和工具组，有最终答复后收起过程，保留用时、分类计数和失败数。只有过程或已中断时默认展开。助手答复下方放置复制、引用、回到回复开头、时间和本轮用量。引用只插入草稿，保留原有输入。
+
+沿用 14 点正文、13 点表格和三级紧凑标题，行内代码增加背景，引用段落增加边线。浅色、深色和窄窗的观察范围见[回归记录](fixes/ui/2026-12-28-macos-turn-layout.md)。
+
 ## 2026-12-28 · Mac 客户端的 Markdown 表格
 
 原生客户端的助手消息在生成中和打开历史时共用[表格视图](../macos/Sources/MyAgents/Transcript.swift)。表头加粗并用底色区分，正文使用轻量分隔线和交替行底色，颜色随系统外观变化。短列优先保留标签宽度，说明列分配剩余空间并换行。列宽之和超出正文时只在表内横向滚动，允许用户继续纵向浏览对话。单元格保留行内格式，复制整段消息仍得到原始 Markdown。

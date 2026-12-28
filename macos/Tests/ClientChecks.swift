@@ -9,7 +9,10 @@ import Foundation
         await testFilteringAndDrafts()
         testMarkdownBlocks()
         testTableBoundaries()
-        print("7 client checks passed")
+        testProseBlocks()
+        testAssistantTurns()
+        testStreamingParts()
+        print("10 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             workspace.connected = true
@@ -165,5 +168,64 @@ import Foundation
         assert(parsed.count == 2 && parsed.last == .text("| 1 | 2 | 3 |"))
         guard case let .table(short) = parsed.first else { fatalError("missing table") }
         assert(short.rows == [["foo"]])
+    }
+    static func testProseBlocks() {
+        let result = MarkdownBlock.parse("## 概览\n\n第一段\n\n第二段\n\n> 引用\n> 第二行\n\n---\n\n结尾")
+        assert(result == [.heading(2,"概览"), .text("第一段"), .text("第二段"), .quote("引用\n第二行"), .rule, .text("结尾")])
+        assert(MarkdownBlock.parse("#123 不是标题") == [.text("#123 不是标题")])
+    }
+
+    static func testAssistantTurns() {
+        let intro = "🔎 先检查工作区。"
+        let next = "继续验证。"
+        let answer = "## 结果\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n下一段"
+        let raw = [intro, next, answer].joined(separator:"\n\n")
+        let tools: [[String:Any]] = [["id":"a", "name":"Read"], ["id":"b", "name":"Bash", "state":"error"]]
+        for engine in ["claude","codex"] {
+            let parts: [[String:Any]] = [
+                ["start":0,"toolsBefore":0],
+                ["start":intro.utf16.count + 2, "toolsBefore":1],
+                ["start":intro.utf16.count + next.utf16.count + 4, "toolsBefore":2]
+            ]
+            let item = ChatMessage(Record(["role":"assistant","text":raw,"tools":tools,engine+"Messages":parts]),index:0)
+            let turn = item.presentation(engine:engine, live:false)
+            assert(turn.answer == answer)
+            assert(turn.steps == [.note(intro), .tools(0..<1), .note(next), .tools(1..<2)])
+            assert(item.text == raw)
+        }
+        let old = ChatMessage(Record(["role":"assistant","text":raw,"tools":tools]),index:1)
+        assert(old.presentation(engine:"claude",live:false).answer == raw)
+        let invalid = ChatMessage(Record(["text":raw,"codexMessages":[["start":0,"toolsBefore":0],["start":1,"toolsBefore":1]]]),index:2)
+        assert(invalid.presentation(engine:"codex",live:false).answer == raw)
+        let tag = "<oai-mem-citation>internal</oai-mem-citation>"
+        assert(ReplyTurn.visibleCodexText(answer+tag) == answer)
+        assert(ReplyTurn.visibleCodexText("`"+tag+"`") == "`"+tag+"`")
+        assert(ReplyTurn.visibleCodexText("```xml\n"+tag+"\n```") == "```xml\n"+tag+"\n```")
+        assert(ReplyTurn.duration(125400) == "2 分 5 秒")
+        let pending = ChatMessage(Record(["text":intro,"codexMessages":[["start":0,"toolsBefore":0,"phase":"commentary"]]]),index:3)
+        let partial = pending.presentation(engine:"codex",live:false)
+        assert(partial.answer.isEmpty && partial.steps == [.note(intro)])
+    }
+
+    @MainActor static func testStreamingParts() {
+        for engine in ["codex","claude"] {
+            let chat = ThreadState(SessionRow(Record(["engine":engine])))
+            chat.draft = "start"
+            chat.begin("send")
+            func push(_ name:String, _ fields:[String:Any]) {
+                _ = chat.consume(Event(name:name,data:Record(fields),cursor:""))
+            }
+            push("text",["text":"准备检查","codexPhase":engine == "codex" ? "commentary":""])
+            push("tool",["id":"a","name":"Bash"])
+            push("tool_result",["id":"a","isError":false])
+            let live = chat.history.last!.presentation(engine:engine,live:true)
+            assert(live.answer.isEmpty && live.steps == [.note("准备检查"), .tools(0..<1)])
+            push("text", ["text":"\n\n已完成","claudeMessageStart":engine=="claude","codexPhase":engine=="codex" ? "final_answer":""])
+            push("text",["text":"\n\n第二段"])
+            push("done",["durationMs":2900])
+            let item = chat.history.last!
+            assert(item.presentation(engine:engine,live:false).answer == "已完成\n\n第二段")
+            assert(item.durationMs == 2900)
+        }
     }
 }

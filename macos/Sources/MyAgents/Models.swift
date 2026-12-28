@@ -75,6 +75,7 @@ struct Invocation: Identifiable {
     var input: String
     var output: String
     var deferred: Bool
+    var label: String
 
     init(_ data: Record) {
         id = data.string("id").or(UUID().uuidString)
@@ -83,6 +84,12 @@ struct Invocation: Identifiable {
         input = Self.describe(data.fields["input"])
         output = Self.describe(data.fields["output"])
         deferred = data.flag("outputDeferred")
+        let args = data.object("input")
+        switch name.lowercased() {
+        case "read", "edit", "write", "multiedit": label = args.string("file_path").lastFolder
+        case "skill": label = args.string("skill")
+        default: label = data.object("task").string("commandTitle")
+        }
     }
 
     static func describe(_ value: Any?) -> String {
@@ -110,6 +117,10 @@ struct ChatMessage: Identifiable {
     var detail = Record()
     var hasDeferredImage = false
     var interrupted = false
+    var starts: [MessageStart] = []
+    var durationMs = 0
+    var startedAt: Date?
+    var usageDetail = ""
 
     init(user: Bool, text: String, id: String = UUID().uuidString) {
         self.id = id
@@ -126,16 +137,34 @@ struct ChatMessage: Identifiable {
         time = date?.formatted(date: .omitted, time: .shortened) ?? ""
         tools = data.list("tools").map(Invocation.init)
         interrupted = data.flag("interrupted")
+        durationMs = data.integer("durationMs")
+        let markers = data.list("codexMessages") + data.list("claudeMessages")
+        starts = markers.map {
+            MessageStart(offset: $0.fields["start"] as? Int ?? -1,
+                         toolsBefore: $0.fields["toolsBefore"] as? Int ?? -1, phase: $0.string("phase"))
+        }
         detail = data.object("detailRef")
         hasDeferredImage = data.list("images").contains { $0.flag("deferred") }
         images = data.list("images").compactMap {
             guard let bytes = Data(base64Encoded: $0.string("data")), !bytes.isEmpty else { return nil }
             return Picture(mime: $0.string("mimeType"), data: bytes)
         }
+        applyUsage(data)
+    }
+
+    mutating func applyUsage(_ data: Record) {
         let stats = data.object(data.fields["claudeUsage"] != nil ? "claudeUsage" : "codexUsage")
-        model = stats.string("model")
+        guard !stats.fields.isEmpty else { return }
+        model = stats.string("model").or(model)
         let output = stats.integer("output")
         if output > 0 { usage = "\(output.formatted()) 输出 tokens" }
+        var values = [("input", "输入"), ("cached", "其中缓存命中"), ("output", "输出")].compactMap { key, title in
+            stats.fields[key] == nil ? nil : "\(title) \(stats.integer(key).formatted())"
+        }
+        if let cost = stats.fields["estimateUsd"] as? Double {
+            values.append(String(format: "API 估算 $%.4f",cost))
+        }
+        usageDetail = values.joined(separator: " · ")
     }
 }
 
@@ -242,10 +271,11 @@ final class ThreadState {
         guard !history.isEmpty else { return false }
         let last = history.count - 1
         switch event.name {
-        case "turn": stage = "正在思考"
+        case "turn":
+            history[last].startedAt = .now
+            stage = "正在思考"
         case "text":
-            if data.flag("claudeMessageStart") && !history[last].text.isEmpty { history[last].text += "\n\n" }
-            history[last].text += data.string("text")
+            history[last].appendText(data)
             stage = "正在回复"
         case "status":
             if data.string("kind") == "response_model" { history[last].model = data.string("model") }
@@ -268,6 +298,10 @@ final class ThreadState {
             error = data.string("error").or("任务执行失败")
             finished = true
         case "done":
+            history[last].durationMs = data.integer("durationMs")
+            history[last].time = Date().formatted(date: .omitted, time: .shortened)
+            history[last].applyUsage(data)
+            history[last].interrupted = data.flag("interrupted")
             if data.flag("isError") { error = data.string("error").or(data.string("result")).or("任务执行失败") }
             else if history[last].text.isEmpty { history[last].text = data.string("result") }
             finished = true

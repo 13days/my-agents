@@ -4,6 +4,9 @@ import AppKit
 // kept intact for copying and for the next partial response.
 enum MarkdownBlock: Equatable {
     case text(String)
+    case heading(Int, String)
+    case quote(String)
+    case rule
     case code(String, String)
     case table(MarkdownTable)
 
@@ -19,7 +22,32 @@ enum MarkdownBlock: Equatable {
         }
         while i < lines.count {
             let line = lines[i].drop(while: { $0 == " " || $0 == "\t" })
-            if line.hasPrefix("```") || line.hasPrefix("~~~") {
+            let depth = line.prefix(while: { $0 == "#" }).count
+            if line.isEmpty {
+                flush()
+                i += 1
+                start = i
+            } else if (1...6).contains(depth), line.dropFirst(depth).first == " " {
+                flush()
+                blocks.append(.heading(depth, String(line.dropFirst(depth)).trimmed))
+                i += 1
+                start = i
+            } else if line.hasPrefix("> ") || line == ">" {
+                flush()
+                var quoted: [String] = []
+                while i < lines.count {
+                    let part = lines[i].trimmed
+                    guard part.hasPrefix("> ") || part == ">" else { break }
+                    quoted.append(String(part.dropFirst(2)))
+                    i += 1
+                }
+                blocks.append(.quote(quoted.joined(separator: "\n")))
+                start = i
+            } else if start == i && ["---","***","___"].contains(line) {
+                blocks.append(.rule)
+                i += 1
+                start = i
+            } else if line.hasPrefix("```") || line.hasPrefix("~~~") {
                 flush()
                 let fence = line.prefix(while: { $0 == line.first })
                 let language = String(line.dropFirst(fence.count)).trimmed
