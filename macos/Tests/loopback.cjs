@@ -56,7 +56,8 @@ async function run() {
       res.writeHead(200,{'content-type':'text/event-stream'});
       send('meta',meta);
       send('text',{messageId:writes[0],text:' plus two'},2);
-      send('done',{messageId:writes[0]},3);
+      send('done',{messageId:writes[0],timestamp:'2026-01-02T03:04:05.123Z',
+        claudeUsage:{model:'sample',reported:true,input:80,cached:60,output:10,estimateUsd:1.234}},3);
       return res.end();
     default: return json({});
     }

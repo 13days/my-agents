@@ -10,6 +10,7 @@ private struct RowOffsets: PreferenceKey {
 struct Transcript: View {
     let store: Workspace
     let chat: ThreadState
+    let column: ChatColumn
     @Environment(\.chatStyle) private var style
     @State private var follow = true
     @State private var older = false
@@ -39,7 +40,7 @@ struct Transcript: View {
         ScrollViewReader { scroll in
             GeometryReader { area in
                 ScrollView {
-                    history(scroll, area.size, hasRail: !entries.isEmpty)
+                    history(scroll, area.size)
                 }
                 .defaultScrollAnchor(.bottom)
                 .coordinateSpace(name: "thread")
@@ -102,10 +103,8 @@ struct Transcript: View {
         .onDisappear { navigation?.cancel() }
     }
 
-    private func history(_ scroll: ScrollViewProxy, _ size: CGSize, hasRail: Bool) -> some View {
+    private func history(_ scroll: ScrollViewProxy, _ size: CGSize) -> some View {
         let source = displayed
-        let right: CGFloat = hasRail ? 40 : 24
-        let width = min(style.column, max(0, size.width - 24 - right))
         return LazyVStack(spacing: 19) {
             if source.before > 0 {
                 Button(source.loading ? "加载中…" : "加载更早的消息") {
@@ -123,7 +122,7 @@ struct Transcript: View {
                 let current = reading == nil && chat.active && item.id == chat.history.last?.id && !item.user
                 let position = item.id.hasPrefix("history-") ? Int(item.id.dropFirst(8)) ?? Int.max : Int.max
                 MessageView(store: store, chat: chat, item: item, live: current,
-                            historySource: source, userWidth: width * 0.8) {
+                            historySource: source, userWidth: column.width * 0.8) {
                     scroll.scrollTo(item.id, anchor: .top)
                 }
                 .background(GeometryReader { geo in
@@ -146,9 +145,9 @@ struct Transcript: View {
                     }
                 })
         }
-        .frame(maxWidth: style.column)
-        .padding(.leading,24).padding(.trailing,right).padding(.top,28)
-        .frame(maxWidth:.infinity, minHeight:size.height, alignment:.top)
+        .chatColumn(column)
+        .padding(.top, 28)
+        .frame(minHeight: size.height, alignment: .top)
     }
 
     private func scrollIfFollowing(_ scroll: ScrollViewProxy) {
@@ -273,8 +272,8 @@ struct MessageView: View {
                         .frame(maxWidth: userWidth, alignment: .trailing)
                 }
                 HStack(spacing: 9) {
-                    if !item.text.isEmpty { CopyButton(text: item.text) }
-                    Text(item.time).monospacedDigit()
+                    if !item.text.isEmpty { CopyButton(text: item.text).buttonStyle(.plain) }
+                    MessageTime(item: item)
                 }.font(.system(size:11.5)).foregroundStyle(style.faint).padding(.trailing, 3)
             } else {
                 if !turn.answer.isEmpty {
@@ -357,7 +356,6 @@ struct ToolDetail: View {
 }
 
 struct CopyButton: View {
-    @Environment(\.chatStyle) private var style
     let text: String
     var hint = "复制"
     @State private var copied = false
@@ -366,9 +364,9 @@ struct CopyButton: View {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text,forType:.string)
             copied = true
-            Task { try? await Task.sleep(for:.seconds(1.2)); copied = false }
-        } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc").foregroundStyle(style.muted) }
-        .buttonStyle(.plain).help(hint).accessibilityLabel(hint)
+            Task { try? await Task.sleep(for:.seconds(1.5)); copied = false }
+        } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
+        .help(copied ? "已复制" : hint).accessibilityLabel(copied ? "已复制" : hint)
     }
 }
 
@@ -382,7 +380,7 @@ struct CodeBlock: View {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
                 Text(title).lineLimit(1)
                 Spacer()
-                CopyButton(text:text)
+                CopyButton(text:text).buttonStyle(.plain)
             }.font(.system(size: 11.5, weight: .medium)).foregroundStyle(style.muted)
                 .padding(.horizontal, 12).frame(height: 33)
             style.line.frame(height: 1)

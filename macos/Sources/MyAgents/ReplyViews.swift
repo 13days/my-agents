@@ -124,6 +124,16 @@ private struct ToolRunButton: View {
     }
 }
 
+struct MessageTime: View {
+    let item: ChatMessage
+    var body: some View {
+        if let timestamp = item.timestamp {
+            Text(item.time).monospacedDigit().fixedSize()
+                .help(timestamp.formatted(date: .complete, time: .standard))
+        }
+    }
+}
+
 struct ReplyActions: View {
     @Environment(\.chatStyle) private var style
     let engine: Engine
@@ -131,20 +141,33 @@ struct ReplyActions: View {
     let answer: String
     let scrollToStart: () -> Void
     let quote: () -> Void
-    @State private var showUsage = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) {
-                actions
-                style.outline.frame(width: 1, height: 12)
-                attribution
+            HStack(spacing: 12) {
+                controls
+                meter
             }.fixedSize()
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 2) {
+                controls
+                meter
+            }.fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
                 actions
                 attribution
+                meter
             }
-        }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(style.faint)
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(style.faint)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 12) {
+            actions
+            style.outline.frame(width: 1, height: 12)
+            attribution
+        }
     }
 
     private var attribution: some View {
@@ -152,39 +175,69 @@ struct ReplyActions: View {
             Image(systemName: engine.symbol).foregroundStyle(style.engineColor(engine.id))
             Text(engine.label).fontWeight(.medium).fixedSize()
             if !item.model.isEmpty {
-                Text(item.model).lineLimit(1).truncationMode(.middle).help(item.model)
+                let name = item.configuredModel ? "配置模型 " + item.model : item.model
+                Text(verbatim: name).lineLimit(1).truncationMode(.middle).help(name)
                     .textSelection(.enabled)
             }
         }
     }
 
     private var actions: some View {
-        HStack(spacing: 12) {
-            if !answer.isEmpty {
-                CopyButton(text: answer, hint: "复制答复")
-                Button(action: quote) { Image(systemName: "arrowshape.turn.up.left") }
-                    .help("引用答复到输入框").accessibilityLabel("引用答复")
+        HStack(spacing: 6) {
+            HStack(spacing: 4) {
+                if !answer.isEmpty {
+                    CopyButton(text: answer, hint: "复制答复")
+                    Button(action: quote) { Image(systemName: "arrowshape.turn.up.left") }
+                        .help("引用答复到输入框").accessibilityLabel("引用答复")
+                }
+                Button(action: scrollToStart) { Image(systemName: "arrow.up.to.line") }
+                    .help("回到本条回复开头").accessibilityLabel("回到本条回复开头")
             }
-            Button(action: scrollToStart) { Image(systemName: "arrow.up.to.line") }
-                .help("回到本条回复开头").accessibilityLabel("回到本条回复开头")
-            Text(item.time).monospacedDigit()
+            .buttonStyle(QuietButton(compact: true))
+            .padding(.leading, -5) // Align the first glyph, keeping its full hit area.
+            MessageTime(item: item)
             if item.durationMs > 0 && item.tools.isEmpty && item.starts.count <= 1 {
                 Text(ReplyTurn.duration(item.durationMs)).monospacedDigit()
             }
-            if !item.usageDetail.isEmpty {
-                Button { showUsage.toggle() } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chart.bar")
-                        Text(item.usage.or("本轮用量")).monospacedDigit().lineLimit(1)
-                    }
-                }.help("查看本轮用量")
-                    .popover(isPresented: $showUsage) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("本轮用量").font(.headline)
-                            Text(item.usageDetail).textSelection(.enabled)
-                        }.padding(16).frame(maxWidth: 380)
-                    }
+        }.fixedSize()
+    }
+
+    @ViewBuilder private var meter: some View {
+        if !item.usageDetail.isEmpty {
+            ReplyMeter(item: item)
+        }
+    }
+}
+
+private struct ReplyMeter: View {
+    let item: ChatMessage
+    @State private var expanded = false
+
+    var body: some View {
+        Button { expanded.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chart.bar")
+                if !item.usage.isEmpty { Text(item.usage) }
+                if !item.apiEstimate.isEmpty {
+                    if !item.usage.isEmpty { Text("·") }
+                    Text(item.apiEstimate)
+                }
+            }.font(.system(size: 11.5)).monospacedDigit()
+        }
+        .buttonStyle(QuietButton(compact: true))
+        .padding(.leading, -5)
+        .help("查看本轮用量与计价明细")
+        .popover(isPresented: $expanded, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("本轮用量").font(.headline)
+                Text(item.usageDetail).monospacedDigit().textSelection(.enabled)
+                Text(item.apiEstimate.isEmpty ? "本轮缺少完整的计价信息，暂无法估算费用。" : "按每次请求的公开 API 单价估算，实际费用以账单为准。")
+                    .font(.callout).foregroundStyle(.secondary)
             }
+            .font(.body).foregroundStyle(.primary)
+            .frame(width: 340, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(16)
         }
     }
 }

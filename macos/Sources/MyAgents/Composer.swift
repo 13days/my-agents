@@ -56,7 +56,7 @@ struct QuickFolders: View {
                 }.buttonStyle(QuietButton()).help(path)
             }
         }
-        .frame(maxWidth: min(style.column, 666)).padding(.horizontal, 26).padding(.top, 20)
+        .padding(.top, 20)
     }
 }
 
@@ -85,7 +85,7 @@ struct Composer: View {
                             Label("停止", systemImage: "stop.fill").foregroundStyle(style.danger)
                         }.buttonStyle(QuietButton())
                     }
-                }.padding(.horizontal, 4)
+                }
             }
             VStack(alignment: .leading, spacing: 10) {
                 if !chat.pictures.isEmpty { attachments }

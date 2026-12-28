@@ -15,8 +15,10 @@ import Foundation
         testLiveCommandSequence()
         testCompactRuns()
         testAppearance()
+        testChatColumn()
+        testReplyUsage()
         testQuestionNavigation()
-        print("14 client checks passed")
+        print("16 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             let entries = try await workspace.panel.questions(session: "outline")
@@ -42,6 +44,8 @@ import Foundation
             for _ in 0..<100 where chat.sending { try await Task.sleep(for: .milliseconds(100)) }
             assert(chat.finished && !chat.sending && chat.error.isEmpty)
             assert(chat.history.last?.text == "part one plus two")
+            assert(chat.history.last?.timestamp == ChatMessage.date("2026-01-02T03:04:05.123Z"))
+            assert(chat.history.last?.usage == "90 tokens" && chat.history.last?.apiEstimate == "API 估算 $1.23")
         }
     }
     static func testEndpointIsLoopbackEvenWithBadPortOrHost() throws {
@@ -311,6 +315,59 @@ import Foundation
         assert(ChatStyle(dark:false,points:100,width:"comfortable").column == 736)
         assert(standard.canvas != ChatStyle(dark:false).canvas)
         assert(standard.bubble != standard.canvas)
+    }
+
+    static func testChatColumn() {
+        // The rail is an overlay. Loading the index cannot move the column.
+        for width in ["comfortable", "wide", "full"] {
+            let limit = ChatStyle(dark: true, width: width).column
+            for pane: CGFloat in [450, 543, 800, 1024, 1063, 1440] {
+                let column = ChatColumn(viewport: pane, limit: limit)
+                let trailing = pane - column.leading - column.width
+                assert(column.width == min(pane - 64, limit))
+                assert(column.leading >= 24 && trailing >= 40)
+                assert(trailing - column.leading == 16)
+                let welcome = ChatColumn(viewport: pane, limit: limit, welcome: true)
+                assert(welcome.width == min(670, pane - 52))
+                assert(2 * welcome.leading + welcome.width == pane)
+            }
+        }
+    }
+
+    @MainActor static func testReplyUsage() {
+        for engine in ["claude","codex"] {
+            let stats: [String:Any] = ["model":"sample","reported":true,"input":1200,"cached":900,
+                                       "output":34,"estimateUsd":0.078351576,
+                                       engine == "claude" ? "cacheWrite":"reasoning":12]
+            let data = Record([engine + "Usage":stats, "timestamp":"2026-01-02T03:04:05Z",
+                               "tools":[["name":"Bash","state":"done"]], "usage":["output":77777]])
+            let item = ChatMessage(data,index:0)
+            assert(item.usage == "\(1234.formatted()) tokens", "Include input and output exactly once")
+            assert(item.apiEstimate == "API 估算 $0.0784" && item.usageDetail.contains(item.apiEstimate))
+            assert(item.usageDetail.contains(engine == "claude" ? "缓存写入 12":"推理 12"))
+            assert(item.model == "sample" && !item.configuredModel && item.text.isEmpty)
+            let chat = ThreadState(SessionRow(Record(["engine":engine])))
+            chat.begin("send")
+            _ = chat.consume(Event(name:"done",data:data,cursor:""))
+            let done = chat.history.last!
+            assert(done.usage == item.usage && done.usageDetail == item.usageDetail)
+            assert(done.timestamp == item.timestamp && done.time == item.time)
+        }
+        func reply(_ stats: [String:Any]) -> ChatMessage {
+            ChatMessage(Record(["claudeUsage":stats]), index:0)
+        }
+        let partial = reply(["output":9])
+        assert(partial.usage == "9 输出 tokens" && partial.apiEstimate.isEmpty)
+        assert(reply(["model":"sample"]).usage.isEmpty)
+        assert(reply(["input":10,"output":0,"estimateUsd":0.00001]).apiEstimate == "API 估算 < $0.0001")
+        assert(reply(["input":10,"output":0,"estimateUsd":0.0]).apiEstimate == "API 估算 $0.0000")
+        assert(reply(["model":"multiple","reported":true]).model == "多个模型")
+        let configured = ChatMessage(Record(["codexUsage":["model":"sample"]]),index:0)
+        assert(configured.configuredModel && configured.usageDetail.isEmpty)
+        let unpriced = reply(["input":20,"output":8,"estimateUsd":NSNull()])
+        assert(unpriced.usage == "28 tokens" && unpriced.apiEstimate.isEmpty)
+        let legacy = ChatMessage(Record(["usage":["input":1000,"output":200],"cost":0.5]),index:0)
+        assert(legacy.usage.isEmpty && legacy.apiEstimate.isEmpty)
     }
 
     @MainActor static func testQuestionNavigation() {

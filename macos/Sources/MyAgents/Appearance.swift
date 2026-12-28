@@ -56,6 +56,29 @@ struct ChatStyle: Equatable {
     }
 }
 
+/// Measure once against the detail pane, outside the scrolling transcript.
+/// Keep the rail gutter even before the questions index arrives.
+struct ChatColumn {
+    let leading: CGFloat
+    let width: CGFloat
+
+    init(viewport: CGFloat, limit: CGFloat, welcome: Bool = false) {
+        let left: CGFloat = welcome ? 26 : 24
+        let right: CGFloat = welcome ? 26 : 40
+        let available = max(0, viewport - left - right)
+        width = min(available, welcome ? min(limit, 670) : limit)
+        leading = left + (available - width) / 2
+    }
+}
+
+extension View {
+    func chatColumn(_ column: ChatColumn) -> some View {
+        frame(width: column.width)
+            .padding(.leading, column.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private struct ChatStyleKey: EnvironmentKey {
     static let defaultValue = ChatStyle(dark: false)
 }
@@ -102,20 +125,23 @@ struct ReadingSettings: View {
 struct QuietButton: ButtonStyle {
     @Environment(\.chatStyle) private var style
     @Environment(\.isEnabled) private var enabled
+    var compact = false
     func makeBody(configuration: Configuration) -> some View {
-        Content(configuration: configuration, style: style, enabled: enabled)
+        Content(configuration: configuration, style: style, enabled: enabled, compact: compact)
     }
 
     private struct Content: View {
         let configuration: ButtonStyleConfiguration
         let style: ChatStyle
         let enabled: Bool
+        let compact: Bool
         @State private var hover = false
         var body: some View {
             configuration.label
                 .font(.system(size: 12.5, weight: .medium))
-                .padding(.horizontal, 6).frame(minWidth: 27, minHeight: 26)
-                .foregroundStyle(hover && enabled ? style.ink : style.muted)
+                .padding(.horizontal, compact ? 5 : 6)
+                .frame(minWidth: compact ? 24 : 27, minHeight: compact ? 24 : 26)
+                .foregroundStyle(hover && enabled ? style.ink : (compact ? style.faint : style.muted))
                 .background(configuration.isPressed ? style.chip : hover && enabled ? style.hover : .clear,
                             in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())

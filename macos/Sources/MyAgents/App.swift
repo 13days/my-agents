@@ -81,35 +81,39 @@ struct MainWindow: View {
                     .frame(minWidth: 232, idealWidth: 264, maxWidth: 286)
                     .ignoresSafeArea(.container, edges: .top)
             }
-            VStack(spacing: 0) {
-                WindowHeader(store: store, chat: chat, sidebar: $sidebar, edit: edit)
-                if !store.failure.isEmpty {
-                    Notice(text: store.failure, button: "重连") { Task { await store.reload() } }
-                }
-                if chat.isNew && chat.history.isEmpty {
-                    Spacer(minLength: 18)
-                    Welcome(store: store, chat: chat)
-                    Spacer().frame(height: 18)
-                } else {
-                    Transcript(store: store, chat: chat).id(ObjectIdentifier(chat))
-                }
-                if !chat.error.isEmpty {
-                    Notice(text: chat.error, button: chat.awaitingReceipt ? "核对回执" : "关闭") {
-                        if chat.awaitingReceipt { Task { await store.checkReceipt(chat) } }
-                        else { chat.error = "" }
+            GeometryReader { pane in
+                let welcome = chat.isNew && chat.history.isEmpty
+                let column = ChatColumn(viewport: pane.size.width, limit: style.column, welcome: welcome)
+                VStack(spacing: 0) {
+                    WindowHeader(store: store, chat: chat, sidebar: $sidebar, edit: edit)
+                    if !store.failure.isEmpty {
+                        Notice(text: store.failure, button: "重连") { Task { await store.reload() } }
+                    }
+                    if welcome {
+                        Spacer(minLength: 18)
+                        Welcome(store: store, chat: chat)
+                        Spacer().frame(height: 18)
+                    } else {
+                        Transcript(store: store, chat: chat, column: column).id(ObjectIdentifier(chat))
+                    }
+                    if !chat.error.isEmpty {
+                        Notice(text: chat.error, button: chat.awaitingReceipt ? "核对回执" : "关闭") {
+                            if chat.awaitingReceipt { Task { await store.checkReceipt(chat) } }
+                            else { chat.error = "" }
+                        }
+                    }
+                    if let approval = chat.permission { PermissionBar(store: store, chat: chat, permission: approval) }
+                    Composer(store: store, chat: chat, stop: { stopTarget = $0 })
+                        .id(ObjectIdentifier(chat))
+                        .chatColumn(column)
+                        .padding(.bottom, welcome ? 0 : 16)
+                    if welcome {
+                        QuickFolders(store: store, chat: chat).chatColumn(column)
+                        Spacer(minLength: 20)
                     }
                 }
-                if let approval = chat.permission { PermissionBar(store: store, chat: chat, permission: approval) }
-                Composer(store: store, chat: chat, stop: { stopTarget = $0 })
-                    .id(ObjectIdentifier(chat))
-                    .frame(maxWidth: chat.isNew ? min(style.column, 670) : style.column)
-                    .padding(.horizontal, 26).padding(.bottom, chat.isNew ? 0 : 16)
-                if chat.isNew && chat.history.isEmpty {
-                    QuickFolders(store: store, chat: chat)
-                    Spacer(minLength: 20)
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .frame(minWidth: 450)
             .background(style.canvas)
             .ignoresSafeArea(.container, edges: .top)

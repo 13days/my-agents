@@ -2,6 +2,12 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-28 · Mac 1.2.1 对话列对齐与回复底栏
+
+[对话列](../macos/Sources/MyAgents/Appearance.swift)由主窗格按实际可用宽度统一计算。正文、计时、工具摘要、忙碌指示和输入框外框共用左右边界，输入框内的文字保留内边距。聊天区始终为右侧提问导航预留位置，索引加载或隐藏时正文不会横向跳动。新对话欢迎页仍居中，提交首条消息时整列一起切换。验证范围见[对齐记录](fixes/ui/2026-12-28-macos-chat-column.md)。
+
+[回复底栏](../macos/Sources/MyAgents/ReplyViews.swift)参考 Orca 1.4.324 的[操作区](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/messages/actions/NativeChatAgentControls.tsx)与[消息时间](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/native-chat/transcript/messages/native-chat-message-time.ts)。操作按钮保留至少 24 点点击区，图标与正文对齐，悬停时突出。时间旁显示智能体、模型、本轮 Token 总量和可用的 API 估价。空间不足时用量整体换行，过长的模型名可单独成行。仅有工具调用时仍保留时间和用量。点击用量查看明细。计数口径与验证见[底栏记录](fixes/ui/2026-12-28-macos-turn-layout.md)。
+
 ## 2026-12-28 · Mac 1.2 聊天外观和提问导航
 
 [原生客户端](../macos/README.md)默认以聊天方式打开智能体。参考 Orca 1.4.324 的[聊天外观](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts)、[用户气泡](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/messages/rows/NativeChatUserBubble.tsx)和[消息导航](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/viewport/rail/NativeChatMessageRail.tsx)，独立实现 SwiftUI 布局。蓝灰深色和亮色沿用统一的侧栏、浮层、正文、代码和选中色。用户消息宽度限制为正文的 80%，助手正文直接放在画布上。输入栏与对话共用阅读宽度。字号、字体和宽度通过本机偏好控制，不读取其他应用的配置。

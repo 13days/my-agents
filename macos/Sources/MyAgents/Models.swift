@@ -124,14 +124,25 @@ struct ChatMessage: Identifiable {
     var id: String
     var user: Bool
     var text: String
-    var time: String
     var timestamp: Date?
+    var time: String {
+        guard let timestamp else { return "" }
+        let clock = timestamp.formatted(date: .omitted, time: .shortened)
+        let calendar = Calendar.current
+        if calendar.isDateInToday(timestamp) { return clock }
+        if calendar.isDateInYesterday(timestamp) { return "昨天 " + clock }
+        let sameYear = calendar.isDate(timestamp, equalTo: .now, toGranularity: .year)
+        let date = sameYear ? timestamp.formatted(.dateTime.month().day()) : timestamp.formatted(date: .abbreviated, time: .omitted)
+        return date + " " + clock
+    }
     var startedAt: Date?
     var activity = ""
     var tools: [Invocation] = []
     var images: [Picture] = []
     var model = ""
+    var configuredModel = false
     var usage = ""
+    var apiEstimate = ""
     var detail = Record()
     var hasDeferredImage = false
     var interrupted = false
@@ -144,7 +155,6 @@ struct ChatMessage: Identifiable {
         self.user = user
         self.text = text
         timestamp = .now
-        time = Date().formatted(date: .omitted, time: .shortened)
     }
 
     static func date(_ raw: String) -> Date? {
@@ -155,7 +165,6 @@ struct ChatMessage: Identifiable {
     init(_ data: Record, index: Int) {
         self.init(user: data.string("role") == "user", text: data.string("text"), id: "history-\(index)")
         timestamp = Self.date(data.string("timestamp"))
-        time = timestamp?.formatted(date: .omitted, time: .shortened) ?? ""
         let progress = data.object("claudeActivity")
         startedAt = Self.date(progress.string("startedAt"))
         activity = progress.string("phase")
@@ -177,18 +186,49 @@ struct ChatMessage: Identifiable {
     }
 
     mutating func applyUsage(_ data: Record) {
-        let stats = data.object(data.fields["claudeUsage"] != nil ? "claudeUsage" : "codexUsage")
+        // Generic CLI usage can include the entire thread. Only use turn snapshots.
+        let claude = data.object("claudeUsage")
+        let stats = claude.fields.isEmpty ? data.object("codexUsage") : claude
         guard !stats.fields.isEmpty else { return }
-        model = stats.string("model").or(model)
-        let output = stats.integer("output")
-        if output > 0 { usage = "\(output.formatted()) 输出 tokens" }
-        var values = [("input", "输入"), ("cached", "其中缓存命中"), ("output", "输出")].compactMap { key, title in
-            stats.fields[key] == nil ? nil : "\(title) \(stats.integer(key).formatted())"
+        let name = stats.string("model")
+        if !name.isEmpty && (stats.flag("reported") || model.isEmpty) {
+            model = name == "multiple" ? "多个模型" : name
+            configuredModel = !stats.flag("reported")
         }
-        if let cost = stats.fields["estimateUsd"] as? Double {
-            values.append(String(format: "API 估算 $%.4f",cost))
+        func count(_ key: String) -> Int? {
+            guard let n = stats.fields[key] as? Int, n >= 0 else { return nil }
+            return n
         }
-        usageDetail = values.joined(separator: " · ")
+        // Cache reads/writes and reasoning are already included in the two totals.
+        let input = count("input"), output = count("output")
+        if let input, let output, input <= Int.max - output {
+            usage = "\((input + output).formatted()) tokens"
+        } else if let output {
+            usage = "\(output.formatted()) 输出 tokens"
+        } else if let input {
+            usage = "\(input.formatted()) 输入 tokens"
+        } else {
+            usage = ""
+        }
+        var lines: [String] = []
+        if let input {
+            var line = "输入 \(input.formatted())"
+            if let cached = count("cached") { line += " · 其中缓存命中 \(cached.formatted())" }
+            if let writes = count("cacheWrite"), writes > 0 { line += " · 缓存写入 \(writes.formatted())" }
+            lines.append(line)
+        }
+        if let output {
+            var line = "输出 \(output.formatted())"
+            if let reasoning = count("reasoning"), reasoning > 0 { line += " · 其中推理 \(reasoning.formatted())" }
+            lines.append(line)
+        }
+        apiEstimate = ""
+        if let cost = stats.fields["estimateUsd"] as? Double, cost.isFinite, cost >= 0 {
+            let price = cost > 0 && cost < 0.0001 ? "< $0.0001" : String(format: cost < 1 ? "$%.4f" : "$%.2f", cost)
+            apiEstimate = "API 估算 " + price
+            lines.append(apiEstimate + (stats.string("tier") == "fast" ? " · Fast" : ""))
+        }
+        usageDetail = lines.joined(separator: "\n")
     }
 }
 
@@ -330,7 +370,7 @@ final class ThreadState {
             finished = true
         case "done":
             history[last].durationMs = data.integer("durationMs")
-            history[last].time = Date().formatted(date: .omitted, time: .shortened)
+            history[last].timestamp = ChatMessage.date(data.string("timestamp")) ?? .now
             history[last].applyUsage(data)
             history[last].interrupted = data.flag("interrupted")
             if data.flag("isError") { error = data.string("error").or(data.string("result")).or("任务执行失败") }
