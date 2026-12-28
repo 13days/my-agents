@@ -1,9 +1,9 @@
 import SwiftUI
 
-private struct RowOffsets: PreferenceKey {
-    static let defaultValue: [Int:CGFloat] = [:]
-    static func reduce(value: inout [Int:CGFloat], nextValue: () -> [Int:CGFloat]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+private struct ReadingPosition: PreferenceKey {
+    static let defaultValue: Int? = nil
+    static func reduce(value: inout Int?, nextValue: () -> Int?) {
+        if let position = nextValue() { value = position }
     }
 }
 
@@ -13,6 +13,8 @@ struct Transcript: View {
     let column: ChatColumn
     @Environment(\.chatStyle) private var style
     @State private var follow = true
+    @State private var showJump = false
+    @State private var recent: [Question] = []
     @State private var older = false
     @State private var outline: [Question] = []
     @State private var reading: ThreadState?
@@ -26,13 +28,12 @@ struct Transcript: View {
     private var displayed: ThreadState { reading ?? chat }
 
     private var questions: [Question] {
-        let recent = Question.loaded(in: chat)
         guard !outline.isEmpty else { return recent }
         return outline + recent.filter { $0.id > (outline.last?.id ?? -1) }
     }
 
     private var indexKey: String {
-        [chat.row.id, chat.history.last(where: { $0.user })?.id ?? "", String(chat.sending), String(chat.history.isEmpty), String(retry)].joined(separator: ":")
+        [chat.row.id, chat.history.last(where: { $0.user })?.id ?? "", String(chat.sending), String(chat.before), String(chat.history.count), String(retry)].joined(separator: ":")
     }
 
     var body: some View {
@@ -41,17 +42,16 @@ struct Transcript: View {
             GeometryReader { area in
                 ScrollView {
                     history(scroll, area.size)
+                        .background(ScrollObserver(following:$follow, showJump:$showJump))
                 }
-                .defaultScrollAnchor(.bottom)
                 .coordinateSpace(name: "thread")
-                .onPreferenceChange(RowOffsets.self) { offsets in
-                    let visible = offsets.filter { $0.value <= area.size.height * 0.12 }
-                    if let index = visible.keys.max() ?? offsets.keys.min() { currentPosition = index }
+                .onPreferenceChange(ReadingPosition.self) { position in
+                    if let position, position != currentPosition { currentPosition = position }
                 }
                 .overlay(alignment: .trailing) {
                     if !entries.isEmpty {
                         QuestionRail(questions: entries, active: highlighted ?? (follow && reading == nil ? Int.max : currentPosition),
-                                     available: area.size, searchSignal: store.findInChat) { entry in
+                                     available: area.size, searchSignal: chat.findSignal) { entry in
                             jump(to: entry, scroll: scroll)
                         }
                     }
@@ -64,7 +64,7 @@ struct Transcript: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if !follow || reading != nil {
+                    if showJump || reading != nil {
                         Button { latest(scroll) } label: {
                             Image(systemName:"arrow.down").frame(width:29,height:29)
                                 .background(style.lifted,in:Circle()).overlay(Circle().stroke(style.outline))
@@ -77,20 +77,29 @@ struct Transcript: View {
                             .buttonStyle(.bordered).padding(.top, 6)
                     }
                 }
-                .onChange(of: area.size.height) { scrollIfFollowing(scroll) }
                 .onAppear { scroll.scrollTo("last",anchor:.bottom) }
                 .onChange(of: chat.history.last?.id) { old, _ in
                     if chat.sending && !chat.finished { latest(scroll) }
                     else if old == nil && !older && reading == nil { scroll.scrollTo("last",anchor:.bottom) }
-                    else { scrollIfFollowing(scroll) }
                 }
-                .onChange(of: chat.history.last?.text.utf8.count) { scrollIfFollowing(scroll) }
-                .onChange(of: chat.history.last?.tools.count) { scrollIfFollowing(scroll) }
-                .onChange(of: chat.active) { scrollIfFollowing(scroll) }
+                .onChange(of: chat.jumpToReply) { _, id in
+                    guard let id else { return }
+                    chat.jumpToReply = nil
+                    if displayed.history.contains(where: { $0.id == id }) {
+                        follow = false
+                        scroll.scrollTo(id, anchor:.center)
+                    } else {
+                        chat.error = "引用的消息未在当前页面中，请加载对应的历史记录"
+                    }
+                }
             }
         }
         .task(id: indexKey) {
-            guard !chat.isNew, !chat.history.isEmpty, !chat.sending else { return }
+            recent = Question.loaded(in: chat)
+            guard !chat.isNew, !chat.history.isEmpty, !chat.sending, chat.before > 0 else {
+                if chat.before == 0 { outline = [] }
+                return
+            }
             indexError = ""
             do {
                 let result = try await store.panel.questions(session: chat.row.id)
@@ -105,7 +114,9 @@ struct Transcript: View {
 
     private func history(_ scroll: ScrollViewProxy, _ size: CGSize) -> some View {
         let source = displayed
-        return LazyVStack(spacing: 19) {
+        let lastAnswer = source.history.last(where: { !$0.user })?.id
+        let liveID = reading == nil && chat.active ? chat.history.last?.id : nil
+        return LazyVStack(spacing: 16) {
             if source.before > 0 {
                 Button(source.loading ? "加载中…" : "加载更早的消息") {
                     let anchor = source.history.first?.id
@@ -113,20 +124,23 @@ struct Transcript: View {
                     Task {
                         await store.load(source, earlier: true)
                         await Task.yield()
-                        if let anchor, displayed === source { scroll.scrollTo(anchor,anchor:.top) }
+                        if let anchor, displayed === source { follow = false; scroll.scrollTo(anchor,anchor:.top) }
                         older = false
                     }
                 }.buttonStyle(.plain).font(.callout).foregroundStyle(style.muted).disabled(source.loading)
             }
             ForEach(source.history) { item in
-                let current = reading == nil && chat.active && item.id == chat.history.last?.id && !item.user
+                let current = item.id == liveID && !item.user
                 let position = item.id.hasPrefix("history-") ? Int(item.id.dropFirst(8)) ?? Int.max : Int.max
                 MessageView(store: store, chat: chat, item: item, live: current,
-                            historySource: source, userWidth: column.width * 0.8) {
+                            latest: item.id == lastAnswer, historySource: source, contentWidth: column.transcriptWidth) {
+                    follow = false
                     scroll.scrollTo(item.id, anchor: .top)
                 }
                 .background(GeometryReader { geo in
-                    Color.clear.preference(key: RowOffsets.self, value: [position:geo.frame(in:.named("thread")).minY])
+                    let rect = geo.frame(in:.named("thread"))
+                    let y = size.height * 0.12
+                    Color.clear.preference(key: ReadingPosition.self, value: rect.minY <= y && rect.maxY + 16 > y ? position : nil)
                 })
                 .background(highlighted == position && item.user ? style.accent.opacity(0.08) : .clear,
                             in: RoundedRectangle(cornerRadius: 9))
@@ -138,25 +152,16 @@ struct Transcript: View {
                     Button("回到最新消息") { latest(scroll) }
                 }.controlSize(.small)
             }
-            Color.clear.frame(height: 1).id("last")
-                .background(GeometryReader { geo in
-                    Color.clear.onChange(of: geo.frame(in: .named("thread")).minY, initial: true) { _, y in
-                        if !jumping && !older { follow = y < size.height + 90 }
-                    }
-                })
+            Color.clear.frame(height: 16).id("last")
         }
-        .chatColumn(column)
-        .padding(.top, 28)
+        .chatColumn(column, transcript:true)
+        .padding(.top, 40)
         .frame(minHeight: size.height, alignment: .top)
-    }
-
-    private func scrollIfFollowing(_ scroll: ScrollViewProxy) {
-        if follow && !older && !jumping && reading == nil { scroll.scrollTo("last",anchor:.bottom) }
     }
 
     private func latest(_ scroll: ScrollViewProxy) {
         navigation?.cancel()
-        reading = nil; jumping = false; highlighted = nil; follow = true
+        reading = nil; jumping = false; highlighted = nil; follow = true; showJump = false
         Task { @MainActor in
             await Task.yield()
             if reading == nil && follow { scroll.scrollTo("last", anchor: .bottom) }
@@ -179,7 +184,7 @@ struct Transcript: View {
                     let page = try await store.panel.transcriptWindow(session: session, before: question.id + 10,
                                                                      limit: 14, target: question)
                     try Task.checkCancellation()
-                    guard chat.row.id == session, store.selected === chat else { return }
+                    guard chat.row.id == session, store.isOpen(chat) else { return }
                     let snapshot = ThreadState(chat.row)
                     snapshot.before = page.offset
                     snapshot.history = page.messages
@@ -230,17 +235,22 @@ struct MessageView: View {
     let chat: ThreadState
     let item: ChatMessage
     let live: Bool
+    var latest = false
     var historySource: ThreadState? = nil
-    var userWidth: CGFloat = .infinity
+    let contentWidth: CGFloat
     let scrollToStart: () -> Void
     @Environment(\.chatStyle) private var style
     @State private var fetching = false
     @State private var preview: Picture?
+    @State private var hovering = false
+    @FocusState private var controlsFocused: Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var body: some View {
         let engine = store.engine(chat.row.engine)
         let turn = item.user ? ReplyTurn(answer: item.text) : item.presentation(engine: engine.id, live: live)
-        VStack(alignment: item.user ? .trailing : .leading, spacing: item.user ? 5 : 11) {
+        let reveal = hovering || controlsFocused || voiceOver
+        VStack(alignment: item.user ? .trailing : .leading, spacing: item.user ? 2 : 8) {
             if !item.user {
                 TurnProcess(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch,
                             promptTime: live ? chat.history.last(where: { $0.user })?.timestamp : nil)
@@ -264,32 +274,70 @@ struct MessageView: View {
             }
             if item.user {
                 if !item.text.isEmpty {
-                    Text(verbatim: item.text).textSelection(.enabled).font(style.prose).lineSpacing(style.lineSpacing)
-                        .foregroundStyle(style.strong)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(style.bubble, in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style.outline.opacity(0.72)))
-                        .frame(maxWidth: userWidth, alignment: .trailing)
+                    let parsed = ReplyQuote.parse(item.text)
+                    VStack(alignment:.leading, spacing:6) {
+                        if let parsed { QuoteSummary(quote:parsed.quote) }
+                        let text = parsed?.body ?? item.text
+                        if !text.isEmpty {
+                            Text(verbatim:text).textSelection(.enabled).font(style.prose).lineSpacing(style.lineSpacing)
+                                .foregroundStyle(style.strong)
+                        }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(style.bubble, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style.outline.opacity(0.72)))
+                    .frame(maxWidth:contentWidth * 0.8,alignment:.trailing)
+                    .contextMenu {
+                        Button("复制消息") { copyMessage(item.text) }
+                        Button("引用") { store.quote(item.text,item:item,in:chat) }
+                    }
                 }
-                HStack(spacing: 9) {
-                    if !item.text.isEmpty { CopyButton(text: item.text).buttonStyle(.plain) }
-                    MessageTime(item: item)
-                }.font(.system(size:11.5)).foregroundStyle(style.faint).padding(.trailing, 3)
+                if reveal {
+                    HStack(spacing: 4) {
+                        if !item.text.isEmpty {
+                            CopyButton(text: item.text)
+                            Button { store.quote(item.text,item:item,in:chat) } label: { Image(systemName:"arrowshape.turn.up.left") }
+                                .help("引用").accessibilityLabel("引用")
+                        }
+                        MessageTime(item: item)
+                    }.buttonStyle(QuietButton(compact:true)).font(.system(size:12)).foregroundStyle(style.faint)
+                        .frame(height:24).focused($controlsFocused)
+                } else {
+                    Color.clear.frame(height:24).focusable().focused($controlsFocused)
+                }
             } else {
                 if !turn.answer.isEmpty {
-                    MarkdownText(text: turn.answer).equatable()
+                    MarkdownText(text: turn.answer, width: contentWidth).equatable()
+                        .contextMenu {
+                            Button("复制答复") { copyMessage(turn.answer) }
+                            Button("引用") { store.quote(turn.answer,item:item,in:chat) }
+                            if let point = chat.forkPoint(item), !live {
+                                Divider()
+                                Button("从此分叉") { store.startFork(chat,at:point) }
+                                Button("旁支提问") { store.askBeside(chat,at:point,preview:turn.answer) }
+                            }
+                        }
                 }
                 if item.interrupted { Label("已中断", systemImage: "stop.circle").font(.callout).foregroundStyle(style.muted) }
                 if !live {
-                    ReplyActions(engine: engine, item: item, answer: turn.answer, scrollToStart: scrollToStart) {
-                        let quote = turn.answer.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
-                        chat.draft = quote + "\n\n" + chat.draft
-                        store.focusInput += 1
+                    let busy = chat.pendingFork != nil && chat.pendingFork == item.assistantIndex
+                    // Keep one stable row for historical controls, including in split view.
+                    if latest || reveal || busy {
+                        ReplyActions(store:store, chat:chat, engine:engine, item:item, answer:turn.answer,
+                                     compact: !latest, scrollToStart:scrollToStart)
+                            .focused($controlsFocused)
+                    } else {
+                        Color.clear.frame(height:24).focusable().focused($controlsFocused)
                     }
+                }
+                if let origin = store.origins[chat.row.id], item.assistantIndex == origin.through {
+                    ForkDivider(store:store, origin:origin).padding(.vertical,8)
                 }
             }
         }
         .frame(maxWidth:.infinity,alignment:item.user ? .trailing : .leading)
+        .contentShape(Rectangle())
+        .onHover { over in hovering = over }
         .sheet(item:$preview) { image in
             VStack {
                 if let picture = NSImage(data: image.data) {
@@ -355,14 +403,18 @@ struct ToolDetail: View {
     }
 }
 
+func copyMessage(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType:.string)
+}
+
 struct CopyButton: View {
     let text: String
     var hint = "复制"
     @State private var copied = false
     var body: some View {
         Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text,forType:.string)
+            copyMessage(text)
             copied = true
             Task { try? await Task.sleep(for:.seconds(1.5)); copied = false }
         } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") }
@@ -396,11 +448,12 @@ struct CodeBlock: View {
 
 struct MarkdownText: View, Equatable {
     let text: String
+    var width: CGFloat? = nil
     var body: some View {
         let blocks = MarkdownBlock.parse(text)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 13) {
             ForEach(blocks.indices, id: \.self) { index in
-                MarkdownBlockView(block: blocks[index]).equatable()
+                MarkdownBlockView(block: blocks[index], width:width).equatable()
             }
         }.environment(\.openURL, OpenURLAction { url in
             ["https", "http"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
@@ -427,17 +480,27 @@ private func inlineText(_ text: String, _ style: ChatStyle) -> Text {
 }
 
 private struct MarkdownBlockView: View, Equatable {
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.block == rhs.block }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.block == rhs.block && lhs.width == rhs.width }
     @Environment(\.chatStyle) private var style
     let block: MarkdownBlock
+    let width: CGFloat?
 
     var body: some View {
         switch block {
         case .text(let text):
-            let content = text
-                .replacingOccurrences(of: #"(?m)^- "#,with:"• ",options:.regularExpression)
-            inlineText(content,style).font(style.prose)
+            inlineText(text,style).font(style.prose)
                 .lineSpacing(style.lineSpacing).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        case .list(let items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(items.indices, id: \.self) { i in
+                    let entry = items[i]
+                    HStack(alignment:.firstTextBaseline, spacing:6) {
+                        Text(entry.marker).frame(minWidth:15, alignment:.trailing)
+                        inlineText(entry.body,style).lineSpacing(style.lineSpacing)
+                            .fixedSize(horizontal:false,vertical:true)
+                    }.padding(.leading, CGFloat(entry.indent) * 18)
+                }
+            }.font(style.prose).textSelection(.enabled)
         case .heading(let level, let text):
             inlineText(text,style).font(style.font(style.size + (level == 1 ? 4 : level == 2 ? 2 : 1), weight: .semibold))
                 .foregroundStyle(style.strong).padding(.top, 4)
@@ -453,7 +516,7 @@ private struct MarkdownBlockView: View, Equatable {
         case .code(let language, let text):
             CodeBlock(text: text, title: language.or("代码"))
         case .table(let table):
-            MarkdownTableView(table: table)
+            MarkdownTableView(table: table, width:width)
         }
     }
 }
@@ -461,10 +524,11 @@ private struct MarkdownBlockView: View, Equatable {
 private struct MarkdownTableView: View {
     @Environment(\.chatStyle) private var style
     let table: MarkdownTable
+    let width: CGFloat?
     @State private var available: CGFloat = 0
 
     var body: some View {
-        let widths = table.widths(available: available, pointSize: style.tableSize, monospaced: style.mono)
+        let widths = table.widths(available: width ?? available, pointSize: style.tableSize, monospaced: style.mono)
         let border = RoundedRectangle(cornerRadius: 7, style: .continuous)
         ScrollView(.horizontal) {
             VStack(spacing: 0) {
@@ -481,9 +545,13 @@ private struct MarkdownTableView: View {
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(GeometryReader { proxy in
-            Color.clear.onChange(of: proxy.size.width, initial: true) { _, width in available = width }
-        })
+        .background {
+            if width == nil {
+                GeometryReader { proxy in
+                    Color.clear.onChange(of: proxy.size.width, initial: true) { _, measured in available = measured }
+                }
+            }
+        }
         .clipShape(border)
         .overlay(border.strokeBorder(style.line).allowsHitTesting(false))
         .textSelection(.enabled)

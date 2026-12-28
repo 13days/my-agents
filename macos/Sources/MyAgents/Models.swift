@@ -78,6 +78,7 @@ struct Invocation: Identifiable {
     var label: String
     var script = ""
     var website = ""
+    var path = ""
     var standalone: Bool
 
     init(_ data: Record) {
@@ -88,6 +89,9 @@ struct Invocation: Identifiable {
         output = Self.describe(data.fields["output"])
         deferred = data.flag("outputDeferred")
         let args = data.object("input")
+        let candidate = args.string("file_path").or(args.string("path")).or(args.string("directory"))
+        if candidate.count <= 1024, candidate.rangeOfCharacter(from: .controlCharacters) == nil,
+           !candidate.contains("\"") { path = candidate }
         let operation = name.lowercased().split(separator: ".").last
         let description = args.string("description").or(args.string("title"))
         standalone = ["agent","task","collab_tool_call","askuserquestion","request_user_input","request_user_input_async"]
@@ -125,6 +129,8 @@ struct ChatMessage: Identifiable {
     var user: Bool
     var text: String
     var timestamp: Date?
+    var rawTimestamp = ""
+    var assistantIndex: Int?
     var time: String {
         guard let timestamp else { return "" }
         let clock = timestamp.formatted(date: .omitted, time: .shortened)
@@ -164,7 +170,9 @@ struct ChatMessage: Identifiable {
 
     init(_ data: Record, index: Int) {
         self.init(user: data.string("role") == "user", text: data.string("text"), id: "history-\(index)")
-        timestamp = Self.date(data.string("timestamp"))
+        rawTimestamp = data.string("timestamp")
+        timestamp = Self.date(rawTimestamp)
+        if data.string("role") == "assistant" { assistantIndex = index }
         let progress = data.object("claudeActivity")
         startedAt = Self.date(progress.string("startedAt"))
         activity = progress.string("phase")
@@ -236,6 +244,12 @@ struct ChatMessage: Identifiable {
 final class ThreadState {
     var row: SessionRow
     var draft = ""
+    var reply: ReplyQuote?
+    var pendingFork: Int?
+    var sideDraft: SideDraft?
+    var jumpToReply: String?
+    var findSignal = false
+    var focusInput = 0
     var pictures: [Picture] = []
     var account: String? // nil means inherit the server's session binding
     var model = ""
@@ -243,6 +257,7 @@ final class ThreadState {
     var worktree = false
     var history: [ChatMessage] = []
     var before = 0
+    var revision = ""
     var loading = false
     var error = ""
     var sending = false
@@ -278,7 +293,7 @@ final class ThreadState {
     }
 
     func payload(message: String) -> [String:Any] {
-        var data: [String:Any] = ["prompt":draft.trimmed, "messageId":message,
+        var data: [String:Any] = ["prompt":prompt, "messageId":message,
                                  "engine":row.engine, "machineId":row.machine]
         if isNew {
             data["cwd"] = row.cwd
@@ -301,6 +316,7 @@ final class ThreadState {
     }
 
     func begin(_ id: String) {
+        revision = ""
         requestGeneration += 1
         loading = false
         sending = true
@@ -308,7 +324,8 @@ final class ThreadState {
         job = ""; cursor = ""; error = ""; permission = nil
         nativeAttached = false; finished = false
         stage = row.running ? "正在加入任务" : "正在连接"
-        var input = ChatMessage(user: true, text: draft.trimmed)
+        var input = ChatMessage(user: true, text: prompt)
+        if carriesReply { reply = nil }
         input.images = pictures
         history.append(input)
         history.append(ChatMessage(user: false, text: ""))

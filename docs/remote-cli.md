@@ -407,6 +407,8 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 `sessions.fork`（`POST /api/sessions/:id/fork`）限具备原文权限的 owner，普通配对角色不可调用。请求示例：`{"forkAt":{"index":7},"title":"验证另一种方案"}`。索引从 0 开始，按该阶段全量消息计算；可加回复 `timestamp` 和正文 UTF-8 的 SHA-256 `digest`。只接受可精确定位的已完成 Claude/Codex 回复，成功返回新 `sessionId` 和 `started:false`，不发送问题。超时先检查会话列表，不自动重试。
 
+Mac 客户端的“从此分叉”与 `/fork` 只调用已有分叉操作并回读新历史。旁支提问（`/btw` 或 `/side`）带有问题时，在确认新分支和所选回复后才单独向该分支提交。两条会话共用工作目录。上述斜杠命令由客户端处理，CLI 调用仍按分叉和提交两步执行。
+
 `chat.start` 和 `chat.send` 在支持图片的引擎上都能传入 `images` 数组。每项包含 `mimeType` 和纯 Base64 字符串 `data`，支持 PNG、JPEG、WebP、GIF。每条消息最多 20 张，解码后每张最多 5 MB，合计最多 20 MB。远程调用前请自行压缩或分批发送。
 
 完整面板 `chat.start` 用 `switchMachine:true` 和 `machineId` 显式换机。受限远程任务与 IM 不获得原生记录迁移能力。网页对话直接提交消息，未发送的文字和图片仅在当前浏览器标签页按会话自动保存，CLI 不读取或发送草稿。路径建议、图片标注和引用不会通过 CLI 自动同步。

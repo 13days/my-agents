@@ -17,8 +17,12 @@ final class Workspace {
     var search = ""
     var filter = "全部"
     var focusSearch = false
-    var findInChat = false
-    var focusInput = 0
+    var tabs: [String] = []
+    var origins: [String:ForkOrigin] = [:]
+    var side: ThreadState?
+    var sideFocused = false
+    var activeChat: ThreadState { sideFocused ? side ?? selected : selected }
+    private var navigation = 0
     private var activeIDs = Set<String>()
     private var chats: [String:ThreadState] = [:]
     private var newChat: ThreadState
@@ -112,7 +116,7 @@ final class Workspace {
             async let profile: Void = loadProfile(discover: discover)
             let source = try await library
             var list = source.list("items").map(SessionRow.init).filter { !$0.id.isEmpty }
-            for (id, chat) in chats where chat.sending && !list.contains(where: { $0.id == id }) {
+            for (id, chat) in chats where (chat.sending || chat === side || chat === selected) && !list.contains(where: { $0.id == id }) {
                 list.append(chat.row)
             }
             activeIDs = Set(list.filter(\.running).map(\.id))
@@ -127,6 +131,7 @@ final class Workspace {
             connected = true
             failure = ""
             if !selected.isNew, !selected.sending { await load(selected) }
+            if let side, !side.sending { await load(side) }
             await profile
             ready = true
         } catch {
@@ -147,7 +152,11 @@ final class Workspace {
             let change = activeIDs != ids
             activeIDs = ids
             if change { await reload(discover: false) }
-            else if !selected.sending && ids.contains(selected.row.id) { await load(selected) }
+            else {
+                for chat in [selected,side].compactMap({ $0 }) where !chat.sending && ids.contains(chat.row.id) {
+                    await load(chat)
+                }
+            }
         } catch {
             if !Task.isCancelled { connected = false; failure = "与本机面板的连接已断开" }
         }
@@ -160,8 +169,10 @@ final class Workspace {
             newChat.row.cwd = UserDefaults.standard.string(forKey: "directory") ?? initialDirectory.or(NSHomeDirectory())
         }
         if let directory { setDirectory(directory, on: newChat) }
+        navigation += 1
+        if selected !== newChat { release(selected) }
         selected = newChat
-        focusInput += 1
+        focus(newChat)
     }
 
     func setDirectory(_ path: String, on chat: ThreadState) {
@@ -186,20 +197,66 @@ final class Workspace {
         UserDefaults.standard.set(engine, forKey: "engine")
     }
 
-    func select(_ row: SessionRow) {
-        if selected.row.id == row.id { return }
-        let thread = chats[row.id] ?? ThreadState(row)
+    private func release(_ old: ThreadState) {
         // Retain in-flight state and per-session drafts, not a copy of every transcript.
-        if selected !== thread, !selected.isNew, !selected.sending, !selected.awaitingReceipt {
-            let old = selected
+        if !old.isNew, !old.sending, !old.awaitingReceipt {
             old.requestGeneration += 1
             old.loading = false
             old.history = []
-            if old.draft.isEmpty && old.pictures.isEmpty && old.error.isEmpty && old.account == nil && old.model.isEmpty && old.effort.isEmpty { chats.removeValue(forKey: old.row.id) }
+            if old.draft.isEmpty && old.pictures.isEmpty && old.error.isEmpty && old.account == nil &&
+                old.model.isEmpty && old.effort.isEmpty && old.reply == nil && old.sideDraft == nil && old.pendingFork == nil {
+                chats.removeValue(forKey: old.row.id)
+            }
         }
-        selected = thread
-        chats[row.id] = thread
+    }
+
+    func focus(_ chat: ThreadState) {
+        guard isOpen(chat) else { return }
+        sideFocused = side === chat
+        chat.focusInput += 1
+    }
+
+    func isOpen(_ chat: ThreadState) -> Bool { selected === chat || side === chat }
+
+    func select(_ row: SessionRow) {
+        if let side, row.id == side.row.id { focus(side); return }
+        if selected.row.id == row.id { focus(selected); return }
+        let thread = chats[row.id] ?? ThreadState(row)
+        present(thread)
         if !thread.sending { Task { await self.load(thread) } }
+    }
+
+    private func present(_ thread: ThreadState) {
+        navigation += 1
+        release(selected)
+        selected = thread
+        chats[thread.row.id] = thread
+        if !tabs.contains(thread.row.id) { tabs.append(thread.row.id) }
+        focus(thread)
+    }
+
+    func closeTab(_ id: String) {
+        guard let index = tabs.firstIndex(of:id) else { return }
+        tabs.remove(at:index)
+        guard selected.row.id == id else { return }
+        if !tabs.isEmpty, let row = rows.first(where: { $0.id == tabs[min(index,tabs.count-1)] }) {
+            select(row)
+        } else if side != nil { promoteSide() }
+        else { compose() }
+    }
+
+    func closeSide() {
+        guard let side else { return }
+        navigation += 1
+        self.side = nil
+        release(side)
+        focus(selected)
+    }
+
+    func promoteSide() {
+        guard let side else { return }
+        self.side = nil
+        present(side)
     }
 
     func load(_ thread: ThreadState, earlier: Bool = false) async {
@@ -209,18 +266,29 @@ final class Workspace {
         defer { if generation == thread.requestGeneration { thread.loading = false } }
         var query = ["source":"transcript","view":"chat","limit":String(earlier ? 12 : max(6,thread.history.count))]
         if earlier { query["before"] = String(thread.before) }
+        else if !thread.revision.isEmpty && !thread.history.isEmpty { query["since"] = thread.revision }
         do {
             let page = try await panel.json("sessions/\(thread.row.id)/messages", query)
             guard generation == thread.requestGeneration else { return }
+            if page.flag("unchanged"), query["since"] != nil { return }
+            guard page.string("id") == thread.row.id else {
+                throw PanelError(message:"原生会话记录尚未同步")
+            }
             let start = page.integer("historyBefore")
-            let messages = page.list("messages").enumerated().map { ChatMessage($0.element, index: start + $0.offset) }
+            let messages = page.list("messages").enumerated().map { i, row in
+                var item = ChatMessage(row, index: start + i)
+                if page.flag("checkpoint") || page.flag("liveReplay") { item.assistantIndex = nil }
+                return item
+            }
             if earlier {
+                guard start + messages.count == thread.before else { throw PanelError(message:"历史位置已变化，请刷新后重试") }
                 thread.history.insert(contentsOf: messages, at: 0)
             } else {
                 if thread.lastLoaded == .distantPast {
                     thread.model = page.string("modelChoice")
                     thread.effort = page.string("effort")
                 }
+                thread.revision = page.flag("liveReplay") || page.flag("checkpoint") ? "" : page.string("revision")
                 if !messages.isEmpty || thread.history.isEmpty { thread.history = messages }
             }
             thread.before = start
@@ -285,6 +353,8 @@ extension Workspace {
         }
         let id = UUID().uuidString.lowercased()
         let content = chat.payload(message: id)
+        let draft = chat.draft
+        let reply = chat.reply
         chat.begin(id)
         Task {
             do {
@@ -294,7 +364,9 @@ extension Workspace {
                 chat.error = error.message
                 if chat.history.count >= 2 {
                     let pending = chat.history[chat.history.count - 2]
-                    chat.draft = pending.text
+                    if chat.draft.isEmpty { chat.draft = draft }
+                    else if !draft.isEmpty { chat.draft = draft + "\n\n" + chat.draft }
+                    if chat.reply == nil { chat.reply = reply }
                     chat.pictures = pending.images
                     chat.history.removeLast(2)
                 }
@@ -310,6 +382,7 @@ extension Workspace {
         if event.name == "meta" {
             try chat.bind(event.data)
             chats[chat.row.id] = chat
+            if chat === selected && !tabs.contains(chat.row.id) { tabs.append(chat.row.id) }
             if let index = rows.firstIndex(where: { $0.id == chat.row.id }) { rows[index] = chat.row }
             else { rows.insert(chat.row, at: 0) }
             return false
@@ -399,6 +472,130 @@ extension Workspace {
                     chat.error = "每条消息最多 20 张图片，合计不超过 20 MB"; break
                 }
                 chat.pictures.append(Picture(mime: type, data: bytes))
+            }
+        }
+    }
+}
+
+extension Workspace {
+    func quote(_ text: String, item: ChatMessage, in chat: ThreadState) {
+        guard !text.trimmed.isEmpty else { return }
+        chat.reply = ReplyQuote(itemID:item.id, agent:item.user ? nil : engine(chat.row.engine).label, text:text)
+        focus(chat)
+    }
+
+    func askBeside(_ chat: ThreadState, at point: ForkPoint, preview: String) {
+        guard chat.pendingFork == nil else { return }
+        if let draft = chat.sideDraft, draft.point.index != point.index && !draft.text.trimmed.isEmpty {
+            chat.error = "请先发送或取消已填写的旁支问题"
+        } else if chat.sideDraft?.point.index != point.index {
+            chat.sideDraft = SideDraft(point:point, preview:preview)
+        }
+        focus(chat)
+    }
+
+    func canSubmit(_ chat: ThreadState) -> Bool {
+        guard ready, connected, chat.pendingFork == nil else { return false }
+        if let draft = chat.sideDraft { return !draft.text.trimmed.isEmpty }
+        if chat.supportsFork && ForkCommand.parse(chat.draft) != nil { return true }
+        return !chat.sending && !chat.awaitingReceipt && (!chat.draft.trimmed.isEmpty || !chat.pictures.isEmpty)
+            && (!chat.row.running || chat.row.target != nil)
+    }
+
+    func submit(_ chat: ThreadState) {
+        guard isOpen(chat), canSubmit(chat) else { return }
+        if let draft = chat.sideDraft {
+            guard !draft.text.trimmed.isEmpty else { return }
+            startFork(chat, at:draft.point, side:true, question:draft.text.trimmed)
+            return
+        }
+        guard ["claude","codex"].contains(chat.row.engine), let command = ForkCommand.parse(chat.draft) else {
+            send(chat)
+            return
+        }
+        guard chat.pictures.isEmpty else {
+            chat.error = "分叉命令不能携带图片，请先移除图片"
+            return
+        }
+        guard let point = chat.latestFork else {
+            chat.error = "请等待第一条完整答复写入会话记录，再从该回复分叉"
+            return
+        }
+        switch command {
+        case .fork: startFork(chat, at:point, command:chat.draft)
+        case .side(let question): startFork(chat, at:point, side:true, question:question, command:chat.draft)
+        }
+    }
+
+    func startFork(_ source: ThreadState, at point: ForkPoint, side beside: Bool = false,
+                   question: String = "", command: String? = nil) {
+        guard isOpen(source), source.supportsFork, source.pendingFork == nil else { return }
+        guard ready && connected else { source.error = "请先连接面板"; return }
+        let parent = source.row
+        let epoch = navigation
+        let title = "⑂ " + (question.isEmpty ? parent.title : question.replacingOccurrences(of:"\n", with:" "))
+        source.pendingFork = point.index
+        chats[parent.id] = source
+        source.error = ""
+        Task {
+            defer { source.pendingFork = nil }
+            do {
+                let row = try await panel.fork(from:parent, at:point, title:title)
+                guard chats[row.id] == nil else { throw PanelError(message:"分支已在其他位置打开") }
+                let branch = ThreadState(row)
+                await load(branch)
+                // Claude's history worker caches its file list for two seconds.
+                // Only retry an empty read, never the fork or the question.
+                if row.engine == "claude" {
+                    for delay in [200, 500, 800, 700] {
+                        guard branch.history.isEmpty, branch.error.isEmpty, navigation == epoch else { break }
+                        try await Task.sleep(for:.milliseconds(delay))
+                        await load(branch)
+                    }
+                }
+                // No writes on an ambiguous receipt, a changed destination, or
+                // a tab switch. Never fall back to submitting on the source.
+                guard branch.error.isEmpty, let last = branch.history.last, last.assistantIndex == point.index,
+                      last.rawTimestamp == point.timestamp, last.text.utf8.elementsEqual(point.text.utf8),
+                      !last.interrupted, chats[row.id] == nil, !rows.contains(where: { $0.id == row.id && $0.running }) else {
+                    throw PanelError(message:"分支已创建，末条回复尚未核对成功。请在会话列表查看")
+                }
+                if !rows.contains(where: { $0.id == row.id }) { rows.insert(row, at:0) }
+                origins[row.id] = ForkOrigin(sourceID:parent.id, through:point.index)
+                guard epoch == navigation, isOpen(source), source.row.id == parent.id,
+                      source.row.engine == parent.engine, !Task.isCancelled,
+                      command == nil || source.draft == command else {
+                    source.error = "分支已创建，原窗口或草稿已变化，未发送消息"
+                    return
+                }
+                if !tabs.contains(parent.id), selected === source { tabs.append(parent.id) }
+                if beside {
+                    if let old = side {
+                        if !tabs.contains(old.row.id) { tabs.append(old.row.id) }
+                        release(old)
+                    }
+                    navigation += 1
+                    side = branch
+                    chats[row.id] = branch
+                    focus(branch)
+                } else {
+                    let index = tabs.firstIndex(of:parent.id).map { $0 + 1 } ?? tabs.count
+                    tabs.insert(row.id,at:index)
+                    present(branch)
+                }
+                if !question.isEmpty {
+                    branch.draft = question
+                    guard ready, connected else {
+                        branch.error = "分支已创建，连接中断，问题保留在分支草稿中"
+                        return
+                    }
+                    send(branch)
+                }
+                if let command, source.draft == command { source.draft = "" }
+                if beside && command == nil { source.sideDraft = nil }
+            } catch {
+                source.error = error.localizedDescription + "。未发送消息，请先核对会话列表。"
+                lastDirectory = .distantPast
             }
         }
     }

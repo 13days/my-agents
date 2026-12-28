@@ -3,6 +3,22 @@ import AppKit
 // Identify blocks before applying inline formatting. The original message is
 // kept intact for copying and for the next partial response.
 enum MarkdownBlock: Equatable {
+    struct ListItem: Equatable {
+        let marker: String
+        let body: String
+        let indent: Int
+
+        static func read(_ source: String) -> Self? {
+            let line = source.drop(while: { $0 == " " || $0 == "\t" })
+            guard let first = line.first, "-*+0123456789".contains(first) else { return nil }
+            let token = line.prefix(while: { !$0.isWhitespace })
+            let ordered = token.count > 1 && (token.last == "." || token.last == ")") && token.dropLast().allSatisfy(\.isNumber)
+            guard token.count < line.count, ordered || ["-", "*", "+"].contains(token) else { return nil }
+            return Self(marker: ordered ? String(token) : "•", body: String(line.dropFirst(token.count)).trimmed,
+                        indent:min(6,source.distance(from: source.startIndex,to: line.startIndex)/2))
+        }
+    }
+    case list([ListItem])
     case text(String)
     case heading(Int, String)
     case quote(String)
@@ -42,6 +58,16 @@ enum MarkdownBlock: Equatable {
                     i += 1
                 }
                 blocks.append(.quote(quoted.joined(separator: "\n")))
+                start = i
+            } else if let first = ListItem.read(lines[i]) {
+                flush()
+                var list = [first]
+                i += 1
+                while i < lines.count, let next = ListItem.read(lines[i]) {
+                    list.append(next)
+                    i += 1
+                }
+                blocks.append(.list(list))
                 start = i
             } else if start == i && ["---","***","___"].contains(line) {
                 blocks.append(.rule)

@@ -134,13 +134,46 @@ struct MessageTime: View {
     }
 }
 
+/// The three endpoints sit on a 14 pt grid like the branch action in Orca.
+struct ForkGlyph: View {
+    var body: some View {
+        Path { path in
+            for (x,y) in [(3,3),(11,3),(7,11)] {
+                path.addEllipse(in:CGRect(x:x-2,y:y-2,width:4,height:4))
+            }
+            path.move(to:CGPoint(x:3,y:5))
+            path.addCurve(to:CGPoint(x:7,y:9),control1:CGPoint(x:3,y:8),control2:CGPoint(x:7,y:6))
+            path.move(to:CGPoint(x:11,y:5))
+            path.addCurve(to:CGPoint(x:7,y:9),control1:CGPoint(x:11,y:8),control2:CGPoint(x:7,y:6))
+        }.stroke(lineWidth:1.35).frame(width:14,height:14)
+    }
+}
+
+struct QuoteSummary: View {
+    @Environment(\.chatStyle) private var style
+    let quote: ReplyQuote
+    @State private var expanded = false
+    var body: some View {
+        Button { expanded.toggle() } label: {
+            HStack(alignment:.firstTextBaseline, spacing:5) {
+                Image(systemName:"arrowshape.turn.up.left")
+                Text("回复 " + quote.label).fixedSize()
+                Text("·")
+                Text(verbatim: expanded ? quote.excerpt : quote.summary).lineLimit(expanded ? nil : 1)
+            }.font(.system(size:12)).foregroundStyle(style.faint)
+        }.buttonStyle(.plain).help(quote.excerpt)
+    }
+}
+
 struct ReplyActions: View {
+    let store: Workspace
+    let chat: ThreadState
     @Environment(\.chatStyle) private var style
     let engine: Engine
     let item: ChatMessage
     let answer: String
+    let compact: Bool
     let scrollToStart: () -> Void
-    let quote: () -> Void
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -148,17 +181,24 @@ struct ReplyActions: View {
                 controls
                 meter
             }.fixedSize()
-            VStack(alignment: .leading, spacing: 2) {
-                controls
-                meter
-            }.fixedSize()
-            VStack(alignment: .leading, spacing: 2) {
-                actions
-                attribution
-                meter
+            if compact {
+                HStack(spacing: 10) {
+                    actions
+                    if !item.usageDetail.isEmpty { ReplyMeter(item:item,iconOnly:true) }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    controls
+                    meter
+                }.fixedSize()
+                VStack(alignment: .leading, spacing: 2) {
+                    actions
+                    attribution
+                    meter
+                }
             }
         }
-        .font(.system(size: 11.5))
+        .font(.system(size: 12))
         .foregroundStyle(style.faint)
     }
 
@@ -183,23 +223,38 @@ struct ReplyActions: View {
     }
 
     private var actions: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 4) {
-                if !answer.isEmpty {
-                    CopyButton(text: answer, hint: "复制答复")
-                    Button(action: quote) { Image(systemName: "arrowshape.turn.up.left") }
-                        .help("引用答复到输入框").accessibilityLabel("引用答复")
-                }
-                Button(action: scrollToStart) { Image(systemName: "arrow.up.to.line") }
-                    .help("回到本条回复开头").accessibilityLabel("回到本条回复开头")
+        let point = answer.isEmpty ? nil : chat.forkPoint(item)
+        return HStack(spacing: 4) {
+            if !answer.isEmpty {
+                CopyButton(text:answer, hint:"复制答复")
+                Button { store.quote(answer,item:item,in:chat) } label: {
+                    Image(systemName:"arrowshape.turn.up.left").frame(width:14)
+                }.help("引用这条答复").accessibilityLabel("引用")
             }
-            .buttonStyle(QuietButton(compact: true))
-            .padding(.leading, -5) // Align the first glyph, keeping its full hit area.
-            MessageTime(item: item)
+            if let point {
+                Button { store.startFork(chat,at:point) } label: {
+                    if chat.pendingFork == point.index { RunningRing() }
+                    else { ForkGlyph() }
+                }
+                .disabled(chat.pendingFork != nil)
+                .help("从此分叉 · 复制到这条答复为止，共用工作目录")
+                .accessibilityLabel("从此分叉")
+            }
+            Button(action:scrollToStart) { Image(systemName:"arrow.up").frame(width:14) }
+                .help("回到本条回复开头").accessibilityLabel("回到本条回复开头")
+            MessageTime(item:item)
             if item.durationMs > 0 && item.tools.isEmpty && item.starts.count <= 1 {
                 Text(ReplyTurn.duration(item.durationMs)).monospacedDigit()
             }
-        }.fixedSize()
+            if let point {
+                Button { store.askBeside(chat,at:point,preview:answer) } label: {
+                    Text("旁支提问").font(.system(size:11.5))
+                }.help("在旁边创建分支并提问").disabled(chat.pendingFork != nil)
+            }
+        }
+        .buttonStyle(QuietButton(compact:true))
+        .padding(.leading,-5)
+        .fixedSize()
     }
 
     @ViewBuilder private var meter: some View {
@@ -211,14 +266,15 @@ struct ReplyActions: View {
 
 private struct ReplyMeter: View {
     let item: ChatMessage
+    var iconOnly = false
     @State private var expanded = false
 
     var body: some View {
         Button { expanded.toggle() } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chart.bar")
-                if !item.usage.isEmpty { Text(item.usage) }
-                if !item.apiEstimate.isEmpty {
+                if !iconOnly && !item.usage.isEmpty { Text(item.usage) }
+                if !iconOnly && !item.apiEstimate.isEmpty {
                     if !item.usage.isEmpty { Text("·") }
                     Text(item.apiEstimate)
                 }
@@ -230,6 +286,7 @@ private struct ReplyMeter: View {
         .popover(isPresented: $expanded, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("本轮用量").font(.headline)
+                if !item.model.isEmpty { Text(item.model) }
                 Text(item.usageDetail).monospacedDigit().textSelection(.enabled)
                 Text(item.apiEstimate.isEmpty ? "本轮缺少完整的计价信息，暂无法估算费用。" : "按每次请求的公开 API 单价估算，实际费用以账单为准。")
                     .font(.callout).foregroundStyle(.secondary)

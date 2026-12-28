@@ -7,6 +7,8 @@ const { once } = require('node:events');
 
 async function run() {
   const writes = [];
+  let forks = 0, sideSends = 0, branchReads = 0;
+  const timestamp='2026-01-02T03:04:05.100Z', text='过程\n\n结论';
   let receipts = 0, reads = 0;
   const meta = { machineId:'local', sessionId:'sample-session', jobId:'sample-job' };
   const server = http.createServer(async (req,res) => {
@@ -16,11 +18,39 @@ async function run() {
       if (seq) res.write('id: sample-job:' + seq + '\n');
       res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
     };
+    if (req.method === 'GET' && /^\/api\/sessions\/(source-01|branch-0\d)\/messages$/.test(url.pathname)) {
+      if (url.pathname.includes('branch-01') && branchReads++ === 0) {
+        return json({id:'branch-01',engine:'claude',historyBefore:0,messageCount:0,messages:[]});
+      }
+      return json({id:url.pathname.split('/')[3],engine:'claude',historyBefore:80,messageCount:82,
+        messages:[{role:'user',text:'test'},{role:'assistant',timestamp,text}]});
+    }
+    if (url.pathname === '/api/sessions/source-01/fork') {
+      assert.equal(req.method,'POST');
+      let body = '';
+      for await (const b of req) body += b;
+      const f=JSON.parse(body);
+      assert.deepEqual(Object.keys(f).sort(),['forkAt','title']);
+      assert.deepEqual(f.forkAt,{index:81,timestamp,digest:require('node:crypto').createHash('sha256').update(text).digest('hex')});
+      const n=++forks;
+      await new Promise(resolve=>setTimeout(resolve,50));
+      return json({native:true,forked:true,...(n===3?{}:{started:false}),sourceId:'source-01',engine:'claude',
+        sessionId:'branch-0'+n,cwd:'/test',machineId:'local',title:f.title});
+    }
     if (req.method === 'POST') {
       assert.equal(url.pathname, '/api/chat');
       let body = '';
       for await (const b of req) body += b;
-      const {messageId} = JSON.parse(body);
+      const {messageId,sessionId,prompt} = JSON.parse(body);
+      if (sessionId) {
+        assert.equal(sessionId,'branch-02');
+        assert.equal(prompt,'只发给旁支');
+        sideSends++;
+        res.writeHead(200,{'content-type':'text/event-stream'});
+        send('meta',{...meta,sessionId});
+        send('done',{messageId,result:'完成'},1);
+        return res.end();
+      }
       writes.push(messageId);
       res.writeHead(200,{'content-type':'text/event-stream'});
       send('meta',meta);
@@ -29,6 +59,7 @@ async function run() {
     }
     assert.equal(req.method,'GET');
     switch (url.pathname) {
+    case '/api/sessions/sample-session/messages': return json({id:'sample-session',messages:[],historyBefore:0});
     case '/api/sessions/repeated-cursor/messages':
       return json({historyBefore:20,inputs:[]});
     case '/api/sessions/outline/messages':
@@ -71,6 +102,10 @@ async function run() {
     assert.equal(writes.length,1);
     assert.equal(receipts,1);
     assert.equal(reads,1);
+    assert.equal(forks,4);
+    assert.equal(branchReads,2);
+    assert.equal(sideSends,1);
+    console.log('Verified fork boundary, duplicate click, side destination, invalid receipt and navigation');
     console.log('Reconnect verified with one POST and two recovery GETs');
   } finally {
     server.close();

@@ -18,7 +18,10 @@ import Foundation
         testChatColumn()
         testReplyUsage()
         testQuestionNavigation()
-        print("16 client checks passed")
+        testReplyDraft()
+        testForkPoint()
+        testScrollIntent()
+        print("19 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             let entries = try await workspace.panel.questions(session: "outline")
@@ -46,6 +49,7 @@ import Foundation
             assert(chat.history.last?.text == "part one plus two")
             assert(chat.history.last?.timestamp == ChatMessage.date("2026-01-02T03:04:05.123Z"))
             assert(chat.history.last?.usage == "90 tokens" && chat.history.last?.apiEstimate == "API 估算 $1.23")
+            await testForkActions(panel: workspace.panel)
         }
     }
     static func testEndpointIsLoopbackEvenWithBadPortOrHost() throws {
@@ -135,6 +139,89 @@ import Foundation
         workspace.selected.draft = "unsent"
         workspace.compose()
         assert(workspace.selected.draft == "unsent")
+    }
+    @MainActor static func testReplyDraft() {
+        let thread = ThreadState(SessionRow(Record(["engine":"claude"])))
+        thread.draft = "追问"
+        let target = ReplyQuote(itemID:"history-3", agent:"Claude Code", text:"## 标题\n- 一\n\n- 二")
+        thread.reply = target
+        assert(thread.draft == "追问")
+        let sent = thread.payload(message:"m")["prompt"] as! String
+        assert(sent == "> Replying to the earlier message from Claude Code:\n> 标题\n> 一\n>\n> 二\n\n追问")
+        thread.begin("m")
+        assert(thread.history.first?.text == sent && thread.reply == nil)
+        assert(ReplyQuote.parse(sent)?.body == "追问")
+        let own = ReplyQuote(itemID:"a", agent:nil, text:sent)
+        assert(own.excerpt == "追问" && ReplyQuote.parse(own.wrap("再问"))?.quote.agent == nil)
+        assert(ReplyQuote(itemID:"a", agent:nil, text:String(repeating:"好",count:501)).excerpt.count == 500)
+        assert(ReplyQuote.parse("> Replying to my earlier message:\n正文") == nil)
+        assert(ForkCommand.parse("/btw 你好") == .side("你好"))
+        assert(ForkCommand.parse("/side") == .side("") && ForkCommand.parse("/fork") == .fork)
+        assert(ForkCommand.parse("/btween") == nil && ForkCommand.parse("引用 /fork") == nil)
+    }
+
+    @MainActor static func testForkPoint() {
+        let chat = ThreadState(SessionRow(Record(["key":"source-01","engine":"codex"])))
+        let reply = ChatMessage(Record(["role":"assistant","text":"abc","timestamp":"2026-01-01T01:02:03.000Z"]),index:81)
+        chat.history = [reply]
+        assert(chat.latestFork?.index == 81)
+        assert(chat.latestFork?.timestamp == "2026-01-01T01:02:03.000Z")
+        assert(chat.latestFork?.digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        chat.row.running = true
+        assert(chat.latestFork == nil)
+        chat.history.append(ChatMessage(user:false,text:"临时"))
+        assert(chat.latestFork?.index == 81)
+        chat.history[0].interrupted = true
+        assert(chat.latestFork == nil)
+        chat.history = [reply]
+        chat.row.running = false
+        chat.row.engine = "other"
+        assert(chat.latestFork == nil)
+    }
+
+    @MainActor static func testForkActions(panel: Panel) async {
+        let ws = Workspace(panel:panel)
+        ws.ready = true; ws.connected = true
+        let row = SessionRow(Record(["key":"source-01","name":"Origin","engine":"claude","cwd":"/test"]))
+        let source = ThreadState(row)
+        ws.selected = source; ws.rows = [row]
+        await ws.load(source)
+        let point = source.latestFork!
+        source.draft = "原草稿"
+        ws.startFork(source, at:point)
+        ws.startFork(source, at:point)
+        for _ in 0..<100 where source.pendingFork != nil { try? await Task.sleep(for:.milliseconds(30)) }
+        assert(ws.selected.row.id == "branch-01" && !ws.selected.sending && ws.selected.draft.isEmpty)
+        assert(ws.selected.history.last?.text == "过程\n\n结论" && ws.tabs.contains("source-01"))
+        ws.select(row)
+        assert(ws.selected === source && source.draft == "原草稿")
+        ws.startFork(source, at:point, side:true, question:"只发给旁支")
+        for _ in 0..<100 where source.pendingFork != nil || ws.side?.sending == true { try? await Task.sleep(for:.milliseconds(30)) }
+        assert(ws.side?.row.id == "branch-02" && ws.side?.finished == true)
+        assert(ws.selected === source && source.draft == "原草稿" && !source.sending)
+        ws.closeSide()
+        ws.startFork(source, at:point, side:true, question:"不能发送")
+        for _ in 0..<100 where source.pendingFork != nil { try? await Task.sleep(for:.milliseconds(30)) }
+        assert(ws.side == nil && ws.selected === source && !source.error.isEmpty)
+        ws.startFork(source, at:point, side:true, question:"切换后不能发送")
+        ws.compose()
+        for _ in 0..<100 where source.pendingFork != nil { try? await Task.sleep(for:.milliseconds(30)) }
+        assert(ws.selected.isNew && ws.side == nil)
+    }
+
+    static func testScrollIntent() {
+        var intent = ScrollIntent()
+        intent.observe(top:900, height:1500, viewport:600)
+        intent.observe(top:868, height:1500, viewport:600)
+        assert(!intent.following && !intent.showJump)
+        intent.observe(top:868, height:1550, viewport:600)
+        assert(!intent.following && intent.showJump)
+        intent.observe(top:947, height:1550, viewport:600)
+        assert(intent.following && !intent.showJump)
+        intent.observe(top:942, height:1610, viewport:640)
+        assert(intent.following)
+        assert(MarkdownBlock.parse("要点\n- 第一条\n- 第二条") ==
+               [.text("要点"), .list([.init(marker:"•",body:"第一条",indent:0), .init(marker:"•",body:"第二条",indent:0)])])
     }
     static func testMarkdownBlocks() {
         let markdown = #"""
@@ -324,9 +411,11 @@ import Foundation
             for pane: CGFloat in [450, 543, 800, 1024, 1063, 1440] {
                 let column = ChatColumn(viewport: pane, limit: limit)
                 let trailing = pane - column.leading - column.width
-                assert(column.width == min(pane - 64, limit))
-                assert(column.leading >= 24 && trailing >= 40)
-                assert(trailing - column.leading == 16)
+                assert(column.width == min(pane - 32, limit))
+                assert(column.leading >= 16 && column.leading == trailing)
+                assert(column.transcriptLeading == column.leading + 5)
+                assert(pane - column.transcriptLeading - column.transcriptWidth ==
+                       max(trailing, pane >= 512 ? 36 : 0) + 5)
                 let welcome = ChatColumn(viewport: pane, limit: limit, welcome: true)
                 assert(welcome.width == min(670, pane - 52))
                 assert(2 * welcome.leading + welcome.width == pane)

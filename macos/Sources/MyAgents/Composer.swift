@@ -68,96 +68,267 @@ struct Composer: View {
     @FocusState private var focused: Bool
     @Environment(\.chatStyle) private var style
 
-    var disabled: Bool {
-        !store.ready || !store.connected || chat.sending || chat.awaitingReceipt ||
-        (chat.draft.trimmed.isEmpty && chat.pictures.isEmpty) || (chat.row.running && chat.row.target == nil)
+    @State private var permissionInfo = false
+    @State private var dismissed = ""
+    @State private var cursor = 0
+    private var beside: Bool { chat.sideDraft != nil }
+    private var disabled: Bool { !store.canSubmit(chat) }
+    private var field: Binding<String> {
+        Binding(get:{ chat.sideDraft?.text ?? chat.draft }, set:{ value in
+            if beside { chat.sideDraft?.text = value } else { chat.draft = value }
+        })
+    }
+    private var placeholder: String {
+        if beside { return "输入旁支问题…" }
+        return chat.row.running ? "补充消息…" : "随心输入，@ 引用文件，/ 使用命令"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if chat.active {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).tint(style.accent)
-                    Text(chat.progressText).font(.system(size: 13)).foregroundStyle(style.ink)
+        VStack(alignment:.leading,spacing:4) {
+            if chat.active || chat.pendingFork != nil {
+                HStack(spacing:8) {
+                    RunningRing()
+                    Text(chat.pendingFork != nil ? "正在创建分支…" : chat.progressText)
+                        .font(.system(size:13)).foregroundStyle(style.ink)
                     Spacer()
                     if let target = chat.stop {
                         Button { stop(target) } label: {
-                            Label("停止", systemImage: "stop.fill").foregroundStyle(style.danger)
+                            Label("停止", systemImage:"stop.fill").foregroundStyle(style.danger)
                         }.buttonStyle(QuietButton())
                     }
-                }
+                }.padding(.horizontal,5).padding(.bottom,4)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                if !chat.pictures.isEmpty { attachments }
-                TextField("", text: $chat.draft,
-                          prompt: Text(chat.row.running ? "补充消息…" : "输入任务、问题或代码…").foregroundColor(style.faint),
-                          axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(2...8).font(style.prose).focused($focused)
-                    .accessibilityLabel("消息输入框")
-                    .onSubmit { chat.draft += "\n" }
-                    .disabled(chat.sending && chat.job.isEmpty)
-                    .frame(minHeight: chat.isNew ? 62 : 40, alignment: .topLeading)
-                    .padding(.horizontal, 5)
+            VStack(alignment:.leading,spacing:2) {
+                if let draft = chat.sideDraft {
+                    HStack(spacing:6) {
+                        ForkGlyph()
+                        Text("旁支提问").fontWeight(.medium)
+                        Text(verbatim:draft.preview).lineLimit(1).foregroundStyle(style.faint)
+                        Spacer(minLength:0)
+                        Button { chat.sideDraft = nil } label: { Image(systemName:"xmark") }
+                            .buttonStyle(QuietButton(compact:true)).help("取消旁支提问")
+                    }.font(.system(size:12)).padding(.horizontal,8).disabled(chat.pendingFork != nil)
+                } else {
+                    if let reply = chat.reply {
+                        HStack(spacing:6) {
+                            Button { chat.jumpToReply = reply.itemID } label: {
+                                HStack(spacing:6) {
+                                    Image(systemName:"arrowshape.turn.up.left")
+                                    Text("回复 " + reply.label).fixedSize()
+                                    Text(verbatim:reply.summary).lineLimit(1).foregroundStyle(style.faint)
+                                }
+                            }.buttonStyle(.plain).help(reply.excerpt)
+                            Spacer(minLength:0)
+                            Button { chat.reply = nil } label: { Image(systemName:"xmark") }
+                                .buttonStyle(QuietButton(compact:true)).help("取消引用")
+                        }.font(.system(size:12)).padding(.horizontal,8)
+                    }
+                    if !chat.pictures.isEmpty { attachments }
+                }
+                editor
                 controls
             }
-            .padding(.horizontal, 10).padding(.top, 13).padding(.bottom, 9)
-            .background(style.lifted, in: RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(focused ? style.accent.opacity(0.62) : style.outline))
-            .shadow(color: .black.opacity(style.dark ? 0.05 : 0.045), radius: 4, y: 2)
+            .padding(6)
+            .background(style.lifted, in: RoundedRectangle(cornerRadius:12))
+            .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(focused ? style.accent.opacity(0.42) : style.outline))
+            .overlay(alignment:.topLeading) {
+                if !choices.isEmpty { suggestions.alignmentGuide(.top) { $0[.bottom]+5 } }
+            }
+            if !chat.isNew { workspaceInfo }
         }
-        .onAppear { focused = true }
-        .onChange(of: store.focusInput) { focused = true }
+        .onAppear { focused = store.activeChat === chat }
+        .onChange(of:chat.focusInput) { focused = true }
+        .onChange(of:focused) { if focused { store.sideFocused = store.side === chat } }
+    }
+
+    private var editor: some View {
+        TextField("",text:field,prompt:Text(placeholder).foregroundColor(style.faint),axis:.vertical)
+            .textFieldStyle(.plain).lineLimit(2...10).font(style.prose).focused($focused)
+            .accessibilityLabel(beside ? "旁支问题" : "消息输入框")
+            .frame(minHeight:chat.isNew ? 62 : 48,alignment:.topLeading)
+            .padding(.horizontal,8).padding(.top,4)
+            .disabled(chat.pendingFork != nil)
+            .onChange(of:field.wrappedValue) { cursor = 0; dismissed = "" }
+            .onKeyPress(keys:[.downArrow,.upArrow,.escape,.tab,.return]) { key in
+                if (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return .ignored }
+                let entries = choices
+                if key.key == .escape {
+                    if !entries.isEmpty { dismissed = field.wrappedValue }
+                    else if beside { chat.sideDraft = nil }
+                    else if chat.reply != nil { chat.reply = nil }
+                    else { return .ignored }
+                    return .handled
+                }
+                if !entries.isEmpty {
+                    if key.key == .downArrow || key.key == .upArrow {
+                        cursor = (cursor + (key.key == .downArrow ? 1 : entries.count-1)) % entries.count
+                        return .handled
+                    }
+                    if key.key == .tab || key.key == .return && key.modifiers.isEmpty {
+                        pick(entries[min(entries.count-1,cursor)].0)
+                        return .handled
+                    }
+                }
+                if key.key == .return && key.modifiers == .shift {
+                    if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+                        editor.insertText("\n",replacementRange:editor.selectedRange())
+                    } else { field.wrappedValue += "\n" }
+                    return .handled
+                }
+                if key.key == .return && key.modifiers.isEmpty {
+                    store.submit(chat)
+                    return .handled
+                }
+                return .ignored
+            }
+    }
+
+    private var choices: [(String,String)] {
+        let draft = field.wrappedValue
+        guard focused, !beside, draft != dismissed else { return [] }
+        if draft.hasPrefix("/"), !draft.contains(where:\.isWhitespace), chat.supportsFork {
+            return [("/fork","从最近的答复分叉"),("/btw","在旁边提问"),("/side","打开旁支")].filter { $0.0.hasPrefix(draft) && $0.0 != draft }
+        }
+        guard let word = draft.split(whereSeparator:\.isWhitespace).last, word.first == "@",
+              draft.last?.isWhitespace == false else { return [] }
+        let match = String(word.dropFirst())
+        var results: [(String,String)] = []
+        for item in chat.history.reversed() {
+            for tool in item.tools {
+                let path = tool.path
+                guard !path.isEmpty, match.isEmpty || path.localizedCaseInsensitiveContains(match),
+                      !results.contains(where: { $0.0 == path }) else { continue }
+                results.append((path,path.lastFolder))
+                if results.count == 6 { return results }
+            }
+        }
+        if results.isEmpty { return [("","选择本机文件…")] }
+        return results
+    }
+
+    private var suggestions: some View {
+        let entries = choices
+        return VStack(alignment:.leading,spacing:2) {
+            ForEach(entries.indices,id:\.self) { i in
+                Button { pick(entries[i].0) } label: {
+                    HStack(spacing:9) {
+                        Text(verbatim:entries[i].0).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength:4)
+                        Text(entries[i].1).foregroundStyle(style.muted).lineLimit(1)
+                    }.font(.system(size:12)).padding(.horizontal,9).frame(height:28)
+                        .background(cursor == i ? style.selected : .clear,in:RoundedRectangle(cornerRadius:6))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).onHover { if $0 { cursor = i } }
+            }
+        }.padding(5).background(style.lifted,in:RoundedRectangle(cornerRadius:10))
+            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(style.outline)).shadow(radius:6)
+    }
+
+    private func pick(_ choice: String) {
+        if chat.draft.hasPrefix("/") {
+            chat.draft = choice + " "
+        } else if let at = chat.draft.lastIndex(of:"@") {
+            guard let path = choice.isEmpty ? chooseFile() : choice else { return }
+            chat.draft = String(chat.draft[...at]) + (path.contains(" ") ? "\"\(path)\"" : path) + " "
+        }
+        focused = true
+    }
+
+    private func chooseFile() -> String? {
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.prompt = "引用路径"
+        if !chat.row.cwd.isEmpty { picker.directoryURL = URL(fileURLWithPath:chat.row.cwd) }
+        return picker.runModal() == .OK ? picker.url?.path : nil
     }
 
     private var controls: some View {
-        HStack(spacing: 3) {
-            Button { store.attach(chat) } label: { Image(systemName: "plus").font(.system(size: 15, weight: .medium)) }
-                .help("添加图片").accessibilityLabel("添加图片").disabled(chat.sending)
-            if chat.isNew {
-                Button { store.directoryPicker(chat) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "folder")
-                        Text(chat.row.cwd.lastFolder.or("选择目录")).lineLimit(1).truncationMode(.middle)
-                    }
-                }.help(chat.row.cwd)
-                Button { chat.worktree.toggle() } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.triangle.branch")
-                        if chat.worktree { Text("独立工作区").lineLimit(1) }
-                    }.foregroundStyle(chat.worktree ? style.accent : style.muted)
-                }.help(chat.worktree ? "使用独立 Git 工作区" : "使用原目录，点按改为独立 Git 工作区")
-                    .accessibilityLabel("独立 Git 工作区")
-                    .accessibilityAddTraits(chat.worktree ? .isSelected : [])
+        HStack(spacing:4) {
+            if beside {
+                Text("在新分支中发送 · 共用工作目录").font(.system(size:11.5)).foregroundStyle(style.faint).lineLimit(1)
+                    .padding(.leading,8)
             } else {
-                HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                    Text(chat.row.folder).lineLimit(1).truncationMode(.middle)
-                }.font(.system(size: 12)).foregroundStyle(style.faint).help(chat.row.cwd)
-                if !chat.row.branch.isEmpty {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.branch")
-                        Text(chat.row.branch).lineLimit(1).truncationMode(.middle)
-                    }.font(.system(size: 11.5)).foregroundStyle(style.faint)
-                        .padding(.leading, 6).help(chat.row.branch).layoutPriority(-1)
+                Menu {
+                    Button("添加图片…",systemImage:"photo") { store.attach(chat) }
+                    Button("引用文件或目录…",systemImage:"at") {
+                        if let path = chooseFile() {
+                            chat.draft += (chat.draft.isEmpty ? "" : " ") + "@\"" + path + "\" "
+                            focused = true
+                        }
+                    }
+                    if let point = chat.latestFork {
+                        Divider()
+                        Button("从最近的答复分叉") { store.startFork(chat,at:point) }
+                        Button("旁支提问") { store.askBeside(chat,at:point,preview:"最近的答复") }
+                    }
+                } label: {
+                    Image(systemName:"plus").font(.system(size:15)).frame(width:30,height:30)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("添加图片或引用文件")
+                Button { permissionInfo.toggle() } label: { Image(systemName: "exclamationmark.shield") }
+                    .help("当前执行权限").popover(isPresented:$permissionInfo) {
+                        VStack(alignment:.leading,spacing:6) {
+                            Text("执行权限").font(.headline)
+                            Text(chat.permission == nil ? "沿用执行机和智能体的权限设置。有审批请求时会在输入框上方显示。" : "当前有一项操作等待审批，请在输入框上方处理。")
+                                .fixedSize(horizontal:false,vertical:true)
+                        }.frame(width:238).padding()
+                    }
+                if chat.isNew {
+                    Button { store.directoryPicker(chat) } label: {
+                        Label(chat.row.cwd.lastFolder.or("选择目录"),systemImage:"folder").lineLimit(1).truncationMode(.middle)
+                    }.help(chat.row.cwd)
+                    Button { chat.worktree.toggle() } label: {
+                        Image(systemName:"arrow.triangle.branch").foregroundStyle(chat.worktree ? style.accent : style.muted)
+                    }.help(chat.worktree ? "使用独立 Git 工作区" : "使用原目录，点按改为独立 Git 工作区")
+                        .accessibilityLabel("独立 Git 工作区").accessibilityAddTraits(chat.worktree ? .isSelected : [])
                 }
             }
-            Spacer(minLength: 6)
-            Button { options.toggle() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "slider.horizontal.3")
-                    Text(chat.model.or(store.accountLabel(chat))).lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "chevron.down").font(.system(size: 9))
-                }
-            }.popover(isPresented: $options) { ModelOptions(store: store, chat: chat).buttonStyle(.automatic) }
-                .help("账号、模型与推理强度").disabled(chat.active)
-            Button { store.send(chat) } label: {
-                Image(systemName: chat.row.running && chat.row.engine == "codex" ? "text.badge.plus" : "arrow.up")
-                    .font(.system(size: 15, weight: .semibold)).frame(width: 29,height: 29)
+            Spacer(minLength:0)
+            if !beside {
+                Button { options.toggle() } label: {
+                    HStack(spacing:5) {
+                        Image(systemName:store.engine(chat.row.engine).symbol)
+                        Text(chat.model.or(store.accountLabel(chat))).foregroundStyle(style.ink).lineLimit(1).truncationMode(.middle)
+                        if !chat.effort.isEmpty {
+                            Text(["low":"低","medium":"中","high":"高","xhigh":"极高"][chat.effort] ?? chat.effort)
+                                .lineLimit(1).foregroundStyle(style.faint)
+                        }
+                        Image(systemName:"chevron.down").font(.system(size:9))
+                    }
+                }.popover(isPresented:$options) { ModelOptions(store:store,chat:chat).buttonStyle(.automatic) }
+                    .help("账号、模型与推理强度").disabled(chat.active)
+                if !chat.isNew && chat.row.engine == "codex" { ContextMeter(panel:store.panel,chat:chat) }
+                Button {
+                    focused = true
+                    DispatchQueue.main.async {
+                        guard store.activeChat === chat else { return }
+                        if !NSApp.sendAction(NSSelectorFromString("startDictation:"),to:nil,from:nil) {
+                            chat.error = "当前系统未启用听写，可在系统设置的键盘中启用。"
+                        }
+                    }
+                } label: { Image(systemName:"mic").font(.system(size:15)) }
+                    .help("使用 macOS 听写").accessibilityLabel("听写")
+            }
+            Button { store.submit(chat) } label: {
+                Image(systemName: !beside && chat.row.running && chat.row.engine == "codex" ? "text.badge.plus" : "arrow.up")
+                    .font(.system(size:15,weight:.semibold)).frame(width:32,height:32)
                     .foregroundStyle(disabled ? style.faint : style.accentInk)
-                    .background(disabled ? style.chip : style.accent, in: Circle())
-            }.buttonStyle(.plain).keyboardShortcut(.return, modifiers: .command)
-                .disabled(disabled).help("发送 ⌘↩").accessibilityLabel("发送")
+                    .background(disabled ? style.outline : style.accent,in:Circle())
+            }.buttonStyle(.plain).disabled(disabled).help(beside ? "创建分支并发送" : "发送 ↩ · 换行 ⇧↩")
+                .accessibilityLabel(beside ? "创建分支并发送" : "发送")
         }.buttonStyle(QuietButton())
+    }
+
+    private var workspaceInfo: some View {
+        HStack(spacing:10) {
+            Label(chat.row.machine == "local" ? "本机" : chat.row.machine,systemImage:"server.rack")
+                .frame(maxWidth:120,alignment:.leading).fixedSize(horizontal:true,vertical:false).help(chat.row.machine)
+            Label(chat.row.folder,systemImage:"folder").help(chat.row.cwd)
+            if !chat.row.branch.isEmpty {
+                Label(chat.row.branch,systemImage:"arrow.triangle.branch").layoutPriority(-1).help(chat.row.branch)
+            }
+            Spacer(minLength:0)
+        }.font(style.font(11.5)).foregroundStyle(style.faint).lineLimit(1).truncationMode(.middle)
+            .padding(.horizontal,12).frame(height:22)
     }
 
     private var attachments: some View {
@@ -265,5 +436,45 @@ struct PermissionBar: View {
             ScrollView { Text(Invocation.describe(permission.fields["input"])).font(.system(.callout,design: .monospaced)).textSelection(.enabled) }
                 .frame(maxHeight: 95)
         }.padding().background(.orange.opacity(0.09))
+    }
+}
+
+private struct ContextMeter: View {
+    let panel: Panel
+    let chat: ThreadState
+    @State private var usage = Record()
+    @State private var open = false
+    @Environment(\.chatStyle) private var style
+
+    var body: some View {
+        let latest = usage.object("latest")
+        let tokens = latest.integer("tokens")
+        let capacity = latest.integer("window")
+        let ratio = capacity > 0 ? min(1, Double(tokens)/Double(capacity)) : 0
+        Button { open.toggle() } label: {
+            ZStack {
+                Circle().stroke(style.outline, lineWidth:2)
+                Circle().trim(from:0,to:ratio).stroke(style.muted,lineWidth:2).rotationEffect(.degrees(-90))
+                if capacity == 0 { Text("?").font(.system(size:9)) }
+            }.frame(width:14,height:14)
+        }
+        .help("上下文用量").accessibilityLabel("上下文用量")
+        .popover(isPresented:$open) {
+            VStack(alignment:.leading,spacing:8) {
+                Text("上下文用量").font(.headline)
+                if capacity > 0 { Text("\(tokens.formatted()) / \(capacity.formatted()) tokens · \(Int(ratio * 100))%") }
+                else if tokens > 0 { Text("最近上下文 \(tokens.formatted()) tokens") }
+                else { Text("暂无此会话的上下文记录") }
+                if let total = usage.object("total").fields["tokens"] as? Int {
+                    Text("会话累计 \(total.formatted()) tokens").foregroundStyle(.secondary)
+                }
+            }.monospacedDigit().padding()
+        }
+        .task(id:"\(chat.row.id)-\(chat.active)-\(open)") {
+            guard open || !chat.active, let data = try? await panel.json("sessions/\(chat.row.id)", ["view":"usage"]),
+                  !Task.isCancelled, data.string("id") == chat.row.id, data.string("engine") == "codex",
+                  data.string("machineId") == chat.row.machine || chat.row.machine == "local" else { return }
+            usage = data.object("contextUsage")
+        }
     }
 }

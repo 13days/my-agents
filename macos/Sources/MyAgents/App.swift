@@ -10,7 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+#if !WINDOW_CHECKS
 @main
+#endif
 struct MyAgentsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store = Workspace()
@@ -31,8 +33,10 @@ struct MyAgentsApp: App {
             }
             CommandGroup(after: .toolbar) {
                 Button("搜索会话") { store.focusSearch.toggle() }.keyboardShortcut("k")
-                Button("查找本次对话中的提问") { store.findInChat.toggle() }
-                    .keyboardShortcut("f").disabled(store.selected.isNew)
+                Button("查找本次对话中的提问") { store.activeChat.findSignal.toggle() }
+                    .keyboardShortcut("f").disabled(store.activeChat.isNew)
+                Button("发送消息") { store.submit(store.activeChat) }.keyboardShortcut(.return,modifiers:.command)
+                    .disabled(!store.canSubmit(store.activeChat))
                 Button("刷新") { Task { await store.reload() } }.keyboardShortcut("r")
                 Divider()
                 Button("在浏览器中打开面板") { NSWorkspace.shared.open(store.panel.endpoint.base) }
@@ -70,7 +74,6 @@ struct MainWindow: View {
     @State private var sidebar = true
     @State private var rename: SessionRow?
     @State private var name = ""
-    @State private var stopTarget: StopTarget?
 
     var body: some View {
         let style = ChatStyle(dark: scheme == .dark, points: size, mono: mono, width: width)
@@ -81,38 +84,15 @@ struct MainWindow: View {
                     .frame(minWidth: 232, idealWidth: 264, maxWidth: 286)
                     .ignoresSafeArea(.container, edges: .top)
             }
-            GeometryReader { pane in
-                let welcome = chat.isNew && chat.history.isEmpty
-                let column = ChatColumn(viewport: pane.size.width, limit: style.column, welcome: welcome)
-                VStack(spacing: 0) {
-                    WindowHeader(store: store, chat: chat, sidebar: $sidebar, edit: edit)
-                    if !store.failure.isEmpty {
-                        Notice(text: store.failure, button: "重连") { Task { await store.reload() } }
+            GeometryReader { area in
+                if let side = store.side, area.size.width >= 856 {
+                    HSplitView {
+                        ChatPane(store:store,chat:chat,sidebar:$sidebar,edit:edit).frame(minWidth:420)
+                        ChatPane(store:store,chat:side,sidebar:$sidebar,edit:edit).frame(minWidth:420)
                     }
-                    if welcome {
-                        Spacer(minLength: 18)
-                        Welcome(store: store, chat: chat)
-                        Spacer().frame(height: 18)
-                    } else {
-                        Transcript(store: store, chat: chat, column: column).id(ObjectIdentifier(chat))
-                    }
-                    if !chat.error.isEmpty {
-                        Notice(text: chat.error, button: chat.awaitingReceipt ? "核对回执" : "关闭") {
-                            if chat.awaitingReceipt { Task { await store.checkReceipt(chat) } }
-                            else { chat.error = "" }
-                        }
-                    }
-                    if let approval = chat.permission { PermissionBar(store: store, chat: chat, permission: approval) }
-                    Composer(store: store, chat: chat, stop: { stopTarget = $0 })
-                        .id(ObjectIdentifier(chat))
-                        .chatColumn(column)
-                        .padding(.bottom, welcome ? 0 : 16)
-                    if welcome {
-                        QuickFolders(store: store, chat: chat).chatColumn(column)
-                        Spacer(minLength: 20)
-                    }
+                } else {
+                    ChatPane(store:store,chat:store.activeChat,sidebar:$sidebar,edit:edit, compact:store.side != nil)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(minWidth: 450)
             .background(style.canvas)
@@ -136,15 +116,6 @@ struct MainWindow: View {
                 }
             }.disabled(name.trimmed.isEmpty)
         }
-        .alert("停止当前任务？", isPresented: Binding(get: {stopTarget != nil}, set: { if !$0 { stopTarget = nil } })) {
-            Button("取消", role: .cancel) {}
-            Button("停止", role: .destructive) {
-                if let target = stopTarget {
-                    let chat = store.selected
-                    Task { await store.stop(target, in: chat) }
-                }
-            }
-        } message: { Text("会中断该对话正在执行的任务。已完成的操作不会撤销。") }
     }
 
     func edit(_ row: SessionRow) { name = row.title; rename = row }
@@ -177,4 +148,70 @@ struct Notice: View {
             Button(button, action: action)
         }.font(.callout).padding(10).background(.orange.opacity(0.09))
     }
+}
+
+private struct ChatPane: View {
+    let store: Workspace
+    let chat: ThreadState
+    @Binding var sidebar: Bool
+    let edit: (SessionRow) -> Void
+    var compact = false
+    @Environment(\.chatStyle) private var style
+    @State private var stopTarget: StopTarget?
+
+    var body: some View {
+        GeometryReader { pane in
+            let welcome = chat.isNew && chat.history.isEmpty
+            let column = ChatColumn(viewport: pane.size.width, limit: style.column, welcome: welcome)
+            VStack(spacing: 0) {
+                if store.side === chat && !compact {
+                    SideHeader(store:store,chat:chat)
+                } else {
+                    WindowHeader(store:store,chat:chat,sidebar:$sidebar,edit:edit)
+                    if compact { PaneSwitch(store:store) }
+                    else if store.tabs.count > 1 || (chat.isNew && !store.tabs.isEmpty) { ConversationTabs(store:store) }
+                }
+                if !store.failure.isEmpty {
+                    Notice(text: store.failure, button: "重连") { Task { await store.reload() } }
+                }
+                if welcome {
+                    Spacer(minLength: 18)
+                    Welcome(store: store, chat: chat)
+                    Spacer().frame(height: 18)
+                } else {
+                    Transcript(store: store, chat: chat, column: column).id(ObjectIdentifier(chat))
+                }
+                if !chat.error.isEmpty {
+                    Notice(text: chat.error, button: chat.awaitingReceipt ? "核对回执" : "关闭") {
+                        if chat.awaitingReceipt { Task { await store.checkReceipt(chat) } }
+                        else { chat.error = "" }
+                    }
+                }
+                if let approval = chat.permission { PermissionBar(store: store, chat: chat, permission: approval) }
+                Composer(store: store, chat: chat, stop: { stopTarget = $0 })
+                    .id(ObjectIdentifier(chat))
+                    .chatColumn(column)
+                    .padding(.top, welcome ? 0 : 8).padding(.bottom, welcome ? 0 : 8)
+                if welcome {
+                    QuickFolders(store: store, chat: chat).chatColumn(column)
+                    Spacer(minLength: 20)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .id(ObjectIdentifier(chat))
+        .background(style.canvas)
+        .simultaneousGesture(TapGesture().onEnded {
+            if !compact && store.isOpen(chat) { store.sideFocused = store.side === chat }
+        })
+        .alert("停止当前任务？", isPresented: Binding(get: {stopTarget != nil}, set: { if !$0 { stopTarget = nil } })) {
+            Button("取消", role: .cancel) {}
+            Button("停止", role: .destructive) {
+                if let target = stopTarget {
+                    Task { await store.stop(target, in: chat) }
+                }
+            }
+        } message: { Text("会中断该对话正在执行的任务。已完成的操作不会撤销。") }
+    }
+
 }

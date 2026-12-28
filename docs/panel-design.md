@@ -2,6 +2,14 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-28 · Mac 1.3 聊天交互、分叉和阅读位置
+
+以本机 Orca 1.4.324 的[聊天列](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts)和[边距规则](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/appearance/native-chat-appearance.css)为参照。输入框以窗格中心对称布局，正文和运行进度向内留 5 点，供最左操作图标的点击区域使用。右侧导航仅占正文区域。列表换行按文字起点悬挂缩进。输入框下方统一显示机器、项目、分支，框内保留模型和推理强度、文件引用、上下文及系统听写入口。
+
+参考[分叉](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/messages/actions/use-native-chat-fork.ts)、[旁支](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/messages/actions/use-native-chat-side-chat.ts)和[引用](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/store/native-chat/replies/native-chat-reply-quote.ts)。保留消息用量和估价，历史操作在悬停或聚焦时显示。普通分叉打开相邻标签，旁支在可用宽度至少 856 点时并排显示，较窄时可切换窗格。分支来源保留在本次窗口内。各窗格独立管理草稿、输入焦点、查找、停止目标和阅读位置。沿用 `sessions.fork`、`sessions.messages`、`sessions.get` 与原发送接口和权限，不新增执行入口，不实现改写原记录的回退。详见[原生分支与引用](fixes/ui/2026-12-28-macos-branches.md)。
+
+[跟随策略](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/viewport/scroll/native-chat-autoscroll.ts)区分恢复跟随和显示跳转按钮。原生滚动由系统处理。回归覆盖深浅色、分屏、长会话、流式追加和键盘，见[阅读位置和运行标记](fixes/ui/2026-12-28-macos-scroll.md)和[对齐](fixes/ui/2026-12-28-macos-chat-column.md)。
+
 ## 2026-12-28 · Mac 1.2.1 对话列对齐与回复底栏
 
 [对话列](../macos/Sources/MyAgents/Appearance.swift)由主窗格按实际可用宽度统一计算。正文、计时、工具摘要、忙碌指示和输入框外框共用左右边界，输入框内的文字保留内边距。聊天区始终为右侧提问导航预留位置，索引加载或隐藏时正文不会横向跳动。新对话欢迎页仍居中，提交首条消息时整列一起切换。验证范围见[对齐记录](fixes/ui/2026-12-28-macos-chat-column.md)。

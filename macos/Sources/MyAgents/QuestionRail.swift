@@ -68,6 +68,8 @@ struct QuestionRail: View {
                 }
         }
         .contentShape(Rectangle())
+        .opacity(available.width >= 512 || searching ? 1 : 0)
+        .allowsHitTesting(available.width >= 512 || searching)
         .onHover { over in
             dismissTask?.cancel()
             if !over && !searching {

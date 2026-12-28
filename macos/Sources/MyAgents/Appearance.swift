@@ -57,24 +57,29 @@ struct ChatStyle: Equatable {
 }
 
 /// Measure once against the detail pane, outside the scrolling transcript.
-/// Keep the rail gutter even before the questions index arrives.
+/// The composer stays centered. Text leaves room for its 5 pt action hit area
+/// and for the overlaid rail, without shifting the column when history arrives.
 struct ChatColumn {
     let leading: CGFloat
     let width: CGFloat
+    let transcriptLeading: CGFloat
+    let transcriptWidth: CGFloat
 
     init(viewport: CGFloat, limit: CGFloat, welcome: Bool = false) {
-        let left: CGFloat = welcome ? 26 : 24
-        let right: CGFloat = welcome ? 26 : 40
-        let available = max(0, viewport - left - right)
+        let gutter: CGFloat = welcome ? 26 : (viewport < 450 ? 12 : 16)
+        let available = max(0, viewport - 2 * gutter)
         width = min(available, welcome ? min(limit, 670) : limit)
-        leading = left + (available - width) / 2
+        leading = (viewport - width) / 2
+        transcriptLeading = leading + 5
+        let end = max(leading, viewport >= 512 ? 36 : 0)
+        transcriptWidth = max(0, viewport - transcriptLeading - end - 5)
     }
 }
 
 extension View {
-    func chatColumn(_ column: ChatColumn) -> some View {
-        frame(width: column.width)
-            .padding(.leading, column.leading)
+    func chatColumn(_ column: ChatColumn, transcript: Bool = false) -> some View {
+        frame(width: transcript ? column.transcriptWidth : column.width)
+            .padding(.leading, transcript ? column.transcriptLeading : column.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -59,7 +59,7 @@ struct WindowHeader: View {
             Menu {
                 if !chat.isNew {
                     rowActions(chat.row, store, edit)
-                    Button("查找本次对话中的提问") { store.findInChat.toggle() }
+                    Button("查找本次对话中的提问") { chat.findSignal.toggle() }
                     Divider()
                 }
                 Button("在浏览器中打开") {
@@ -188,7 +188,7 @@ struct Library: View {
             }.buttonStyle(.plain).padding(.top, 7)
             if !closed {
                 ForEach(rows) { row in
-                    LibraryRow(row: row, engine: store.engine(row.engine), selected: row.id == store.selected.row.id) {
+                    LibraryRow(row: row, engine: store.engine(row.engine), selected: row.id == store.activeChat.row.id) {
                         store.select(row)
                     }.contextMenu { rowActions(row, store, rename) }
                 }
@@ -197,7 +197,7 @@ struct Library: View {
     }
 }
 
-private struct LibraryRow: View {
+struct LibraryRow: View {
     let row: SessionRow
     let engine: Engine
     let selected: Bool
@@ -216,7 +216,7 @@ private struct LibraryRow: View {
                         Text(row.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
                             .foregroundStyle(selected ? style.strong : style.ink).lineLimit(1)
                         Spacer(minLength: 0)
-                        if row.running { Circle().fill(style.good).frame(width: 7,height: 7).help("运行中") }
+                        if row.running { RunningRing() }
                     }
                     HStack(spacing: 4) {
                         Image(systemName: row.favorite ? "star.fill" : "folder")
@@ -241,5 +241,24 @@ private struct LibraryRow: View {
         }
         .buttonStyle(.plain).onHover { hover = $0 }.help(row.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct RunningRing: View {
+    @Environment(\.chatStyle) private var style
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { tick in
+            let phase = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
+            ZStack {
+                Circle().stroke(style.accent.opacity(0.23), lineWidth: 1.6)
+                Circle().trim(from: 0, to: 0.67)
+                    .stroke(style.accent, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                    .rotationEffect(.degrees(reduceMotion ? -90 : phase * 360))
+            }
+        }
+        .frame(width: 12, height: 12).padding(1)
+        .accessibilityElement().accessibilityLabel("运行中").help("运行中")
     }
 }
