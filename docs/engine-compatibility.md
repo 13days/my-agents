@@ -32,4 +32,6 @@ node --test tests/{engine-conformance,chat-stream,codex,deepseek,session-clone,a
 - [合成样例](../tests/fixtures/engines/stream-v1.json)额外覆盖工具调用与结果配对、失败、原 provider 和启动参数。v1 是样例版本。
 - [ACP 与远程 CLI](remote-cli.md)另用隔离面板验证配对、授权、持久日志和分叉。
 
+Claude Code 检查另建独立登录目录和原生配置目录，模拟上游在新会话与续聊各发起一次 `Skill` 调用，要求每轮都收到临时技能的成功回执。可检测仅在历史中列出技能、执行时找不到技能的配置偏差。
+
 升级引擎时先跑原有样例，再跑本机检查。保留旧版回放，按字段白名单添加失败或变化的事件。禁止提交用户会话、真实账号、项目路径、工具参数原文和完整系统提示。

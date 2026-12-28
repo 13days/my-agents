@@ -43,6 +43,10 @@
 - `conversation-state.js`：Web 与 IM 共用任务状态归约，明确等待授权、重连、结果未知和已完成。
 - `capture-index-worker`：后台读取历史抓包，代理及面板无需等待整个文件扫描完成。
 
+## Claude Code 托管进程的配置目录
+
+完整面板在执行机本地选择配置。启用 [`MY_AGENTS_CLAUDE_NATIVE_CONFIG=1`](user-guide.md#复用-claude-code-原生配置) 后，[Claude 适配器](../engines/claude/index.js)只对有面板代理的托管子进程使用该机的 `CLAUDE_DIR`。默认目录通过取消子进程的 `CLAUDE_CONFIG_DIR` 覆盖来加载，以保留主目录下的 `.claude.json`。自定义目录使用绝对路径。模型出口仍通过原有 `--settings` 环境覆盖指定。该开关不向其他节点转发目录或配置，不修改守护进程的登录发现、订阅刷新与账号写入权。原生终端继续使用已有连接。
+
 ## 从工具配置发现模型代理
 
 [配置读取器](../core/harness-config.js)只读解析 Claude Code 用户设置、Codex 的 TOML 和 DeepSeek Harness 的静态配置。只读取用户级文件和服务进程环境，忽略项目配置、登录助手、动态脚本和面板自身入口。配置替换、删除或解析失败时重新计算目录。不会扫描端口或修改工具默认值。[支持的配置与接入步骤](remote-cli.md#复用工具里的代理)。

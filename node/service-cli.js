@@ -13,6 +13,15 @@ const systemdQuote = input => `"${String(input).replace(/%/g, '%%').replace(/\\/
 const systemdPath = input => String(input).replace(/%/g, '%%').replace(/\\/g, '\\\\').replace(/ /g, '\\x20');
 const xml = input => String(input).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 
+// Shells can inherit a temporary Claude profile. Persist it only with the explicit panel opt-in.
+function claudeProfileEnv(env, mode = 'panel') {
+  if (mode !== 'panel' || env.MY_AGENTS_CLAUDE_NATIVE_CONFIG !== '1') return {};
+  return {
+    MY_AGENTS_CLAUDE_NATIVE_CONFIG: '1',
+    ...(env.CLAUDE_CONFIG_DIR && { CLAUDE_CONFIG_DIR: path.resolve(env.CLAUDE_CONFIG_DIR) }),
+  };
+}
+
 function linuxUnit({ serverPath, nodePath, workDir, dataDir, claudeDir, bind, port, proxyPort, env = process.env, mode = 'panel', nodeArgs = [] }) {
   const values = {
     PORT: port,
@@ -20,6 +29,7 @@ function linuxUnit({ serverPath, nodePath, workDir, dataDir, claudeDir, bind, po
     MY_AGENTS_BIND: bind,
     MY_AGENTS_HOME: dataDir,
     CLAUDE_DIR: claudeDir,
+    ...claudeProfileEnv(env, mode),
     MY_AGENTS_NO_PROXY_SETUP: '1',
     MY_AGENTS_BACKGROUND_SERVICE: '1',
     PATH: env.PATH || '/usr/local/bin:/usr/bin:/bin',
@@ -40,6 +50,7 @@ function macPlist({ label, serverPath, nodePath, workDir, dataDir, claudeDir, bi
     MY_AGENTS_BIND: bind,
     MY_AGENTS_HOME: dataDir,
     CLAUDE_DIR: claudeDir,
+    ...claudeProfileEnv(env, mode),
     MY_AGENTS_NO_PROXY_SETUP: '1',
     MY_AGENTS_BACKGROUND_SERVICE: '1',
     PATH: env.PATH || '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
@@ -214,4 +225,4 @@ function run(argv, { out = console, platform = process.platform, home = os.homed
   throw new Error('用法：my-agents service install|start|stop|restart|status|uninstall [--mode panel|node] [--bind 0.0.0.0] [--home 目录]');
 }
 
-module.exports = { run, linuxUnit, macPlist, SERVICE, NODE_SERVICE, MAC_LABEL, MAC_NODE_LABEL };
+module.exports = { run, linuxUnit, macPlist, claudeProfileEnv, SERVICE, NODE_SERVICE, MAC_LABEL, MAC_NODE_LABEL };

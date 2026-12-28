@@ -27,6 +27,48 @@ function fakeHost() {
   };
 }
 
+test('routed Claude sessions can use the native profile without switching the service login', async () => {
+  const { createClaudeEngine } = require('../engines/claude');
+  const home = path.resolve('test-home'), login = path.join(home, 'separate-login');
+  const env = Object.freeze({ HOME: home, CLAUDE_CLI: '/bin/claude', CLAUDE_CONFIG_DIR: login, CLAUDE_CODE_OAUTH_TOKEN: 'login-only' });
+  const route = Object.freeze({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:4322', ANTHROPIC_AUTH_TOKEN: 'proxy', ANTHROPIC_API_KEY: '' });
+  const accounts = { clientEnv: () => route, modelEnvForSession: async () => ({}) };
+  const transcripts = { path: () => null, messages: () => [] };
+  async function launch(routedConfigDir, { resume = false, routeEnv, proxy = true } = {}) {
+    const host = fakeHost();
+    host.homeDir = () => home;
+    const adapter = createClaudeEngine({ env, accounts: proxy ? accounts : null, transcripts, routedConfigDir });
+    await adapter.open({ host, sessionId: 'session', cwd: home, model: 'custom-id', resume, routeEnv, emit() {}, onIdle() {}, onClosed() {} });
+    const [child] = host.spawned;
+    child.emit('close', 0);
+    return child;
+  }
+  const native = path.join(home, '.claude');
+  for (const resume of [false, true]) {
+    const child = await launch(native, { resume, routeEnv: resume ? route : undefined });
+    assert.equal(child.env.CLAUDE_CONFIG_DIR, undefined, 'default profile must also find ~/.claude.json');
+    assert.equal(child.env.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+    assert.equal(child.args[child.args.indexOf('--model') + 1], 'custom-id');
+    assert.ok(child.args.includes(resume ? '--resume' : '--session-id'));
+    const settings = JSON.parse(child.args[child.args.indexOf('--settings') + 1]);
+    assert.deepEqual(Object.keys(settings), ['env']);
+    assert.equal(settings.env.ANTHROPIC_BASE_URL, route.ANTHROPIC_BASE_URL);
+    assert.equal(settings.env.ANTHROPIC_AUTH_TOKEN, 'proxy');
+    assert.equal(settings.env.ANTHROPIC_API_KEY, '');
+    assert.equal(settings.env.CLAUDE_CODE_OAUTH_TOKEN, '');
+    assert.equal(settings.env.CLAUDE_CODE_USE_BEDROCK, '');
+    assert.match(settings.env.ANTHROPIC_CUSTOM_HEADERS, /x-my-agents-effort/);
+  }
+  const custom = path.join(home, 'custom-profile');
+  assert.equal((await launch(custom)).env.CLAUDE_CONFIG_DIR, custom);
+  assert.equal((await launch()).env.CLAUDE_CONFIG_DIR, login, 'disabled by default');
+  const direct = await launch(native, { proxy: false });
+  assert.equal(direct.env.CLAUDE_CONFIG_DIR, login);
+  assert.equal(direct.env.CLAUDE_CODE_OAUTH_TOKEN, 'login-only');
+  assert.equal(direct.args.includes('--settings'), false);
+  assert.equal(env.CLAUDE_CONFIG_DIR, login);
+});
+
 test('Claude context window follows only a matching routed CLI launch, not the next model', async () => {
   const { createClaudeEngine } = require('../engines/claude');
   const key = 'CLAUDE_CODE_MAX_CONTEXT_TOKENS', model = 'custom-large';

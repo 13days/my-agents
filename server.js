@@ -1948,6 +1948,7 @@ registry.register(createClaudeEngine({
   toolbox: { list: listClaudeTools, get: (kind, key, scope, lang) =>
     scope && kind === 'commands' && /^[bp]!/.test(key) ? null : readClaudeTool(kind, key, scope, lang) },
   accounts: accountRouter, nativeSessions: claudeNativeSessions, policyHooks,
+  routedConfigDir: process.env.MY_AGENTS_CLAUDE_NATIVE_CONFIG === '1' ? path.resolve(CLAUDE_DIR) : null,
   contextWindows: () => readPanelConfig().claudeContextWindows,
   transcripts: { path: transcriptPathFor, messages: id => sessionMessages(id, { limit: 0 })?.messages || [] },
   nativeBusy: id => accountRouter.sessions().items.some(item => item.id === id && item.running) || require('./core/native-turn-state').nativeTurnLive(transcriptPathFor(id)),

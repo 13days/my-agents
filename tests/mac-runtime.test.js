@@ -22,6 +22,24 @@ test('keep-awake is tied to the panel PID; login agent is scoped to this user an
   }
 });
 
+test('login agent preserves an opted-in native profile and its separate login directory together', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-profile-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const runtime = createMacRuntime({ dir, home: dir, claudeDir: path.join(dir, '.claude'), serverPath: 'server.js', platform: 'darwin' });
+  const file = path.join(dir, 'Library/LaunchAgents/io.my-agents.gateway.plist');
+  const original = process.env;
+  try {
+    process.env = { CLAUDE_CONFIG_DIR: '/login&A', MY_AGENTS_CLAUDE_NATIVE_CONFIG: '1' };
+    runtime.setAutoStart(true);
+    const plist = fs.readFileSync(file, 'utf8');
+    assert.match(plist, /<key>MY_AGENTS_CLAUDE_NATIVE_CONFIG<\/key><string>1<\/string>/);
+    assert.match(plist, /<key>CLAUDE_CONFIG_DIR<\/key><string>\/login&amp;A<\/string>/);
+    delete process.env.MY_AGENTS_CLAUDE_NATIVE_CONFIG;
+    runtime.setAutoStart(true);
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /CLAUDE_CONFIG_DIR|MY_AGENTS_CLAUDE_NATIVE_CONFIG/);
+  } finally { process.env = original; }
+});
+
 test('caffeinate is relaunched if it exits while keep-awake is on, and not after it is turned off', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-mac-awake-')), children = [];
   try {

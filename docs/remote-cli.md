@@ -334,6 +334,8 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 
 在「电脑与 AI 账号 → AI 账号」选择 Claude Code 或 Codex，打开「账号与模型」。独立终端配置在「本机终端」，本机代理请求统计在「账号用量」，对应 CLI 命令为 `remote accounts usage --engine claude` 或 `--engine codex`。共享账号列表按备用顺序排列，展开一行可检查连接、查看凭证状态或编辑账号。「调整备用顺序」中的每次移动会同步到已连接的电脑。每行的「模型与推理强度」只保存到该账号。两项独立继承「新对话默认设置」。用 CLI 可通过 `remote accounts claude` 或 `remote accounts codex` 查看同一份列表。对应的 `claude-route` 和 `codex-route` 接受 `mode`、`selected` 和按账号 ID 排列的 `order`。只传 `order` 即可单独调整备用顺序。
 
+执行机的完整面板如使用独立的 Claude Code 登录目录，可在服务环境设 `MY_AGENTS_CLAUDE_NATIVE_CONFIG=1`。托管的代理会话会从执行机 `CLAUDE_DIR`（默认 `~/.claude`）加载原生技能、指令、Hooks、插件和 MCP。仅对该机信任的配置启用。服务仍按原来的 `CLAUDE_CONFIG_DIR` 发现登录。此选项随服务启动生效，不能通过远程提交参数指定配置路径。
+
 ### 复用工具里的代理
 
 在配置代理的电脑上打开「AI 账号 → 账号与模型」，选择要使用它的引擎。在「来自 Claude Code」「来自 Codex」或「来自 DeepSeek Harness」的账号行展开详情，核对地址后点「验证并接入」。登录和密钥继续由原工具管理。发现阶段不请求模型，不改写文件，也不改变默认账号。

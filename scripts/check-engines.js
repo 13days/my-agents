@@ -15,12 +15,12 @@ const { createDeepseekEngine } = require('../engines/deepseek');
 const { RELAY_TOKEN_ENV } = require('../engines/codex/proxy');
 
 const engines = {
-  claude: env => createClaudeEngine({env, transcripts:{path:()=>null, messages:()=>[]}}),
+  claude: env => createClaudeEngine({env, routedConfigDir:env.CLAUDE_DIR, transcripts:{path:()=>null, messages:()=>[]}}),
   codex: env => createCodexEngine({env, sessions:{provider:()=>'panel'}}),
   deepseek: (env, dir) => createDeepseekEngine({env, dir}),
 };
 const model = 'claude-sonnet-4-5';
-function reply(res, responses, text) {
+function reply(res, responses, text, invokeSkill = false) {
   res.writeHead(200, {'content-type':'text/event-stream'});
   const send = (type, data = {}) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({type, ...data}) + '\n\n');
   const usage = {input_tokens:10, output_tokens:2};
@@ -34,10 +34,15 @@ function reply(res, responses, text) {
     send('response.completed',{response:{...response,status:'completed',output:[item],usage:{...usage,total_tokens:12}}});
   } else {
     send('message_start',{message:{id:'msg_'+randomUUID(),type:'message',role:'assistant',model,content:[],stop_reason:null,usage}});
-    send('content_block_start',{index:0,content_block:{type:'text',text:''}});
-    send('content_block_delta',{index:0,delta:{type:'text_delta',text}});
+    if (invokeSkill) {
+      send('content_block_start',{index:0,content_block:{type:'tool_use',id:'toolu_'+randomUUID(),name:'Skill',input:{}}});
+      send('content_block_delta',{index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify({skill:'profile-check'})}});
+    } else {
+      send('content_block_start',{index:0,content_block:{type:'text',text:''}});
+      send('content_block_delta',{index:0,delta:{type:'text_delta',text}});
+    }
     send('content_block_stop',{index:0});
-    send('message_delta',{delta:{stop_reason:'end_turn',stop_sequence:null},usage});
+    send('message_delta',{delta:{stop_reason:invokeSkill?'tool_use':'end_turn',stop_sequence:null},usage});
     send('message_stop');
   }
   res.end();
@@ -57,9 +62,10 @@ async function check(name) {
     });
     req.on('end', () => {
       if (!body.includes('check-turn-' + turn)) return res.writeHead(400).end();
+      const invokeSkill = name === 'claude' && !received;
       received = true;
       history = body.includes('sample-reply-1');
-      reply(res, endpoint.endsWith('/responses'), 'sample-reply-' + turn);
+      reply(res, endpoint.endsWith('/responses'), 'sample-reply-' + turn, invokeSkill);
     });
   });
   try {
@@ -77,6 +83,14 @@ async function check(name) {
     if (!installed) throw Error('CLI unavailable');
     env[{claude:'CLAUDE_CLI', codex:'CODEX_CLI', deepseek:'DSH_CLI'}[name]] = installed.path;
     fs.mkdirSync(env.CODEX_HOME);
+    if (name === 'claude') {
+      // Keep the skill outside the project and the service's login directory.
+      env.CLAUDE_DIR = path.join(dir, 'native');
+      env.CLAUDE_CONFIG_DIR = path.join(dir, 'login');
+      const skill = path.join(env.CLAUDE_DIR, 'skills', 'profile-check');
+      fs.mkdirSync(skill, {recursive:true});
+      fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: profile-check\ndescription: Loopback check\n---\nReply OK.\n');
+    }
     const engine = engines[name](env, dir);
     const cli = engine.detect();
     if (!cli) throw Error('CLI unavailable');
@@ -105,6 +119,10 @@ async function check(name) {
         sessionId = id;
         assert.ok(id && received, 'missing session or loopback request');
         if (turn === 2) assert.ok(history, 'resumed request omitted the first answer');
+        if (name === 'claude') {
+          assert.ok(events.some(e => e.event === 'tool_result' && !e.data.isError && String(e.data.output).includes('profile-check')),
+            'CLI could not invoke the native profile skill');
+        }
         assert.equal(events.filter(e=>e.event==='done' && !e.data.isError && !e.data.interrupted).length,1);
         assert.ok(!events.some(e=>e.event==='error'));
         assert.equal(events.filter(e=>e.event==='text').map(e=>e.data.text).join(''),'sample-reply-'+turn);

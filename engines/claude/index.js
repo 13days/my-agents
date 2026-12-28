@@ -1,3 +1,4 @@
+const path = require('node:path');
 const { validModelId, isClaudeModel } = require('../../core/model-id');
 const { toolboxCapabilities } = require('../../core/toolbox');
 const { resolveClaude, claudeEnvironment } = require('./cli');
@@ -30,7 +31,7 @@ function routedContextWindow(windows, accounts, sessionId, model, useAccountMode
 
 // Claude Code engine adapter. Panel-specific services (account routing,
 // transcript lookup) are injected so the adapter also runs inside a remote node.
-function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nativeBusy = null, nativeSessions = null, policyHooks = null, contextWindows = null, timeoutMs = Number(process.env.CCP_CHAT_TIMEOUT_MS || 0), env = process.env } = {}) {
+function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nativeBusy = null, nativeSessions = null, policyHooks = null, contextWindows = null, routedConfigDir = null, timeoutMs = Number(process.env.CCP_CHAT_TIMEOUT_MS || 0), env = process.env } = {}) {
   const handovers = new Map();
   async function openActual({ host, sessionId, resume, cwd, model, effort, useAccountModel, accountId, routeEnv, emit, onIdle, onClosed }) {
     // Enabled proxy accounts route through the panel (per-account usage); otherwise the CLI's own login is used.
@@ -54,9 +55,17 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
         if (size) base.CLAUDE_CODE_MAX_CONTEXT_TOKENS = size;
       }
     }
+    const childEnv = claudeEnvironment({ ...base, ...clientEnv, PWD: cwd }, info);
+    const settingsEnv = clientEnv.ANTHROPIC_BASE_URL ? { ...clientEnv, ...Object.fromEntries(PROVIDER_SWITCHES.map(key => [key, ''])) } : null;
+    if (settingsEnv && routedConfigDir) {
+      // Only change this CLI. The service still discovers logins in its own profile.
+      // An explicit ~/.claude would also relocate Claude's ~/.claude.json (MCP).
+      if (routedConfigDir === path.join(host.homeDir(), '.claude')) delete childEnv.CLAUDE_CONFIG_DIR;
+      else childEnv.CLAUDE_CONFIG_DIR = routedConfigDir;
+      settingsEnv.CLAUDE_CODE_OAUTH_TOKEN = '';
+    }
     const session = openClaudeSession({
-      host, cli: info.path, env: claudeEnvironment({ ...base, ...clientEnv, PWD: cwd }, info), cwd, sessionId, resume, model, effort,
-      settingsEnv: clientEnv.ANTHROPIC_BASE_URL ? { ...clientEnv, ...Object.fromEntries(PROVIDER_SWITCHES.map(key => [key, ''])) } : null,
+      host, cli: info.path, env: childEnv, cwd, sessionId, resume, model, effort, settingsEnv,
       emit, onIdle, onClosed, timeoutMs, policyHooks,
       transcript: () => transcripts.messages(sessionId),
       transcriptPath: () => transcripts.path?.(sessionId) || '',

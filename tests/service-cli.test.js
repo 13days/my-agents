@@ -18,6 +18,19 @@ test('Linux service installer writes a persistent cluster panel unit and starts 
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
+test('service installs preserve a separate Claude login only for opted-in panels', () => {
+  const env = { MY_AGENTS_CLAUDE_NATIVE_CONFIG: '1', CLAUDE_CONFIG_DIR: '/login', CLAUDE_CODE_OAUTH_TOKEN: 'not-for-install' };
+  for (const build of [linuxUnit, macPlist]) {
+    const spec = { env, dataDir: '/data', claudeDir: '/native' };
+    const panel = build(spec);
+    assert.ok(panel.includes('MY_AGENTS_CLAUDE_NATIVE_CONFIG'));
+    assert.ok(panel.includes('CLAUDE_CONFIG_DIR') && panel.includes('/login'));
+    assert.doesNotMatch(panel, /not-for-install/);
+    assert.doesNotMatch(build({ ...spec, mode: 'node' }), /CLAUDE_CONFIG_DIR|MY_AGENTS_CLAUDE_NATIVE_CONFIG/);
+    assert.doesNotMatch(build({ ...spec, env: { CLAUDE_CONFIG_DIR: '/shell' } }), /CLAUDE_CONFIG_DIR/);
+  }
+});
+
 test('systemd unit escapes paths and percent specifiers', () => {
   const unit = linuxUnit({ serverPath: '/tmp/A B/100%/server.js', nodePath: '/usr/bin/node', workDir: '/tmp/A B', dataDir: '/tmp/data', claudeDir: '/tmp/claude', bind: '127.0.0.1', port: '4321', proxyPort: '4322', env: { PATH: '/usr/bin' } });
   assert.match(unit, /WorkingDirectory=\/tmp\/A\\x20B/);
