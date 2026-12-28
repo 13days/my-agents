@@ -153,7 +153,7 @@ test('cluster activity deduplicates controller and executor, with separate proxy
   const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const ctx = vm.createContext({
     machineId: () => 'hub', runningSessionIds: () => ['a'], executionRuntime:{activity:()=>[]},
-    manager:{preparing:()=>[{requestedId:'resume',conversationId:'unrelated'},{requestedId:'',conversationId:'draft'}]},
+    manager:{recentReplies:()=>[{sessionId:'a',engine:'codex',id:'notice-local',ageMs:120}],preparing:()=>[{requestedId:'resume',conversationId:'unrelated'},{requestedId:'',conversationId:'draft'}]},
     accountRouter:{sessions:()=>({items:[{id:'c',running:true}]})},
     codexProxy:{sessions:()=>[{id:'d',running:true}]},
     subscriptionProxy:{sessions:()=>[{id:'e',running:false}]},
@@ -161,14 +161,14 @@ test('cluster activity deduplicates controller and executor, with separate proxy
     clusterConfig:{members:[{id:'hub'},{id:'remote'},{id:'down'},{id:'vote',witness:true}]},
     clusterNetwork:{peer:()=>true,call:async id=>{
       if (id==='down') throw Error('timeout');
-      return {running:['a','b'],requests:[],preparing:['remote-resume']};
+      return {running:['a','b'],requests:[],preparing:['remote-resume'],replies:[{sessionId:'b',engine:'claude',id:'notice-remote',ageMs:28}]};
     }},
   });
   vm.runInContext(server.slice(server.indexOf('function localActivity()'), server.indexOf('let sessionTitleRevision')), ctx);
   const result = await ctx.clusterActivity();
   assert.deepEqual(JSON.parse(JSON.stringify(result)), {running:['a','b'],sources:[
-    {id:'hub',running:['a'],requests:['c','d'],preparing:['resume'],executors:[]},
-    {id:'remote',running:['a','b'],requests:[],preparing:['remote-resume']},
+    {id:'hub',running:['a'],requests:['c','d'],preparing:['resume'],replies:[{sessionId:'a',engine:'codex',id:'notice-local',ageMs:120}],executors:[]},
+    {id:'remote',running:['a','b'],requests:[],preparing:['remote-resume'],replies:[{sessionId:'b',engine:'claude',id:'notice-remote',ageMs:28}]},
     {id:'down',unavailable:true},
   ]});
 });

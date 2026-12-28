@@ -1998,7 +1998,9 @@ function localActivity() {
   const rows = [...accountRouter.sessions().items, ...codexProxy.sessions(), ...subscriptionProxy.sessions(), ...codexBridge.sessions()];
   const requests = [...new Set(rows.filter(row => row.running).map(row => row.id || row.sessionId).filter(Boolean))];
   const preparing = manager.preparing().map(item => item.requestedId).filter(Boolean);
-  return { running: runningSessionIds(), ...(preparing.length && { preparing }), requests, executors: executionRuntime.activity() };
+  const replies = manager.recentReplies();
+  return { running: runningSessionIds(), ...(preparing.length && { preparing }), requests,
+    ...(replies.length && { replies }), executors: executionRuntime.activity() };
 }
 async function stopDetachedTurn(sessionId, input) {
   if (await executionRuntime.stopDetached(sessionId, input)) return true;
@@ -2019,7 +2021,8 @@ async function clusterActivity() {
       if (clusterNetwork?.peer(id)) {
         const data = await clusterNetwork.call(id, 'panel.activity', {}, { timeout: 1500 });
         if (Array.isArray(data?.running) && Array.isArray(data.requests)) return { id, running:data.running, requests:data.requests,
-          ...(Array.isArray(data.preparing) && { preparing:data.preparing }), ...(Array.isArray(data.executors) && { executors:data.executors }) };
+          ...(Array.isArray(data.preparing) && { preparing:data.preparing }),
+          ...(Array.isArray(data.replies) && { replies:data.replies }), ...(Array.isArray(data.executors) && { executors:data.executors }) };
       }
     } catch { /* A missed sample is distinct from an idle executor. */ }
     return { id, unavailable:true };

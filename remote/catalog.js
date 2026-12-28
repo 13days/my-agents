@@ -162,7 +162,7 @@ group('panel', [
   ['restart-component','POST','health/restart','按代次独立重启本机组件，不停止执行服务；忙碌或状态未知时拒绝','component, generation','owner'],
   ['clean','POST','health/clean','执行磁盘清理，工作区只报告、不删除'],
   ['settings','GET','panel-config','读取本机面板偏好，包括 claudeContextWindows'], ['configure','PUT','panel-config','更新本机面板偏好','JSON 配置对象；可选 claudeContextWindows 整表替换，键为代理自定义模型 ID，值为 64000–1000000 的整数 token 数，{} 清除'],
-  ['views','GET','agent-views','网页工作区和交互视图链接（含远程接入下的飞书、企业微信、外部 Agent 和「浏览器打开」，以及按工具区分账号、终端和用量的接入页、支持中文、英文、日文即时切换并保留当前输入和运行状态的对话视图（新对话与续聊共用项目和引擎面包屑及输入工具栏，可选机器、目录、模型和代理账号，Codex 与 Claude Code 可在模型旁或模型浮窗选择推理强度，窄屏通过「更多操作」打开详情、产物、分屏和外观设置，同步历史或加载更早消息时保持阅读位置）、按浏览器保存选择的主题下拉框和自选背景图（在「外观」预览配色并切换主题、上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
+  ['views','GET','agent-views','网页工作区和交互视图链接。网页 /settings 可为当前浏览器配置回复完成通知，授权和测试需在浏览器中操作。可用视图（含远程接入下的飞书、企业微信、外部 Agent 和「浏览器打开」，以及按工具区分账号、终端和用量的接入页、支持中文、英文、日文即时切换并保留当前输入和运行状态的对话视图（新对话与续聊共用项目和引擎面包屑及输入工具栏，可选机器、目录、模型和代理账号，Codex 与 Claude Code 可在模型旁或模型浮窗选择推理强度，窄屏通过「更多操作」打开详情、产物、分屏和外观设置，同步历史或加载更早消息时保持阅读位置）、按浏览器保存选择的主题下拉框和自选背景图（在「外观」预览配色并切换主题、上传背景图、调整背景透明度或恢复默认，所有分屏共用一张静图或动图）、列表分组栏的访问历史导航，以及支持全宽长草稿、调节高度和拖入图片的输入区）','','read'],
   ['themes','GET','themes','列出面板主题、多语言名称、明暗模式、可选的预览色 preview 和公共配色标记 palette','','read'],
   ['network','GET','panel-network','读取当前面板的局域网监听、重启能力及任务阻塞状态（单机可用）','','owner'],
   ['enable-lan','POST','panel-network','主人确认开启当前面板局域网访问，持久化并空闲重启；其他设备仍需登录','enabled: true','owner'],
@@ -225,7 +225,7 @@ group('jobs', [
 const imageParams = 'images? (最多 20 张，每张最多 5 MB，合计最多 20 MB，含 mimeType 和 base64 data，支持 PNG/JPEG/WebP/GIF)';
 group('chat', [
   ['start','POST','chat','启动会话并订阅 SSE。Codex 确认写入冲突且无法接入原终端时返回 409 CODEX_WRITER_BUSY，未发送。控制连接异常时区分未投递与投递未知，不自动重发。完整面板手动切机可尝试 Claude 原生副本，失败时明确标注检查点或无历史。重连运行中的远端任务时沿用原模型，空闲后可切换。网页记住的工作区模式仅用于网页新对话。手机网页回车换行，点发送按钮提交。网页自动压缩大图，API 调用方需自行控制大小','prompt, messageId, ' + imageParams + ', sessionId? (仅续聊), draftId? (新对话启动期间取消请求用), engine?, model?, effort? (Codex / Claude Code: low|medium|high|xhigh), joinRunning? (运行中接续原任务), jobId? (限定接续任务), mode? (接续已指定 jobId 的托管 Codex 时可用 steer 中断当前轮并发送), cwd?, machineId?, switchMachine? (显式切换), workspaceId?, worktree? (默认 false 使用原目录，true 优先使用 Git 独立工作区，普通文件夹始终使用原目录)'],
-  ['active','GET','chat/status','列出运行中会话 ID。面板主人可查询集群执行器、代理模式、控制连接和失联轮次 stopTarget。sources[].preparing 可选，仅表示正在准备续接的会话，不计入 running','?cluster=1','read'],
+  ['active','GET','chat/status','列出运行中会话 ID。面板主人可查询集群执行器、代理模式、控制连接和失联轮次 stopTarget。sources[].preparing 可选，仅表示正在准备续接的会话，不计入 running。仅主人可见的 sources[].replies 是近期成功回复的短期通知记录，不含对话内容','?cluster=1','read'],
   ['receipt','GET','chat/receipt','按原消息 ID 向执行机核实是否已接收；unknown 不表示未投递，不重发','?messageId=...&machineId=...&sessionId=...&jobId=...'],
   ['watch','GET','chat/:id/events','从执行机跟踪正文、工具和可用的输出 token 进度，指定 jobId 只读该代任务','?machineId=...&jobId=...&after=jobId:seq'],
   ['effort','POST','chat/:id/effort','变更当前代理任务后续模型请求的推理强度，applied=false 时保留原设置','jobId, effort (low|medium|high|xhigh，空字符串恢复默认)'],

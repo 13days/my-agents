@@ -172,6 +172,10 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 `chat active` 返回本机管理或执行的运行中会话 ID，执行节点使用引擎已确认的会话 ID。面板主人可在 `GET /api/chat/status` 加上 `?cluster=1` 获取集群去重后的 `running` 和各节点的 `sources`。节点可选的 `preparing` 只列出准备续接时明确请求的会话 ID。准备本身不计入 `running`，也不代表收到消息或完成回复。新草稿在引擎确认 ID 前不会列入会话状态，可在任务列表查看准备情况。节点的 `requests` 仅表示代理请求，`unavailable` 表示本次未取得状态。旧节点可能不区分准备和运行。
 
+面板主人查看集群状态时，`sources[].replies` 可提供执行节点最近两分钟内最多 64 条成功回复的通知记录。`id` 为本次通知的临时标识，`sessionId` 定位对应的会话，`engine` 为引擎，`ageMs` 为距完成的毫秒数。没有记录或节点版本较旧时可以省略。记录不含会话名和消息正文，不作为投递回执或控制依据。
+
+网页「设置 → 回复完成通知」仅保存在当前浏览器的当前站点，默认关闭。选择「仅后台」或「每次完成」后，在浏览器中允许系统通知，可点「发送测试通知」检查。仅后台模式会略过当前正查看的会话。点击正式通知打开 `/sessions/<id>?view=detail`。需保持面板页面打开，后台节流可能导致提醒延迟。系统通知需要支持通知的桌面浏览器和本机地址或 HTTPS，首次授权必须由用户操作。无法使用时回退到页面右上角卡片。CLI 不代替浏览器授权。
+
 网页中，Codex 正在回复时点击「排队」或按 Enter 会排在当前轮之后。托管 Codex 接收消息后可以在对应的「已排队」旁点击「打断并发送」。选中消息会在当前轮退出后优先开始，其他排队项的顺序不变。Ctrl+Enter 可以直接打断并发送草稿。触屏回车、Shift+Enter 换行。Claude Code 默认插入补充，原生 Codex 终端和仅支持排队的引擎保持原策略。
 
 要让已排队的消息优先执行，使用 `my-agents remote chat steer-queued SESSION_ID --job-id JOB_ID --active-message-id ACTIVE_ID --message-id QUEUED_ID`。对应 `POST /api/chat/:id/steer-queued`，需要聊天管理权限。`activeMessageId` 是最近开始、尚未结束的当前轮标识，`messageId` 取同任务已接收、尚未开始的排队输入标识。只传标识，不要重新提交正文或附件。过时的任务或轮次、已开始的消息、正在停止的任务都会拒绝操作。回执不明时只续读原任务的事件，核对 `status.kind=queued_steer` 和对应的 `turn`，不要自动重试。独立终端和旧执行器不支持此操作。

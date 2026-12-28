@@ -854,3 +854,38 @@ test('legacy shared conversation IDs cannot light up or cancel the wrong prepara
   await settle();
   assert.deepEqual(manager.running({sessionIds:true}),[]);
 });
+
+test('reply notices identify one successful live turn once without including its payload',async t=>{
+  const {manager,opened}=setup();
+  t.after(()=>manager.shutdown());
+  const {sessionId}=await manager.start({messageId:'first-input',prompt:'private question',cwd:os.tmpdir()});
+  assert.deepEqual(manager.recentReplies(),[]);
+  await settle();
+  const [first]=manager.recentReplies();
+  assert.deepEqual(Object.keys(first).sort(),['ageMs','engine','id','sessionId']);
+  assert.equal(first.sessionId,sessionId);
+  assert.equal(first.engine,'assigned');
+  assert.ok(first.ageMs>=0 && first.id);
+  const {emit}=opened[0];
+  emit('done',{messageId:'first-input'});
+  emit('done',{messageId:'unknown'});
+  for(const field of ['isError','error','interrupted','terminalInterrupted','terminalTakeover','continued','stopped','notStarted','notDelivered','noResponse','autonomous','delivery']) {
+    emit('turn',{id:field});
+    emit('done',{messageId:field,[field]:field==='delivery'?'unknown':true});
+  }
+  emit('turn',{id:'failure'});
+  emit('error',{messageId:'failure',error:'private error'});
+  emit('done',{messageId:'failure'});
+  assert.deepEqual(manager.recentReplies().map(x=>x.id),[first.id]);
+  emit('turn',{id:'real-next'});
+  emit('done',{messageId:'real-next',finalText:'private answer'});
+  const rows=manager.recentReplies();
+  assert.equal(rows.length,2);assert.notEqual(rows[1].id,first.id);
+  assert.doesNotMatch(JSON.stringify(rows),/private|real-next|first-input/);
+  for(let i=0;i<80;i++){
+    emit('turn',{id:'later-'+i});emit('done',{messageId:'later-'+i});
+  }
+  assert.equal(manager.recentReplies().length,64);
+  t.mock.method(Date,'now',()=>rows[0].ageMs+new Date().getTime()+180000);
+  assert.deepEqual(manager.recentReplies(),[]);
+});

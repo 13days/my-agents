@@ -107,6 +107,7 @@ async function freePort() {
         assert.ok(html.includes('takeShareFragment()') && html.includes('#share/'), 'packaged panel accepts share links');
         for (const [file, marker] of [
           ['panel/conversation-search.js', 'function createConversationSearch('],
+          ['panel/reply-notifications.js', 'function createReplyNotifications('],
           ['panel/split-workspace.js', 'function createSplitWorkspace('],
           ['panel/session-tags.js', 'function createSessionTagView('],
           ['panel/collaboration.js', 'function createCollaboration('],

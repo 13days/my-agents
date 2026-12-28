@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { createChatJob } = require('./chat-job');
 const { prepareHandoff } = require('./session-handoff');
 const { imageContent } = require('./chat-input');
+const { turnOutcome } = require('../conversation-state');
 
 const MESSAGE_ID = /^[\w-]{8,100}$/;
 const SESSION_ID = /^[a-zA-Z0-9-]{8,100}$/;
@@ -18,6 +19,14 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
   // Only successful opens establish canonical directories. Never reuse a hint
   // supplied by the browser or a failed preparation as a verified path.
   const verified = new Map();
+  // Only live terminal events can create notices. Keep a bounded, volatile
+  // window for background tabs and short turns between activity samples.
+  const replies = [];
+  function recentReplies() {
+    const now = Date.now();
+    while (replies.length && now - replies[0].at > 120000) replies.shift();
+    return replies.map(({at,...row}) => ({...row,ageMs:Math.max(0,now-at)}));
+  }
   function rememberDirectory(meta) {
     if (!meta?.sessionId || !meta.cwd || meta.node === 'local') return;
     verified.delete(meta.sessionId);
@@ -302,7 +311,15 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
           const observed = resolveToolModel(run.id, payload.callId || payload.id);
           if (observed?.model && (observed.modelSource === 'response' || payload.modelSource !== 'response')) Object.assign(payload, observed);
         }
+        // Publishing a terminal event removes its input from the open set.
+        const notify = event === 'done' && run.job.turnStartedAt(payload.messageId) != null &&
+          !run.stopping && !payload.stopped && !payload.continued && !payload.autonomous &&
+          !payload.notStarted && !payload.notDelivered && !payload.noResponse && turnOutcome(payload).state === 'completed';
         run.job.publish(event, payload);
+        if (notify) {
+          replies.push({id:crypto.randomUUID(),sessionId:run.id,engine:run.engine,at:Date.now()});
+          if (replies.length > 64) replies.shift();
+        }
         try { history.record?.(run.id, event, payload); } catch (error) { log.warn?.(error.message); }
       };
       const armIdle = () => {
@@ -662,6 +679,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     tasks: () => runStore?.list() || [...preparations.values()],
     preparing: () => [...preparations.values()].map(({ controller, execution, ...row }) => row),
     liveSessions: () => { const ids = new Set(); for (const run of runs.values()) if (live(run) && !run.stopped && run.session && (run.session.currentId || run.session.pendingCount || run.session.busy)) { ids.add(run.id); if (run.requestedId) ids.add(run.requestedId); } for (const item of preparations.values()) { if (item.requestedId) ids.add(item.requestedId); } return [...ids]; },
+    recentReplies,
     running({ sessionIds = false } = {}) {
       // Preparations block shutdown, but cannot confirm a turn on any session.
       const ids = sessionIds ? [] : [...preparations.values()].map(item => item.requestedId || item.id);

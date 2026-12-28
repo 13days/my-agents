@@ -315,6 +315,7 @@ function renderUserGuide() {
 <script src="/wecom-ui.js"></script>
 <script src="/conversation-state.js"></script>
 <script src="/panel/split-workspace.js"></script>
+<script src="/panel/reply-notifications.js"></script>
 <script src="/panel/session-tags.js"></script>
 <script src="/panel/conversation-search.js"></script>
 <script src="/panel/collaboration.js"></script>
@@ -1187,6 +1188,12 @@ async function renderProductPage(type) {
     }
     if(state.type!==type)return;
     root.innerHTML=`<section class="product-page"><header><h1>${titles[type]}</h1></header>${body}</section>`;
+    if (type==='settings' && globalThis.replyNotifications) {
+      const preferences=document.createElement('section');
+      preferences.id='reply-notifications';
+      root.querySelector('.product-grid').before(preferences);
+      globalThis.replyNotifications.mount(preferences);
+    }
     root.querySelectorAll('[data-product-target]').forEach(b=>b.onclick=()=>switchType(b.dataset.productTarget));
   }catch(e){if(state.type===type)root.innerHTML=`<p role="alert">${esc(e.message)}</p>`;}
 }
@@ -4733,6 +4740,7 @@ async function pollActivity(epoch) {
   if (Array.isArray(sources)) {
     applyActivity(sources);
     syncSessionTaskStates(sources,sampledAt);
+    globalThis.replyNotifications?.observe(sources,sampledAt);
   }
   activityTimer = setTimeout(() => pollActivity(epoch), 2500);
   document.querySelectorAll('#list .item[data-sid]').forEach(paintSessionActivity);
@@ -7091,6 +7099,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (kind === 'done') {
       current.finish(payload.stopped || payload.terminalInterrupted || payload.terminalTakeover ? run.lastStatus : payload.continued ? rt('已与补充消息一同处理', 'Handled with the follow-up', '追加入力と一緒に処理しました') : payload.interrupted ? rt('已按补充消息继续', 'Continued with follow-up input', '追加の入力で続行しました') : payload.isError ? '⚠ ' + (payload.error || rt('本轮执行失败', 'Turn failed', 'このターンは失敗しました')) : '', payload);
       observeLiveTask(v,run,false);
+      if ((!run.reconnect || run.replayed) && document.hidden) globalThis.replyNotifications?.check();
       updateChatSendState(v); refreshSessionList();
     }
     if (kind === 'error') { current.finish('⚠ ' + (payload.error || 'Error'), payload); updateChatSendState(v); }
@@ -9153,6 +9162,16 @@ if (splitFrame) {
     label: engineLabel, tr: rt, notify: message => toast(message, false)
   });
   splitButton.onclick = () => splitWorkspace.choose(null);
+  if (typeof createReplyNotifications === 'function') {
+    globalThis.replyNotifications = createReplyNotifications({
+      api, tr:rt, engineLabel, onChatPage:()=>state.type==='sessions',
+      viewing:id=>isSessionViewed(sessionStageIds(id)),
+      openDetail(id) {
+        history.pushState({},'',routePath('sessions',id,'detail'));
+        restoreRoute();
+      },
+    });
+  }
 }
 if (!splitFrame) initialEngineLoad = Promise.all([loadEngines(),globalThis.ChatDrafts?.ready]).then(() => {
   const savedResource = localStorage.getItem('panel-resource-engine');
