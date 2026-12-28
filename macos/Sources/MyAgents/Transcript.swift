@@ -60,7 +60,16 @@ struct Transcript: View {
                 .onChange(of: chat.history.last?.id) { old, _ in
                     if !older && (old == nil || chat.sending || follow) { scroll.scrollTo("last",anchor:.bottom) }
                 }
-                .onChange(of: chat.history.last?.text.count) {
+                .onChange(of: chat.history.last?.text.utf8.count) {
+                    if follow && !older { scroll.scrollTo("last",anchor:.bottom) }
+                }
+                .onChange(of: chat.history.last?.tools.count) {
+                    if follow && !older { scroll.scrollTo("last",anchor:.bottom) }
+                }
+                .onChange(of: chat.history.last?.tools.last?.script) {
+                    if follow && !older { scroll.scrollTo("last",anchor:.bottom) }
+                }
+                .onChange(of: chat.active) {
                     if follow && !older { scroll.scrollTo("last",anchor:.bottom) }
                 }
             }
@@ -88,16 +97,7 @@ struct MessageView: View {
                     if !item.text.isEmpty { CopyButton(text: item.text) }
                 }.font(.callout)
             } else {
-                HStack(spacing: 7) {
-                    Image(systemName: engine.symbol).foregroundStyle(engine.tint)
-                    Text(engine.label).fontWeight(.semibold)
-                    if !item.model.isEmpty {
-                        Text(item.model).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                if !turn.steps.isEmpty || live || item.durationMs > 0 {
-                    WorkSummary(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch)
-                }
+                TurnProcess(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch)
             }
             if item.hasDeferredImage {
                 Button(fetching ? "正在读取…" : "显示图片", systemImage: "photo", action: fetch).disabled(fetching)
@@ -127,15 +127,15 @@ struct MessageView: View {
                 if !turn.answer.isEmpty {
                     MarkdownText(text: turn.answer).equatable()
                 }
+                if item.interrupted { Label("已中断", systemImage: "stop.circle").font(.callout).foregroundStyle(.secondary) }
                 if !live {
-                    ReplyActions(item: item, answer: turn.answer, scrollToStart: scrollToStart) {
+                    ReplyActions(engine: engine, item: item, answer: turn.answer, scrollToStart: scrollToStart) {
                         let quote = turn.answer.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
                         chat.draft = quote + "\n\n" + chat.draft
                         store.focusInput += 1
                     }
                 }
             }
-            if item.interrupted { Label("已中断",systemImage:"stop.circle").font(.callout).foregroundStyle(.secondary) }
         }
         .frame(maxWidth:.infinity,alignment:item.user ? .trailing : .leading)
         .sheet(item:$preview) { image in
@@ -159,21 +159,40 @@ struct ToolDetail: View {
     let fetching: Bool
     let fetch: () -> Void
 
+    @State private var details = false
+
     var body: some View {
-        DisclosureGroup {
-            VStack(alignment: .leading) {
-                if !tool.input.isEmpty { CodeBlock(text: tool.input, title:"输入") }
-                if tool.deferred { Button(fetching ? "读取中…" : "加载工具输出", action:fetch).disabled(fetching) }
-                else if !tool.output.isEmpty { CodeBlock(text: tool.output, title:"输出") }
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: tool.state == "error" ? "xmark.circle.fill" : tool.state == "done" ? "checkmark.circle.fill" : "clock")
+                    .foregroundStyle(tool.state == "error" ? Color.red : tool.state == "done" ? .green : .secondary)
+                Text(verbatim: tool.name).font(.system(size: 13, weight: .semibold, design: .monospaced))
+                if !tool.label.isEmpty {
+                    Text(verbatim: tool.label).fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                Spacer(minLength: 0)
+                if !tool.script.isEmpty { CopyButton(text: tool.script, hint: "复制原始脚本") }
+                if !tool.input.isEmpty || !tool.output.isEmpty || tool.deferred {
+                    Button { details.toggle() } label: {
+                        Image(systemName: details ? "chevron.up" : "chevron.down")
+                            .frame(width: 18, height: 16).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("输入和返回结果").accessibilityLabel("输入和返回结果")
+                }
+            }.font(.callout).foregroundStyle(.secondary)
+            if !tool.script.isEmpty {
+                Text(verbatim: tool.script)
+                    .font(.system(size: 12, design: .monospaced)).lineSpacing(3)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
             }
-        } label: {
-            HStack {
-                Image(systemName: tool.state == "error" ? "xmark.circle" : tool.state == "done" ? "checkmark.circle" : "clock")
-                    .foregroundStyle(tool.state == "error" ? Color.red : Color.secondary)
-                Text(tool.name).monospaced()
-                if !tool.label.isEmpty { Text(tool.label).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
-                if tool.state == "error" { Text("失败").foregroundStyle(.red) }
-            }.font(.callout)
+            if details {
+                if !tool.input.isEmpty { CodeBlock(text: tool.input, title: "输入") }
+                if tool.deferred {
+                    Button(fetching ? "读取中…" : "加载工具输出", action: fetch).disabled(fetching)
+                } else if !tool.output.isEmpty { CodeBlock(text: tool.output, title: "输出") }
+            }
         }
     }
 }

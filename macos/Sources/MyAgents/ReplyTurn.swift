@@ -9,7 +9,7 @@ struct MessageStart {
 struct ReplyTurn {
     enum Step: Equatable {
         case note(String)
-        case tools(Range<Int>)
+        case tool(Int)
     }
 
     var steps: [Step] = []
@@ -81,8 +81,17 @@ extension ChatMessage {
         func visible(_ value: String) -> String {
             engine == "codex" ? ReplyTurn.visibleCodexText(value) : value
         }
-        let fallback = ReplyTurn(steps: tools.isEmpty ? [] : [.tools(0..<tools.count)], answer: visible(text))
-        guard !user, !starts.isEmpty, starts[0].offset == 0 else { return fallback }
+        // Live text has no privileged "answer" position. Even an explicitly
+        // marked answer can be followed by another tool before the turn ends.
+        func unsegmented() -> ReplyTurn {
+            var turn = ReplyTurn(steps: tools.indices.map(ReplyTurn.Step.tool))
+            let body = visible(text)
+            if live {
+                if !body.isEmpty { turn.steps.append(.note(body)) }
+            } else { turn.answer = body }
+            return turn
+        }
+        guard !user, !starts.isEmpty, starts[0].offset == 0 else { return unsegmented() }
         var parts: [(MessageStart, String)] = []
         var previous = 0
         let length = text.utf16.count
@@ -91,7 +100,7 @@ extension ChatMessage {
             guard start.offset >= 0, start.offset <= end, end <= length,
                   start.toolsBefore >= previous, start.toolsBefore <= tools.count,
                   let range = Range(NSRange(location: start.offset, length: end - start.offset), in: text)
-            else { return fallback }
+            else { return unsegmented() }
             previous = start.toolsBefore
             let value = visible(String(text[range])).trimmed
             if !value.isEmpty { parts.append((start, value)) }
@@ -99,20 +108,19 @@ extension ChatMessage {
         var turn = ReplyTurn()
         // There are no reliable paragraph heuristics: a single answer can
         // contain headings, multiple tables and fenced code.
-        if let finalIndex = parts.lastIndex(where: { $0.0.phase == "final_answer" }) {
+        if !live, let finalIndex = parts.lastIndex(where: { $0.0.phase == "final_answer" }) {
             turn.answer = parts.remove(at: finalIndex).1
-        } else if let (last, value) = parts.last, last.phase != "commentary",
-                  !live || last.toolsBefore == tools.count {
+        } else if !live, let (last, value) = parts.last, last.phase != "commentary" {
             turn.answer = value
             parts.removeLast()
         }
         var tool = 0
         for (start, note) in parts {
-            if start.toolsBefore > tool { turn.steps.append(.tools(tool..<start.toolsBefore)) }
+            for index in tool..<start.toolsBefore { turn.steps.append(.tool(index)) }
             turn.steps.append(.note(note))
             tool = start.toolsBefore
         }
-        if tool < tools.count { turn.steps.append(.tools(tool..<tools.count)) }
+        for index in tool..<tools.count { turn.steps.append(.tool(index)) }
         return turn
     }
 }

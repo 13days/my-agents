@@ -76,6 +76,7 @@ struct Invocation: Identifiable {
     var output: String
     var deferred: Bool
     var label: String
+    var script = ""
 
     init(_ data: Record) {
         id = data.string("id").or(UUID().uuidString)
@@ -85,10 +86,17 @@ struct Invocation: Identifiable {
         output = Self.describe(data.fields["output"])
         deferred = data.flag("outputDeferred")
         let args = data.object("input")
-        switch name.lowercased() {
-        case "read", "edit", "write", "multiedit": label = args.string("file_path").lastFolder
+        let operation = name.lowercased().split(separator: ".").last
+        let description = args.string("description").or(args.string("title"))
+        switch operation {
+        case "bash", "shell", "exec", "exec_command", "command_execution", "local_shell_call":
+            // Codex's custom exec input can be JavaScript. Never reinterpret
+            // the provider's script, strip its wrapper or run it locally.
+            script = args.string("command").or(args.string("cmd")).or(args.string("input")).or(data.string("input"))
+            label = description
+        case "read", "edit", "write", "multiedit": label = description.or(args.string("file_path"))
         case "skill": label = args.string("skill")
-        default: label = data.object("task").string("commandTitle")
+        default: label = description
         }
     }
 
@@ -119,7 +127,6 @@ struct ChatMessage: Identifiable {
     var interrupted = false
     var starts: [MessageStart] = []
     var durationMs = 0
-    var startedAt: Date?
     var usageDetail = ""
 
     init(user: Bool, text: String, id: String = UUID().uuidString) {
@@ -255,7 +262,7 @@ final class ThreadState {
         row.last = Date().timeIntervalSince1970 * 1000
         if data.fields["nativeAttached"] != nil { nativeAttached = data.flag("nativeAttached") }
         row.running = true
-        stage = "等待回复"
+        stage = ""
     }
 
     func consume(_ event: Event) -> Bool {
@@ -271,27 +278,21 @@ final class ThreadState {
         guard !history.isEmpty else { return false }
         let last = history.count - 1
         switch event.name {
-        case "turn":
-            history[last].startedAt = .now
-            stage = "正在思考"
+        case "turn": stage = ""
         case "text":
             history[last].appendText(data)
-            stage = "正在回复"
         case "status":
             if data.string("kind") == "response_model" { history[last].model = data.string("model") }
-            if data.string("kind") == "model_progress" { stage = "正在生成回复" }
         case "tool":
             let tool = Invocation(data)
             if let index = history[last].tools.firstIndex(where: { $0.id == tool.id }) {
                 history[last].tools[index] = tool
             } else { history[last].tools.append(tool) }
-            stage = "正在调用 " + tool.name
         case "tool_result":
             if let index = history[last].tools.firstIndex(where: { $0.id == data.string("id") }) {
                 history[last].tools[index].state = data.flag("isError") ? "error" : "done"
                 history[last].tools[index].output = Invocation.describe(data.fields["output"])
             }
-            stage = "正在思考"
         case "permission": permission = data
         case "permission_resolved": permission = nil
         case "error":

@@ -2,6 +2,12 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-28 · Mac 1.1.1 运行时逐条显示工具，完成后再折叠
+
+运行中按助手原文与调用位置逐条排版。每次 Bash 或 Codex 命令直接显示工具名、原始说明和等宽脚本。相邻调用不合并，不渲染计数式进度行。参数和返回值通过右侧箭头按需查看。输入区保留连接、核对回执、忙碌指示和停止操作。没有独立回复文字时不补写过程说明。
+
+完成后用一层折叠保留执行过程，最终答复独立可见。引擎和实际模型移至答复底栏，宽度不足时在操作和用量下方另起一行。用户消息及原始记录不变。详见[回归记录](fixes/ui/2026-12-28-macos-turn-layout.md)。
+
 ## 2026-12-28 · Mac 客户端按轮显示执行过程
 
 [原生消息视图](../macos/Sources/MyAgents/ReplyViews.swift)参考 Orca 1.4.324 的[轮次折叠](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/native-chat/transcript/folding/native-chat-turn-fold.ts)、[工具分组](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/tools/runs/native-chat-tool-run-label.ts)和[回复操作](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/messages/actions/NativeChatAgentControls.tsx)。SwiftUI 使用本服务已有的消息边界。运行中展示按顺序排列的进度和工具组，有最终答复后收起过程，保留用时、分类计数和失败数。只有过程或已中断时默认展开。助手答复下方放置复制、引用、回到回复开头、时间和本轮用量。引用只插入草稿，保留原有输入。

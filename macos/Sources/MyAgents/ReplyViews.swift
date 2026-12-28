@@ -1,107 +1,96 @@
 import SwiftUI
 
-/// The timeline is expanded while the agent works. After completion the
-/// primary reply stays visible even when all intermediate steps are closed.
-struct WorkSummary: View {
+/// During a turn there is no disclosure or synthetic summary at any level.
+/// The same rows become the contents of one disclosure once the turn settles.
+struct TurnProcess: View {
     let item: ChatMessage
     let turn: ReplyTurn
     let live: Bool
     let fetching: Bool
     let fetch: () -> Void
-    @State private var userExpanded: Bool?
-
-    private var expanded: Bool {
-        userExpanded ?? (live || turn.answer.isEmpty || item.interrupted)
-    }
+    @State private var expanded: Bool?
 
     var body: some View {
-        let failures = item.tools.filter { $0.state == "error" }.count
-        VStack(alignment: .leading, spacing: 9) {
-            Button { userExpanded = !expanded } label: {
-                HStack(spacing: 6) {
-                    if !turn.steps.isEmpty {
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+        if live {
+            timeline
+        } else if !turn.steps.isEmpty {
+            let open = expanded ?? (turn.answer.isEmpty || item.interrupted)
+            VStack(alignment: .leading, spacing: 10) {
+                Button { expanded = !open } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: open ? "chevron.down" : "chevron.right")
                             .font(.system(size: 10, weight: .semibold)).frame(width: 12)
-                    }
-                    if live, let start = item.startedAt {
-                        TimelineView(.periodic(from: start, by: 1)) { context in
-                            let ms = Int(context.date.timeIntervalSince(start) * 1000)
-                            Text("已工作 " + ReplyTurn.duration(ms)).monospacedDigit()
+                        Text(item.durationMs > 0 ? "用时 " + ReplyTurn.duration(item.durationMs) : "执行过程")
+                            .monospacedDigit().fixedSize()
+                        if !item.tools.isEmpty {
+                            Text("·")
+                            Text(Invocation.summary(item.tools[...])).lineLimit(1).truncationMode(.tail)
                         }
-                    } else if live {
-                        Text("正在工作")
-                    } else if item.durationMs > 0 {
-                        Text("用时 " + ReplyTurn.duration(item.durationMs)).monospacedDigit()
-                    } else { Text("执行过程") }
-                    if !item.tools.isEmpty {
-                        Text("·")
-                        Text(Invocation.summary(item.tools[...])).lineLimit(1).truncationMode(.tail)
+                        let failures = item.tools.filter { $0.state == "error" }.count
+                        if failures > 0 { Text("\(failures) 次失败").foregroundStyle(.red).fixedSize() }
                     }
-                    if failures > 0 { Text("\(failures) 次失败").foregroundStyle(.red).fixedSize() }
+                    .font(.callout).foregroundStyle(.secondary).contentShape(Rectangle())
                 }
-                .font(.callout).foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).disabled(turn.steps.isEmpty)
-            if expanded && !turn.steps.isEmpty {
-                VStack(alignment: .leading, spacing: 11) {
-                    ForEach(turn.steps.indices, id: \.self) { i in
-                        switch turn.steps[i] {
-                        case .note(let text):
-                            MarkdownText(text: text).equatable()
-                        case .tools(let range):
-                            ToolGroup(tools: item.tools[range], fetching: fetching, fetch: fetch)
-                                .id(item.tools[range.lowerBound].id)
+                .buttonStyle(.plain)
+                if open {
+                    timeline.padding(.leading, 15)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(.secondary.opacity(0.25)).frame(width: 2)
                         }
-                    }
-                }
-                .padding(.leading, 15).padding(.vertical, 3)
-                .overlay(alignment: .leading) {
-                    Capsule().fill(.secondary.opacity(0.25)).frame(width: 2)
                 }
             }
         }
-        .onChange(of: live) { userExpanded = nil }
     }
-}
 
-private struct ToolGroup: View {
-    let tools: ArraySlice<Invocation>
-    let fetching: Bool
-    let fetch: () -> Void
-    @State private var open = false
-    var body: some View {
-        if tools.count == 1, let tool = tools.first {
-            ToolDetail(tool: tool, fetching: fetching, fetch: fetch)
-        } else {
-            DisclosureGroup(isExpanded: $open) {
-                if open {
-                    LazyVStack(alignment: .leading, spacing: 9) {
-                        ForEach(tools) { tool in ToolDetail(tool: tool, fetching: fetching, fetch: fetch) }
-                    }.padding(.vertical, 8)
+    private var timeline: some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            ForEach(turn.steps.indices, id: \.self) { i in
+                switch turn.steps[i] {
+                case .note(let text):
+                    MarkdownText(text: text).equatable()
+                case .tool(let index):
+                    let tool = item.tools[index]
+                    ToolDetail(tool: tool, fetching: fetching, fetch: fetch).id(tool.id)
                 }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "wrench.and.screwdriver")
-                    Text(Invocation.summary(tools)).lineLimit(2)
-                    if let running = tools.last(where: { $0.state == "running" }) {
-                        Text("正在调用 " + running.name).lineLimit(1)
-                    }
-                    let errors = tools.filter { $0.state == "error" }.count
-                    if errors > 0 { Text("\(errors) 次失败").foregroundStyle(.red).fixedSize() }
-                }.font(.callout).foregroundStyle(.secondary)
             }
         }
     }
 }
 
 struct ReplyActions: View {
+    let engine: Engine
     let item: ChatMessage
     let answer: String
     let scrollToStart: () -> Void
     let quote: () -> Void
     @State private var showUsage = false
+
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                actions
+                Divider().frame(height: 12)
+                attribution
+            }.fixedSize()
+            VStack(alignment: .leading, spacing: 7) {
+                actions
+                attribution
+            }
+        }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+    }
+
+    private var attribution: some View {
+        HStack(spacing: 6) {
+            Image(systemName: engine.symbol).foregroundStyle(engine.tint)
+            Text(engine.label).fontWeight(.medium).fixedSize()
+            if !item.model.isEmpty {
+                Text(item.model).lineLimit(1).truncationMode(.middle).help(item.model)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private var actions: some View {
         HStack(spacing: 12) {
             if !answer.isEmpty {
                 CopyButton(text: answer, hint: "复制答复")
@@ -111,6 +100,9 @@ struct ReplyActions: View {
             Button(action: scrollToStart) { Image(systemName: "arrow.up.to.line") }
                 .help("回到本条回复开头").accessibilityLabel("回到本条回复开头")
             Text(item.time).monospacedDigit()
+            if item.durationMs > 0 && item.tools.isEmpty && item.starts.count <= 1 {
+                Text(ReplyTurn.duration(item.durationMs)).monospacedDigit()
+            }
             if !item.usageDetail.isEmpty {
                 Button { showUsage.toggle() } label: {
                     HStack(spacing: 4) {
@@ -125,6 +117,6 @@ struct ReplyActions: View {
                         }.padding(16).frame(maxWidth: 380)
                     }
             }
-        }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+        }
     }
 }

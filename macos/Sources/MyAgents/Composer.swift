@@ -62,7 +62,7 @@ struct Composer: View {
             if chat.active {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(chat.stage.or("正在运行")).font(.callout).foregroundStyle(.secondary)
+                    if !chat.stage.isEmpty { Text(chat.stage).font(.callout).foregroundStyle(.secondary) }
                     Spacer()
                     if let target = chat.stop {
                         Button("停止", systemImage: "stop.fill", role: .destructive) { stop(target) }.controlSize(.small)
