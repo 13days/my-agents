@@ -77,6 +77,8 @@ struct Invocation: Identifiable {
     var deferred: Bool
     var label: String
     var script = ""
+    var website = ""
+    var standalone: Bool
 
     init(_ data: Record) {
         id = data.string("id").or(UUID().uuidString)
@@ -88,6 +90,11 @@ struct Invocation: Identifiable {
         let args = data.object("input")
         let operation = name.lowercased().split(separator: ".").last
         let description = args.string("description").or(args.string("title"))
+        standalone = ["agent","task","collab_tool_call","askuserquestion","request_user_input","request_user_input_async"]
+            .contains(String(operation ?? "")) || args.flag("run_in_background")
+        if let url = URL(string: args.string("url")), ["https","http"].contains(url.scheme?.lowercased() ?? "") {
+            website = url.host ?? ""
+        }
         switch operation {
         case "bash", "shell", "exec", "exec_command", "command_execution", "local_shell_call":
             // Codex's custom exec input can be JavaScript. Never reinterpret
@@ -118,6 +125,9 @@ struct ChatMessage: Identifiable {
     var user: Bool
     var text: String
     var time: String
+    var timestamp: Date?
+    var startedAt: Date?
+    var activity = ""
     var tools: [Invocation] = []
     var images: [Picture] = []
     var model = ""
@@ -133,15 +143,22 @@ struct ChatMessage: Identifiable {
         self.id = id
         self.user = user
         self.text = text
+        timestamp = .now
         time = Date().formatted(date: .omitted, time: .shortened)
+    }
+
+    static func date(_ raw: String) -> Date? {
+        (try? Date(raw, strategy: .iso8601.time(includingFractionalSeconds: true))) ??
+        (try? Date(raw, strategy: .iso8601))
     }
 
     init(_ data: Record, index: Int) {
         self.init(user: data.string("role") == "user", text: data.string("text"), id: "history-\(index)")
-        let timestamp = data.string("timestamp")
-        let date = (try? Date(timestamp, strategy: .iso8601.time(includingFractionalSeconds: true))) ??
-                   (try? Date(timestamp, strategy: .iso8601))
-        time = date?.formatted(date: .omitted, time: .shortened) ?? ""
+        timestamp = Self.date(data.string("timestamp"))
+        time = timestamp?.formatted(date: .omitted, time: .shortened) ?? ""
+        let progress = data.object("claudeActivity")
+        startedAt = Self.date(progress.string("startedAt"))
+        activity = progress.string("phase")
         tools = data.list("tools").map(Invocation.init)
         interrupted = data.flag("interrupted")
         durationMs = data.integer("durationMs")
@@ -203,6 +220,17 @@ final class ThreadState {
     init(_ row: SessionRow) { self.row = row }
     var isNew: Bool { row.id.isEmpty }
     var active: Bool { sending || row.running }
+    var progressText: String {
+        if !stage.isEmpty { return stage }
+        guard active, let message = history.last, !message.user else { return "" }
+        if message.activity == "tools" || message.tools.contains(where: { $0.state == "running" }) ||
+            (message.activity == "waiting" && message.tools.contains(where: { $0.state == "interrupted" })) {
+            return "正在执行工具"
+        }
+        if message.activity == "thinking" || message.activity == "waiting" { return "等待模型回复" }
+        return ""
+    }
+
     var stop: StopTarget? {
         guard !nativeAttached else { return nil }
         if sending { return StopTarget(job, messageID) }
@@ -278,7 +306,9 @@ final class ThreadState {
         guard !history.isEmpty else { return false }
         let last = history.count - 1
         switch event.name {
-        case "turn": stage = ""
+        case "turn":
+            stage = ""
+            history[last].startedAt = ChatMessage.date(data.string("timestamp")) ?? .now
         case "text":
             history[last].appendText(data)
         case "status":

@@ -66,9 +66,6 @@ struct Transcript: View {
                 .onChange(of: chat.history.last?.tools.count) {
                     if follow && !older { scroll.scrollTo("last",anchor:.bottom) }
                 }
-                .onChange(of: chat.history.last?.tools.last?.script) {
-                    if follow && !older { scroll.scrollTo("last",anchor:.bottom) }
-                }
                 .onChange(of: chat.active) {
                     if follow && !older { scroll.scrollTo("last",anchor:.bottom) }
                 }
@@ -97,7 +94,8 @@ struct MessageView: View {
                     if !item.text.isEmpty { CopyButton(text: item.text) }
                 }.font(.callout)
             } else {
-                TurnProcess(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch)
+                TurnProcess(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch,
+                            promptTime: live ? chat.history.last(where: { $0.user })?.timestamp : nil)
             }
             if item.hasDeferredImage {
                 Button(fetching ? "正在读取…" : "显示图片", systemImage: "photo", action: fetch).disabled(fetching)
@@ -159,36 +157,36 @@ struct ToolDetail: View {
     let fetching: Bool
     let fetch: () -> Void
 
-    @State private var details = false
+    let details: Bool
+    let toggle: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Image(systemName: tool.state == "error" ? "xmark.circle.fill" : tool.state == "done" ? "checkmark.circle.fill" : "clock")
-                    .foregroundStyle(tool.state == "error" ? Color.red : tool.state == "done" ? .green : .secondary)
-                Text(verbatim: tool.name).font(.system(size: 13, weight: .semibold, design: .monospaced))
-                if !tool.label.isEmpty {
-                    Text(verbatim: tool.label).fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-                Spacer(minLength: 0)
-                if !tool.script.isEmpty { CopyButton(text: tool.script, hint: "复制原始脚本") }
-                if !tool.input.isEmpty || !tool.output.isEmpty || tool.deferred {
-                    Button { details.toggle() } label: {
-                        Image(systemName: details ? "chevron.up" : "chevron.down")
-                            .frame(width: 18, height: 16).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("输入和返回结果").accessibilityLabel("输入和返回结果")
-                }
-            }.font(.callout).foregroundStyle(.secondary)
-            if !tool.script.isEmpty {
-                Text(verbatim: tool.script)
-                    .font(.system(size: 12, design: .monospaced)).lineSpacing(3)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-            }
+            Button(action: toggle) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: tool.state == "error" ? "xmark.circle" : tool.state == "done" ? "checkmark" : "clock")
+                        .foregroundStyle(tool.state == "error" ? Color.red : .secondary)
+                    Text(verbatim: tool.name).font(.system(size: 12, weight: .medium, design: .monospaced))
+                    if !tool.label.isEmpty {
+                        Text(verbatim: tool.label).lineLimit(details ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: details ? "chevron.up" : "chevron.down").font(.caption)
+                }.font(.callout).foregroundStyle(.secondary)
+                    .frame(minHeight: 20).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(details ? "收起调用详情" : "查看脚本、参数和输出")
             if details {
-                if !tool.input.isEmpty { CodeBlock(text: tool.input, title: "输入") }
+                if !tool.script.isEmpty {
+                    CodeBlock(text: tool.script, title: tool.name)
+                    if !tool.input.isEmpty && tool.input != tool.script {
+                        DisclosureGroup("完整输入参数") {
+                            CodeBlock(text: tool.input, title: "输入")
+                        }.font(.callout).foregroundStyle(.secondary)
+                    }
+                } else if !tool.input.isEmpty {
+                    CodeBlock(text: tool.input, title: "输入")
+                }
                 if tool.deferred {
                     Button(fetching ? "读取中…" : "加载工具输出", action: fetch).disabled(fetching)
                 } else if !tool.output.isEmpty { CodeBlock(text: tool.output, title: "输出") }

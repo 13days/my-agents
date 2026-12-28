@@ -2,6 +2,12 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-28 · Mac 1.1.2 以正文分隔工具摘要
+
+运行中保留计时和助手原话。参考 Orca 1.4.324 的[分组范围](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/native-chat/transcript/folding/native-chat-work-run.ts)、[摘要状态](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/native-chat/tools/native-chat-tool-run-header.ts)与[展开交互](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/tools/runs/NativeChatToolRun.tsx)，每段连续工具调用默认显示一行。类别按首次出现顺序计数，任务、提问和显式后台启动单列。末尾活动组显示最近调用的短说明，网页地址只保留主机名。成功、失败和缺失回执有不同标记。单次调用可直接展开详情，多次调用先展开列表再查看选中项。组内新增调用不清除展开状态。
+
+有最终答复后整轮过程收起，引擎和模型保留在答复底部。此约定取代 1.1.1 默认展示每段脚本的行为。详见[回归记录](fixes/ui/2026-12-28-macos-turn-layout.md)。
+
 ## 2026-12-28 · Mac 1.1.1 运行时逐条显示工具，完成后再折叠
 
 运行中按助手原文与调用位置逐条排版。每次 Bash 或 Codex 命令直接显示工具名、原始说明和等宽脚本。相邻调用不合并，不渲染计数式进度行。参数和返回值通过右侧箭头按需查看。输入区保留连接、核对回执、忙碌指示和停止操作。没有独立回复文字时不补写过程说明。

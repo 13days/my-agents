@@ -13,7 +13,8 @@ import Foundation
         testAssistantTurns()
         testStreamingParts()
         testLiveCommandSequence()
-        print("11 client checks passed")
+        testCompactRuns()
+        print("12 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             workspace.connected = true
@@ -191,7 +192,7 @@ import Foundation
             let item = ChatMessage(Record(["role":"assistant","text":raw,"tools":tools,engine+"Messages":parts]),index:0)
             let turn = item.presentation(engine:engine, live:false)
             assert(turn.answer == answer)
-            assert(turn.steps == [.note(intro), .tool(0), .note(next), .tool(1)])
+            assert(turn.steps == [.note(intro), .tools(0..<1), .note(next), .tools(1..<2)])
             assert(item.text == raw)
         }
         let old = ChatMessage(Record(["role":"assistant","text":raw,"tools":tools]),index:1)
@@ -220,7 +221,7 @@ import Foundation
             push("tool",["id":"a","name":"Bash"])
             push("tool_result",["id":"a","isError":false])
             let live = chat.history.last!.presentation(engine:engine,live:true)
-            assert(live.answer.isEmpty && live.steps == [.note("准备检查"), .tool(0)])
+            assert(live.answer.isEmpty && live.steps == [.note("准备检查"), .tools(0..<1)])
             push("text", ["text":"\n\n已完成","claudeMessageStart":engine=="claude","codexPhase":engine=="codex" ? "final_answer":""])
             push("text",["text":"\n\n第二段"])
             push("done",["durationMs":2900])
@@ -247,20 +248,44 @@ import Foundation
                 send("tool_result", ["id":"t\(i)", "output":"done"])
             }
             let toolsOnly = chat.history.last!.presentation(engine:engine,live:true)
-            assert(toolsOnly.answer.isEmpty && toolsOnly.steps.count == 13, "live calls must appear individually")
+            assert(chat.history.last?.tools.count == 13)
+            assert(toolsOnly.answer.isEmpty && toolsOnly.steps.count == 1, "consecutive calls should have one visible summary")
             assert(chat.history.last?.tools.first?.label == "检查 0")
             assert(chat.history.last?.tools.first?.script == "echo 0\npwd")
-            assert(toolsOnly.steps == (0..<13).map(ReplyTurn.Step.tool))
+            assert(toolsOnly.steps == [.tools(0..<13)])
             assert(chat.stage.isEmpty)
             send("text", ["text":"继续核对。"])
             send("tool", ["id":"last", "name":name, "input":["command":"pwd"]])
             send("text", ["text":"完成。"])
             let pending = chat.history.last!.presentation(engine:engine,live:true)
             assert(pending.answer.isEmpty)
-            assert(pending.steps.suffix(3) == [.note("继续核对。"), .tool(13), .note("完成。")])
+            assert(pending.steps.suffix(3) == [.note("继续核对。"), .tools(13..<14), .note("完成。")])
             send("done", ["durationMs":5300])
             let final = chat.history.last!.presentation(engine:engine,live:false)
-            assert(final.answer == "完成。" && final.steps.count == 15)
+            assert(final.answer == "完成。" && final.steps == [.tools(0..<13), .note("继续核对。"), .tools(13..<14)])
         }
+    }
+    static func testCompactRuns() {
+        func call(_ name: String, _ state: String = "done") -> Invocation {
+            Invocation(Record(["name":name,"state":state,"input":[
+                "command":"hidden-command", "description":"检查分支", "url":"https://example.org/private?key=secret"
+            ]]))
+        }
+        let web = Array(repeating:call("WebFetch"),count:4)
+        let batch = ToolRunLabel(web[...],live:false)
+        assert(batch.text == "已搜索网页 4 次" && batch.succeeded && batch.preview.isEmpty)
+        let live = ToolRunLabel(web.prefix(3),live:true)
+        assert(live.text == "正在进行 3 次网页搜索" && live.preview == "WebFetch example.org" && !live.succeeded)
+        let mixed = ToolRunLabel([call("mcp__a"),call("mcp__b"),call("WebSearch")][...],live:false)
+        assert(mixed.text == "已调用 2 次集成 · 已搜索网页 1 次")
+        let command = ToolRunLabel([call("Bash")][...],live:false)
+        assert(command.text == "检查分支" && command.preview.isEmpty)
+        let working = ToolRunLabel([call("Bash"),call("Bash","running")][...],live:true)
+        assert(working.preview == "检查分支" && working.text == "正在执行 2 条命令")
+        let failed = ToolRunLabel([call("Read","error"),call("Read","interrupted")][...],live:false)
+        assert(!failed.succeeded && failed.failures == 1 && failed.missing == 1)
+        var item = ChatMessage(user:false,text:"")
+        item.tools = [call("Bash"),call("Bash"),call("Agent"),call("Bash"),call("AskUserQuestion")]
+        assert(item.presentation(engine:"claude",live:true).steps == [.tools(0..<2),.tools(2..<3),.tools(3..<4),.tools(4..<5)])
     }
 }

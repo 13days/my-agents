@@ -9,14 +9,27 @@ struct MessageStart {
 struct ReplyTurn {
     enum Step: Equatable {
         case note(String)
-        case tool(Int)
+        case tools(Range<Int>)
     }
 
     var steps: [Step] = []
     var answer = ""
 
+    // A run ends at the next prose block. Questions, subagents and explicit
+    // background launches have independent lifetimes and keep their own row.
+    mutating func addTools(_ range: Range<Int>, from tools: [Invocation]) {
+        var start = range.lowerBound
+        for i in range where tools[i].standalone {
+            if start < i { steps.append(.tools(start..<i)) }
+            steps.append(.tools(i..<(i+1)))
+            start = i + 1
+        }
+        if start < range.upperBound { steps.append(.tools(start..<range.upperBound)) }
+    }
+
     static func duration(_ ms: Int) -> String {
         let seconds = max(0, ms / 1000)
+        if seconds >= 3600 { return "\(seconds / 3600) 小时 \(seconds / 60 % 60) 分 \(seconds % 60) 秒" }
         if seconds < 60 { return "\(seconds) 秒" }
         return "\(seconds / 60) 分 \(seconds % 60) 秒"
     }
@@ -84,7 +97,8 @@ extension ChatMessage {
         // Live text has no privileged "answer" position. Even an explicitly
         // marked answer can be followed by another tool before the turn ends.
         func unsegmented() -> ReplyTurn {
-            var turn = ReplyTurn(steps: tools.indices.map(ReplyTurn.Step.tool))
+            var turn = ReplyTurn()
+            turn.addTools(tools.indices, from: tools)
             let body = visible(text)
             if live {
                 if !body.isEmpty { turn.steps.append(.note(body)) }
@@ -116,36 +130,94 @@ extension ChatMessage {
         }
         var tool = 0
         for (start, note) in parts {
-            for index in tool..<start.toolsBefore { turn.steps.append(.tool(index)) }
+            turn.addTools(tool..<start.toolsBefore, from: tools)
             turn.steps.append(.note(note))
             tool = start.toolsBefore
         }
-        for index in tool..<tools.count { turn.steps.append(.tool(index)) }
+        turn.addTools(tool..<tools.count, from: tools)
         return turn
     }
 }
 
-extension Invocation {
-    var category: String {
-        switch name.lowercased() {
-        case "bash", "exec", "shell", "exec_command", "command_execution", "local_shell_call": return "命令"
-        case "read", "read_file": return "读取"
-        case "webfetch", "websearch", "web_search": return "网页"
-        case "grep", "glob", "search", "list_files": return "搜索"
-        case "edit", "write", "multiedit", "file_change", "apply_patch": return "编辑"
-        case "task", "agent", "collab_tool_call": return "子任务"
-        case "skill": return "技能"
-        default: return name.hasPrefix("mcp__") ? "集成" : "其他工具"
+enum ToolKind: String {
+    case shell = "terminal"
+    case web = "globe"
+    case integration = "puzzlepiece.extension"
+    case read = "doc.text"
+    case edit = "pencil"
+    case search = "magnifyingglass"
+    case task = "person.2"
+    case skill = "sparkles"
+    case other = "wrench.and.screwdriver"
+
+    init(_ name: String) {
+        let key = name.lowercased()
+        if key.hasPrefix("mcp__") { self = .integration; return }
+        switch key.split(separator: ".").last {
+        case "bash", "exec", "shell", "exec_command", "command_execution", "local_shell_call": self = .shell
+        case "webfetch", "websearch", "web_search", "web_fetch": self = .web
+        case "read", "read_file": self = .read
+        case "edit", "write", "multiedit", "file_change", "apply_patch": self = .edit
+        case "grep", "glob", "search", "list_files": self = .search
+        case "task", "agent", "collab_tool_call": self = .task
+        case "skill": self = .skill
+        default: self = .other
         }
     }
 
-    static func summary(_ tools: ArraySlice<Invocation>) -> String {
-        var order: [String] = [], counts: [String:Int] = [:]
-        for tool in tools {
-            let key = tool.category
-            if counts[key] == nil { order.append(key) }
-            counts[key, default: 0] += 1
+    func clause(_ count: Int, live: Bool) -> String {
+        switch self {
+        case .shell: return live ? "正在执行 \(count) 条命令" : "已执行 \(count) 条命令"
+        case .web: return live ? "正在进行 \(count) 次网页搜索" : "已搜索网页 \(count) 次"
+        case .integration: return (live ? "正在调用 " : "已调用 ") + "\(count) 次集成"
+        case .read: return (live ? "正在读取 " : "已读取 ") + "\(count) 个文件"
+        case .edit: return (live ? "正在编辑 " : "已编辑 ") + "\(count) 个文件"
+        case .search: return (live ? "正在搜索 " : "已搜索 ") + "\(count) 次"
+        case .task: return (live ? "正在运行 " : "已运行 ") + "\(count) 个子任务"
+        case .skill: return (live ? "正在调用 " : "已调用 ") + "\(count) 次技能"
+        case .other: return (live ? "正在调用 " : "已调用 ") + "\(count) 次工具"
         }
-        return order.map { "\($0) \(counts[$0] ?? 0)" }.joined(separator: " · ")
+    }
+}
+
+// Keep a summary stable while its run grows. Only the trailing run of a
+// working turn gets a live label; a successful tool is not a completed turn.
+struct ToolRunLabel {
+    let text: String
+    let symbol: String
+    let preview: String
+    let failures: Int
+    let missing: Int
+    let live: Bool
+    var succeeded: Bool { !live && failures == 0 && missing == 0 }
+
+    init(_ tools: ArraySlice<Invocation>, live: Bool) {
+        self.live = live
+        var order: [ToolKind] = [], counts: [ToolKind:Int] = [:]
+        for tool in tools {
+            let kind = ToolKind(tool.name)
+            if counts[kind] == nil { order.append(kind) }
+            counts[kind, default: 0] += 1
+        }
+        failures = tools.filter { $0.state == "error" }.count
+        missing = live ? 0 : tools.filter { $0.state != "done" && $0.state != "error" }.count
+        let kind = order.count == 1 ? order[0] : .other
+        symbol = kind.rawValue
+        let latest = tools.last
+        let lone = !live && kind == .shell && tools.count == 1
+        let description = latest?.label.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        if lone && !description.isEmpty {
+            text = description
+        } else {
+            text = order.map { $0.clause(counts[$0] ?? 0, live: live) }.joined(separator: " · ")
+        }
+        guard live, let latest else { preview = ""; return }
+        // Never promote raw commands, query strings or tool results into the compact row.
+        switch ToolKind(latest.name) {
+        case .web: preview = [latest.name, latest.website].filter { !$0.isEmpty }.joined(separator: " ")
+        case .shell: preview = description.or(latest.name)
+        case .read, .edit: preview = description.lastFolder.or(latest.name)
+        default: preview = latest.name
+        }
     }
 }

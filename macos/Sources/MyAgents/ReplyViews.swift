@@ -1,18 +1,28 @@
 import SwiftUI
 
-/// During a turn there is no disclosure or synthetic summary at any level.
-/// The same rows become the contents of one disclosure once the turn settles.
 struct TurnProcess: View {
     let item: ChatMessage
     let turn: ReplyTurn
     let live: Bool
     let fetching: Bool
     let fetch: () -> Void
+    var promptTime: Date? = nil
     @State private var expanded: Bool?
+    @State private var openRuns: Set<String> = []
+    @State private var openCalls: Set<String> = []
 
     var body: some View {
         if live {
-            timeline
+            VStack(alignment: .leading, spacing: 15) {
+                if let start = item.startedAt ?? promptTime {
+                    TimelineView(.periodic(from: start, by: 1)) { tick in
+                        let elapsed = Int(tick.date.timeIntervalSince(start) * 1000)
+                        Text("已工作 " + ReplyTurn.duration(elapsed))
+                            .monospacedDigit().font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                timeline
+            }
         } else if !turn.steps.isEmpty {
             let open = expanded ?? (turn.answer.isEmpty || item.interrupted)
             VStack(alignment: .leading, spacing: 10) {
@@ -20,14 +30,10 @@ struct TurnProcess: View {
                     HStack(spacing: 6) {
                         Image(systemName: open ? "chevron.down" : "chevron.right")
                             .font(.system(size: 10, weight: .semibold)).frame(width: 12)
-                        Text(item.durationMs > 0 ? "用时 " + ReplyTurn.duration(item.durationMs) : "执行过程")
-                            .monospacedDigit().fixedSize()
-                        if !item.tools.isEmpty {
-                            Text("·")
-                            Text(Invocation.summary(item.tools[...])).lineLimit(1).truncationMode(.tail)
-                        }
+                        Text(item.durationMs > 0 ? "已工作 " + ReplyTurn.duration(item.durationMs) : "执行过程")
+                            .monospacedDigit()
                         let failures = item.tools.filter { $0.state == "error" }.count
-                        if failures > 0 { Text("\(failures) 次失败").foregroundStyle(.red).fixedSize() }
+                        if failures > 0 { Text("\(failures) 次失败").foregroundStyle(.red) }
                     }
                     .font(.callout).foregroundStyle(.secondary).contentShape(Rectangle())
                 }
@@ -43,17 +49,76 @@ struct TurnProcess: View {
     }
 
     private var timeline: some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
+        LazyVStack(alignment: .leading, spacing: 13) {
             ForEach(turn.steps.indices, id: \.self) { i in
                 switch turn.steps[i] {
                 case .note(let text):
                     MarkdownText(text: text).equatable()
-                case .tool(let index):
-                    let tool = item.tools[index]
-                    ToolDetail(tool: tool, fetching: fetching, fetch: fetch).id(tool.id)
+                case .tools(let range):
+                    let tools = item.tools[range]
+                    let first = item.tools[range.lowerBound].id
+                    let trailing = live && i == turn.steps.count - 1
+                    let open = openRuns.contains(first)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ToolRunButton(label: ToolRunLabel(tools, live: trailing), open: open) {
+                            if open {
+                                openRuns.remove(first)
+                            } else {
+                                openRuns.insert(first)
+                                if tools.count == 1 { openCalls.insert(first) }
+                            }
+                        }
+                        if open {
+                            LazyVStack(alignment: .leading, spacing: 12) {
+                                ForEach(tools) { tool in
+                                    ToolDetail(tool: tool, fetching: fetching, fetch: fetch,
+                                               details: openCalls.contains(tool.id)) {
+                                        if openCalls.contains(tool.id) { openCalls.remove(tool.id) }
+                                        else { openCalls.insert(tool.id) }
+                                    }
+                                }
+                            }
+                            .padding(.leading, 20)
+                        }
+                    }.id(first)
                 }
             }
         }
+    }
+}
+
+private struct ToolRunButton: View {
+    let label: ToolRunLabel
+    let open: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: label.symbol).frame(width: 14)
+                Text(verbatim: label.text)
+                    .foregroundStyle(label.live ? Color.primary : .secondary)
+                    .lineLimit(2).layoutPriority(1)
+                if label.failures > 0 { Text("\(label.failures) 次失败").foregroundStyle(.red).fixedSize() }
+                if label.missing > 0 { Text("\(label.missing) 次未确认").fixedSize() }
+                if label.succeeded { Image(systemName: "checkmark").font(.caption) }
+                if !label.preview.isEmpty {
+                    Text(verbatim: label.preview).font(.system(size: 12)).lineLimit(1)
+                }
+                Image(systemName: open ? "chevron.up" : "chevron.down")
+                    .font(.caption2).opacity(open || hovering ? 1 : 0)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(open ? "收起工具调用" : "展开工具调用和脚本")
+        .accessibilityValue(open ? "已展开" : "已收起")
     }
 }
 
