@@ -347,7 +347,19 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       };
       let session;
       cancelled();
-      const routeEnv = !nativeOnly && execution?.plan ? await executionEnv(engineId, { sessionId, model }, execution.plan) : undefined;
+      let routeEnv;
+      if (!nativeOnly && execution?.plan) {
+        try {
+          const resume = known && !handoff && !input.switchMachine && input.accountId === undefined;
+          routeEnv = await executionEnv(engineId, { sessionId, model, resume }, execution.plan);
+        } catch (error) {
+          // No CLI has been opened and no turn was submitted. Preserve this
+          // fact across RPC; a lost response after submit is still ambiguous.
+          error.status ??= 409;
+          error.delivery ??= 'not_sent';
+          throw error;
+        }
+      }
       cancelled();
       // Internal, synchronous guard: opening the CLI may outlive a revocable grant.
       beforeSubmit?.({ sessionId, cwd, nativeAttached:nativeOnly });

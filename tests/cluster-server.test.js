@@ -24,6 +24,13 @@ test('three real isolated server processes expose build identity and connect the
     fs.writeFileSync(path.join(receipt, 'meta.json'), JSON.stringify({ id: 'legacy-receipt', state: 'completed', agentRequest: { principal: legacy.id }, node: ids[0] }));
   }
   fs.writeFileSync(path.join(home, 'panel-cluster.json'), JSON.stringify({ clusterId: 'isolated-boot-audit', nodeId: ids[i], token: 'isolated-test-only', members: ids.map((id, n) => ({ id, url: `http://127.0.0.1:${ports[n]}`, voter: true })) }));
+  // Only B has a pin for its existing transcript. The other panels have a proxy
+  // but no knowledge of that session's account. No real model is contacted.
+  fs.writeFileSync(path.join(home,'panel-proxy.json'),JSON.stringify({
+    mode:'failover', selected:'', sessionRoutes:i === 1 ? {[sid]:'local-test'} : {},
+    accounts:[{id:'local-test',name:'Fixture',enabled:true,token:'fixture-only',authType:'bearer',
+      url:'http://127.0.0.1:1',modelMap:{'*':'test-model'}}]
+  }));
   const fake = path.join(home,'fake-claude');
   fs.writeFileSync(fake, `#!/usr/bin/env node
 if (process.argv.includes('--version')) { console.log('test-cli'); process.exit(); }
@@ -416,5 +423,20 @@ if (prompt!=='active') output({type:'turn.completed'});
  assert.equal(fs.readFileSync(inputs,'utf8').split(':im-draft-first\n').length,2);
  await post(2,'chat/'+provisional+'/stop',{jobId:fresh.meta.jobId});
  await fresh.reader.cancel();
+ // C has no local pin. A is offline. B must neither reject the resume nor let
+ // C's missing binding clear its own choice. An explicit reset is different.
+ const resumeInput = {sessionId:sid,engine:'claude',machineId:ids[1],prompt:'resume'};
+ const refused = await request(2,'chat',{...resumeInput,messageId:'pinned-reset-test',accountId:''});
+ assert.equal(refused.status,409);
+ assert.equal((await refused.json()).delivery,'not_sent');
+ const continued = await open(await post(2,'chat',{...resumeInput,messageId:'pinned-resume-test'}));
+ assert.equal(continued.meta.machineId,ids[1]);
+ assert.equal(continued.meta.sessionId,sid);
+ for(let i=0;i<100 && !fs.readFileSync(inputs,'utf8').includes('pinned-resume-test');i++) await sleep(30);
+ assert.deepEqual(fs.readFileSync(inputs,'utf8').split('\n').filter(line=>line.includes('pinned-')).map(line=>line.split(':')[1]),['pinned-resume-test']);
+ assert.equal((await (await post(1,'proxy/sessions')).json()).routes[sid],'local-test');
+ assert.equal((await (await post(2,'proxy/sessions')).json()).routes[sid],undefined);
+ await post(2,'chat/'+sid+'/stop',{jobId:continued.meta.jobId});
+ await continued.reader.cancel();
 
 });

@@ -6660,7 +6660,7 @@ function finishChatPending(v, turn, copy) {
 async function checkChatReceipt({ machineId, sessionId, jobId }, turn) {
   delete turn.restoreDraft;
   turn.delivery = 'unknown';
-  chatDeliveryPhase(turn, ['正在核对投递，请勿重复发送', 'Checking delivery. Do not resend.', '送信結果を確認中です。再送しないでください']);
+  chatDeliveryPhase(turn, ['正在恢复连接…', 'Reconnecting…', '再接続中…']);
   const query = new URLSearchParams({ messageId:turn.id });
   if (machineId) query.set('machineId',machineId);
   if (sessionId) query.set('sessionId',sessionId);

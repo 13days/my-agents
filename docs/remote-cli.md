@@ -472,6 +472,8 @@ my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID --aft
 
 `workspaces check` 和启动准备中的目录、会话存在性和终端状态查询可经受信的非见证成员转发一跳。执行机不变；任务查找、启动、输入、工作区创建和审批不经第三方重放。同机同目录续聊可复用上次启动记录，新进程启动前仍在执行机核验路径。
 
+跨机用 `chat start` 续接原 Claude 会话时，省略 `accountId` 沿用执行机的有效绑定，不拿入口缓存更换账号。显式选账号、新会话和切机不走此路径。代理预检拒绝时返回 `delivery:not_sent` 和具体原因，无需查询回执。
+
 `chat start` 或 `chat send` 返回 `delivery:not_sent` 表示明确未投递，排除原因后再决定是否重试。网页仅在明确拒绝时恢复未被改写的草稿；仅当原生连接明确不支持运行中插入且返回 `409/not_sent` 时，才以原 `messageId` 改为排队。
 
 `delivery:unknown` 表示启动、接续或提交未获确认。手动切机后已提交但目标标识不符，即使返回 409 也属于此类。网页只查原消息回执，不回填草稿、不补发。CLI 先用 `chat receipt` 查原消息，必要时核对会话历史和运行状态。已进入事件流时查看对应 `error` 事件；后台任务用 `jobs show` 查看异常投递标记，或用 `jobs result` 指定 `--message-id` 核对该轮。

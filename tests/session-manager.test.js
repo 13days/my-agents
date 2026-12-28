@@ -45,6 +45,18 @@ function setup() {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('a rejected execution proxy plan is not_sent before the CLI is opened', async t => {
+  const {registry,opened} = setup();
+  const location = {node:'local', machineId:'worker', cwd:os.tmpdir()};
+  const manager = createSessionManager({registry, resolveLocation:()=>location,
+    history:{ownerOf:()=>null, messages:()=>null}, executionEnv:async()=>{throw Error('route unavailable');}});
+  t.after(()=>manager.shutdown());
+  const execution = {target:'worker', location, engineId:'assigned', plan:{accountId:''}};
+  await assert.rejects(manager.start({sessionId:'existing-thread',prompt:'hello'},{execution}),
+    {message:'route unavailable',status:409,delivery:'not_sent'});
+  assert.equal(opened.length,0);
+});
+
 test('executor ownership lookup failure is a definite rejection before opening the engine', async () => {
   const { registry, opened } = setup();
   const manager = createSessionManager({registry, history:{ownerOf: async () => { throw Error('ownership unavailable'); }}});

@@ -77,6 +77,20 @@ for (const draft of [true,false]) test(`lost ${draft ? 'launch' : 'resume'} rece
   assert.equal(b.prompt.value,'');
 });
 
+test('a lost acknowledgement recovers quietly without asking the user to verify or resend', async () => {
+  let during;
+  const b = browser((req,n)=>{
+    if (n===1) return failed('unknown');
+    if (n===2) { during=b.turns[0].label.textContent; return accepted(); }
+    return reply();
+  });
+  await b.ctx.sendChat();
+  assert.equal(b.writes().length,1);
+  assert.equal(b.requests[1].path,'/api/chat/receipt');
+  assert.doesNotMatch(during,/核对投递|重复发送/);
+  assert.equal(b.turns[0].answer.text,'answer');
+});
+
 test('not_sent preserves explicit failure and restores an untouched draft without looking up a receipt', async () => {
   const b = browser(()=>failed('not_sent'));
   assert.equal((await b.ctx.responseError(failed('not_sent'))).delivery,'not_sent');
