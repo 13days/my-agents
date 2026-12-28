@@ -6,7 +6,7 @@
 
 my-agents is a self-hosted workspace for Claude Code, Codex and DeepSeek Harness. They run on your Mac or Linux server. You can return to the same session from a terminal, a browser, Feishu (Lark) or WeCom.
 
-[Quick start](#quick-start) · [Watch a 30-second handoff](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4) · [Connect an AI colleague](https://github.com/13days/my-agents/blob/main/docs/ai-colleague.en.md) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
+[Quick start](#quick-start) · [Native macOS client](macos/README.md) · [Watch a 30-second handoff](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4) · [Connect an AI colleague](https://github.com/13days/my-agents/blob/main/docs/ai-colleague.en.md) · [中文](https://github.com/13days/my-agents/blob/main/README.md)
 
 <a name="when-it-helps"></a><a name="ai-colleagues"></a><a name="dispatch-work-from-another-agent"></a>
 

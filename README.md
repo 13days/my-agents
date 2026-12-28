@@ -6,7 +6,7 @@
 
 my-agents 是一个自托管的 AI 编程工作台。Claude Code、Codex 和 DeepSeek Harness 在你的 Mac 或 Linux 服务器上运行。你可以从终端、网页、飞书或企业微信回到同一条会话。
 
-[快速开始](#快速开始) · [30 秒看跨端续聊](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4) · [接入 AI 同事](https://github.com/13days/my-agents/blob/main/docs/ai-colleague.md) · [English](https://github.com/13days/my-agents/blob/main/README.en.md)
+[快速开始](#快速开始) · [macOS 原生客户端](macos/README.md) · [30 秒看跨端续聊](https://cdn.jsdelivr.net/gh/13days/my-agents@c649f281ab28fba819469a0ad8400c5220aa55a1/docs/session-handoff.mp4) · [接入 AI 同事](https://github.com/13days/my-agents/blob/main/docs/ai-colleague.md) · [English](https://github.com/13days/my-agents/blob/main/README.en.md)
 
 <a name="什么时候用得上"></a><a name="ai-同事"></a><a name="从另一个-agent-调度"></a>
 

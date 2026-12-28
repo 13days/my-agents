@@ -1,0 +1,281 @@
+import Foundation
+import Observation
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    func or(_ fallback: String) -> String { isEmpty ? fallback : self }
+    var lastFolder: String { (self as NSString).lastPathComponent }
+}
+
+struct Engine: Identifiable, Hashable {
+    let id: String
+    let label: String
+    var symbol: String {
+        switch id {
+        case "claude": return "sun.max.fill"
+        case "codex": return "chevron.left.forwardslash.chevron.right"
+        default: return "sparkles"
+        }
+    }
+    static let claude = Engine(id: "claude", label: "Claude Code")
+}
+
+struct StopTarget: Equatable {
+    let job: String
+    let message: String
+    init?(_ job: String, _ message: String) {
+        guard !job.isEmpty, !message.isEmpty else { return nil }
+        self.job = job
+        self.message = message
+    }
+    var body: [String:Any] { ["jobId": job, "messageId": message, "nativeAttached": false] }
+}
+
+struct SessionRow: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var engine: String
+    var cwd: String
+    var machine: String
+    var last: Double
+    var pin: Int
+    var favorite: Bool
+    var running: Bool
+    var target: StopTarget?
+    var branch: String
+    var folder: String { cwd.lastFolder.or("个人目录") }
+
+    init(_ item: Record) {
+        id = item.string("key")
+        title = item.string("name").trimmed.or("未命名对话")
+        engine = item.string("engine").or("claude")
+        cwd = item.string("cwd")
+        machine = item.string("machineId").or("local")
+        last = (item.fields["last"] as? NSNumber)?.doubleValue ?? 0
+        pin = item.integer("pinnedAt")
+        favorite = item.integer("favoriteAt") > 0
+        running = item.flag("running")
+        branch = item.string("gitBranch")
+        let stop = item.object("stopTarget")
+        target = StopTarget(stop.string("jobId"), stop.string("messageId"))
+    }
+}
+
+struct Picture: Identifiable {
+    let id = UUID()
+    var mime: String
+    var data: Data
+    var object: [String:String] { ["mimeType":mime, "data":data.base64EncodedString()] }
+}
+
+struct Invocation: Identifiable {
+    var id: String
+    var name: String
+    var state: String
+    var input: String
+    var output: String
+    var deferred: Bool
+
+    init(_ data: Record) {
+        id = data.string("id").or(UUID().uuidString)
+        name = data.string("name").or("工具")
+        state = data.string("state").or("running")
+        input = Self.describe(data.fields["input"])
+        output = Self.describe(data.fields["output"])
+        deferred = data.flag("outputDeferred")
+    }
+
+    static func describe(_ value: Any?) -> String {
+        let limit = 32000
+        let clipped = "\n… 输出过长，可在面板查看原文"
+        if let text = value as? String {
+            return text.utf8.count > limit ? String(decoding: text.utf8.prefix(limit), as: UTF8.self) + clipped : text
+        }
+        guard let value, JSONSerialization.isValidJSONObject(value),
+              let bytes = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        else { return "" }
+        return String(decoding: bytes.prefix(limit), as: UTF8.self) + (bytes.count > limit ? clipped : "")
+    }
+}
+
+struct ChatMessage: Identifiable {
+    var id: String
+    var user: Bool
+    var text: String
+    var time: String
+    var tools: [Invocation] = []
+    var images: [Picture] = []
+    var model = ""
+    var usage = ""
+    var detail = Record()
+    var hasDeferredImage = false
+    var interrupted = false
+
+    init(user: Bool, text: String, id: String = UUID().uuidString) {
+        self.id = id
+        self.user = user
+        self.text = text
+        time = Date().formatted(date: .omitted, time: .shortened)
+    }
+
+    init(_ data: Record, index: Int) {
+        self.init(user: data.string("role") == "user", text: data.string("text"), id: "history-\(index)")
+        let timestamp = data.string("timestamp")
+        let date = (try? Date(timestamp, strategy: .iso8601.time(includingFractionalSeconds: true))) ??
+                   (try? Date(timestamp, strategy: .iso8601))
+        time = date?.formatted(date: .omitted, time: .shortened) ?? ""
+        tools = data.list("tools").map(Invocation.init)
+        interrupted = data.flag("interrupted")
+        detail = data.object("detailRef")
+        hasDeferredImage = data.list("images").contains { $0.flag("deferred") }
+        images = data.list("images").compactMap {
+            guard let bytes = Data(base64Encoded: $0.string("data")), !bytes.isEmpty else { return nil }
+            return Picture(mime: $0.string("mimeType"), data: bytes)
+        }
+        let stats = data.object(data.fields["claudeUsage"] != nil ? "claudeUsage" : "codexUsage")
+        model = stats.string("model")
+        let output = stats.integer("output")
+        if output > 0 { usage = "\(output.formatted()) 输出 tokens" }
+    }
+}
+
+@Observable @MainActor
+final class ThreadState {
+    var row: SessionRow
+    var draft = ""
+    var pictures: [Picture] = []
+    var account: String? // nil means inherit the server's session binding
+    var model = ""
+    var effort = ""
+    var worktree = false
+    var history: [ChatMessage] = []
+    var before = 0
+    var loading = false
+    var error = ""
+    var sending = false
+    var awaitingReceipt = false
+    var job = ""
+    var messageID = ""
+    var cursor = ""
+    var nativeAttached = false
+    var stage = ""
+    var permission: Record?
+    var finished = false
+    var requestGeneration = 0
+    var lastLoaded = Date.distantPast
+
+    init(_ row: SessionRow) { self.row = row }
+    var isNew: Bool { row.id.isEmpty }
+    var active: Bool { sending || row.running }
+    var stop: StopTarget? {
+        guard !nativeAttached else { return nil }
+        if sending { return StopTarget(job, messageID) }
+        return row.running ? row.target : nil
+    }
+
+    func payload(message: String) -> [String:Any] {
+        var data: [String:Any] = ["prompt":draft.trimmed, "messageId":message,
+                                 "engine":row.engine, "machineId":row.machine]
+        if isNew {
+            data["cwd"] = row.cwd
+            data["worktree"] = worktree
+        } else {
+            data["sessionId"] = row.id
+            if row.running, let target = row.target {
+                data["joinRunning"] = true
+                data["jobId"] = target.job
+                data["mode"] = row.engine == "codex" ? "queue" : "insert"
+            }
+        }
+        if !row.running {
+            if let account { data["accountId"] = account }
+            if !model.isEmpty { data["model"] = model }
+            if !effort.isEmpty { data["effort"] = effort }
+        }
+        if !pictures.isEmpty { data["images"] = pictures.map(\.object) }
+        return data
+    }
+
+    func begin(_ id: String) {
+        requestGeneration += 1
+        loading = false
+        sending = true
+        messageID = id
+        job = ""; cursor = ""; error = ""; permission = nil
+        nativeAttached = false; finished = false
+        stage = row.running ? "正在加入任务" : "正在连接"
+        var input = ChatMessage(user: true, text: draft.trimmed)
+        input.images = pictures
+        history.append(input)
+        history.append(ChatMessage(user: false, text: ""))
+        draft = ""; pictures = []
+    }
+
+    func bind(_ data: Record) throws {
+        let session = data.string("sessionId")
+        let run = data.string("jobId")
+        guard !session.isEmpty, !run.isEmpty, job.isEmpty || job == run,
+              isNew || row.id == session else { throw PanelError(message: "执行任务与当前会话不匹配") }
+        if isNew {
+            row.id = session
+            row.title = String((history.first?.text ?? "").prefix(70)).or("图片对话")
+        }
+        row.machine = data.string("machineId").or(row.machine)
+        row.cwd = data.string("cwd").or(row.cwd)
+        job = run
+        row.last = Date().timeIntervalSince1970 * 1000
+        if data.fields["nativeAttached"] != nil { nativeAttached = data.flag("nativeAttached") }
+        row.running = true
+        stage = "等待回复"
+    }
+
+    func consume(_ event: Event) -> Bool {
+        let data = event.data
+        if !event.cursor.isEmpty {
+            let parts = event.cursor.split(separator: ":")
+            guard parts.count == 2, parts[0] == job, let sequence = Int(parts[1]) else { return false }
+            if let last = cursor.split(separator: ":").last, let previous = Int(last), sequence <= previous { return false }
+            cursor = event.cursor
+        }
+        if event.name == "end" || event.name == "idle" { return true }
+        if !data.string("messageId").isEmpty && data.string("messageId") != messageID { return false }
+        guard !history.isEmpty else { return false }
+        let last = history.count - 1
+        switch event.name {
+        case "turn": stage = "正在思考"
+        case "text":
+            if data.flag("claudeMessageStart") && !history[last].text.isEmpty { history[last].text += "\n\n" }
+            history[last].text += data.string("text")
+            stage = "正在回复"
+        case "status":
+            if data.string("kind") == "response_model" { history[last].model = data.string("model") }
+            if data.string("kind") == "model_progress" { stage = "正在生成回复" }
+        case "tool":
+            let tool = Invocation(data)
+            if let index = history[last].tools.firstIndex(where: { $0.id == tool.id }) {
+                history[last].tools[index] = tool
+            } else { history[last].tools.append(tool) }
+            stage = "正在调用 " + tool.name
+        case "tool_result":
+            if let index = history[last].tools.firstIndex(where: { $0.id == data.string("id") }) {
+                history[last].tools[index].state = data.flag("isError") ? "error" : "done"
+                history[last].tools[index].output = Invocation.describe(data.fields["output"])
+            }
+            stage = "正在思考"
+        case "permission": permission = data
+        case "permission_resolved": permission = nil
+        case "error":
+            error = data.string("error").or("任务执行失败")
+            finished = true
+        case "done":
+            if data.flag("isError") { error = data.string("error").or(data.string("result")).or("任务执行失败") }
+            else if history[last].text.isEmpty { history[last].text = data.string("result") }
+            finished = true
+        case "stopped":
+            history[last].interrupted = true
+            finished = true
+        default: break
+        }
+        return finished
+    }
+}

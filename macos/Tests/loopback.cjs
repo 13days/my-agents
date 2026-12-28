@@ -1,0 +1,65 @@
+// Interrupt a live stream after the first chunk. Only a GET receipt and a
+// cursor-bound GET can recover it. No panel, account, or model is used.
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+
+async function run() {
+  const writes = [];
+  let receipts = 0, reads = 0;
+  const meta = { machineId:'local', sessionId:'sample-session', jobId:'sample-job' };
+  const server = http.createServer(async (req,res) => {
+    const url = new URL(req.url,'http://localhost');
+    const json = data => res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(data));
+    const send = (event, data, seq) => {
+      if (seq) res.write('id: sample-job:' + seq + '\n');
+      res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    };
+    if (req.method === 'POST') {
+      assert.equal(url.pathname, '/api/chat');
+      let body = '';
+      for await (const b of req) body += b;
+      const {messageId} = JSON.parse(body);
+      writes.push(messageId);
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      send('meta',meta);
+      send('text',{messageId,text:'part one'},1);
+      return res.end();
+    }
+    assert.equal(req.method,'GET');
+    switch (url.pathname) {
+    case '/api/health': return json({ready:true});
+    case '/api/chat/receipt':
+      assert.equal(url.searchParams.get('messageId'),writes[0]);
+      receipts++;
+      return json({...meta,delivery:'accepted',messageId:writes[0]});
+    case '/api/chat/sample-session/events':
+      assert.equal(url.searchParams.get('after'),'sample-job:1');
+      assert.equal(url.searchParams.get('machineId'),'local');
+      assert.equal(url.searchParams.get('jobId'),meta.jobId);
+      reads++;
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      send('meta',meta);
+      send('text',{messageId:writes[0],text:' plus two'},2);
+      send('done',{messageId:writes[0]},3);
+      return res.end();
+    default: return json({});
+    }
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  try {
+    const child = spawn('.build/client-checks',[String(server.address().port)],{stdio:'inherit',timeout:20000});
+    const [status] = await once(child,'exit');
+    assert.equal(status,0);
+    assert.equal(writes.length,1);
+    assert.equal(receipts,1);
+    assert.equal(reads,1);
+    console.log('Reconnect verified with one POST and two recovery GETs');
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });
