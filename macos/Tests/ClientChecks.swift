@@ -7,7 +7,9 @@ import Foundation
         try await testNewAndRunningRequests()
         try await testEventsBoundToOneTurn()
         await testFilteringAndDrafts()
-        print("5 client checks passed")
+        testMarkdownBlocks()
+        testTableBoundaries()
+        print("7 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             workspace.connected = true
@@ -108,5 +110,60 @@ import Foundation
         workspace.selected.draft = "unsent"
         workspace.compose()
         assert(workspace.selected.draft == "unsent")
+    }
+    static func testMarkdownBlocks() {
+        let markdown = #"""
+        **标题**
+
+        | 名称 | 操作 |
+        |---|---|
+        | 测试 | 新建 `project`，绑定账号 |
+        | 行内 | 使用 `x|y` 或 a\|b |
+        | 空值 | |
+
+        说明文字。
+
+        平台 | 指标 | 日期 | 数量
+        :--- | :---: | --- | ---:
+        macOS | **通过** | [链接](https://example.org) | 12
+        """#
+        let blocks = MarkdownBlock.parse(markdown.replacingOccurrences(of: "\n", with: "\r\n"))
+        assert(blocks.count == 4)
+        guard case let .table(first) = blocks[1], case let .table(second) = blocks[3] else {
+            fatalError("expected two tables")
+        }
+        assert(first.header == ["名称","操作"])
+        assert(first.rows == [["测试","新建 `project`，绑定账号"],["行内","使用 `x|y` 或 a|b"],["空值",""]])
+        assert(second.alignments == [.left,.center,.left,.right])
+        assert(second.rows[0][2] == "[链接](https://example.org)")
+        assert(blocks[2] == .text("说明文字。"))
+        let widths = first.widths(available: 440)
+        assert(widths[0] < widths[1] && abs(widths.reduce(0,+) - 440) < 0.1)
+        assert(second.widths(available: 260).reduce(0,+) > 260)
+    }
+
+    static func testTableBoundaries() {
+        let source = "| a | b |\n|---|---|\n| 1 | 2 |"
+        assert(MarkdownBlock.parse("```md\n" + source + "\n```") == [.code("md",source)])
+        assert(MarkdownBlock.parse("~~~\n" + source) == [.code("",source)])
+        for literal in ["a | b", "x | y\n---", "| a | b |\n|---|", "a | b\n-- text | ---", "a | b\n|---|:"] {
+            assert(MarkdownBlock.parse(literal) == [.text(literal)])
+        }
+        let parts = MarkdownBlock.parse(source + "\n\n后文")
+        assert(parts.count == 2 && parts.last == .text("后文"))
+        guard case let .table(t) = parts.first else { fatalError("missing table") }
+        assert(t.rows == [["1","2"]])
+        // When the delimiter is still arriving, do not commit a partial table.
+        var live = ""
+        for part in ["| a | b |\n|---|", "---|\n| 1 |", " 2 |"] {
+            live += part
+            if live.hasSuffix("|---|") { assert(MarkdownBlock.parse(live) == [.text(live)]) }
+        }
+        assert(MarkdownBlock.parse(live) == [.table(t)])
+        let sample = "| a | b |\n|---|---|\n| foo |\n| 1 | 2 | 3 |"
+        let parsed = MarkdownBlock.parse(sample)
+        assert(parsed.count == 2 && parsed.last == .text("| 1 | 2 | 3 |"))
+        guard case let .table(short) = parsed.first else { fatalError("missing table") }
+        assert(short.rows == [["foo"]])
     }
 }

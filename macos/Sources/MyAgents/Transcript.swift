@@ -24,8 +24,7 @@ struct Transcript: View {
                             }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).disabled(chat.loading)
                         }
                         ForEach(chat.history) { item in
-                            MessageView(store: store, chat: chat, item: item,
-                                        live: item.id == chat.history.last?.id && chat.sending)
+                            MessageView(store: store, chat: chat, item: item)
                             .id(item.id)
                         }
                         Color.clear.frame(height: 1).id("last")
@@ -71,7 +70,6 @@ struct MessageView: View {
     let store: Workspace
     let chat: ThreadState
     let item: ChatMessage
-    let live: Bool
     @State private var expanded = false
     @State private var fetching = false
     @State private var preview: Picture?
@@ -132,10 +130,8 @@ struct MessageView: View {
                         .background(Color.iris.opacity(0.105), in: RoundedRectangle(cornerRadius: 16))
                         .padding(.leading,48)
                 }
-            } else if live {
-                Text(item.text).font(.system(size: 14)).lineSpacing(5).textSelection(.enabled)
             } else if !item.text.isEmpty {
-                MarkdownText(text: item.text)
+                MarkdownText(text: item.text).equatable()
             }
             if !item.usage.isEmpty { Text(item.usage).font(.caption).foregroundStyle(.tertiary) }
             if item.interrupted { Label("已中断",systemImage:"stop.circle").font(.callout).foregroundStyle(.secondary) }
@@ -211,28 +207,96 @@ struct CodeBlock: View {
     }
 }
 
-struct MarkdownText: View {
+struct MarkdownText: View, Equatable {
     let text: String
     var body: some View {
-        let blocks = text.components(separatedBy: "```")
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(blocks.indices, id:\.self) { index in
-                let block = blocks[index]
-                if index % 2 == 1 {
-                    let parts = block.split(separator:"\n",maxSplits:1,omittingEmptySubsequences:false)
-                    CodeBlock(text: parts.count == 2 ? String(parts[1]).trimmed : block,
-                              title: parts.count == 2 ? String(parts[0]).or("代码") : "代码")
-                } else if !block.trimmed.isEmpty {
-                    let content = block.trimmed
-                        .replacingOccurrences(of: #"(?m)^#{1,5} (.+)$"#,with:"**$1**",options:.regularExpression)
-                        .replacingOccurrences(of: #"(?m)^- "#,with:"• ",options:.regularExpression)
-                    let formatted = try? AttributedString(markdown: content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-                    Text(formatted ?? AttributedString(content)).font(.system(size:14))
-                        .lineSpacing(5).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
-                }
+        let blocks = MarkdownBlock.parse(text)
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(blocks.indices, id: \.self) { index in
+                MarkdownBlockView(block: blocks[index]).equatable()
             }
         }.environment(\.openURL, OpenURLAction { url in
             ["https", "http"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
         })
+    }
+}
+
+private func inlineText(_ text: String) -> Text {
+    let formatted = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    return Text(formatted ?? AttributedString(text))
+}
+
+private struct MarkdownBlockView: View, Equatable {
+    let block: MarkdownBlock
+
+    var body: some View {
+        switch block {
+        case .text(let text):
+            let content = text
+                .replacingOccurrences(of: #"(?m)^#{1,5} (.+)$"#,with:"**$1**",options:.regularExpression)
+                .replacingOccurrences(of: #"(?m)^- "#,with:"• ",options:.regularExpression)
+            inlineText(content).font(.system(size: 14))
+                .lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        case .code(let language, let text):
+            CodeBlock(text: text, title: language.or("代码"))
+        case .table(let table):
+            MarkdownTableView(table: table)
+        }
+    }
+}
+
+private struct MarkdownTableView: View {
+    let table: MarkdownTable
+    @State private var available: CGFloat = 0
+
+    var body: some View {
+        let widths = table.widths(available: available)
+        let border = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        ScrollView(.horizontal) {
+            VStack(spacing: 0) {
+                row(table.header, widths, header: true)
+                    .background(Color.primary.opacity(0.075))
+                ForEach(table.rows.indices, id: \.self) { index in
+                    Divider()
+                    row(table.rows[index], widths, header: false)
+                        .background(Color.primary.opacity(index.isMultiple(of: 2) ? 0 : 0.025))
+                }
+            }
+            .frame(width: widths.reduce(0, +))
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GeometryReader { proxy in
+            Color.clear.onChange(of: proxy.size.width, initial: true) { _, width in available = width }
+        })
+        .clipShape(border)
+        .overlay(border.strokeBorder(Color.primary.opacity(0.16)).allowsHitTesting(false))
+        .textSelection(.enabled)
+    }
+
+    private func row(_ cells: [String], _ widths: [CGFloat], header: Bool) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(widths.indices, id: \.self) { i in
+                let alignment = table.alignments[i]
+                let text = cells.indices.contains(i) ? cells[i] : ""
+                inlineText(text.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression))
+                    .font(.system(size: 13, weight: header ? .semibold : .regular))
+                    .lineSpacing(3)
+                    .multilineTextAlignment(alignment == .right ? .trailing : alignment == .center ? .center : .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(width: widths[i], alignment: alignment == .right ? .trailing : alignment == .center ? .center : .leading)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .overlay(alignment: .leading) {
+                        if i > 0 { Rectangle().fill(.primary.opacity(0.11)).frame(width: 1) }
+                    }
+                    .accessibilityLabel(header ? text : table.header[i])
+                    .accessibilityValue(header ? "" : text)
+                    .accessibilityAddTraits(header ? .isHeader : [])
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
