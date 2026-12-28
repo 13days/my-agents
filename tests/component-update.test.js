@@ -23,6 +23,10 @@ function fixture(t, overrides = {}) {
     fs.appendFileSync(path.join(remote,name),body);
     git(remote,'add','--all'); git(remote,'commit','-qm','fixture'); return git(remote,'rev-parse','HEAD');
   };
+  // Match the real entrypoint's Git mode, even on filesystems without an execute bit.
+  git(remote,'config','core.fileMode','false');
+  fs.writeFileSync(path.join(remote,'server.js'),'// original\n');
+  git(remote,'add','--chmod=+x','server.js');
   const base = change('index.html','\n');
   git(tmp,'clone',remote,root);
   const pkg = require('../package.json');
@@ -95,6 +99,7 @@ test('web classifier rejects shared modules, renames, links and local edits', as
   git(remote,'mv','conversation-state.js','themes/a.css');
   const moved = change('panel.css','\n'); await installer.github(base,true);
   assert.equal(await components.canSwitch(base,moved),false);
+  assert.equal(await components.canStageWeb(base,moved),false);
   if (process.platform !== 'win32') {
     fs.symlinkSync('dark.css',path.join(remote,'themes','b.css'));
     const link = change('panel.css','\n'); await installer.github(base,true);
@@ -179,11 +184,54 @@ test('a Web release with fix notes and tests switches during a task, but shared 
   assert.equal(await components.canStageWeb(base,shared),false);
 });
 
+test('executable entrypoints permit only Web staging, not a component release',async t=>{
+  const {remote,git,change,base,components,installer}=fixture(t);
+  const server=change('server.js','// changed\n');
+  const mixed=change('panel.css','\n');
+  fs.mkdirSync(path.join(remote,'macos'));
+  fs.writeFileSync(path.join(remote,'macos/build.sh'),'exit 1');
+  git(remote,'add','--chmod=+x','macos/build.sh');
+  const scripts=change('index.html','\n');
+  fs.writeFileSync(path.join(remote,'themes/new.css'),'/* test */');
+  git(remote,'add','--chmod=+x','themes/new.css');
+  const executableWeb=change('index.html','\n');
+  await installer.github(base,true);
+  assert.match(git(remote,'diff','--raw',base,server),/^:100755 100755 /);
+  assert.match(git(remote,'diff','--raw',mixed,scripts),/:000000 100755 /);
+  assert.equal(await components.canStageWeb(base,server),false);
+  assert.equal(await components.canSwitch(base,mixed),false);
+  assert.equal(await components.classify(mixed,scripts),false);
+  assert.equal(await components.canStageWeb(base,executableWeb),false);
+  assert.equal(await components.canStageWeb(base,mixed),true);
+  assert.equal(await components.canStageWeb(base,scripts),true);
+});
+
+test('local tool metadata alone does not block staging, but worker edits still do',async t=>{
+  const {root,base,change,components,installer}=fixture(t);
+  const webOnly=change('panel.css','\n');
+  const target=change('core/job.js','// execution');
+  await installer.github(base,true);
+  fs.mkdirSync(path.join(root,'.claude'));
+  fs.writeFileSync(path.join(root,'.claude/local'),'keep');
+  assert.equal(await components.canStageWeb(base,target),true);
+  assert.equal(await components.canSwitch(base,webOnly),'web');
+  fs.appendFileSync(path.join(root,'http/web-worker.js'),'// local');
+  await assert.rejects(components.canStageWeb(base,target),/工作区/);
+});
+
 test('mixed Git release serves pinned assets while busy, preserves execution and later restarts once',async t=>{
-  const {web,dir,base,components,change,installer,build,remote}=fixture(t);
+  const {web,dir,base,components,change,installer,build,remote,git,root}=fixture(t);
   await web.start(base);
   const before=web.processStatus();
-  fs.writeFileSync(path.join(remote,'core/chat-job.js'),'throw Error("must not execute")');
+  fs.appendFileSync(path.join(remote,'server.js'),'throw Error("must not execute")');
+  fs.mkdirSync(path.join(remote,'macos'));
+  for (const name of ['build.sh','test.sh']) {
+    fs.writeFileSync(path.join(remote,'macos',name),'exit 1');
+    git(remote,'add','--chmod=+x','macos/'+name);
+  }
+  fs.mkdirSync(path.join(root,'.claude'));
+  const local=path.join(root,'.claude/local');
+  fs.writeFileSync(local,'keep');
   const target=change('index.html','\n<!-- staged fixture -->');
   let busy=true, restarts=0;
   const updates=createPanelUpdates({dir,components,build,installer,busy:()=>busy?['running']:[],
@@ -211,6 +259,7 @@ test('mixed Git release serves pinned assets while busy, preserves execution and
   for(let n=0;n<300&&!restarts;n++)await sleep(30);
   assert.equal(restarts,1,updates.status().job.error);
   assert.equal(await installer.head(),target);
+  assert.equal(fs.readFileSync(local,'utf8'),'keep');
   await web.restart(target);
   assert.equal(web.processStatus().assetId,state.web.id);
 });

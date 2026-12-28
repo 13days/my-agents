@@ -52,8 +52,15 @@ function createComponents({ root, dir, web, proxy, im, coordination, imBusy, pro
     let compatible = true;
     for (let i = 0; i < changes.length; i += 2) {
       const file = changes[i+1];
-      // Both sides of a rename are checked. Never ignore special files, even under docs.
-      if (!/^:(?:100644|000000) 100644 \w+ \w+ [AM]$/.test(changes[i]) || !file) return blocked;
+      // Non-Web executables never enter the snapshot or qualify for a worker-only release.
+      // Keep mode changes, deletions (including renames), links and gitlinks blocked.
+      const match = /^:(000000|100644|100755) (100644|100755) \w+ \w+ [AM]$/.exec(changes[i]);
+      if (!file || !match || (match[1] !== '000000' && match[1] !== match[2])) return blocked;
+      if (match[2] === '100755') {
+        if (webChange(file) || boundary.includes(file)) return blocked;
+        roles.add('execution');
+        continue;
+      }
       if (/^(?:docs\/.+\.md|tests\/.+\.test\.js)$/.test(file)) continue;
       if (boundary.includes(file)) compatible = false;
       if (file === 'index.html') {
@@ -67,8 +74,12 @@ function createComponents({ root, dir, web, proxy, im, coordination, imBusy, pro
     return { component:roles.size <= 1 && role !== 'execution' ? role : false, stage:compatible && roles.has('web') };
   }
   async function classify(from,target) { return (await inspect(from,target)).component; }
-  async function checkDisk(target) {
-    if (!sha.test(target) || await run('rev-parse','HEAD') !== target || await run('status','--porcelain','--untracked-files=normal')) {
+  async function checkDisk(target, component) {
+    // Only the Web worker is independent of local CLI metadata. Match a single
+    // untracked directory, never a symlink, tracked edit, or another status entry.
+    const changes = await run('status','--porcelain','-z','--untracked-files=normal');
+    const metadataOnly = component === 'web' && changes === '?? .claude/\0';
+    if (!sha.test(target) || await run('rev-parse','HEAD') !== target || (changes && !metadataOnly)) {
       throw conflict('磁盘版本已变化或工作区不干净，拒绝加载新进程');
     }
   }
@@ -78,7 +89,7 @@ function createComponents({ root, dir, web, proxy, im, coordination, imBusy, pro
     if (!result.component && !result.stage) return {};
     const disk = await run('rev-parse','HEAD');
     if (disk !== from && disk !== target) return {};
-    await checkDisk(disk);
+    await checkDisk(disk, result.component || 'web');
     return result;
   }
   async function canSwitch(from, target) {
@@ -101,7 +112,7 @@ function createComponents({ root, dir, web, proxy, im, coordination, imBusy, pro
         if (release !== from) return false;
         const disk = await run('rev-parse','HEAD');
         if (disk !== from && disk !== target) return false;
-        await checkDisk(disk);
+        await checkDisk(disk, 'web');
       }
       changing = true;
       try {
@@ -141,7 +152,7 @@ function createComponents({ root, dir, web, proxy, im, coordination, imBusy, pro
     return after;
   }
   async function activate(component, target) {
-    await checkDisk(target);
+    await checkDisk(target, component);
     if (!available(component)) return false;
     changing = true;
     try {
