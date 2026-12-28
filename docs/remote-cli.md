@@ -366,6 +366,8 @@ Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮�
 
 Claude Code 回复及完成事件可带 `claudeUsage`。按主会话响应去重，同一轮的多次请求分别估价再合计。`model` 是实际返回的模型，混用时为 `multiple`。`input` 已含缓存命中 `cached` 和缓存写入 `cacheWrite`，总量为 `input + output`。计数缺失时可能只有模型，任一请求缺少可用单价时省略 `estimateUsd`。运行中的记录可能还在变化，估算金额不代表账单。
 
+Claude Code 的 `text` 事件可在一个新文本块开始时带 `claudeMessageStart: true`。原生历史中，助手回复的可选 `claudeMessages` 记录每个块的起始位置 `start`（原文中的 UTF-16 偏移）和之前的工具数 `toolsBefore`。网页按顺序展示进度说明与工具组，结束后收起过程、保留最后的正文。消息 `text` 沿用原始全文，检索和分叉无需更改。没有明确边界的旧记录不按段落猜测。
+
 读取 Claude Code 原生记录时，最后一条消息可带 `claudeActivity`。其中 `startedAt` 是本轮用户输入时间，`at` 是阶段记录时间，`phase` 可为 `thinking`（模型请求）、`tools`（工具调用）、`waiting`（已收到工具结果，等待后续）和 `finished`（本轮结束）。仅供显示，不能据此停止任务、重投消息或判断执行机归属。旧记录和旧节点可不提供此字段。
 
 读取会话消息时，`messages[].tools[]` 的 `model` 和 `modelSource` 对应该次调用。`response` 表示模型响应中报告的名称，`route` 表示匹配该调用 ID 的上游请求模型，`settings` 表示该轮客户端请求的模型。来源无法确定时可以没有这两个字段。

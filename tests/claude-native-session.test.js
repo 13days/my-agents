@@ -399,3 +399,20 @@ test('native Claude done carries the same per-response usage as the transcript',
  const usage=events.find(x=>x.event==='done').data.claudeUsage;
  assert.equal(usage?.input,10);assert.equal(usage.output,5);
 });
+
+test('native Claude retains consecutive prose blocks of one response without row UUIDs',async t=>{
+  const f=await fixture(t,{ignore:true}), events=[];
+  const session=f.native.open({record:f.row,sessionId:f.row.sessionId,emit:(event,data)=>events.push({event,data}),onIdle(){},onClosed(){}});
+  t.after(()=>session.close());
+  session.submit('turn',{prompt:'question'});
+  await until(()=>f.frames.some(x=>x.type==='user'));
+  f.append({type:'user',message:{content:f.frames.find(x=>x.type==='user').message.content}});
+  const send=(apiBlockIndex,text,stop_reason)=>f.append({type:'assistant',apiBlockIndex,
+    message:{id:'same',content:[{type:'text',text}],stop_reason}});
+  send(0,'update');
+  send(1,'ans');
+  send(1,'answer','end_turn');
+  await until(()=>events.some(x=>x.event==='done'));
+  assert.deepEqual(events.filter(e=>e.event==='text').map(e=>[e.data.text,!!e.data.claudeMessageStart]),
+    [['update',false],['ans',true],['wer',false]]);
+});

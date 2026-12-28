@@ -494,3 +494,22 @@ test('Claude footer totals mix models without quoting a partial cost or storing 
   meter.add({...message,model:'<synthetic>'});
   assert.equal(meter.snapshot(),undefined);
 });
+
+test('Claude marks only the first delta of a subsequent model message',()=>{
+  const h=streamHarness();
+  h.session.submit('first',{prompt:'one'});
+  const delta=text=>h.partial({type:'content_block_delta',delta:{type:'text_delta',text}});
+  h.partial({type:'message_start',message:{id:'a'}});delta('progress');
+  h.send({type:'assistant',message:{id:'a',content:[{type:'text',text:'progress'}]}});
+  h.partial({type:'message_start',message:{id:'b'}});delta('answer');delta('\n\nsecond paragraph');
+  assert.deepEqual(h.events().filter(e=>e.type==='text').map(e=>!!e.data.claudeMessageStart),[false,true,false]);
+});
+
+test('Claude separates two indexed text blocks of one response without splitting a paragraph delta',()=>{
+  const h=streamHarness();
+  h.session.submit('first',{prompt:'one'});
+  h.partial({type:'message_start',message:{id:'same'}});
+  for (const [index,text] of [[0,'update'],[1,'answer'],[1,'\n\nsecond paragraph']])
+    h.partial({type:'content_block_delta',index,delta:{type:'text_delta',text}});
+  assert.deepEqual(h.events().filter(e=>e.type==='text').map(e=>!!e.data.claudeMessageStart),[false,true,false]);
+});

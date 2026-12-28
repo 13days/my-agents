@@ -1457,3 +1457,76 @@ test('Codex payload notice survives a history repaint without becoming assistant
   assert.equal(await page.locator('.chat-message.assistant').count(),0);
   assert.deepEqual(errors,[]);
 });
+
+test('Claude: progress prose and grouped tools stay in order live and fold above the multi-paragraph answer', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,send}=await openLiveTurn(t,'claude');
+  const row=page.locator('article.assistant'), work=row.locator('.claude-work'),body=row.locator('.chat-message-body');
+  await send('text',{text:'先核对 **版本**。'});
+  await send('tool',{name:'WebSearch',id:'search',input:{query:'private query'}});
+  await send('tool_result',{id:'search',output:'private result'});
+  await send('text',{text:'继续查阅资料。'});
+  await send('tool',{name:'WebFetch',id:'read',input:{url:'https://example.org/docs?private=1'}});
+  await work.locator('.claude-step').nth(1).waitFor();
+  assert.deepEqual(await work.locator('.claude-step,.claude-batch').evaluateAll(nodes=>nodes.map(n=>n.className)),
+    ['claude-step','claude-batch','claude-step','claude-batch']);
+  const live=await visibleText(page,'article.assistant');
+  assert.match(live,/已工作.*先核对.*版本.*已搜索网页.*继续查阅资料.*正在.*example.org/s);
+  assert.doesNotMatch(live,/private|执行过程/);
+  await work.locator('.claude-batch > summary').first().tap();
+  await work.locator('[data-tool-id=search] summary').tap();
+  await work.locator('[data-tool-id=search] .chat-tool-output').waitFor();
+  assert.match(await work.innerText(),/private result/);
+  await send('tool_result',{id:'read',output:'ok'});
+  await send('text',{text:'结论。'});
+  await send('text',{text:'\n\n第二段。'});
+  await send('done',{durationMs:104000});
+  await row.locator('.ca-reply-actions').waitFor();
+  assert.equal(await work.evaluate(n=>n.open),false);
+  assert.match(await row.innerText(),/工作了 1 分 44 秒.*结论。.*第二段。/s);
+  assert.doesNotMatch(await row.innerText(),/已工作|核对|继续查阅|private|耗时/);
+  assert.equal(await body.locator('p').count(),2);
+  await work.locator(':scope > summary').press('Enter');
+  assert.match(await row.innerText(),/先核对.*继续查阅资料.*结论。/s);
+  assert.equal(await row.locator('.chat-tool').count(),2);
+  await row.locator('[data-chat-action=quote]').tap();
+  assert.equal(await page.locator('#chat-prompt').inputValue(),'> 结论。\n> \n> 第二段。\n\n');
+  assert.deepEqual(errors,[]);
+});
+
+test('Claude: history follows activity inline, folds only when settled and search restores prose', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  await page.evaluate(()=>{
+    stopRoutePoll();state.current=chatView.sessionId='saved-0';chatView.engine='claude';
+    const startedAt=new Date(Date.now()-20000).toISOString();
+    const user={role:'user',text:'question',timestamp:startedAt};
+    const first='先检查上下文。', second='再验证。', result='## 结果\n\n- 一\n- 二';
+    const text=[first,second,result].join('\n\n');
+    window.loadSteps=(phase)=>{
+      const last={role:'assistant',durationMs:20000,text:phase==='finished'?text:text.slice(0,text.indexOf(result)-2),
+        timestamp:new Date().toISOString(),claudeActivity:{phase,at:new Date().toISOString(),startedAt},
+        claudeMessages:[{start:0,toolsBefore:0},{start:text.indexOf(second),toolsBefore:2},
+          ...(phase==='finished'?[{start:text.indexOf(result),toolsBefore:3}]:[])],
+        tools:[{name:'WebSearch',id:'a',state:'done'},{name:'WebFetch',id:'b',state:'done'},
+          {name:'Bash',id:'c',state:phase==='finished'?'done':'interrupted',input:{description:'检查用例'}}]};
+      chatView.messages=[user,last];
+      applyActivity([{id:'mac',running:[],requests:phase==='finished'?[]:['saved-0']}]);renderChat();
+    };
+    loadSteps('tools');
+  });
+  const row=page.locator('article.assistant'),work=row.locator('.claude-work');
+  await row.locator('.claude-elapsed').waitFor();
+  assert.match(await visibleText(page,'article.assistant'),/先检查上下文.*已搜索网页 2 次.*再验证.*已启动 1 条命令.*检查用例/s);
+  await page.evaluate(()=>loadSteps('finished'));
+  await row.locator('.chat-message-body h2').waitFor();
+  assert.equal(await work.evaluate(n=>n.open),false);
+  const done=await visibleText(page,'article.assistant');
+  assert.doesNotMatch(done,/先检查上下文|再验证|检查用例/);
+  assert.match(done,/工作了 20 秒.*结果/s);
+  assert.equal(await page.evaluate(()=>ChatInsights.revealStep(document.querySelector('article.assistant'),'再验证',10)?.textContent),'再验证。');
+  assert.equal(await work.evaluate(n=>n.open),true);
+  await page.evaluate(()=>{lang='en';refreshChatLanguage(chatView);applyFontScale(150);});
+  await page.setViewportSize({width:320,height:820});
+  assert.match(await work.innerText(),/Worked for.*Web searches/s);
+  assert.ok(await row.evaluate(r=>r.scrollWidth<=r.clientWidth+1));
+  assert.deepEqual(errors,[]);
+});

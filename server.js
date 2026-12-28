@@ -50,7 +50,7 @@ const { forEachLine, detachString } = require('./core/incremental-jsonl');
 const ChatTasks = require('./conversation-state').replyTasks;
 const { monitorState, monitorAtTime, consumeMonitorRow } = require('./core/claude-monitors');
 const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
-const { noResponseMarker } = require('./engines/claude/result');
+const { noResponseMarker, claudeTextBoundary } = require('./engines/claude/result');
 const { createClaudeTurnUsage } = require('./engines/claude/turn-usage');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
@@ -835,6 +835,7 @@ function sessionMessages(id, options = {}) {
   const monitors = monitorState(id), tasks = ChatTasks.create();
   const toolsById = new Map(), nativeUsers = new Set(), dropped = new Set();
   let previousInterrupted, transcriptModel, claudeActivity, startedAt;
+  let startsText = claudeTextBoundary();
   const usage = createClaudeTurnUsage();
   function finishUsage() {
     const last = messages.at(-1);
@@ -852,6 +853,7 @@ function sessionMessages(id, options = {}) {
     finishUsage();
     startedAt = at;
     claudeActivity = undefined;
+    startsText = claudeTextBoundary();
   }
   const ok = forEachLine(fp, line => {
     let d; try { d = JSON.parse(line); } catch { return; }
@@ -915,10 +917,25 @@ function sessionMessages(id, options = {}) {
         return;
       }
       if (!d.parent_tool_use_id && !d.isApiErrorMessage) usage.add(d.message, timestamp, d.requestId);
-      let add = ''; const tools = [];
+      const prev = messages.at(-1);
+      const reply = prev?.role === 'assistant' ? prev : { role:'assistant', text:'', tools:[] };
+      const response = d.message.id || d.requestId;
+      let add = false; const tools = [];
       for (const b of d.message.content) {
-        if (b.type === 'text' && b.text) add += (add ? '\n\n' : '') + b.text;
-        else if (b.type === 'tool_use') {
+        if (b.type === 'text' && b.text) {
+          // Keep native text intact for search and fork validation. Only record
+          // the text and tool offsets, never another copy of the response.
+          const parts = reply.claudeMessages ||= [];
+          const before = reply.tools.length + tools.length;
+          if (reply.text) reply.text += '\n\n';
+          const boundary = startsText(response, d.apiBlockIndex);
+          if (!parts.length || parts.at(-1).toolsBefore !== before || boundary) {
+            parts.push({start:reply.text.length, toolsBefore:before});
+          }
+          reply.text += b.text;
+          delete reply.noResponse;
+          add = true;
+        } else if (b.type === 'tool_use') {
           if (toolsById.has(b.id)) continue;
           const tool = { id: b.id, name: b.name, ...toolModel(!d.isApiErrorMessage && d.message.model), input: clipToolInput(b.input), state: 'interrupted' };
           tasks.track(tool, timestamp);
@@ -933,9 +950,9 @@ function sessionMessages(id, options = {}) {
       if (add && !d.parent_tool_use_id && !d.isApiErrorMessage && typeof model === 'string' && model && model !== '<synthetic>') {
         transcriptModel = { model, at: timestamp, source: 'reply' };
       }
-      const prev = messages[messages.length - 1];
-      if (prev && prev.role === 'assistant') { if (add) { prev.text = prev.text ? prev.text + '\n\n' + add : add; delete prev.noResponse; } prev.tools.push(...tools); if (timestamp) prev.timestamp = timestamp; }
-      else messages.push({ role: 'assistant', text: add, tools, ...(timestamp ? { timestamp } : {}) });
+      if (prev !== reply) messages.push(reply);
+      reply.tools.push(...tools);
+      if (timestamp) reply.timestamp = timestamp;
     }
   });
   if (!ok) return null;

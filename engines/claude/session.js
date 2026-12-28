@@ -6,7 +6,7 @@ const fs = require('fs');
 const { createTurnQueue } = require('../../core/turn-queue');
 const { createClaudeTurnUsage } = require('./turn-usage');
 const { createPermissionBridge } = require('./permissions');
-const { cliResultError, noResponseMarker } = require('./result');
+const { cliResultError, noResponseMarker, claudeTextBoundary } = require('./result');
 const { imageContent, imageMessage } = require('../../core/chat-input');
 const { updateJsonLines } = require('../../core/incremental-jsonl');
 
@@ -40,10 +40,11 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
   const agentTools = new Map(), activeAgents = new Set(), finishedAgents = new Set();
   const launches = new Map();
   let responseModel = '', reportedTokens = 0;
+  let startsText = claudeTextBoundary();
   let waitingForSummary = false, modelMessage = '', interimResult = null;
   const usage = createClaudeTurnUsage();
   function resetTurnState() {
-    usage.reset();
+    usage.reset(); startsText = claudeTextBoundary();
     agentTools.clear(); activeAgents.clear(); finishedAgents.clear(); launches.clear();
     waitingForSummary = false; modelMessage = ''; responseModel = ''; interimResult = null;
   }
@@ -78,10 +79,11 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
   const turnIds = [];
   const outputId = () => turnIds.at(-1) || queue.currentId;
   const send = (event, data) => { if (!ended) emit(event, { ...(outputId() ? { messageId: outputId() } : {}), ...data }); };
-  const sendText = text => {
+  const sendText = (text, index) => {
     if (!text) return;
+    const boundary = startsText(modelMessage,index) || separateReply;
     sentText = true; responseText += text;
-    send('text', { text: (separateReply ? '\n\n' : '') + text }); separateReply = false;
+    send('text', { ...(boundary && {claudeMessageStart:true}), text: (separateReply ? '\n\n' : '') + text }); separateReply = false;
   };
   const write = message => child.stdin.write(JSON.stringify(message) + '\n');
   let interruptId = '', awaitingResumeInput = !!resume, sawNoResponseMarker = false;
@@ -196,6 +198,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
       if (msg.uuid === queue.currentId) awaitingResumeInput = false;
       if (queue.acknowledgeForwarded(msg.uuid)) {
         turnIds.push(msg.uuid);
+        startsText = claudeTextBoundary();
         sentText = sawNoResponseMarker = false; streamedText = responseText = '';
         send('turn', { id: msg.uuid, inserted: true });
       }
@@ -260,7 +263,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
       }
       if (ev?.type === 'content_block_start') {
         const block = ev.content_block;
-        if (block?.type === 'text' && block.text) { streamedText += block.text; sendText(block.text); }
+        if (block?.type === 'text' && block.text) { streamedText += block.text; sendText(block.text,ev.index); }
         if (block?.type === 'thinking') thinking.set(ev.index, { id: `${(queue.currentId || 'turn').slice(0, 8)}-${msg.event?.index}-${crypto.randomUUID().slice(0, 4)}`, text: block.thinking || '', sent: 0 });
         if (block?.type === 'tool_use') {
           const tool = { id: block.id, name: block.name, finalized: false };
@@ -269,7 +272,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
           send('tool', { id: block.id, name: block.name, input: block.input, ...toolModel(responseModel), partial: true });
         }
       }
-      if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) { streamedText += ev.delta.text; sendText(ev.delta.text); }
+      if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) { streamedText += ev.delta.text; sendText(ev.delta.text,ev.index); }
       if (ev?.type === 'content_block_delta' && ev.delta?.type === 'thinking_delta' && thinking.has(ev.index)) { thinking.get(ev.index).text += ev.delta.thinking || ''; flushThinking(ev.index); }
       if (ev?.type === 'content_block_stop' && thinking.has(ev.index)) flushThinking(ev.index, true);
       if (ev?.type === 'content_block_delta' && ev.delta?.type === 'input_json_delta' && streamingTools.has(ev.index)) send('tool_input', { id: streamingTools.get(ev.index).id, text: ev.delta.partial_json || '' });
@@ -292,7 +295,7 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
           if (streamedText.startsWith(block.text)) streamedText = streamedText.slice(block.text.length);
           else {
             const missing = block.text.startsWith(streamedText) ? block.text.slice(streamedText.length) : block.text;
-            streamedText = ''; sendText(missing);
+            streamedText = ''; sendText(missing,msg.apiBlockIndex);
           }
         } else if (block.type === 'tool_use') {
           const tool = Array.from(streamingTools.values()).find(t => t.id === block.id || (!t.finalized && t.name === block.name));

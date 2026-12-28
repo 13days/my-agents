@@ -1,3 +1,4 @@
+const { claudeTextBoundary } = require('../engines/claude/result');
 const { createClaudeTurnUsage } = require('../engines/claude/turn-usage');
 const { queuedPromptText } = require('./claude-relay-message');
 const { toolModel } = require('./tool-model');
@@ -155,6 +156,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
       latestSentAt: item.sentAt,
       ambiguousAttribution: false,
       usage: createClaudeTurnUsage(),
+      startsText: claudeTextBoundary(),
       text: new Map(),
       tools: new Set(),
       background: new Map(),
@@ -267,10 +269,11 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
         active.endCandidate = false; active.turnEnded = false;
         for (const [index, block] of (message.content || []).entries()) {
           if (block.type === 'text') {
-            const key = `${row.uuid || message.id}:${index}`, previous = active.text.get(key) || '';
+            const key = `${row.uuid || message.id}:${row.apiBlockIndex ?? ''}:${index}`, previous = active.text.get(key) || '';
             const text = block.text || ''; active.text.set(key, text);
             if (!active.ambiguousAttribution && text.startsWith(previous) && text.length > previous.length) {
-              emit('text', { messageId: active.ownerId, text: (active.needsSeparator ? '\n\n' : '') + text.slice(previous.length) });
+              const boundary = active.startsText(message.id || row.requestId, row.apiBlockIndex);
+              emit('text', { messageId: active.ownerId, ...(boundary && {claudeMessageStart:true}), text: (active.needsSeparator ? '\n\n' : '') + text.slice(previous.length) });
               active.needsSeparator = false;
             }
           }

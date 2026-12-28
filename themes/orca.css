@@ -36,7 +36,8 @@
 
 /* Keep the brighter reading surface local to answers, including expanded replies. */
 [data-skin="orca"] .chat-transcript > .chat-message.assistant { max-width:100%; }
-[data-skin="orca"] #render .chat-message.assistant > .chat-message-body {
+[data-skin="orca"] #render .chat-message.assistant > .chat-message-body,
+[data-skin="orca"] #render .claude-step {
   color:#f8f9fc;
   font: .875rem/1.6 ui-monospace, Menlo, var(--mono);
 }

@@ -129,26 +129,25 @@
   .reply-commands details summary::after { grid-area:1 / 3 / 3; }
 }
 
-/* The Codex turn has one disclosure. Its contents, including the model
-   badges and completed commands, stay out of the final answer. */
-.chat-transcript > .assistant:has(> :is(.codex-work,.codex-running)) { inline-size:100%; }
-.chat-message:has(> .codex-work) .chat-duration,
+/* Shared disclosure for the work preceding an answer. */
+.chat-transcript > .assistant:has(> :is(.codex-work,.codex-running,.claude-work)) { inline-size:100%; }
+.chat-message:has(> :is(.codex-work,.claude-work)) .chat-duration,
 .chat-message[aria-busy=true]:has(> .codex-running) .chat-activity.has-command { display:none; }
-.chat-tool-trace.codex-work { margin:0 0 .35rem; }
-.chat-tool-trace.codex-work > summary {
+.chat-tool-trace:is(.codex-work,.claude-work) { margin:0 0 .35rem; }
+.chat-tool-trace:is(.codex-work,.claude-work) > summary {
   display:flex; align-items:center; gap:.55rem; list-style:none; width:100%;
   min-height:2rem; padding:.25rem 0; color:var(--muted); font-size:.8125rem;
   font-variant-numeric:tabular-nums; line-height:1.5;
 }
-.codex-work > summary::-webkit-details-marker { display:none; }
-.codex-work > summary::after {
+:is(.codex-work,.claude-work) > summary::-webkit-details-marker { display:none; }
+:is(.codex-work,.claude-work) > summary::after {
   content:''; width:.38rem; height:.38rem; border:solid currentColor; border-width:0 1.5px 1.5px 0;
   transform:rotate(-45deg); flex:none;
 }
-.codex-work[open] > summary::after { transform:rotate(45deg); }
-.codex-work > summary:is(:hover,:focus-visible) { color:var(--text); }
-.codex-work summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:.3rem; }
-.codex-work[open] { padding-bottom:.6rem; margin-bottom:.8rem; border-bottom:1px solid var(--border); }
+:is(.codex-work,.claude-work)[open] > summary::after { transform:rotate(45deg); }
+:is(.codex-work,.claude-work) > summary:is(:hover,:focus-visible) { color:var(--text); }
+:is(.codex-work,.claude-work) summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:.3rem; }
+:is(.codex-work,.claude-work)[open] { padding-bottom:.6rem; margin-bottom:.8rem; border-bottom:1px solid var(--border); }
 .codex-tool-count { color:var(--muted); font-size:.75rem; overflow-wrap:anywhere; }
 .codex-tool-count .chat-tool-model { display:inline-block; max-width:calc(100% - .55em); }
 .chat-tool-trace .chat-tool-model:empty { display:none; }
@@ -204,29 +203,29 @@
 @keyframes codex-running { to { transform:rotate(1turn); } }
 @media (prefers-reduced-motion:reduce) { .codex-command::before { animation:none; } }
 @media (any-pointer:coarse), (max-width:700px) {
-  .chat-tool-trace.codex-work summary, .codex-log .chat-tool[data-shell] > summary, .codex-command { min-height:44px; }
+  .chat-tool-trace:is(.codex-work,.claude-work) summary, .codex-log .chat-tool[data-shell] > summary, .codex-command { min-height:44px; }
 }
 
 /* Claude's response and each individual tool have different lifetimes. */
 .claude-working > .chat-message-label,
-.claude-working > .chat-tool-trace > summary > :not(.claude-tool-line),
+.claude-working > .chat-tool-trace:not(.claude-work) > summary > :not(.claude-tool-line),
 .claude-working > .chat-activity .chat-activity-dots i { display:none; }
 .claude-pending { padding:12px 15px; }
 .claude-elapsed {
   color:var(--muted); font-size:.8125rem; line-height:1.6; padding:.25rem 0;
   font-variant-numeric:tabular-nums; margin-bottom:.3rem;
 }
-.claude-working > .chat-tool-trace > summary {
+.claude-working > .chat-tool-trace:not(.claude-work) > summary {
   display:flex; align-items:center; list-style:none; width:100%; min-width:0;
   min-height:2rem; cursor:pointer; color:var(--text); font-size:.8125rem;
 }
-.claude-working > .chat-tool-trace > summary::-webkit-details-marker { display:none; }
-.claude-working > .chat-tool-trace > summary::after {
+.claude-working > .chat-tool-trace:not(.claude-work) > summary::-webkit-details-marker { display:none; }
+.claude-working > .chat-tool-trace:not(.claude-work) > summary::after {
   content:''; width:.42rem; height:.42rem; margin-inline:.65rem .2rem;
   border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); flex:none;
 }
-.claude-working > .chat-tool-trace[open] > summary::after { transform:rotate(45deg); }
-.claude-working > .chat-tool-trace > summary:is(:hover,:focus-visible) { color:var(--accent2); }
+.claude-working > .chat-tool-trace:not(.claude-work)[open] > summary::after { transform:rotate(45deg); }
+.claude-working > .chat-tool-trace:not(.claude-work) > summary:is(:hover,:focus-visible) { color:var(--accent2); }
 .claude-tool-line { display:flex; align-items:center; min-width:0; gap:.5rem; }
 .claude-tool-line .svg-icon { width:1rem; height:1rem; flex:none; color:var(--muted); }
 .claude-tool-line span:first-of-type { flex:none; font-variant-numeric:tabular-nums; }
@@ -243,5 +242,32 @@
   .claude-working > .chat-activity .chat-activity-dots::before { animation:none; }
 }
 @media (any-pointer:coarse) {
-  .claude-working > .chat-tool-trace > summary { min-height:44px; }
+  .claude-working > .chat-tool-trace:not(.claude-work) > summary { min-height:44px; }
+}
+
+/* Show each progress message at its native position while work is live.
+   On completion the whole log becomes one keyboard-accessible disclosure. */
+.chat-tool-trace.claude-work[data-live] > summary { display:none; }
+.chat-tool-trace.claude-work[data-live] { border:0; padding:0; margin:0; }
+.claude-log { min-width:0; padding-block:.1rem; }
+.claude-step { font-size:.875rem; line-height:1.6; overflow-wrap:anywhere; margin-block:.7rem .35rem; }
+.claude-batch { margin-block:.25rem .65rem; }
+.claude-batch > summary {
+  cursor:pointer; list-style:none; display:flex; align-items:center; gap:.45rem;
+  color:var(--muted); min-height:2rem; font-size:.8125rem; line-height:1.5;
+}
+.claude-batch > summary::-webkit-details-marker { display:none; }
+.claude-batch > summary .svg-icon { width:1em; height:1em; flex:none; }
+.claude-batch > summary small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:.95em var(--mono); }
+.claude-batch > summary small:empty { display:none; }
+.claude-batch > summary span:first-of-type { flex:0 0 auto; max-width:calc(100% - 4rem); overflow-wrap:anywhere; }
+.claude-batch > summary span:last-child { flex:none; }
+.claude-batch[open] > summary { color:var(--accent2); }
+.claude-batch > summary:focus-visible { outline-offset:-2px; }
+.claude-batch[data-state=running] > summary span:first-of-type { color:var(--text); }
+.claude-batch[data-state=error] > summary span:last-child { color:var(--danger); }
+.claude-batch > summary:is(:hover,:focus-visible) { color:var(--accent2); }
+.claude-batch .chat-tool { margin-block:.25rem; }
+@media (any-pointer:coarse), (max-width:700px) {
+  .claude-batch > summary { min-height:44px; }
 }

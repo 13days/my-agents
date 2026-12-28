@@ -153,3 +153,12 @@ test('slow consumer queue is bounded and isolated', () => {
   job.close(); assert.ok(slow.destroyed); assert.equal(slow.listenerCount('drain'),0);
   assert.equal(fast.frames.filter(x=>x.includes('event: tool_result')).length,17); assert.ok(fast.writableEnded);
 });
+
+test('Claude message starts survive compact replay and are not copied to later deltas',async()=>{
+  const job=createChatJob({jobId:'job'});
+  for(const data of [{text:'checking'},{text:'answer',claudeMessageStart:true},{text:'\n\nnext'}])
+    job.publish('text',{messageId:'turn',...data});
+  assert.equal(job.events.length,2);
+  assert.deepEqual((await job.page(0)).rows.map(r=>r.data.claudeMessageStart),[undefined,true,undefined]);
+  job.close();
+});

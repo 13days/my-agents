@@ -219,3 +219,23 @@ test('Claude usage survives pagination, counts each response once and stops at t
   const last=(await read({limit:1}))[0].claudeUsage;
   assert.equal(last.input,5);assert.equal(last.output,7);assert.equal(last.estimateUsd,undefined);
 });
+
+test('Claude history keeps ordered assistant prose offsets across tool results and groups blocks of one response',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ma-claude-steps-')),project=path.join(dir,'projects','demo');
+  const id='11111111-1111-4111-8111-111111111111',fp=path.join(project,id+'.jsonl');
+  fs.mkdirSync(project,{recursive:true});
+  const worker=createHistoryWorker(path.join(__dirname,'../server.js'),{env:{...process.env,CLAUDE_DIR:dir,CODEX_HOME:path.join(dir,'codex'),MY_AGENTS_HOME:path.join(dir,'panel'),MY_AGENTS_NO_PROXY_SETUP:'1'}});
+  t.after(async()=>{await worker.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const add=(type,content,key,apiBlockIndex)=>fs.appendFileSync(fp,JSON.stringify({sessionId:id,type,apiBlockIndex,message:{role:type,content,id:key}})+'\n');
+  const word=text=>({type:'text',text});
+  add('user','question');
+  add('assistant',[word('先查'),{type:'tool_use',id:'t',name:'WebSearch'}],'one');
+  add('user',[{type:'tool_result',tool_use_id:'t',content:'ok'}]);
+  add('assistant',[word('再查')],'two');
+  add('assistant',[word('过渡')],'three',0);
+  add('assistant',[word('答案')],'three',1);
+  add('assistant',[word('附录')],'three');
+  const row=(await worker.read('messages',{id,page:{limit:1}},{cache:false})).messages[0];
+  assert.equal(row.text,'先查\n\n再查\n\n过渡\n\n答案\n\n附录');
+  assert.deepEqual(row.claudeMessages,[{start:0,toolsBefore:0},{start:4,toolsBefore:1},{start:8,toolsBefore:1},{start:12,toolsBefore:1}]);
+});

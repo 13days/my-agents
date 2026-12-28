@@ -128,3 +128,18 @@ test('Codex memory citations in a separate final item cannot displace the answer
   answer.text+='\n\n已停止';
   assert.deepEqual(codexReply(answer,false),{reply:'答案\n\n已停止',steps:[]});
 });
+
+test('Claude prose follows response and tool boundaries, never blank lines or partial Markdown',()=>{
+  const {appendClaudeText,claudeReply}=require('../chat-insights');
+  const msg={text:'',tools:[]};
+  appendClaudeText(msg,{text:'检查记录'});
+  msg.tools.push({id:'a'});
+  assert.deepEqual(claudeReply(msg,true),{reply:'',steps:[{text:'检查记录',toolsBefore:0}]});
+  appendClaudeText(msg,{text:'核实版本'});
+  appendClaudeText(msg,{text:'最终说明',claudeMessageStart:true});
+  appendClaudeText(msg,{text:'\n\n第二段\n\n```js\n1\n\n2\n```'});
+  assert.equal(msg.text,'检查记录核实版本最终说明\n\n第二段\n\n```js\n1\n\n2\n```');
+  assert.deepEqual(claudeReply(msg,false),{reply:'最终说明\n\n第二段\n\n```js\n1\n\n2\n```',
+    steps:[{text:'检查记录',toolsBefore:0},{text:'核实版本',toolsBefore:1}]});
+  assert.deepEqual(claudeReply({text:'旧记录\n\n原样保留'},false),{reply:'旧记录\n\n原样保留',steps:[]});
+});
