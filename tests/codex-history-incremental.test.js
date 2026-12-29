@@ -387,3 +387,21 @@ test('Codex projects only the requested visible rows before cloning and retains 
   assert.equal(raw.messages[1].text,'ok');
   assert.equal(raw.messages[2].images[0].data,encoded);
 });
+
+test('unchanged Codex directory only stats the rollout, reopens on append and drops deleted rows',t=>{
+  const {id,file,sessions}=fixture(t);
+  fs.writeFileSync(file,user('a')+'\n');
+  assert.equal(sessions.list()[0].count,1);
+  const open=fs.openSync;
+  let opens=0;
+  fs.openSync=(fp,...args)=>{ if (fp===file) opens++; return open(fp,...args) };
+  try {
+    assert.equal(sessions.list()[0].id,id);
+    assert.equal(opens,0);
+    fs.appendFileSync(file,user('b')+'\n');
+    assert.equal(sessions.list()[0].count,2);
+    assert.ok(opens>0);
+    fs.unlinkSync(file);
+    assert.equal(sessions.list().length,0);
+  } finally {fs.openSync=open}
+});

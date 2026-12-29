@@ -1,8 +1,8 @@
 const fs = require('fs');
 const cache = new Map();
-function transcriptLabels(file) {
+function transcriptLabels(file, known) {
   try {
-    const st = fs.statSync(file), key = st.mtimeMs + ':' + st.size, hit = cache.get(file);
+    const st = known || fs.statSync(file), key = [st.dev,st.ino,st.mtimeMs,st.size].join(':'), hit = cache.get(file);
     if (hit?.key === key) return hit.value;
     const fd = fs.openSync(file, 'r'); let text;
     try {

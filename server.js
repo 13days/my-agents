@@ -686,11 +686,11 @@ function voyageData() {
 // 读 transcript 开头，取工作目录与第一条用户提问。
 // `claude -p`（含面板里发起的对话）不写 history.jsonl，只能从 transcript 本身补齐项目与标题。
 const transcriptHeadCache = new Map();
-function transcriptHead(fp) {
+function transcriptHead(fp, known) {
   const head = { cwd: '', title: '' };
   let text = '', revision, fallback = '';
   try {
-    const stat = fs.statSync(fp); revision = stat.mtimeMs + ':' + stat.size;
+    const stat = known || fs.statSync(fp); revision = [stat.dev,stat.ino,stat.mtimeMs,stat.size].join(':');
     const hit = transcriptHeadCache.get(fp);
     if (hit?.revision === revision) return hit.head;
     const fd = fs.openSync(fp, 'r');
@@ -725,10 +725,11 @@ function transcriptUserText(content) {
   return t;
 }
 const transcriptTitleCache = new Map();
-function latestTranscriptPrompt(fp) {
+function latestTranscriptPrompt(fp, known) {
   try {
-    const st = fs.statSync(fp), cached = transcriptTitleCache.get(fp);
-    if (cached?.mtime === st.mtimeMs && cached.size === st.size) return cached.value;
+    const st = known || fs.statSync(fp), cached = transcriptTitleCache.get(fp);
+    const key = [st.dev,st.ino,st.mtimeMs,st.size].join(':');
+    if (cached?.key === key) return cached.value;
     let value = { title: '', at: 0 };
     const fd = fs.openSync(fp, 'r');
     try {
@@ -743,7 +744,7 @@ function latestTranscriptPrompt(fp) {
     } finally { fs.closeSync(fd); }
     value = { title: detachString(value.title), at: value.at };
     transcriptTitleCache.delete(fp);
-    transcriptTitleCache.set(fp, { mtime: st.mtimeMs, size: st.size, value });
+    transcriptTitleCache.set(fp, { key, value });
     if (transcriptTitleCache.size > 1000) transcriptTitleCache.delete(transcriptTitleCache.keys().next().value);
     return value;
   } catch { return { title: '', at: 0 }; }
@@ -1082,21 +1083,24 @@ function collectSessionRows(isBusy, proxyRuns) {
   const idToFile = new Map();
   for (const fp of transcriptFiles(1).sessionFiles) idToFile.set(path.basename(fp, '.jsonl'), fp);
   const map = promptSummaries(readHistory(), idToFile);
+  const stamps = new Map();
   // transcript 存在但 history 没记标题的，用文件时间兜底
   for (const [id, fp] of idToFile) {
-    let mt = 0;
-    try { mt = fs.statSync(fp).mtimeMs; } catch {}
+    let stat;
+    try { stat = fs.statSync(fp); } catch { map.delete(id); idToFile.delete(id); continue; }
+    stamps.set(id,stat);
+    const mt = stat.mtimeMs;
     // CLI history can lag behind continued sessions and does not record -p
     // requests. Transcript activity must advance existing sessions as well.
-    const latest = latestTranscriptPrompt(fp);
+    const latest = latestTranscriptPrompt(fp,stat);
     if (map.has(id)) {
       const session = map.get(id); session.last = Math.max(session.last, mt);
-      if (session.taskAt == null) session.firstTitle = transcriptHead(fp).title || session.firstTitle;
+      if (session.taskAt == null) session.firstTitle = transcriptHead(fp,stat).title || session.firstTitle;
       delete session.taskAt;
       if (latest.title && (latest.at >= (session.promptAt || 0) || !normalizeTitle(session.title))) { session.title = latest.title; session.promptAt = latest.at; }
       continue;
     }
-    const head = transcriptHead(fp);
+    const head = transcriptHead(fp,stat);
     map.set(id, { id, title: latest.title || head.title || id.slice(0, 8), firstTitle: head.title, promptAt: latest.at, project: head.cwd, count: 0, first: mt, last: mt });
   }
   for (const s of codexSessions.list()) {
@@ -1112,7 +1116,7 @@ function collectSessionRows(isBusy, proxyRuns) {
     const named = manualTitleOf(meta, checkpoints[s.id]);
     const manual = !!named || isManualTitle(meta, s.firstTitle);
     const previousSessionId = meta.handoff?.previousSessionId || checkpoints[s.id]?.handoff?.previousSessionId;
-    const labels = idToFile.has(s.id) ? require('./core/transcript-labels').transcriptLabels(idToFile.get(s.id)) : {};
+    const labels = idToFile.has(s.id) ? require('./core/transcript-labels').transcriptLabels(idToFile.get(s.id),stamps.get(s.id)) : {};
     const native = idToFile.has(s.id) || s.native === true;
     const pendingInput = isBusy(s.id);
     const latestPrompt = normalizeTitle(meta.latestPromptAt >= (s.promptAt || 0) && meta.latestPrompt || s.title);

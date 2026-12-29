@@ -117,7 +117,14 @@ function createCodexSessions({ home } = {}) {
   }
   const summaryCache = new Map();
   function summary(id, fp) {
-    const state = updateRecords(fp, summaryCache.get(fp), () => ({ cwd: '', first: 0, firstTitle: '', title: '', promptAt: 0, count: 0, model: '' }), (state, { ts, kind, p }) => {
+    const cached = summaryCache.get(fp);
+    let stat;
+    if (cached) {
+      try { stat = fs.statSync(fp); } catch { summaryCache.delete(fp); return null; }
+    }
+    const unchanged = stat && cached.ino === stat.ino && cached.dev === stat.dev &&
+      cached.mtime === stat.mtimeMs && cached.offset === stat.size;
+    const state = unchanged ? cached : updateRecords(fp, cached, () => ({ cwd: '', first: 0, firstTitle: '', title: '', promptAt: 0, count: 0, model: '' }), (state, { ts, kind, p }) => {
       const at = Date.parse(ts || p.timestamp) || 0;
       if (at && !state.first) state.first = at;
       if (kind === 'session_meta' && !state.cwd) state.cwd = p.cwd || '';
