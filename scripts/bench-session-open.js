@@ -1,8 +1,8 @@
 // Exercise the actual worker with generated history only. Run the same file
-// against a second checkout by passing its path. No server or model is started.
+// against a second checkout by passing its path. Use --http to start a temporary local panel. No model is used.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const assert = require('node:assert/strict');
-const root = path.resolve(process.argv[2] || path.join(__dirname,'..'));
+const root = path.resolve(process.argv.slice(2).find(a=>a!=='--http') || path.join(__dirname,'..'));
 const home = fs.mkdtempSync(path.join(os.tmpdir(),'session-open-'));
 const project = path.join(home,'projects','sample');
 const codex = path.join(home,'codex');
@@ -50,8 +50,75 @@ async function measure(name,n,fn) {
 }
 const call=(type,input)=>worker.read(type,input,{cache:false});
 const page=(i,extra={})=>call('messages',{id:id(i),page:{limit:6,chatView:'chat',...extra}});
+
+async function httpRun() {
+  const {spawn}=require('node:child_process'), {once}=require('node:events'), net=require('node:net');
+  const listen = [net.createServer(), net.createServer()];
+  const host='127.0.0.1';
+  const [port,proxyPort] = await Promise.all(listen.map(async server=>{
+    await once(server.listen(0,host),'listening');
+    return String(server.address().port);
+  })).finally(()=>listen.forEach(server=>server.close()));
+  const offline=path.join(home,'offline.cjs');
+  fs.writeFileSync(offline, [
+    "const get=globalThis.fetch;",
+    "globalThis.fetch=async (u,...args)=>{",
+    "if(!['127.0.0.1','localhost'].includes(new URL(u.url || u).hostname)) throw Error('Offline test');",
+    "return get(u,...args)};"
+  ].join('\n'));
+  const env={ HOME:home,TMPDIR:home,MY_AGENTS_HOME:path.join(home,'data'),PATH:'/usr/bin:/bin',
+    CLAUDE_DIR:home,CLAUDE_CONFIG_DIR:home,CODEX_HOME:codex,MY_AGENTS_NO_PROXY_SETUP:'1',
+    CLAUDE_CLI:'/usr/bin/false',CODEX_CLI:'/usr/bin/false',DSH_CLI:'/usr/bin/false',AGY_CLI:'/usr/bin/false',
+    PORT:port,PROXY_PORT:proxyPort,MY_AGENTS_BIND:host,MY_AGENTS_BACKGROUND_SERVICE:'0',
+    NODE_OPTIONS:'--require='+JSON.stringify(offline),GIT_ALLOW_PROTOCOL:'file',GIT_CONFIG_NOSYSTEM:'1',npm_config_offline:'true' };
+  const launch=performance.now();
+  const child=spawn(process.execPath,[path.join(root,'server.js')],{env,cwd:home,stdio:['ignore','pipe','pipe']});
+  child.stderr.resume();
+  const get=async route=>{
+    const r=await fetch('http://'+host+':'+port+'/api/'+route,{signal:AbortSignal.timeout(25000)});
+    assert.equal(r.status,200);
+    return r.json();
+  };
+  try {
+    await new Promise((resolve,reject)=>{
+      let output='';
+      const timer=setTimeout(()=>reject(Error('Panel did not start')),15000);
+      child.on('exit',()=>{ clearTimeout(timer); reject(Error('Panel exited')); });
+      child.stdout.on('data',data=>{
+        output=(output+data).slice(-4096);
+        if (output.includes('已启动')) {clearTimeout(timer);resolve();}
+      });
+    });
+    const directory=()=>get('sessions?cachedPeers=1');
+    const read=(i,extra='')=>get('sessions/'+id(i)+'/messages?source=transcript&view=chat&limit=6'+extra);
+    assert.equal((await directory()).items.length,290);
+    console.log('http-launch-directory_ms',(performance.now()-launch).toFixed(2));
+    await measure('http-first-open',4,async i=>assert.equal((await read(i)).messages.length,6));
+    await measure('http-rotating-four',20,async i=>assert.equal((await read(i%4)).messages.length,6));
+    await measure('http-append',14,async i=>{
+      fs.appendFileSync(file(0),user(i)+answer(i));
+      assert.equal((await read(0)).messages.at(-1).text,'answer '+i);
+    });
+    const rev=encodeURIComponent((await read(0)).revision);
+    await measure('http-unchanged',16,async()=>assert.ok((await read(0,'&since='+rev)).unchanged));
+    await measure('http-directory',12,async()=>assert.equal((await directory()).items.length,290));
+    await measure('http-codex-inputs',10,async()=>{
+      const s=await get('sessions/'+id(240)+'/messages?view=inputs&limit=160');
+      assert.equal(s.inputs.length,24);
+    });
+  } finally {
+    if(child.exitCode===null && !child.signalCode) {
+      const ended=once(child,'exit');
+      child.kill('SIGTERM');
+      await ended;
+    }
+  }
+}
+
+
 async function run(){
   fixtures();
+  if (process.argv.includes("--http")) return httpRun();
   await call('sessionList',{running:[],proxyRuns:[]}).then(rows=>assert.equal(rows.length,290));
   await measure('directory',10,async()=>assert.equal((await call('sessionList',{running:[],proxyRuns:[]})).length,290));
   await measure('first-open',4,async i=>assert.equal((await page(i)).messageCount,480));
