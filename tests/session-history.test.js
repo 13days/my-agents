@@ -18,9 +18,10 @@ test('history pages preserve all long text, cover every message, and reuse uncha
   }
   fs.writeFileSync(file, rows.map(JSON.stringify).join('\n') + '\n');
   let reads = 0;
+  const offsets = [];
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const { forEachLine } = require('../core/incremental-jsonl');
-  const context = vm.createContext({ ChatTasks:require('../conversation-state').replyTasks, ...require('../core/claude-monitors'), ...require('../message-timing'), ...require('../core/tool-model'), ...require('../engines/claude/result'), ...require('../engines/claude/turn-usage'), forEachLine: (...args) => { reads++; return forEachLine(...args); }, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, path,
+  const { forEachLine,updateJsonLines } = require('../core/incremental-jsonl');
+  const context = vm.createContext({ ChatTasks:require('../conversation-state').replyTasks, ...require('../core/claude-monitors'), ...require('../message-timing'), ...require('../core/tool-model'), ...require('../engines/claude/result'), ...require('../engines/claude/turn-usage'), updateJsonLines: (...args) => { reads++; offsets.push(args[1]?.offset || 0); return updateJsonLines(...args); }, forEachLine: (...args) => { reads++; return forEachLine(...args); }, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, path,
     priceRevision: require('../core/model-pricing').priceRevision,
     readHistory: () => [], transcriptPathFor: () => file, transcriptHead: () => ({ cwd: dir }),
     transcriptUserText: text => text, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage, CLAUDE_DIR: dir,
@@ -54,6 +55,19 @@ test('history pages preserve all long text, cover every message, and reuse uncha
   fs.appendFileSync(file, JSON.stringify({ type: 'user', message: { content: 'new question' } }) + '\n');
   assert.equal(context.sessionMessages('session-id').messages.at(-1).text, 'new question');
   assert.equal(reads, 2);
+  assert.deepEqual(offsets,[0,stat.size], 'append should resume at the last byte');
+  const add = obj => fs.appendFileSync(file, JSON.stringify(obj)+'\n');
+  const turn = {type:'assistant',message:{id:'c',model:'sample',usage:{input_tokens:12,output_tokens:1},content:[{type:'text',text:'first'}]}};
+  add(turn);
+  const read = () => context.sessionMessages('session-id',{limit:1}).messages[0];
+  assert.equal(read().claudeUsage.output,1);
+  turn.message.content = [{type:'text',text:'last'}];
+  turn.message.usage.output_tokens = 8;
+  add(turn);
+  assert.equal(read().claudeUsage.output,8);
+  assert.equal(read().text,'first\n\nlast');
+  fs.writeFileSync(file, JSON.stringify({type:'user',message:{content:'fresh'}}));
+  assert.equal(read().text,'fresh');
 });
 
 test('remote history pages and conditional reads execute on the transcript owner',async t=>{

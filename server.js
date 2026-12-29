@@ -46,7 +46,7 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const { messageTimestamp, annotateMessageTimings } = require('./message-timing');
-const { forEachLine, detachString } = require('./core/incremental-jsonl');
+const { updateJsonLines, detachString } = require('./core/incremental-jsonl');
 const ChatTasks = require('./conversation-state').replyTasks;
 const { monitorState, monitorAtTime, consumeMonitorRow } = require('./core/claude-monitors');
 const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
@@ -829,9 +829,21 @@ function sessionMessages(id, options = {}) {
     return meta?.project && !meta.deleted ? pageSessionMessages({ id, project: meta.project, messages: meta.initialPrompt ? [{ role: 'user', text: meta.initialPrompt }] : [] }, options) : null;
   }
   if (!project) project = transcriptHead(fp).cwd;
-  const stat = fs.statSync(fp), revision = `${stat.mtimeMs}:${stat.size}`;
+  const stat = fs.statSync(fp), revision = [stat.dev,stat.ino,stat.mtimeMs,stat.size].join(':');
   const cached = sessionMessageCache.get(fp);
   if (cached?.revision === revision) return pageSessionMessages(cached.value, options);
+  // A failed append must not leave a partially advanced accumulator reusable.
+  sessionMessageCache.delete(fp);
+  const cursor = updateJsonLines(fp, cached?.cursor, () => ({ reader:createClaudeHistory(id) }),
+    (state,row) => state.reader.consume(row, cached?.value.messages));
+  if (!cursor) return null;
+  const value = cursor.reader.snapshot(project);
+  sessionMessageCache.set(fp, { revision, value, cursor });
+  while (sessionMessageCache.size > 2) sessionMessageCache.delete(sessionMessageCache.keys().next().value);
+  return pageSessionMessages(value, options);
+}
+
+function createClaudeHistory(id) {
   const messages = [];
   const monitors = monitorState(id), tasks = ChatTasks.create();
   const toolsById = new Map(), nativeUsers = new Set(), dropped = new Set();
@@ -856,8 +868,7 @@ function sessionMessages(id, options = {}) {
     claudeActivity = undefined;
     startsText = claudeTextBoundary();
   }
-  const ok = forEachLine(fp, line => {
-    let d; try { d = JSON.parse(line); } catch { return; }
+  function consume(d, prior) {
     consumeMonitorRow(monitors, d);
     tasks.claude(d);
     const relay = claudeRelayMessage(d);
@@ -901,7 +912,7 @@ function sessionMessages(id, options = {}) {
         for (const id of d.droppedPromptUuids) {
           if (typeof id !== 'string' || dropped.has(id)) continue;
           dropped.add(id);
-          previousInterrupted ||= new Map((cached?.value.messages || [])
+          previousInterrupted ||= new Map((prior || [])
             .filter(m => m.interrupted && (m.text || m.images?.length)).map(m => [m.id, m]));
           messages.push(previousInterrupted.get(id) || { role: 'user', id, text: '', interrupted: true, timestamp });
         }
@@ -955,21 +966,25 @@ function sessionMessages(id, options = {}) {
       reply.tools.push(...tools);
       if (timestamp) reply.timestamp = timestamp;
     }
-  });
-  if (!ok) return null;
-  finishUsage();
-  let visible = messages;
-  if (dropped.size) {
-    visible = messages.filter(m => !m.interrupted || !nativeUsers.has(m.id));
-    visible = restoreInterruptedInputs(id, visible);
   }
-  const tail = visible.at(-1);
-  if (tail && claudeActivity && !tail.interrupted) tail.claudeActivity = claudeActivity;
-  const value = { id, project, monitors: [...monitors.items.values()], ...(transcriptModel && { transcriptModel }), messages: annotateMessageTimings(visible) };
-  sessionMessageCache.delete(fp);
-  sessionMessageCache.set(fp, { revision, value });
-  while (sessionMessageCache.size > 2) sessionMessageCache.delete(sessionMessageCache.keys().next().value);
-  return pageSessionMessages(value, options);
+  function snapshot(project) {
+    let visible = dropped.size
+      ? restoreInterruptedInputs(id, messages.filter(m => !m.interrupted || !nativeUsers.has(m.id)))
+      : messages.slice();
+    // Timings, activity and usage of the unfinished turn are provisional.
+    // Only beginTurn closes the counters; later blocks can update the same ID.
+    const tail = visible.at(-1);
+    if (tail && !tail.interrupted) {
+      const copy = visible[visible.length-1] = { ...tail };
+      if (claudeActivity) copy.claudeActivity = claudeActivity;
+      if (tail.role === 'assistant') {
+        const summary = usage.snapshot();
+        if (summary) copy.claudeUsage = summary;
+      }
+    }
+    return { id, project, monitors: [...monitors.items.values()], ...(transcriptModel && { transcriptModel }), messages: annotateMessageTimings(visible) };
+  }
+  return { consume, snapshot };
 }
 
 function sessionHistoryPage(id, options = {}) {
