@@ -3557,3 +3557,17 @@ body.superagent-active .chat-launch-heading { margin-block:auto; }
   #superagent-dock button { padding:0 6px; }
   .sa-route { gap:1px; padding-inline-end:26px; flex-wrap:wrap; }
 }
+#chat-form .sa-next:not([hidden]) {
+  grid-column:1 / -1; grid-row:1; align-self:start; display:flex; min-width:0;
+  align-items:center; gap:9px; padding:5px 2px 5px 4px; border:0; background:transparent;
+  font:inherit; font-size:.875rem; line-height:1.5; color:var(--muted); z-index:1; cursor:pointer;
+}
+.sa-next span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.sa-next kbd { border:1px solid var(--border-strong); border-radius:5px; padding:0 5px; font:inherit; font-size:.8em; }
+.composer-line:has(.sa-next:not([hidden])) #chat-prompt::placeholder { color:transparent; }
+@media(pointer:coarse){ .sa-next kbd { display:none; } }
+#chat-form .sa-next { justify-self:start; max-width:100%; }
+@media(pointer:fine){
+  #chat-form .sa-next { pointer-events:none; }
+  #chat-form .sa-next kbd { pointer-events:auto; }
+}

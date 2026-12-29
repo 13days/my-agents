@@ -484,7 +484,7 @@ test('a preparation can show a spinner without creating a fresh unread result', 
 
 test('Superagent switches the shared composer with images and exposes unread results', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
   const {page,errors,state}=await launchPanel(t,{initialRunning:['sess-a']});
-  await page.route('**/api/superagent/route',route=>route.fulfill({json:{action:'ask'}}));
+  await page.route('**/api/superagent/route*',route=>route.fulfill({json:{action:'ask'}}));
   await pollNow(page);
   await page.click('#list .item[data-sid="sess-b"]');
   await page.waitForSelector('#chat-prompt');
@@ -513,7 +513,7 @@ test('Superagent keeps the old page during a slow read and ignores stale choices
   let release;
   const wait=new Promise(resolve=>{release=resolve;});
   await page.route('**/api/sessions/sess-c/messages*',async route=>{await wait;await route.fallback();});
-  await page.route('**/api/superagent/route',route=>route.fulfill({json:{action:'ask'}}));
+  await page.route('**/api/superagent/route*',route=>route.fulfill({json:{action:'ask'}}));
   await page.click('#superagent-open');
   const request=page.waitForRequest('**/api/sessions/sess-c/messages*');
   await page.fill('#chat-prompt','任务 C');
@@ -526,5 +526,30 @@ test('Superagent keeps the old page during a slow read and ignores stale choices
   await page.evaluate(()=>{window.calls=[];sendChat=async(mode,done,valid)=>{if(valid()){calls.push(chatView.sessionId);done();}};});
   await page.press('#chat-prompt','Enter');
   assert.deepEqual(await page.evaluate(()=>calls),['sess-a']);
+  assert.deepEqual(errors,[]);
+});
+
+test('Superagent Tab accepts a contextual hint without sending and short follow-ups stay put', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const {page,errors}=await launchPanel(t);
+  let hints=0;
+  await page.route('**/api/superagent/route*',route=>{
+    if(route.request().postDataJSON().mode==='suggest'){
+      hints++;return route.fulfill({json:{suggestion:'解释这次验证的结果'}});
+    }
+    return route.fulfill({json:{action:'existing',id:'sess-c'}});
+  });
+  await page.click('#list .item[data-sid="sess-b"]');
+  await page.waitForSelector('#chat-prompt');
+  await page.click('#superagent-open');
+  await page.waitForSelector('.sa-next:visible');
+  assert.equal(await page.inputValue('#chat-prompt'),'');
+  await page.press('#chat-prompt','Tab');
+  assert.equal(await page.inputValue('#chat-prompt'),'解释这次验证的结果');
+  assert.equal(await page.evaluate(()=>!!chatView.run),false);
+  await page.click('[data-sa-auto]');
+  await page.fill('#chat-prompt','写好了吗');
+  await page.waitForTimeout(850);
+  assert.equal(await page.evaluate(()=>chatView.sessionId),'sess-b');
+  assert.equal(hints,1);
   assert.deepEqual(errors,[]);
 });
