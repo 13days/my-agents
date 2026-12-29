@@ -2,6 +2,10 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-29 · Mac 1.3.1 全屏滚动
+
+[对话列](../macos/Sources/MyAgents/Transcript.swift)沿用阅读宽度、边距和上滑解除跟随规则。首屏及第一次向前翻页预先排好消息高度，长历史保持按需加载。提问导航只接收跨行变化。[表格](../macos/Sources/MyAgents/NativeMarkdownTable.swift)复用原有列宽、字号和主题色，适宽内容随聊天区纵向滚动，超宽内容仍可单独横向查看。保留原文复制、文字选择和链接。普通窗口、系统全屏、窄窗及长短历史的检查见[全屏滚动记录](fixes/ui/2026-12-29-macos-fullscreen-scrolling.md)。
+
 ## 2026-12-28 · Mac 1.3 聊天交互、分叉和阅读位置
 
 以本机 Orca 1.4.324 的[聊天列](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts)和[边距规则](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/appearance/native-chat-appearance.css)为参照。输入框以窗格中心对称布局，正文和运行进度向内留 5 点，供最左操作图标的点击区域使用。右侧导航仅占正文区域。列表换行按文字起点悬挂缩进。输入框下方统一显示机器、项目、分支，框内保留模型和推理强度、文件引用、上下文及系统听写入口。

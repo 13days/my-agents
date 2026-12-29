@@ -8,6 +8,8 @@ import SwiftUI
         NSApp.setActivationPolicy(.accessory)
         checkRing(running: false)
         checkRing(running: true)
+        checkTableText()
+        checkWideViewport()
         checkScroll()
     }
 
@@ -39,6 +41,88 @@ import SwiftUI
         let before = snapshot()
         settle(0.29)
         precondition((before != snapshot()) == (running && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), "Only a running task should animate")
+    }
+
+    @MainActor static func reader(_ view: NSView) -> NativeMarkdownTable.Reader? {
+        if let text = view as? NativeMarkdownTable.Reader { return text }
+        return view.subviews.lazy.compactMap { reader($0) }.first
+    }
+
+    @MainActor static func checkTableText() {
+        let source = "| 名称 | 说明 | 值 |\n|---|:---:|---:|\n| 链接 | [文档](https://example.com) | 8 |\n| 换行 | 文字<br>第二行 | |"
+        guard case let .table(table) = MarkdownBlock.parse(source).first else { fatalError("Missing table") }
+        let grid = NativeMarkdownTable(table: table, widths: [100,220,100], style: ChatStyle(dark: true))
+        let window = mount(grid.frame(width:420),width:420,height:220)
+        defer { window.orderOut(nil) }
+        let text = reader(window.contentView!)!
+        let data = text.attributedString()
+        let link = (data.string as NSString).range(of:"文档")
+        precondition(text.isSelectable && !text.isEditable && link.location != NSNotFound)
+        precondition(data.attribute(.link, at:link.location, effectiveRange:nil) as? URL == URL(string:"https://example.com"))
+        precondition(!NativeMarkdownTable.Reader.allowed(URL(string:"file:///tmp")!))
+        precondition(data.string.contains("文字\u{2028}第二行"))
+        let last = data.attribute(.paragraphStyle, at:data.length-1, effectiveRange:nil) as! NSParagraphStyle
+        let cell = last.textBlocks.first as! NSTextTableBlock
+        precondition(last.alignment == .right && cell.startingColumn == 2 && cell.startingRow == 2)
+        text.setSelectedRange(link)
+        precondition(text.selectedRange() == link)
+        precondition(text.measured > 80 && text.measured <= 220)
+    }
+
+    @MainActor static func checkWideViewport() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let chat = ThreadState(SessionRow(Record(["key":"test-full-width"])))
+        store.selected = chat
+        let table = "| 文件 | 状态 | 结果 |\n| --- | --- | ---: |\n" +
+            (1...7).map { "| File\($0).swift | 已通过 | \($0) |" }.joined(separator:"\n")
+        chat.history = (0..<6).map { i in
+            let user = i.isMultiple(of:2)
+            return ChatMessage(Record(["role":user ? "user":"assistant",
+                "text":user ? "检查 \(i)" : Array(repeating:table,count:3).joined(separator:"\n\n")]),index:i)
+        }
+        let view = Transcript(store:store,chat:chat,column:ChatColumn(viewport:1440,limit:960))
+        let window = mount(view,width:1440,height:936)
+        defer { window.orderOut(nil) }
+        func scrollers(_ view: NSView) -> [NSScrollView] {
+            let children = view.subviews.flatMap { scrollers($0) }
+            if let scroll = view as? NSScrollView { return [scroll] + children }
+            return children
+        }
+        let initial = scrollers(window.contentView!)
+        print("Wide viewport with fitting tables, scroll views:",initial.count)
+        precondition(initial.count == 1, "Fitting tables must not install nested scrolling containers")
+        let scroll = initial[0], clip = scroll.contentView
+        let height = scroll.documentView!.bounds.height
+        precondition(height > 2 * clip.bounds.height)
+        let start = clip.bounds.minY
+        for _ in 0..<64 {
+            clip.scroll(to:CGPoint(x:0,y:clip.bounds.minY - 30))
+            scroll.reflectScrolledClipView(clip)
+            settle(0.003)
+        }
+        settle(0.1)
+        precondition(abs(start - clip.bounds.minY - 1920) <= 1, "A scroll step jumped when a reply became visible")
+        // An offscreen window has no physical wheel target. Observe the
+        // original event reaching the chat clip, without posting global input.
+        final class WheelObserver: NSResponder {
+            var received: NSEvent?
+            override func scrollWheel(with event: NSEvent) { received = event }
+        }
+        let wheel = CGEvent(scrollWheelEvent2Source:nil, units:.pixel, wheelCount:1, wheel1:60, wheel2:0, wheel3:0)!
+        let event = NSEvent(cgEvent:wheel)!
+        let target = WheelObserver()
+        let previous = clip.nextResponder
+        clip.nextResponder = target
+        reader(window.contentView!)!.scrollWheel(with:event)
+        clip.nextResponder = previous
+        precondition(target.received === event, "The table swallowed a vertical wheel event")
+        let wide = "| " + Array(repeating:"列",count:14).joined(separator:" | ") + " |\n| " +
+            Array(repeating:"---",count:14).joined(separator:" | ") + " |\n| 1 |"
+        chat.history[3].text = wide
+        settle(0.25)
+        let overflowing = scrollers(window.contentView!)
+        precondition(overflowing.contains { ($0.documentView?.bounds.width ?? 0) > $0.contentView.bounds.width + 1 },
+                     "Overflowing tables still require horizontal scrolling")
     }
 
     @MainActor static func checkScroll() {

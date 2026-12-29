@@ -1,9 +1,20 @@
 import SwiftUI
 
-private struct ReadingPosition: PreferenceKey {
-    static let defaultValue: Int? = nil
-    static func reduce(value: inout Int?, nextValue: () -> Int?) {
-        if let position = nextValue() { value = position }
+@Observable private final class ReadingPosition {
+    var index = Int.max
+}
+
+// Measure the first page (6) and one preceding page (12) once. With only
+// a few long replies, lazy row estimates can shift by entire screens.
+private struct TranscriptStack<Content: View>: View {
+    let count: Int
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        if count <= 18 {
+            VStack(spacing: 16, content: content)
+        } else {
+            LazyVStack(spacing: 16, content: content)
+        }
     }
 }
 
@@ -19,7 +30,7 @@ struct Transcript: View {
     @State private var outline: [Question] = []
     @State private var reading: ThreadState?
     @State private var highlighted: Int?
-    @State private var currentPosition = Int.max
+    @State private var marker = ReadingPosition()
     @State private var navigation: Task<Void, Never>?
     @State private var jumping = false
     @State private var indexError = ""
@@ -45,12 +56,9 @@ struct Transcript: View {
                         .background(ScrollObserver(following:$follow, showJump:$showJump))
                 }
                 .coordinateSpace(name: "thread")
-                .onPreferenceChange(ReadingPosition.self) { position in
-                    if let position, position != currentPosition { currentPosition = position }
-                }
                 .overlay(alignment: .trailing) {
                     if !entries.isEmpty {
-                        QuestionRail(questions: entries, active: highlighted ?? (follow && reading == nil ? Int.max : currentPosition),
+                        QuestionRail(questions: entries, active: highlighted ?? (follow && reading == nil ? Int.max : marker.index),
                                      available: area.size, searchSignal: chat.findSignal) { entry in
                             jump(to: entry, scroll: scroll)
                         }
@@ -116,7 +124,7 @@ struct Transcript: View {
         let source = displayed
         let lastAnswer = source.history.last(where: { !$0.user })?.id
         let liveID = reading == nil && chat.active ? chat.history.last?.id : nil
-        return LazyVStack(spacing: 16) {
+        return TranscriptStack(count: source.history.count) {
             if source.before > 0 {
                 Button(source.loading ? "加载中…" : "加载更早的消息") {
                     let anchor = source.history.first?.id
@@ -137,11 +145,13 @@ struct Transcript: View {
                     follow = false
                     scroll.scrollTo(item.id, anchor: .top)
                 }
-                .background(GeometryReader { geo in
+                .onGeometryChange(for: Bool.self) { geo in
                     let rect = geo.frame(in:.named("thread"))
                     let y = size.height * 0.12
-                    Color.clear.preference(key: ReadingPosition.self, value: rect.minY <= y && rect.maxY + 16 > y ? position : nil)
-                })
+                    return rect.minY <= y && rect.maxY + 16 > y
+                } action: { active in
+                    if active && marker.index != position { marker.index = position }
+                }
                 .background(highlighted == position && item.user ? style.accent.opacity(0.08) : .clear,
                             in: RoundedRectangle(cornerRadius: 9))
                 .id(item.id)
@@ -192,7 +202,7 @@ struct Transcript: View {
                     anchor = "history-\(question.id)"
                 }
                 follow = false
-                currentPosition = question.id
+                marker.index = question.id
                 highlighted = question.id
                 await Task.yield()
                 try Task.checkCancellation()
@@ -462,6 +472,7 @@ struct MarkdownText: View, Equatable {
 }
 
 private func inlineText(_ text: String, _ style: ChatStyle) -> Text {
+    guard text.contains(where: { "*_~`[]<>!\\&".contains($0) }) else { return Text(verbatim:text) }
     guard var formatted = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
     else { return Text(verbatim: text) }
     for run in formatted.runs {
@@ -528,58 +539,26 @@ private struct MarkdownTableView: View {
     @State private var available: CGFloat = 0
 
     var body: some View {
-        let widths = table.widths(available: width ?? available, pointSize: style.tableSize, monospaced: style.mono)
+        let viewport = width ?? available
+        let widths = table.widths(available: viewport, pointSize: style.tableSize, monospaced: style.mono)
+        let total = widths.reduce(0, +)
         let border = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        ScrollView(.horizontal) {
-            VStack(spacing: 0) {
-                row(table.header, widths, header: true)
-                    .background(style.code)
-                ForEach(table.rows.indices, id: \.self) { index in
-                    style.line.frame(height: 1)
-                    row(table.rows[index], widths, header: false)
-                        .background(style.canvas)
-                }
+        let grid = NativeMarkdownTable(table: table, widths: widths, style: style).equatable()
+            .frame(width: total)
+        Group {
+            if total > viewport + 0.5 {
+                ScrollView(.horizontal) { grid }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                grid
             }
-            .frame(width: widths.reduce(0, +))
         }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if width == nil {
-                GeometryReader { proxy in
-                    Color.clear.onChange(of: proxy.size.width, initial: true) { _, measured in available = measured }
-                }
-            }
+        .onGeometryChange(for: CGFloat.self) { width ?? $0.size.width } action: { measured in
+            if width == nil { available = measured }
         }
         .clipShape(border)
         .overlay(border.strokeBorder(style.line).allowsHitTesting(false))
-        .textSelection(.enabled)
-    }
-
-    private func row(_ cells: [String], _ widths: [CGFloat], header: Bool) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(widths.indices, id: \.self) { i in
-                let alignment = table.alignments[i]
-                let text = cells.indices.contains(i) ? cells[i] : ""
-                inlineText(text.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression),style)
-                    .font(style.font(style.tableSize, weight: header ? .semibold : .regular))
-                    .foregroundStyle(header ? style.strong : style.ink)
-                    .lineSpacing(3)
-                    .multilineTextAlignment(alignment == .right ? .trailing : alignment == .center ? .center : .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(width: widths[i], alignment: alignment == .right ? .trailing : alignment == .center ? .center : .leading)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .overlay(alignment: .leading) {
-                        if i > 0 { style.line.frame(width: 1) }
-                    }
-                    .accessibilityLabel(header ? text : table.header[i])
-                    .accessibilityValue(header ? "" : text)
-                    .accessibilityAddTraits(header ? .isHeader : [])
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
