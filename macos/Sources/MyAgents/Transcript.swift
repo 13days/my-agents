@@ -491,14 +491,7 @@ struct MessageView: View {
             } else { hovering = over }
         }
         .onDisappear { hoverTask?.cancel() }
-        .sheet(item:$preview) { image in
-            VStack {
-                if let picture = NSImage(data: image.data) {
-                    Image(nsImage: picture).resizable().scaledToFit().frame(maxWidth:820,maxHeight:580)
-                }
-                Button("关闭") { preview = nil }.keyboardShortcut(.cancelAction)
-            }.padding()
-        }
+        .sheet(item:$preview) { PicturePreview(image:$0) }
     }
 
     func fetch() {
@@ -509,6 +502,37 @@ struct MessageView: View {
             if source !== chat && !source.error.isEmpty { chat.error = source.error }
             fetching = false
         }
+    }
+}
+
+struct PicturePreview: View {
+    let image: Picture
+    @State private var original = false
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(spacing:12) {
+            if let picture = NSImage(data:image.data) {
+                Group {
+                    if original {
+                        ScrollView([.horizontal,.vertical]) { Image(nsImage:picture).fixedSize() }
+                    } else {
+                        Image(nsImage:picture).resizable().scaledToFit()
+                    }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                HStack {
+                    Button(original ? "适应窗口" : "原始大小") { original.toggle() }
+                    Button("复制图片") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.writeObjects([picture])
+                    }
+                    Spacer()
+                    Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+            } else {
+                Text("无法显示这张图片")
+                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }.padding().frame(width:740,height:500)
     }
 }
 

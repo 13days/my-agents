@@ -176,6 +176,16 @@ import SwiftUI
         precondition(chat.draft == "保留草稿 text" && chat.pictures.count == 1)
         // Multiple representations of one image and a second clipboard item.
         let png = chat.pictures[0].data
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".png")
+        defer { try? FileManager.default.removeItem(at:file) }
+        try! png.write(to:file)
+        precondition(ws.dropFiles([file,URL(fileURLWithPath:"/tmp/a b.txt")],into:chat))
+        for _ in 0..<50 where chat.importingPictures { settle(0.02) }
+        precondition(chat.draft.contains("@\"/tmp/a b.txt\"") && chat.pictures.count == 2 && !chat.sending)
+        precondition(!ws.dropFiles([URL(string:"https://example.org/image.png")!],into:chat))
+        chat.pictures.removeLast()
+        chat.draft = "保留草稿 text"
+        settle(0.1)
         let first = NSPasteboardItem(), second = NSPasteboardItem()
         first.setData(png, forType:.png)
         first.setData(image.tiffRepresentation!,forType:.tiff)

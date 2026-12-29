@@ -9,9 +9,24 @@ struct ComposerEditor: NSViewRepresentable {
     let editable: Bool
     let pasteImages: ([ImageInput]) -> Void
     let handleKey: (KeyEquivalent, NSEvent.ModifierFlags) -> Bool
+    let dropFiles: ([URL]) -> Bool
 
     final class Editor: NSTextView {
         var owner: ComposerEditor?
+
+        override func draggingEntered(_ sender:NSDraggingInfo) -> NSDragOperation {
+            if isEditable, sender.draggingPasteboard.availableType(from:[.fileURL]) != nil { return .copy }
+            return super.draggingEntered(sender)
+        }
+
+        override func performDragOperation(_ sender:NSDraggingInfo) -> Bool {
+            let board = sender.draggingPasteboard
+            if isEditable, board.availableType(from:[.fileURL]) != nil {
+                let urls = board.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL] ?? []
+                return owner?.dropFiles(urls) ?? false
+            }
+            return super.performDragOperation(sender)
+        }
 
         override func didChangeText() {
             super.didChangeText()
@@ -78,6 +93,7 @@ struct ComposerEditor: NSViewRepresentable {
         field.drawsBackground = false
         field.isRichText = false
         field.importsGraphics = false
+        field.registerForDraggedTypes([.fileURL])
         field.allowsUndo = true
         field.isAutomaticQuoteSubstitutionEnabled = false
         field.isAutomaticDashSubstitutionEnabled = false

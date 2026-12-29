@@ -68,6 +68,8 @@ struct Composer: View {
     @Environment(\.chatStyle) private var style
 
     @State private var permissionInfo = false
+    @State private var preview: Picture?
+    @State private var receivingFiles = false
     @State private var dismissed = ""
     @State private var cursor = 0
     private var beside: Bool { chat.sideDraft != nil }
@@ -143,20 +145,24 @@ struct Composer: View {
             }
             .padding(6)
             .background(style.composer, in: RoundedRectangle(cornerRadius:12))
-            .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(focused ? style.accent.opacity(0.42) : style.outline))
+            .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(receivingFiles ? style.accent : focused ? style.accent.opacity(0.42) : style.outline))
+            .dropDestination(for:URL.self) { urls,_ in store.dropFiles(urls,into:chat) }
+                isTargeted: { receivingFiles = $0 }
             .overlay(alignment:.topLeading) {
                 if !choices.isEmpty { suggestions.alignmentGuide(.top) { $0[.bottom]+5 } }
             }
             if !chat.isNew { workspaceInfo }
         }
         .onAppear { focused = store.activeChat === chat }
+        .sheet(item:$preview) { PicturePreview(image:$0) }
         .onChange(of:chat.focusInput) { focused = true }
         .onChange(of:focused) { if focused { store.sideFocused = store.side === chat } }
     }
 
     private var editor: some View {
         ComposerEditor(text:field, focused:$focused, style:style, editable:chat.pendingFork == nil,
-                       pasteImages:{ store.importPictures($0,into:chat) }, handleKey:handleKey)
+                       pasteImages:{ store.importPictures($0,into:chat) }, handleKey:handleKey,
+                       dropFiles:{ store.dropFiles($0,into:chat) })
             .accessibilityLabel(beside ? "旁支问题" : "消息输入框")
             .frame(minHeight:chat.isNew ? 62 : 48,alignment:.topLeading)
             .overlay(alignment:.topLeading) {
@@ -354,8 +360,10 @@ struct Composer: View {
             HStack {
                 ForEach(chat.draftPictures) { image in
                     if let thumb = image.thumbnail {
-                        Image(decorative:thumb,scale:2).resizable().aspectRatio(contentMode: .fill)
-                            .frame(width: 58, height: 48).clipShape(RoundedRectangle(cornerRadius: 7))
+                        Button { preview = image } label: {
+                            Image(decorative:thumb,scale:2).resizable().aspectRatio(contentMode: .fill)
+                                .frame(width: 58, height: 48).clipShape(RoundedRectangle(cornerRadius: 7))
+                        }.buttonStyle(.plain).accessibilityLabel("预览待发送图片")
                             .overlay(alignment: .topTrailing) {
                                 Button { chat.draftPictures.removeAll { $0.id == image.id } } label: {
                                     Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)

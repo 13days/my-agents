@@ -9,6 +9,11 @@ enum ImageInput: Sendable {
     private static let formats = [UTType.png, .jpeg, .gif, .webP, .heic, .tiff]
     private static let types = formats.map { NSPasteboard.PasteboardType($0.identifier) }
 
+    static func supportedFile(_ url:URL) -> Bool {
+        guard url.isFileURL, !url.hasDirectoryPath, let type = UTType(filenameExtension:url.pathExtension) else { return false }
+        return formats.contains(type)
+    }
+
     @MainActor static func canPaste(from board: NSPasteboard) -> Bool {
         board.availableType(from: types + [.fileURL]) != nil
     }
@@ -19,7 +24,7 @@ enum ImageInput: Sendable {
         var result: [ImageInput] = []
         for item in board.pasteboardItems ?? [] {
             if let name = item.string(forType:.fileURL), let url = URL(string:name), url.isFileURL,
-               let type = UTType(filenameExtension:url.pathExtension), formats.contains(type) {
+               supportedFile(url) {
                 result.append(.file(url))
             } else if let type = item.availableType(from:types), let data = item.data(forType:type) {
                 result.append(.bytes(data))
@@ -161,6 +166,26 @@ private actor PictureLoader {
 }
 
 extension Workspace {
+    func dropFiles(_ urls:[URL], into chat:ThreadState) -> Bool {
+        guard isOpen(chat), !urls.isEmpty, chat.pendingFork == nil, !chat.importingPictures,
+              urls.allSatisfy({ $0.isFileURL && $0.host?.isEmpty != false && !$0.path.contains(where:\.isNewline) }) else { return false }
+        let pictures = urls.filter(ImageInput.supportedFile)
+        let references = urls.filter { !ImageInput.supportedFile($0) }
+        if !references.isEmpty && chat.row.machine != "local" {
+            chat.error = "远程会话无法读取本机路径，请拖入图片或引用远程路径"
+            return false
+        }
+        if !references.isEmpty {
+            let paths = references.map { "@\"" + $0.path.replacingOccurrences(of:"\"",with:"\\\"") + "\"" }.joined(separator:" ")
+            let draft = chat.sideDraft?.text ?? chat.draft
+            let updated = draft + (draft.isEmpty ? "" : " ") + paths + " "
+            if chat.sideDraft != nil { chat.sideDraft?.text = updated } else { chat.draft = updated }
+        }
+        importPictures(pictures.map(ImageInput.file),into:chat)
+        focus(chat)
+        return true
+    }
+
     func importPictures(_ inputs:[ImageInput], into chat:ThreadState) {
         guard !inputs.isEmpty, chat.pendingFork == nil else { return }
         guard !chat.importingPictures else { chat.error = "正在处理上一批图片，请稍后再粘贴"; return }
