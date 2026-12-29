@@ -67,6 +67,8 @@ struct WindowHeader: View {
                     rowActions(chat.row, store, edit)
                     Button("查找本次对话中的提问") { chat.findSignal.toggle() }
                     Button("搜索提问和回复…") { chat.searchingMessages = true }
+                    Button(chat.exporting ? "正在导出…" : "导出对话为 Markdown…") { store.exportMarkdown(chat) }
+                        .disabled(chat.active || chat.exporting)
                     Divider()
                 }
                 Button("在浏览器中打开") {

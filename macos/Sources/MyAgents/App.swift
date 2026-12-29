@@ -32,6 +32,9 @@ struct MyAgentsApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 Button("新建会话") { store.compose() }.keyboardShortcut("n")
+                Button("导出对话为 Markdown…") { store.exportMarkdown(store.activeChat) }
+                    .keyboardShortcut("s",modifiers:[.command,.shift])
+                    .disabled(store.activeChat.isNew || store.activeChat.active || store.activeChat.exporting)
                 Button("选择项目…") { store.compose(); store.directoryPicker(store.selected) }.keyboardShortcut("o")
                 Divider()
                 Button("上一个会话") { store.cycle(.previous) }

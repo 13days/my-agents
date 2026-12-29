@@ -32,6 +32,12 @@ import Foundation
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
+            let exported = try await workspace.panel.exportText(session:"export",engine:"claude",title:"示例")
+            assert(exported == "# 示例\n\n## 提问\n\n（1 张图片未导出）\n\nfirst\n\n## 回复\n\nresult\n")
+            do {
+                _ = try await workspace.panel.exportText(session:"changing",engine:"claude",title:"示例")
+                fatalError("Mixed revisions must not be saved")
+            } catch is PanelError {}
             var found: [Question] = []
             let newer = ChatMessage(user:false,text:"BUILD 成功")
             try await workspace.panel.findMessages(session:"find",recent:[newer],before:2,

@@ -286,6 +286,7 @@ final class ThreadState {
     var jumpToReply: String?
     var findSignal = false
     var searchingMessages = false
+    var exporting = false
     var focusInput = 0
     var importingPictures = false
     var pictures: [Picture] = []

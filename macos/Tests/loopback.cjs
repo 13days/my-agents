@@ -170,6 +170,18 @@ async function run() {
     }
     assert.equal(req.method,'GET');
     switch (url.pathname) {
+    case '/api/sessions/export/messages':
+    case '/api/sessions/changing/messages': {
+      const id=url.pathname.split('/')[3];
+      assert.equal(url.searchParams.get('view'),'chat');
+      if (url.searchParams.has('before')) {
+        assert.equal(url.searchParams.get('before'),'1');
+        return json({id,historyBefore:0,revision:id==='changing'?'new':'v',messages:[
+          {role:'user',text:'first',images:[{deferred:true}]}]});
+      }
+      return json({id,historyBefore:1,revision:'v',messages:[{role:'assistant',text:'work\n\nresult',
+        claudeMessages:[{start:0,toolsBefore:0},{start:6,toolsBefore:1}],tools:[{name:'Read',output:'hidden'}]}]});
+    }
     case '/api/sessions/find/messages':
       assert.equal(url.searchParams.get('view'),'chat');
       assert.equal(url.searchParams.get('before'),'2');
