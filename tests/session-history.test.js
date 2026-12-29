@@ -21,7 +21,7 @@ test('history pages preserve all long text, cover every message, and reuse uncha
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const { forEachLine } = require('../core/incremental-jsonl');
   const context = vm.createContext({ ChatTasks:require('../conversation-state').replyTasks, ...require('../core/claude-monitors'), ...require('../message-timing'), ...require('../core/tool-model'), ...require('../engines/claude/result'), ...require('../engines/claude/turn-usage'), forEachLine: (...args) => { reads++; return forEachLine(...args); }, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, path,
-    priceDate: require('../core/model-pricing').priceDate,
+    priceRevision: require('../core/model-pricing').priceRevision,
     readHistory: () => [], transcriptPathFor: () => file, transcriptHead: () => ({ cwd: dir }),
     transcriptUserText: text => text, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage, CLAUDE_DIR: dir,
   });

@@ -338,7 +338,9 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 
 DeepSeek V4.1 Flash 1214 的已知别名共用 [DeepSeek 官方 API 价格](https://api-docs.deepseek.com/quick_start/pricing/)，按请求时间选择高峰或非高峰费率。网页在同一档位合并展示单价相同的记录，`reports work` 仍按原模型名和档位返回明细，便于追溯。
 
-带 `-eval-tag` 后缀的模型按去掉后缀后的原模型公开标准价估算。只在计价时匹配，消息与工作报告保留原始名称。手动覆盖仍需使用完整记录名。公开价来源与范围见[计价记录](fixes/data/2026-12-24-work-report-pricing.md)。
+私有计价规则只在使用它们的电脑上配置。在面板数据目录下创建 `panel-pricing-aliases.json`，按需填写后缀和模型别名，保存后重启服务。例如 `{"suffixes":["-example"],"aliases":{"demo-model":"deepseek-flash"}}`。设置了 `MY_AGENTS_HOME` 时以该目录为准。配置文件不加入 Git，也不随集群配置同步。公开价目表仍随代码发布。
+
+匹配公开价时仅移除一次最长的匹配后缀，再查一次本机模型别名，不区分大小写。未知模型仍然不估价。配置缺失或无效时只使用内置规则。消息和工作报告保留记录名，手动价按完整记录名优先匹配。该设置不改变代理选择或发送给模型的请求。公开价来源见[计价记录](fixes/data/2026-12-24-work-report-pricing.md)。
 
 `reports work` 的 `priceDate` 是本地价目表日期。费用按当前价目表估算历史请求，非历史账单。顶层 `breakdown` 覆盖当前筛选的全部条目，`items[].breakdown` 给出每条会话的模型与档位明细。`model` 为记录名，`rate.model` 为匹配到的模型，`rate.band` 区分标准、快速、长上下文、峰谷和手动覆盖。单价按每百万 Token 的美元金额计算。`input`、`cached`、`output`、`write5m`、`write1h` 互不重叠，输出含推理。无单价时 `rate` 和 `costUsd` 为 null。手动价仅适用对应记录名，覆盖其全部档位，写入按输入价计算。恢复默认会删除该项覆盖。Codex 分叉只统计本会话的请求，原生线程累计值可能包含父会话用量。
 

@@ -14,9 +14,9 @@ spec.loader.exec_module(module)
 
 class StatuslineTest(unittest.TestCase):
     def test_last_request_and_client_are_distinct(self):
-        value = module.render_my_agents({'request': {'proxyName': 'Ferry', 'accountName': 'Ferry', 'model': 'ferry-gpt', 'state': 'success'}}, 'claude-opus-5-5')
+        value = module.render_my_agents({'request': {'proxyName': 'Example Gateway', 'accountName': 'Example Gateway', 'model': 'sample-gpt', 'state': 'success'}}, 'claude-opus-5-5')
         self.assertIn('最近请求', value)
-        self.assertIn('Ferry / ferry-gpt', value)
+        self.assertIn('Example Gateway / sample-gpt', value)
         self.assertIn('客户端：claude-opus-5-5', value)
 
     def test_codex_account_is_explicit(self):
@@ -25,7 +25,7 @@ class StatuslineTest(unittest.TestCase):
         self.assertIn('处理中', value)
 
     def test_no_request_is_configuration_not_observation(self):
-        value = module.render_my_agents({'target': {'accountName': 'Ferry', 'model': 'configured'}}, 'opus')
+        value = module.render_my_agents({'target': {'accountName': 'Example Gateway', 'model': 'configured'}}, 'opus')
         self.assertIn('配置，待捕获', value)
         self.assertNotIn('最近请求', value)
 
@@ -37,7 +37,7 @@ class StatuslineTest(unittest.TestCase):
         self.assertNotIn('\x1b', value)
 
     def test_missing_session_never_uses_another_request(self):
-        response = io.BytesIO(json.dumps({'modelMeaning': 'sent-to-upstream', 'sessionId': '', 'request': {'proxyName': 'other-window', 'model': 'private', 'state': 'success'}, 'target': {'accountName': 'Ferry'}}).encode())
+        response = io.BytesIO(json.dumps({'modelMeaning': 'sent-to-upstream', 'sessionId': '', 'request': {'proxyName': 'other-window', 'model': 'private', 'state': 'success'}, 'target': {'accountName': 'Example Gateway'}}).encode())
         opener = type('Opener', (), {'open': lambda *_args, **_kwargs: response})()
         output = io.StringIO()
         with patch.object(module, 'my_agents_panel', return_value='http://127.0.0.1:4321'), patch.object(module.sys, 'stdin', io.StringIO('{"model":{"id":"opus"}}')), patch.object(module.urllib.request, 'build_opener', return_value=opener), patch.dict(module.os.environ, {'CLAUDE_CONFIG_DIR': '/nonexistent', 'ANTHROPIC_BASE_URL': 'http://127.0.0.1:4322'}), contextlib.redirect_stdout(output):
@@ -47,7 +47,7 @@ class StatuslineTest(unittest.TestCase):
 
     def test_other_endpoints_show_only_the_client(self):
         self.assertIsNone(module.my_agents_panel('https://api.anthropic.com'))
-        self.assertIsNone(module.my_agents_panel('http://127.0.0.1:8790'))
+        self.assertIsNone(module.my_agents_panel('http://127.0.0.1:8080'))
 
 
 unittest.main()

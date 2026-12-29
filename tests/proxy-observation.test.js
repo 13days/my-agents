@@ -10,8 +10,8 @@ const SID = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
 function rec(overrides = {}) {
   return { id: 1, ts: new Date().toISOString(), path: '/v1/messages', purpose: 'model_request', sessionId: SID,
-    requestOrder: 1, status: 200, upstreamId: 'ferry-id', upstreamName: 'Ferry', model: 'ferry-model',
-    routing: { actualModel: 'ferry-model', requestedModel: 'claude-opus', attempt: 1 }, ...overrides };
+    requestOrder: 1, status: 200, upstreamId: 'sample-id', upstreamName: 'Example Gateway', model: 'sample-model',
+    routing: { actualModel: 'sample-model', requestedModel: 'claude-opus', attempt: 1 }, ...overrides };
 }
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'route-observation-'));
@@ -23,10 +23,10 @@ function fixture(t) {
 
 test('status isolates sessions and only exposes safe route fields', t => {
   const { store, observer } = fixture(t);
-  store.append(rec({ requestBody: JSON.stringify({ model: 'ferry-model', messages: [], token: 'private' }), responseBody: 'sensitive' }));
+  store.append(rec({ requestBody: JSON.stringify({ model: 'sample-model', messages: [], token: 'private' }), responseBody: 'sensitive' }));
   const value = observer.status(SID);
-  assert.equal(value.request.model, 'ferry-model');
-  assert.equal(value.request.accountName, 'Ferry');
+  assert.equal(value.request.model, 'sample-model');
+  assert.equal(value.request.accountName, 'Example Gateway');
   assert.equal(value.request.state, 'success');
   assert.equal(observer.status(OTHER).request, null);
   assert.equal(observer.status('').request, null);
@@ -57,8 +57,8 @@ test('bridge child records join only the matching parent attempt and survive rel
   assert.equal(value.proxyName, 'Codex bridge'); assert.equal(value.accountName, 'Codex system'); assert.equal(value.model, 'gpt-test');
   store.load(); value = observer.status(SID).request;
   assert.equal(value.accountName, 'Codex system');
-  store.append(rec({ id: 21, requestOrder: 2, upstreamName: 'Ferry' }));
-  assert.equal(observer.status(SID).request.accountName, 'Ferry');
+  store.append(rec({ id: 21, requestOrder: 2, upstreamName: 'Example Gateway' }));
+  assert.equal(observer.status(SID).request.accountName, 'Example Gateway');
   store.clear(); assert.equal(store.latestProxyRoute(SID), null);
 });
 test('outer bridge failure stays a failure even if the inner request returned 200', t => {

@@ -1,3 +1,4 @@
+require('./fixtures/local-pricing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -521,10 +522,10 @@ test('Claude usage combines raw deltas and snapshots without charging repeated b
   assert.deepEqual(done(),{model:'unpriced',reported:true});
 });
 
-test('Claude footer prices eval-tag input, cache and output once without renaming the response',()=>{
+test('Claude footer prices aliased input, cache and output once without renaming the response',()=>{
   const h=streamHarness();
   h.session.submit('test',{prompt:'one'});
-  const model='gemini-4-neon-eval-tag';
+  const model='gemini-4-neon-example-lab';
   const message={id:'r',model,usage:{input_tokens:120,cache_read_input_tokens:1500,output_tokens:8}};
   h.partial({type:'message_start',message});
   h.send({type:'assistant',message:{...message,content:[{type:'text',text:'answer'}]}});

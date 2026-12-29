@@ -333,7 +333,10 @@ test('account cards offer a visible model action for every Claude proxy and reus
   assert.doesNotMatch(render('claude','subscription'), /data-engine-action="models"/);
   assert.match(pool, /if\(action==='models'\)return accountPoolEditors\.claude\(account,\{models:true\}\)/);
   assert.match(pool, /if\(action==='edit'\)\{if\(engine==='claude'\)return accountPoolEditors\.claude\(account\)/);
-  assert.doesNotMatch(pickerSource, /Ferry|claude-gpt-6-1-sol-max/);
+  assert.doesNotMatch(pickerSource, /https?:\/\/127\.0\.0\.1|sample-long/);
+  const example = html.slice(html.indexOf('const envExample ='), html.indexOf('dialog.innerHTML',html.indexOf('const envExample =')));
+  assert.match(example, /ANTHROPIC_AUTH_TOKEN: 'your-token'/);
+  assert.match(example, /ANTHROPIC_BASE_URL: 'https:\/\/your-gateway\.example\.com'/);
   assert.match(html, /accountPoolEditors\.claude = openForm/);
   assert.match(html, /id="route-default-model" aria-describedby="route-model-hint route-model-rules"/);
   assert.match(html, /更具体的精确 \/ 家族规则优先/);

@@ -296,9 +296,9 @@ test('setup without an API account leaves settings untouched, import deduplicate
 });
 
 test('env parser supports full settings, env fragments and bare env with empty API key', () => {
-  const env = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8790', ANTHROPIC_AUTH_TOKEN: 'ferry', ANTHROPIC_API_KEY: '', CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1', CLAUDE_CODE_AUTO_MODE_SERVER: '0' };
+  const env = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8080', ANTHROPIC_AUTH_TOKEN: 'example-test-token', ANTHROPIC_API_KEY: '', CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1', CLAUDE_CODE_AUTO_MODE_SERVER: '0' };
   for (const raw of [JSON.stringify({ env, permissions: {} }), '"env":' + JSON.stringify(env) + ',', JSON.stringify(env)]) {
-    const parsed = parseEnvInput(raw); assert.deepEqual(parsed.env, env); assert.equal(parsed.token, 'ferry'); assert.equal(parsed.authType, 'bearer');
+    const parsed = parseEnvInput(raw); assert.deepEqual(parsed.env, env); assert.equal(parsed.token, 'example-test-token'); assert.equal(parsed.authType, 'bearer');
   }
   assert.throws(() => parseEnvInput('{broken secret-token'), error => !error.message.includes('secret-token'));
   assert.throws(() => parseEnvInput({ ANTHROPIC_AUTH_TOKEN: 'key', BAD: {} }));
@@ -307,14 +307,14 @@ test('full env persists securely, applies on selection and restores prior values
   const f = await fixture(t, [reply, reply]);
   const initial = { env: { EXISTING: 'preserve', CLAUDE_CODE_AUTO_MODE_SERVER: 'original' }, permissions: { allow: ['Read'] } };
   const file = path.join(f.dir, 'settings.json'); fs.writeFileSync(file, JSON.stringify(initial));
-  const extra = { ANTHROPIC_BASE_URL: f.accounts[0].url, ANTHROPIC_AUTH_TOKEN: 'ferry', ANTHROPIC_API_KEY: '', CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1', CLAUDE_CODE_AUTO_MODE_SERVER: '0', CUSTOM_SECRET: 'hidden-custom-secret' };
-  f.router.save({ mode: 'manual', selected: 'a0', accounts: [{ id: 'a0', name: 'Ferry', env: extra }, f.accounts[1]] });
+  const extra = { ANTHROPIC_BASE_URL: f.accounts[0].url, ANTHROPIC_AUTH_TOKEN: 'example-test-token', ANTHROPIC_API_KEY: '', CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1', CLAUDE_CODE_AUTO_MODE_SERVER: '0', CUSTOM_SECRET: 'hidden-custom-secret' };
+  f.router.save({ mode: 'manual', selected: 'a0', accounts: [{ id: 'a0', name: 'Example Gateway', env: extra }, f.accounts[1]] });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.dir, 'panel-proxy.json'))).accounts[0].env, extra);
   f.router.setup(); let settings = JSON.parse(fs.readFileSync(file));
   assert.equal(settings.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY, '1'); assert.equal(settings.env.CLAUDE_CODE_AUTO_MODE_SERVER, '0');
   assert.equal(settings.env.EXISTING, 'preserve'); assert.equal(settings.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:4322');
   assert.equal(settings.env.CUSTOM_SECRET, 'hidden-custom-secret');
-  const publicStatus = f.router.status(); assert.ok(!JSON.stringify(publicStatus).includes('hidden-custom-secret')); assert.ok(!JSON.stringify(publicStatus).includes('ferry'));
+  const publicStatus = f.router.status(); assert.ok(!JSON.stringify(publicStatus).includes('hidden-custom-secret')); assert.ok(!JSON.stringify(publicStatus).includes('example-test-token'));
   assert.deepEqual(publicStatus.accounts[0].clientEnvKeys, ['CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'CLAUDE_CODE_AUTO_MODE_SERVER', 'CUSTOM_SECRET']);
   const switched = f.router.save({ ...publicStatus, selected: 'a1' }); assert.equal(switched.restartRequired, true);
   settings = JSON.parse(fs.readFileSync(file)); assert.equal(settings.env.CLAUDE_CODE_AUTO_MODE_SERVER, 'original'); assert.equal(settings.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY, undefined); assert.equal(settings.env.CUSTOM_SECRET, undefined);
@@ -530,14 +530,14 @@ test('route observations use the mapped model and strip untrusted correlation he
     assert.equal(req.headers['x-my-agents-route-observation'], undefined);
     res.end(JSON.stringify({ model: JSON.parse(raw).model }));
   }], { observeRoute: rec => observed.push(rec) });
-  f.accounts[0].modelMap = { '*': 'ferry-model' };
+  f.accounts[0].modelMap = { '*': 'sample-model' };
   f.router.save({ mode: 'manual', selected: 'a0', accounts: f.accounts });
   const sid = '11111111-1111-4111-8111-111111111111';
   const response = await f.send({ model: 'claude-opus', messages: [], metadata: { user_id: 'user_session_' + sid } }, { headers: { 'x-my-agents-route-observation': 'forged' } });
   await response.text();
-  assert.equal(observed[0].model, 'ferry-model');
+  assert.equal(observed[0].model, 'sample-model');
   assert.equal(observed[0].observation.sessionId, sid);
-  assert.equal(f.router.configuredTarget(sid, 'claude-opus').model, 'ferry-model');
+  assert.equal(f.router.configuredTarget(sid, 'claude-opus').model, 'sample-model');
 });
 test('model discovery distinguishes an empty catalog from an unreachable provider', async t => {
   const f = await fixture(t, [(req, res) => res.end('{"data":[]}'), (req, res) => { res.writeHead(503); res.end('{}'); }]);

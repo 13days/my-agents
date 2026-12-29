@@ -1,3 +1,4 @@
+require('./fixtures/local-pricing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildWorkReport } = require('../core/work-report');
@@ -33,11 +34,11 @@ test('work estimates use the published rate of the recorded model, with distinct
   assert.equal(estimate(opus,{input:100,cached:200,output:50,write5m:40,write1h:10}),
     (100*4+200*.2+50*20+40*5+10*8)/1e6);
   assert.equal(estimate(publicRate('group/auto-gemini-4-neon'),{input:200,cached:100,output:10}),(600+15+150)/1e6);
-  assert.equal(publicRate('claude-gpt-6-1-sol-max[1m]',{input:272001}).inputUsd,4);
+  assert.equal(publicRate('sample-long[1m]',{input:272001}).inputUsd,4);
   assert.equal(publicRate('gpt-6.3-astra',{input:272000,tier:'priority'}).outputUsd,80);
   assert.equal(publicRate('gpt-6.3-astra',{input:272001,tier:'priority'}).cachedUsd,1.6);
   assert.equal(publicRate('gpt-6.3-astra',{input:272001,tier:'priority'}).outputUsd,120);
-  const flash=iso=>publicRate('claude-deepseek-v4-1-flash-max[1m]',{at:Date.parse(iso)});
+  const flash=iso=>publicRate('sample-fast[1m]',{at:Date.parse(iso)});
   assert.equal(flash('2026-12-24T01:00:00Z').inputUsd,.3);
   assert.equal(flash('2026-12-24T04:00:00Z').outputUsd,.6);
   assert.equal(flash('2026-12-26T06:00:00Z').cachedUsd,.003);
@@ -48,7 +49,35 @@ test('work estimates use the published rate of the recorded model, with distinct
   assert.equal(estimate(null,{input:1,cached:0,output:0}),null);
 });
 
-test('eval-tag is a pricing-only suffix for known base models, aliases and tiers',()=>{
+test('pricing suffixes stay local and invalid files never print private values',t=>{
+  const fs=require('node:fs'), path=require('node:path'), os=require('node:os');
+  const {spawnSync}=require('node:child_process');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pricing-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'panel-pricing-aliases.json');
+  function check(){
+    const run=spawnSync(process.execPath,['-e',
+      "const p=require('./core/model-pricing');console.log(JSON.stringify([p.publicRate('gemini-4-neon-sample'),p.publicRate('gemini-4-neon'),p.priceRevision]))"],
+      {cwd:path.join(__dirname,'..'),env:{...process.env,MY_AGENTS_HOME:dir},encoding:'utf8'});
+    assert.equal(run.status,0);
+    assert.doesNotMatch(run.stdout+run.stderr,/sample/i);
+    return JSON.parse(run.stdout);
+  }
+  const missing=check();
+  assert.equal(missing[0],null);
+  assert.equal(missing[1].inputUsd,3);
+  fs.writeFileSync(file,JSON.stringify({suffixes:['-SAMPLE']}));
+  const local=check();
+  assert.deepEqual(local[0],missing[1]);
+  assert.notEqual(local[2],missing[2]);
+  for (const invalid of ['{"sample":',JSON.stringify({suffixes:['-sample','.*']}),
+    JSON.stringify({suffixes:['-sample'],aliases:{'sample-private':42}})]) {
+    fs.writeFileSync(file,invalid);
+    assert.deepEqual(check(),missing);
+  }
+});
+
+test('a locally configured suffix affects only pricing for known base models, aliases and tiers',()=>{
   const {publicRate,estimate}=require('../core/model-pricing');
   const at=Date.parse('2026-12-29T02:00:00Z');
   for (const [name,input,cached,output] of [
@@ -58,25 +87,26 @@ test('eval-tag is a pricing-only suffix for known base models, aliases and tiers
     ['kimi-k3.1-pro',2,.20,10], ['hy4',.834,.042,2.501], ['qwen4-max',1.50,.075,4.50],
     ['gpt-6-2-sol',2,.10,10], ['deepseek-v4.1-flash-1214',.30,.006,1.20],
   ]) {
-    const rate=publicRate(name+'-eval-tag',{at});
+    const rate=publicRate(name+'-example-lab',{at});
     assert.ok(rate,name);
     assert.deepEqual(rate,publicRate(name,{at}));
     assert.deepEqual([rate.inputUsd,rate.cachedUsd,rate.outputUsd],[input,cached,output],name);
   }
-  const kimi=publicRate('kimi-k3.1-pro-eval-tag');
+  const kimi=publicRate('kimi-k3.1-pro-example-lab');
   assert.equal(estimate(kimi,{input:0,cached:0,output:0,write5m:1e6,write1h:1e6}),6);
+  assert.deepEqual(publicRate('SAMPLE-FAST-example-lab[1m]',{at}),publicRate('deepseek-flash',{at}));
   const long={input:272001,tier:'priority'};
-  assert.deepEqual(publicRate('group/auto-GPT-6-2-SOL-EVAL-TAG[1m]',long),publicRate('gpt-6.2-sol',long));
-  assert.deepEqual(publicRate('claude-opus-4-6-20261201-eval-tag'),publicRate('claude-opus-4-6'));
-  for (const unknown of ['unlisted-eval-tag','gemini-4-neon-eval-tag-extra','private/gemini-4-neon-eval-tag',
-    'gemini-4-neon-eval-tag-eval-tag','gemini-4-neon-tag']) assert.equal(publicRate(unknown),null);
-  assert.equal(publicRate('deepseek-v4.1-flash-1214-eval-tag'),null);
-  assert.equal(publicRate('gemini-4-neon-eval-tag',{tier:'unknown'}),null);
+  assert.deepEqual(publicRate('group/auto-GPT-6-2-SOL-EXAMPLE-LAB[1m]',long),publicRate('gpt-6.2-sol',long));
+  assert.deepEqual(publicRate('claude-opus-4-6-20261201-example-lab'),publicRate('claude-opus-4-6'));
+  for (const unknown of ['unlisted-example-lab','gemini-4-neon-example-lab-extra','private/gemini-4-neon-example-lab',
+    'gemini-4-neon-example-lab-example-lab','gemini-4-neon-tag']) assert.equal(publicRate(unknown),null);
+  assert.equal(publicRate('deepseek-v4.1-flash-1214-example-lab'),null);
+  assert.equal(publicRate('gemini-4-neon-example-lab',{tier:'unknown'}),null);
 });
 
-test('work reports keep the recorded name and prefer its manual rate over an eval-tag alias',()=>{
+test('work reports keep the recorded name and prefer its manual rate over a local model alias',()=>{
   const {addUsage}=require('../core/work-report');
-  const name='gemini-4-neon-eval-tag';
+  const name='gemini-4-neon-example-lab';
   const report=rates=>buildWorkReport([{id:'a',last:Date.now()}],{days:0},(_,__,add)=>{
     addUsage(add,rates,'2026-01-01',name,{input:1e6,cached:1e6,output:1e6});
   });
@@ -91,7 +121,7 @@ test('DeepSeek V4.1 Flash 1214 names use the same official rates across clients 
   const {publicRate}=require('../core/model-pricing');
   const models=['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp',
     'deepseek-v4-1-flash-1214','deepseek-v4-1-flash-261214','DeepSeek-V4.1-Flash-261214',
-    'deepseek-v4.1-flash-1214-eval-tag','group/auto-deepseek-v4.1-flash-1214','claude-deepseek-v4-1-flash-max[1m]'];
+    'deepseek-v4.1-flash-1214-example-lab','group/auto-deepseek-v4.1-flash-1214','sample-fast[1m]'];
   for(const model of models) {
     for(const [time,peak] of [['00:59',false],['01:00',true],['04:00',false],['06:00',true],['10:00',false]]) {
       const at='2026-12-29T'+time+':00Z';
@@ -156,7 +186,7 @@ test('work report shows price bands and per-session totals, custom rates and unk
         if (r.id==='two') return addUsage(add,rates,day,'unknown-model',{input:300,cached:600,output:0});
         if (flash) {
           const usage={input:1e6,cached:1e6,output:1e6};
-          for (const alias of ['deepseek-v4-1-flash-261214','deepseek-v4.1-flash-1214-eval-tag']) {
+          for (const alias of ['deepseek-v4-1-flash-261214','deepseek-v4.1-flash-1214-example-lab']) {
             addUsage(add,rates,day,alias,usage,{at:'2026-12-29T02:00:00Z'});
           }
           addUsage(add,rates,day,'deepseek-v4-1-flash-261214',usage,{at:'2026-12-29T05:00:00Z'});
@@ -201,7 +231,7 @@ test('work report shows price bands and per-session totals, custom rates and unk
     const peak=sections.filter({hasText:'$3.01'});
     assert.match(await peak.innerText(),/2,000,000/);
     assert.match(await peak.innerText(),/deepseek-v4-1-flash-261214/);
-    assert.match(await peak.innerText(),/deepseek-v4\.1-flash-1214-eval-tag/);
+    assert.match(await peak.innerText(),/deepseek-v4\.1-flash-1214-example-lab/);
     assert.match(await sections.last().innerText(),/0\.753/);
   }
   assert.match(await page.locator('.work-prices summary small').getAttribute('title'),/所选的电脑/);

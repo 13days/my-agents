@@ -1,7 +1,40 @@
 // Local reference prices, USD per 1M tokens. No account lookup or network access.
 // Refresh from https://developers.openai.com/api/docs/pricing and the individual
 // model pages. The first three columns are uncached input, read, and output.
+const fs = require('node:fs');
+const path = require('node:path');
+const { resolveDataDir } = require('./data-dir');
 const priceDate = '2026-12-29';
+
+// Read once per process, including the history worker. A missing or malformed
+// local file must never cause a previously unknown model to inherit a rate.
+function localPricing() {
+  const claudeDir = (process.argv[2] === 'node' && process.env.CLAUDE_CONFIG_DIR) || process.env.CLAUDE_DIR;
+  const file = path.join(resolveDataDir({claudeDir}).dir, 'panel-pricing-aliases.json');
+  try {
+    const stat = fs.statSync(file);
+    const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Invalid pricing config');
+    const {suffixes=[], aliases={}} = config;
+    if (!Array.isArray(suffixes) || !suffixes.every(s => typeof s === 'string' && /^[-_.][a-z0-9][a-z0-9._-]*$/i.test(s))) {
+      throw new Error('Invalid pricing suffixes');
+    }
+    if (!aliases || typeof aliases !== 'object' || Array.isArray(aliases)) throw new Error('Invalid pricing aliases');
+    const names = new Map();
+    for (const [name, model] of Object.entries(aliases)) {
+      if (![name,model].every(s => typeof s === 'string' && s.trim() && !/[\x00-\x1f]/.test(s))) {
+        throw new Error('Invalid pricing alias');
+      }
+      names.set(name.trim().toLowerCase(), model.trim().toLowerCase());
+    }
+    return {suffixes:suffixes.map(s=>s.toLowerCase()).sort((a,b)=>b.length-a.length), names, revision:stat.mtimeMs};
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn('无法读取本地计价别名，已使用内置规则。');
+    return {suffixes:[], names:new Map(), revision:0};
+  }
+}
+const local = localPricing();
+const priceRevision = priceDate + ':' + local.revision;
 const openai = new Map([
   ['gpt-6.3-astra', [8, .40, 40]],
   ['gpt-6.2-astra', [8, .40, 40]],
@@ -49,7 +82,6 @@ const standard = new Map([
 ]);
 // Keep the recorded name for user overrides. Only resolve known aliases.
 const aliases = new Map([
-  ['claude-deepseek-v4-1-flash-max','deepseek-flash'],
   ['deepseek-v4-flash','deepseek-flash'],
   ['deepseek-v4-flash-vision-exp','deepseek-flash'],
   ['deepseek-v4.1-flash','deepseek-flash'],
@@ -58,13 +90,14 @@ const aliases = new Map([
   ['deepseek-v4-1-flash','deepseek-flash'],
   ['deepseek-v4-1-flash-1214','deepseek-flash'],
   ['deepseek-v4-1-flash-261214','deepseek-flash'],
-  ['claude-gpt-6-1-sol-max','gpt-6.1-sol'],
   ['gpt-6-2-sol','gpt-6.2-sol'],
 ]);
 function resolveModel(name) {
-  const id=String(name || '').trim().toLowerCase().replace(/^group\/auto-/,'').replace(/\[1m\]$/,'')
-    .replace(/-eval-tag$/,'')
-    .replace(/-(?:20\d{2}-\d{2}-\d{2}|20\d{6})$/,'');
+  let id=String(name || '').trim().toLowerCase().replace(/^group\/auto-/,'').replace(/\[1m\]$/,'');
+  const suffix=local.suffixes.find(s=>id.endsWith(s));
+  if (suffix) id=id.slice(0,-suffix.length);
+  id=id.replace(/-(?:20\d{2}-\d{2}-\d{2}|20\d{6})$/,'');
+  id=local.names.get(id) || id;
   return aliases.get(id) || id;
 }
 
@@ -129,4 +162,4 @@ function estimate(rate,usage) {
   const cost=estimateMicros(rate,usage);
   return cost===null ? null : cost/1e6;
 }
-module.exports={priceDate,publicRate,estimate,estimateMicros};
+module.exports={priceDate,priceRevision,publicRate,estimate,estimateMicros};

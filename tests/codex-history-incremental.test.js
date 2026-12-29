@@ -1,3 +1,4 @@
+require('./fixtures/local-pricing.cjs');
 const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { createCodexSessions } = require('../engines/codex/sessions');
@@ -192,11 +193,11 @@ test('Codex meters each request once, prices long context per request and isolat
   assert.deepEqual(sessions.messages(id,{before:2}).messages,first);
 });
 
-test('Codex eval-tag history, live usage and context all use the request time for peak pricing', t=>{
+test('Codex locally aliased history, live usage and context all use the request time for peak pricing', t=>{
   const {file,id,sessions}=fixture(t);
   fs.writeFileSync(file,'');
   const watch=require('../engines/codex/rollout').observeTurn(id,()=>file,()=>{});
-  const model='deepseek-v4.1-flash-1214-eval-tag';
+  const model='deepseek-v4.1-flash-1214-example-lab';
   const charge=(timestamp,n)=>{
     const usage={input_tokens:100*n,cached_input_tokens:40*n,output_tokens:10*n};
     return JSON.stringify({timestamp,type:'token_usage_record',payload:{turn_id:'a',model,

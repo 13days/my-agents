@@ -52,7 +52,7 @@ const { monitorState, monitorAtTime, consumeMonitorRow } = require('./core/claud
 const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
 const { noResponseMarker, claudeTextBoundary } = require('./engines/claude/result');
 const { createClaudeTurnUsage } = require('./engines/claude/turn-usage');
-const { priceDate } = require('./core/model-pricing');
+const { priceRevision } = require('./core/model-pricing');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
 const { chooseFolder } = require('./folder-picker');
@@ -975,8 +975,8 @@ function sessionMessages(id, options = {}) {
 function sessionHistoryPage(id, options = {}) {
   const fp = transcriptPathFor(id) || codexSessions.pathFor(id);
   const stat = fp && fs.statSync(fp, {throwIfNoEntry:false});
-  // Estimates are derived from the current price table, even for unchanged files.
-  const revision = stat ? `${stat.mtimeMs}:${stat.size}:${priceDate}` : '';
+  // A local pricing rule can change estimates even for unchanged transcripts.
+  const revision = stat ? `${stat.mtimeMs}:${stat.size}:${priceRevision}` : '';
   if (options.before === undefined && revision && options.since === revision) return {unchanged:true, revision};
   const result = sessionMessages(id, options);
   // Preserve offsets and interrupted-input IDs without copying attachment bytes,
