@@ -34,3 +34,32 @@ test('foreground and matching tags rank first without discarding older semantic 
   assert.equal(result.length,500);assert.equal(result[0].id,'example-1');assert.equal(result[1].id,'example-0');
   const op=match('POST','superagent/route');assert.equal(allowed(op,'owner'),true);assert.equal(allowed(op,'read'),false);
 });
+
+test('a slow model does not gate lexical, related and recent destinations',()=>{
+  const {createIndex}=require('../panel/superagent-search');
+  const index=createIndex([
+    {id:'seed',title:'构建并发调优',tags:['编译工具链'],last:1},
+    {id:'related',title:'工具进程限额',tags:['编译工具链'],last:2},
+    {id:'recent',title:'周报',last:9},
+  ]);
+  assert.equal(index.search('')[0].id,'recent');
+  const hits=index.search('构建并发调优');
+  assert.equal(hits[0].id,'seed');
+  assert.equal(hits.find(h=>h.id==='related').source,'related');
+  assert.equal(index.search('完全陌生的事')[0].source,'recent');
+  assert.equal(index.search('完全陌生的事')[0].confident,false);
+});
+
+test('a web shortlist bounds the model payload and retains the foreground conversation',async()=>{
+  const rows=Array.from({length:400},(_,i)=>({id:'example-'+i,title:'Example '+i,last:i+1}));
+  let context;
+  const route=createSuperagent({url:'https://example.invalid',token:'fixture',defaultModel:()=> 'test-model',
+    fetchImpl:async(_url, options)=>{
+      context=JSON.parse(JSON.parse(options.body).input[0].content[0].text);
+      return new Response('data: '+JSON.stringify({type:'response.output_text.delta',delta:'{"action":"ask"}'})+'\n');
+    }},async()=>rows,()=>[]);
+  await route({prompt:'follow up',shortlist:['example-0','unknown-session'],foreground:'example-1'});
+  assert.equal(context.candidates.length,24);
+  assert.equal(context.candidates[context.foreground].title,'Example 1');
+  assert.ok(context.candidates.some(item=>item.title==='Example 0'));
+});

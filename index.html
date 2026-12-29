@@ -166,6 +166,7 @@ applyFontScale(savedFontScale);
   </div>
   <section id="superagent-dock" hidden aria-label="Superagent">
     <div class="sa-route"><strong>✦ Superagent</strong><button type="button" class="btn" data-sa-pick></button><button type="button" class="btn" data-sa-new></button><button type="button" class="btn" data-sa-close>×</button></div>
+    <div class="sa-candidates"><div data-sa-local></div><div data-sa-model></div></div>
     <div data-sa-status role="status"></div>
     <div class="sa-compose"><textarea rows="2" maxlength="8000" data-sa-input></textarea><button type="button" class="btn primary" data-sa-send>↑</button></div>
   </section>
@@ -324,6 +325,7 @@ function renderUserGuide() {
 <script src="/panel/reply-notifications.js"></script>
 <script src="/panel/session-tags.js"></script>
 <script src="/panel/conversation-search.js"></script>
+<script src="/panel/superagent-search.js"></script>
 <script src="/panel/superagent.js"></script>
 <script src="/panel/collaboration.js"></script>
 <script src="/panel-wallpaper.js"></script>
@@ -1347,6 +1349,7 @@ function syncChatTimeline() {
     ChatTimeline.sync($('#chat-messages'), chatView, state.items, rt, appendChatMessage, captureChatPosition, restoreChatPosition);
 }
 function renderList({ revealCurrent = false } = {}) {
+  if (state.type==='sessions' && document.querySelector('#superagent-dock')?.hidden===false) superagent.refresh();
   syncChatTimeline();
   if (splitFrame) return;
   const kw = state.keyword.toLowerCase();
@@ -1796,7 +1799,23 @@ const conversationSearch = createConversationSearch({
     if (hit) await openSearchHit(hit); else await openItem(id);
   },
 });
+let routeItems, routeListRevision, routeTags;
+const routeIndex=SuperagentSearch.createLiveSearch(()=>superagent.refresh());
+function localRouteIndex() {
+  const revision=sessionListRevision, tags=sessionTagView.available();
+  if (routeItems!==state.items || routeListRevision!==revision || routeTags!==tags) {
+    const groups=ConversationState.sessionGroups(state.items.filter(row=>row.key && !row.sourceUnavailable));
+    routeIndex.update(groups.map(row=>({
+      id:row.key,title:row.name || row.key,project:(row.repository||row.cwd||'').split('/').pop(),
+      latest:row.description?.split(' · ').slice(3).join(' '),tags:sessionTagView.forItem(row).map(tag=>tag.name),
+      last:Number(row.last)||Date.parse(row.last)||0,
+    })));
+    routeItems=state.items;routeListRevision=revision;routeTags=tags;
+  }
+  return routeIndex;
+}
 const superagent = createSuperagentDock({
+  search:(text,id)=>localRouteIndex().search(text,id), foreground:()=>chatView.sessionId||'',
   rt, api, finder: conversationSearch,
   current: () => ({id:chatView.sessionId || '', context:(chatView.messages || []).filter(m=>['assistant','user'].includes(m.role) && m.text).slice(-5).map(m=>({role:m.role,text:ConversationState.visiblePromptText(m.text).slice(-500)}))}),
   title: id => listedConversation(id)?.name || id,
@@ -4814,7 +4833,7 @@ async function refreshSessionList() {
     if (state.type !== 'sessions' || epoch !== sessionListEpoch || document.querySelector('.session-menu[open], .session-dialog[open], .library-folder-menu:popover-open')) return;
     if (revisionAtStart !== sessionListRevision || pendingMarks.size || draggingSession) return;
     retainStartingChats(items);
-    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.titleUpdatedAt, item.machineId, item.engine, item.cwd, item.repository, item.gitBranch, item.pinnedAt, item.favoriteAt, item.running, item.stopTarget, item.upstreamWait, item.previousSessionId, item.last]));
+    const signature = rows => JSON.stringify(rows.map(item => [item.key, item.name, item.description, item.titleSource, item.titleUpdatedAt, item.machineId, item.engine, item.cwd, item.repository, item.gitBranch, item.pinnedAt, item.favoriteAt, item.running, item.sourceUnavailable, item.stopTarget, item.upstreamWait, item.previousSessionId, item.last]));
     const favoritesChanged = sessionLibrary.sync(sessionFavorites);
     const tagsChanged = sessionTagView.sync(sessionTags);
     if (tagsChanged) conversationSearch.refreshTags();
