@@ -2,6 +2,12 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-29 · Mac 1.5 运行中的聊天
+
+对照 Orca 1.4.324 的[计时](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/conversation/turns/NativeChatWorkingStatus.tsx)、[工具摘要](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/native-chat/tools/native-chat-tool-run-header.ts)和[新消息位置](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/viewport/new-rows/native-chat-new-rows-marker.ts)。[聊天区](../macos/Sources/MyAgents/ReplyViews.swift)从本轮问题开始，按顺序展示用时、工具组和助手原话。运行中的末组按首次出现顺序汇总类别，保留失败数与最新操作，窄窗把说明移到下一行。只有命令时最多多留两条不同的操作说明。正常完成后收起过程，保留答复和底栏。
+
+切回正在工作的会话或应用时，蓝色分隔线标记离开后新增或继续增长的首行。开始回复后移除。运行环跟随内容，停止按钮固定在输入框内，有可发送的补充消息时同时提供发送和停止。深色模式默认等宽正文在 14 点及以上减轻字重。验证见[运行时消息记录](fixes/ui/2026-12-28-macos-turn-layout.md)。
+
 ## 2026-12-29 · Mac 1.4.1 会话快捷键
 
 [文件菜单](../macos/Sources/MyAgents/App.swift)提供上一个会话 `⌘⇧[`、下一个会话 `⌘⇧]` 和新建会话 `⌘N`。切换沿用侧栏的排序、分组和筛选，从焦点所在会话开始，越过首尾时循环。侧栏自动滚动到选中项，隐藏侧栏时仍可使用。未改变输入框中的普通方向键、Tab 补全、发送或换行。验证见[会话导航记录](fixes/ui/2026-12-29-macos-native-composer.md)。

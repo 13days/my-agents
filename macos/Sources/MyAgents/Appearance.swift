@@ -41,7 +41,12 @@ struct ChatStyle: Equatable {
     var accentInk: Color { color(0x142236, 0xFFFFFF) }
     var good: Color { color(0x80DCA5, 0x137555) }
     var danger: Color { color(0xFF8588, 0xB8293B) }
-    var prose: Font { font(size) }
+    // SF Mono's Chinese fallback looks heavier on a dark canvas. Preserve
+    // regular weight for small sizes and the system-font preference.
+    func messageFont(_ points: CGFloat) -> Font {
+        font(points, weight: dark && mono && points >= 14 ? .light : .regular)
+    }
+    var prose: Font { messageFont(size) }
     var lineSpacing: CGFloat { (size * 0.31).rounded() }
     var tableSize: CGFloat { (size * 13 / 14).rounded() }
     func font(_ points: CGFloat, weight: Font.Weight = .regular) -> Font {

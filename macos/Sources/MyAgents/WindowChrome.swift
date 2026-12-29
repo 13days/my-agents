@@ -252,9 +252,10 @@ struct LibraryRow: View {
 struct RunningRing: View {
     @Environment(\.chatStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var tint: Color? = nil
 
     var body: some View {
-        RingLayer(color: NSColor(style.accent), animate: !reduceMotion)
+        RingLayer(color: NSColor(tint ?? style.accent), animate: !reduceMotion)
             .frame(width:14,height:14)
             .accessibilityElement().accessibilityLabel("运行中").help("运行中")
     }

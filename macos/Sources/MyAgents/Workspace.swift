@@ -207,12 +207,14 @@ final class Workspace {
     }
 
     private func release(_ old: ThreadState) {
+        old.leaveTurn()
         // Retain in-flight state and per-session drafts, not a copy of every transcript.
         if !old.isNew, !old.sending, !old.awaitingReceipt {
+            let keepPosition = old.leftAt != nil || old.newStep != nil
             old.requestGeneration += 1
             old.loading = false
             old.history = []
-            if !old.importingPictures && old.draft.isEmpty && old.pictures.isEmpty && old.error.isEmpty && old.account == nil &&
+            if !keepPosition && !old.importingPictures && old.draft.isEmpty && old.pictures.isEmpty && old.error.isEmpty && old.account == nil &&
                 old.model.isEmpty && old.effort.isEmpty && old.reply == nil && old.sideDraft == nil && old.pendingFork == nil {
                 chats.removeValue(forKey: old.row.id)
             }
@@ -249,7 +251,9 @@ final class Workspace {
         if selected.row.id == row.id { focus(selected); return }
         let thread = chats[row.id] ?? ThreadState(row)
         present(thread)
-        if !thread.sending {
+        if thread.sending {
+            thread.resumeTurn()
+        } else {
             Task {
                 guard self.isOpen(thread) else { return }
                 await self.load(thread)
@@ -296,8 +300,12 @@ final class Workspace {
         else if !thread.revision.isEmpty && !thread.history.isEmpty { query["since"] = thread.revision }
         do {
             let id = thread.row.id
-            guard let page = try await panel.chatPage(session:id, query:query),
-                  !Task.isCancelled, generation == thread.requestGeneration, thread.row.id == id else { return }
+            let result = try await panel.chatPage(session:id, query:query)
+            guard !Task.isCancelled, generation == thread.requestGeneration, thread.row.id == id else { return }
+            defer {
+                if !earlier, NSApp?.isActive == true, isOpen(thread) { thread.resumeTurn() }
+            }
+            guard let page = result else { return }
             let start = page.start
             let messages = page.messages
             if earlier {

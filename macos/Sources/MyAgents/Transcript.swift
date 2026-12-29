@@ -60,6 +60,19 @@ struct Transcript: View {
                 chat.refreshGate = scroll
                 scroll.scrollTo("last",anchor:.bottom)
             }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+                chat.leaveTurn()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                guard chat.leftAt != nil else { return }
+                if chat.sending || chat.isNew { chat.resumeTurn() }
+                else {
+                    Task {
+                        guard store.isOpen(chat) else { return }
+                        await store.load(chat)
+                    }
+                }
+            }
             .onChange(of: chat.history.last?.id) { old, _ in
                 if chat.sending && !chat.finished { latest(scroll) }
                 else if old == nil && reading == nil { scroll.scrollTo("last",anchor:.bottom) }
@@ -269,7 +282,9 @@ struct MessageView: View {
         VStack(alignment: item.user ? .trailing : .leading, spacing: item.user ? 2 : 8) {
             if !item.user {
                 TurnProcess(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch, disclosure: viewport.disclosure(for: item.id),
-                            promptTime: live ? chat.history.last(where: { $0.user })?.timestamp : nil)
+                            promptTime: live ? chat.history.last(where: { $0.user })?.timestamp : nil,
+                            newStep: latest && historySource === chat ? chat.newStep : nil,
+                            progress: live ? chat.progressText : "", width: contentWidth)
             }
             if item.hasDeferredImage {
                 Button(fetching ? "正在读取…" : "显示图片", systemImage: "photo", action: fetch).disabled(fetching)

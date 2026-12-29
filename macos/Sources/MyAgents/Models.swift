@@ -101,15 +101,14 @@ struct Invocation: Identifiable {
         if let url = URL(string: args.string("url")), ["https","http"].contains(url.scheme?.lowercased() ?? "") {
             website = url.host ?? ""
         }
-        switch operation {
-        case "bash", "shell", "exec", "exec_command", "command_execution", "local_shell_call":
+        switch ToolKind(name) {
+        case .shell:
             // Codex's custom exec input can be JavaScript. Never reinterpret
             // the provider's script, strip its wrapper or run it locally.
             script = args.string("command").or(args.string("cmd")).or(args.string("input")).or(data.string("input"))
             label = description
-        case "read", "edit", "write", "multiedit": label = description.or(args.string("file_path"))
-        case "skill": label = args.string("skill")
-        default: label = description
+        case .read, .edit, .list: label = description.or(path)
+        default: label = operation == "skill" ? args.string("skill") : description
         }
     }
 
@@ -147,7 +146,6 @@ struct ChatMessage: Identifiable {
         return date + " " + clock
     }
     var startedAt: Date?
-    var activity = ""
     var tools: [Invocation] = []
     var images: [Picture] = []
     var model = ""
@@ -180,11 +178,12 @@ struct ChatMessage: Identifiable {
         if data.string("role") == "assistant" { assistantIndex = index }
         let progress = data.object("claudeActivity")
         startedAt = Self.date(progress.string("startedAt"))
-        activity = progress.string("phase")
         tools = data.list("tools").map(Invocation.init)
         interrupted = data.flag("interrupted")
         durationMs = data.integer("durationMs")
-        let markers = data.list("codexMessages") + data.list("claudeMessages")
+        var markers = data.list("codexMessages")
+        if markers.isEmpty { markers = data.list("workMessages") }
+        if markers.isEmpty { markers = data.list("claudeMessages") }
         starts = markers.map {
             MessageStart(offset: $0.fields["start"] as? Int ?? -1,
                          toolsBefore: $0.fields["toolsBefore"] as? Int ?? -1, phase: $0.string("phase"))
@@ -248,7 +247,7 @@ struct ChatMessage: Identifiable {
 @Observable @MainActor
 final class ThreadState {
     var row: SessionRow
-    var draft = ""
+    var draft = "" { didSet { if draft != oldValue { dismissNew() } } }
     var reply: ReplyQuote?
     var pendingFork: Int?
     var sideDraft: SideDraft?
@@ -291,13 +290,30 @@ final class ThreadState {
     var active: Bool { sending || row.running }
     var progressText: String {
         if !stage.isEmpty { return stage }
-        guard active, let message = history.last, !message.user else { return "" }
-        if message.activity == "tools" || message.tools.contains(where: { $0.state == "running" }) ||
-            (message.activity == "waiting" && message.tools.contains(where: { $0.state == "interrupted" })) {
-            return "正在执行工具"
+        if permission != nil { return "等待批准" }
+        return active ? "处理中…" : ""
+    }
+
+    @ObservationIgnored private(set) var leftAt: ReplyTurn.ReadEdge?
+    private var marker: (id: String, step: Int)?
+    var newStep: Int? { marker?.id == history.last?.id ? marker?.step : nil }
+
+    func leaveTurn() {
+        guard active, leftAt == nil, newStep == nil, let last = history.last, !last.user else { return }
+        leftAt = ReplyTurn.ReadEdge(last, engine: row.engine)
+    }
+
+    func resumeTurn() {
+        guard let edge = leftAt, let last = history.last else { return }
+        leftAt = nil
+        if !last.user, let index = edge.firstNewStep(last, engine:row.engine) {
+            marker = (last.id, index)
         }
-        if message.activity == "thinking" || message.activity == "waiting" { return "等待模型回复" }
-        return ""
+    }
+
+    func dismissNew() {
+        leftAt = nil
+        if marker != nil { marker = nil }
     }
 
     var stop: StopTarget? {
@@ -330,6 +346,7 @@ final class ThreadState {
     }
 
     func begin(_ id: String) {
+        dismissNew()
         revision = ""
         requestGeneration += 1
         loading = false

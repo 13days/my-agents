@@ -14,6 +14,8 @@ import Foundation
         testAssistantTurns()
         testStreamingParts()
         testLiveCommandSequence()
+        testWorkingTranscript()
+        testReturnToLiveTurn()
         testCompactRuns()
         testAppearance()
         testChatColumn()
@@ -22,7 +24,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("20 client checks passed")
+        print("22 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             let entries = try await workspace.panel.questions(session: "outline")
@@ -424,6 +426,68 @@ import Foundation
             assert(final.answer == "完成。" && final.steps == [.tools(0..<13), .note("继续核对。"), .tools(13..<14)])
         }
     }
+    @MainActor static func testWorkingTranscript() {
+        let chat = ThreadState(SessionRow(Record(["engine":"claude","running":true])))
+        var calls: [[String:Any]] = [["id":"skill","name":"Skill","state":"done"]]
+        for i in 1...8 {
+            calls.append(["id":"c\(i)","name":i <= 2 ? "Read":"Bash","state":i == 3 ? "error":"done",
+                          "input":["description":"检查目标 \(i)", "command":"hidden"]])
+        }
+        let item = ChatMessage(Record(["role":"assistant","text":"我先检查。","tools":calls,
+                                       "claudeMessages":[["start":0,"toolsBefore":1]],
+                                       "claudeActivity":["phase":"waiting"]]),index:1)
+        chat.history = [ChatMessage(user:true,text:"开始"),item]
+        assert(item.presentation(engine:"claude",live:true).steps == [.tools(0..<1),.note("我先检查。"),.tools(1..<9)])
+        let batch = ToolRunLabel(item.tools[1...],live:true)
+        assert(batch.text == "正在读取 2 个文件 和 正在运行 6 条命令", "Mixed tool groups should match the live transcript")
+        assert(batch.symbol == "wrench" && batch.failures == 1 && batch.preview == "检查目标 8" && !batch.succeeded)
+        let previous = ToolRunLabel(item.tools[..<1],live:false)
+        assert(previous.text == "已使用 1 个工具" && previous.succeeded)
+        assert(chat.progressText == "处理中…")
+        let generic = ChatMessage(Record(["role":"assistant","text":"说明\n\n结果","tools":calls,
+                                          "workMessages":[["start":0,"toolsBefore":0],["start":4,"toolsBefore":9]]]),index:1)
+        assert(generic.presentation(engine:"other",live:true).steps == [.note("说明"),.tools(0..<9),.note("结果")])
+        let cmds = ToolRunLabel(item.tools[3...],live:true)
+        assert(cmds.recentCommands.map(\.label) == ["检查目标 6","检查目标 7"])
+        assert(batch.recentCommands.isEmpty && previous.recentCommands.isEmpty)
+        var chunk = ChatMessage(user:false,text:"")
+        chunk.appendText(Record(["text":"准备"]))
+        chunk.appendText(Record(["text":"\n\n完成","workMessageStart":true]))
+        assert(chunk.presentation(engine:"other",live:true).steps == [.note("准备"),.note("完成")])
+    }
+    @MainActor static func testReturnToLiveTurn() {
+        let chat = ThreadState(SessionRow(Record(["engine":"claude","running":true])))
+        chat.history = [ChatMessage(user:true,text:"开始"),ChatMessage(user:false,text:"")]
+        func push(_ name:String, _ fields:[String:Any]) {
+            _ = chat.consume(Event(name:name,data:Record(fields),cursor:""))
+        }
+        push("tool",["id":"a","name":"Skill"])
+        chat.leaveTurn()
+        push("tool_result",["id":"a"])
+        chat.resumeTurn()
+        assert(chat.newStep == nil, "A receipt alone adds no message")
+        chat.leaveTurn()
+        push("text",["text":"准备"])
+        push("tool",["id":"b","name":"Read"])
+        chat.resumeTurn()
+        assert(chat.newStep == 1)
+        push("tool",["id":"c","name":"Bash"])
+        assert(chat.newStep == 1)
+        chat.draft = "回复"
+        assert(chat.newStep == nil)
+        chat.leaveTurn()
+        push("tool",["id":"d","name":"Bash"])
+        chat.resumeTurn()
+        assert(chat.newStep == 2, "A growing run keeps the divider above its header")
+        chat.dismissNew()
+        push("text",["text":"下一步"])
+        chat.leaveTurn()
+        push("text",["text":"检查"])
+        chat.resumeTurn()
+        assert(chat.newStep == 3)
+        chat.begin("next")
+        assert(chat.newStep == nil)
+    }
     static func testCompactRuns() {
         func call(_ name: String, _ state: String = "done") -> Invocation {
             Invocation(Record(["name":name,"state":state,"input":[
@@ -436,11 +500,11 @@ import Foundation
         let live = ToolRunLabel(web.prefix(3),live:true)
         assert(live.text == "正在进行 3 次网页搜索" && live.preview == "WebFetch example.org" && !live.succeeded)
         let mixed = ToolRunLabel([call("mcp__a"),call("mcp__b"),call("WebSearch")][...],live:false)
-        assert(mixed.text == "已调用 2 次集成 · 已搜索网页 1 次")
+        assert(mixed.text == "已调用 2 次集成 和 已搜索网页 1 次")
         let command = ToolRunLabel([call("Bash")][...],live:false)
         assert(command.text == "检查分支" && command.preview.isEmpty)
         let working = ToolRunLabel([call("Bash"),call("Bash","running")][...],live:true)
-        assert(working.preview == "检查分支" && working.text == "正在执行 2 条命令")
+        assert(working.preview == "检查分支" && working.text == "正在运行 2 条命令")
         let failed = ToolRunLabel([call("Read","error"),call("Read","interrupted")][...],live:false)
         assert(!failed.succeeded && failed.failures == 1 && failed.missing == 1)
         var item = ChatMessage(user:false,text:"")

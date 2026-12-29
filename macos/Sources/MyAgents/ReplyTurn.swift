@@ -10,6 +10,38 @@ struct ReplyTurn {
     enum Step: Equatable {
         case note(String)
         case tools(Range<Int>)
+
+        var length: Int {
+            switch self {
+            case .note(let text): return text.utf16.count
+            case .tools(let range): return range.count
+            }
+        }
+    }
+
+    // Remember just the visible edge. History polling replaces message objects
+    // and the same run may grow without adding a new row.
+    struct ReadEdge {
+        let id: String
+        let firstTool: String?
+        let count: Int
+        let length: Int
+
+        init(_ item: ChatMessage, engine: String) {
+            id = item.id
+            firstTool = item.tools.first?.id
+            let steps = item.presentation(engine:engine,live:true).steps
+            count = steps.count
+            length = steps.last?.length ?? 0
+        }
+
+        func firstNewStep(_ item: ChatMessage, engine: String) -> Int? {
+            guard item.id == id || (firstTool != nil && item.tools.first?.id == firstTool) else { return nil }
+            let steps = item.presentation(engine:engine,live:true).steps
+            guard steps.count >= count else { return nil }
+            if count > 0 && steps[count - 1].length > length { return count - 1 }
+            return steps.count > count ? count : nil
+        }
     }
 
     var steps: [Step] = []
@@ -83,7 +115,8 @@ extension ChatMessage {
         if data.flag("claudeMessageStart"), !text.isEmpty, !delta.hasPrefix("\n\n") {
             delta = "\n\n" + delta
         }
-        if starts.isEmpty || data.flag("claudeMessageStart") || !phase.isEmpty || starts.last?.toolsBefore != tools.count {
+        if starts.isEmpty || data.flag("claudeMessageStart") || data.flag("workMessageStart") ||
+            !phase.isEmpty || starts.last?.toolsBefore != tools.count {
             let prefix = !text.isEmpty && delta.hasPrefix("\n\n") ? 2 : 0
             starts.append(MessageStart(offset: text.utf16.count + prefix, toolsBefore: tools.count, phase: phase))
         }
@@ -142,40 +175,44 @@ extension ChatMessage {
 enum ToolKind: String {
     case shell = "terminal"
     case web = "globe"
-    case integration = "puzzlepiece.extension"
-    case read = "doc.text"
+    case integration = "powerplug"
+    case read = "eye"
     case edit = "pencil"
     case search = "magnifyingglass"
+    case list = "folder"
     case task = "person.2"
-    case skill = "sparkles"
-    case other = "wrench.and.screwdriver"
+    case plan = "checklist"
+    case other = "wrench"
 
     init(_ name: String) {
         let key = name.lowercased()
         if key.hasPrefix("mcp__") { self = .integration; return }
         switch key.split(separator: ".").last {
-        case "bash", "exec", "shell", "exec_command", "command_execution", "local_shell_call": self = .shell
-        case "webfetch", "websearch", "web_search", "web_fetch": self = .web
-        case "read", "read_file": self = .read
-        case "edit", "write", "multiedit", "file_change", "apply_patch": self = .edit
-        case "grep", "glob", "search", "list_files": self = .search
-        case "task", "agent", "collab_tool_call": self = .task
-        case "skill": self = .skill
+        case "bash", "exec", "shell", "exec_command", "command_execution", "local_shell_call",
+             "local_shell", "run_command", "run_shell_command": self = .shell
+        case "webfetch", "websearch", "web_search", "web_fetch", "search_web", "read_url_content": self = .web
+        case "read", "read_file", "view_file": self = .read
+        case "edit", "write", "multiedit", "file_change", "apply_patch", "diff": self = .edit
+        case "grep", "glob", "search", "grep_search", "find_by_name": self = .search
+        case "list", "list_dir", "list_files": self = .list
+        case "task", "agent", "collab_tool_call", "subagent", "invoke_subagent": self = .task
+        case "todowrite", "update_plan", "update_steps": self = .plan
         default: self = .other
         }
     }
 
     func clause(_ count: Int, live: Bool) -> String {
         switch self {
-        case .shell: return live ? "正在执行 \(count) 条命令" : "已执行 \(count) 条命令"
+        case .shell: return live ? "正在运行 \(count) 条命令" : "已运行 \(count) 条命令"
         case .web: return live ? "正在进行 \(count) 次网页搜索" : "已搜索网页 \(count) 次"
         case .integration: return (live ? "正在调用 " : "已调用 ") + "\(count) 次集成"
         case .read: return (live ? "正在读取 " : "已读取 ") + "\(count) 个文件"
         case .edit: return (live ? "正在编辑 " : "已编辑 ") + "\(count) 个文件"
         case .search: return (live ? "正在搜索 " : "已搜索 ") + "\(count) 次"
+        case .list: return (live ? "正在列出 " : "已列出 ") + "\(count) 个目录"
         case .task: return (live ? "正在运行 " : "已运行 ") + "\(count) 个子任务"
-        case .skill: return (live ? "正在调用 " : "已调用 ") + "\(count) 次技能"
-        case .other: return (live ? "正在调用 " : "已调用 ") + "\(count) 次工具"
+        case .plan: return (live ? "正在更新计划" : "已更新计划") + (count == 1 ? "" : " \(count) 次")
+        case .other: return (live ? "正在使用 " : "已使用 ") + "\(count) 个工具"
         }
     }
 }
@@ -189,6 +226,7 @@ struct ToolRunLabel {
     let failures: Int
     let missing: Int
     let live: Bool
+    private(set) var recentCommands: [Invocation] = []
     var succeeded: Bool { !live && failures == 0 && missing == 0 }
 
     init(_ tools: ArraySlice<Invocation>, live: Bool) {
@@ -209,15 +247,28 @@ struct ToolRunLabel {
         if lone && !description.isEmpty {
             text = description
         } else {
-            text = order.map { $0.clause(counts[$0] ?? 0, live: live) }.joined(separator: " · ")
+            let clauses = order.map { $0.clause(counts[$0] ?? 0, live: live) }
+            if clauses.count > 1, let last = clauses.last {
+                text = clauses.dropLast().joined(separator: "、") + " 和 " + last
+            } else { text = clauses.first ?? "" }
         }
         guard live, let latest else { preview = ""; return }
         // Never promote raw commands, query strings or tool results into the compact row.
         switch ToolKind(latest.name) {
         case .web: preview = [latest.name, latest.website].filter { !$0.isEmpty }.joined(separator: " ")
-        case .shell: preview = description.or(latest.name)
-        case .read, .edit: preview = description.lastFolder.or(latest.name)
-        default: preview = latest.name
+        case .shell:
+            preview = description.or(latest.name)
+            if kind == .shell {
+                // A long run without prose otherwise loses every earlier description.
+                // Never substitute the shell input or a result for a missing title.
+                for call in tools.dropLast().reversed() where !call.label.isEmpty && call.label != latest.label {
+                    guard !recentCommands.contains(where: { $0.label == call.label }) else { continue }
+                    recentCommands.insert(call, at: 0)
+                    if recentCommands.count == 2 { break }
+                }
+            }
+        case .read, .edit, .list: preview = latest.path.lastFolder.or(description.lastFolder).or(latest.name)
+        default: preview = description.or(latest.name)
         }
     }
 }

@@ -85,18 +85,9 @@ struct Composer: View {
 
     var body: some View {
         VStack(alignment:.leading,spacing:4) {
-            if chat.active || chat.pendingFork != nil {
-                HStack(spacing:8) {
-                    RunningRing()
-                    Text(chat.pendingFork != nil ? "正在创建分支…" : chat.progressText)
-                        .font(.system(size:13)).foregroundStyle(style.ink)
-                    Spacer()
-                    if let target = chat.stop {
-                        Button { stop(target) } label: {
-                            Label("停止", systemImage:"stop.fill").foregroundStyle(style.danger)
-                        }.buttonStyle(QuietButton())
-                    }
-                }.padding(.horizontal,5).padding(.bottom,4)
+            if chat.pendingFork != nil || (chat.active && chat.history.last?.user != false) {
+                ProcessingLine(text: chat.pendingFork != nil ? "正在创建分支…" : chat.progressText)
+                    .padding(.horizontal,5).padding(.bottom,4)
             }
             VStack(alignment:.leading,spacing:2) {
                 if let draft = chat.sideDraft {
@@ -149,7 +140,7 @@ struct Composer: View {
             .frame(minHeight:chat.isNew ? 62 : 48,alignment:.topLeading)
             .overlay(alignment:.topLeading) {
                 if field.wrappedValue.isEmpty {
-                    Text(placeholder).font(style.prose).foregroundStyle(style.faint)
+                    Text(placeholder).font(style.font(style.size)).foregroundStyle(style.faint)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
@@ -306,13 +297,22 @@ struct Composer: View {
                 } label: { Image(systemName:"mic").font(.system(size:15)) }
                     .help("使用 macOS 听写").accessibilityLabel("听写")
             }
-            Button { store.submit(chat) } label: {
-                Image(systemName: !beside && chat.row.running && chat.row.engine == "codex" ? "text.badge.plus" : "arrow.up")
-                    .font(.system(size:15,weight:.semibold)).frame(width:32,height:32)
-                    .foregroundStyle(disabled ? style.faint : style.accentInk)
-                    .background(disabled ? style.outline : style.accent,in:Circle())
-            }.buttonStyle(.plain).disabled(disabled).help(beside ? "创建分支并发送" : "发送 ↩ · 换行 ⇧↩")
-                .accessibilityLabel(beside ? "创建分支并发送" : "发送")
+            if let target = chat.stop {
+                Button { stop(target) } label: {
+                    Image(systemName:"stop.fill").font(.system(size:13))
+                        .frame(width:32,height:32).foregroundStyle(style.danger)
+                        .background(style.danger.opacity(0.12),in:Circle())
+                }.buttonStyle(.plain).help("停止当前任务").accessibilityLabel("停止当前任务")
+            }
+            if chat.stop == nil || !disabled || beside {
+                Button { store.submit(chat) } label: {
+                    Image(systemName: !beside && chat.row.running && chat.row.engine == "codex" ? "text.badge.plus" : "arrow.up")
+                        .font(.system(size:15,weight:.semibold)).frame(width:32,height:32)
+                        .foregroundStyle(disabled ? style.faint : style.accentInk)
+                        .background(disabled ? style.outline : style.accent,in:Circle())
+                }.buttonStyle(.plain).disabled(disabled).help(beside ? "创建分支并发送" : "发送 ↩ · 换行 ⇧↩")
+                    .accessibilityLabel(beside ? "创建分支并发送" : "发送")
+            }
         }.buttonStyle(QuietButton())
     }
 

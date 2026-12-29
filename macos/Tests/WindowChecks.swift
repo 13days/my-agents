@@ -11,6 +11,7 @@ import SwiftUI
         checkImagePaste()
         checkRing(running: false)
         checkRing(running: true)
+        checkLiveProgress()
         checkWideViewport()
         checkScroll()
         checkExpansion()
@@ -147,6 +148,55 @@ import SwiftUI
                          "A busy row must use a continuous compositor animation")
             precondition(spin!.preferredFrameRateRange.maximum >= 60)
         } else { precondition(spin == nil) }
+    }
+
+    @MainActor static func checkLiveProgress() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let chat = ThreadState(SessionRow(Record(["key":"live","running":true])))
+        store.selected = chat
+        chat.sending = true
+        chat.history = [ChatMessage(user:true,text:"检查"),ChatMessage(user:false,text:"")]
+        func push(_ name:String, _ fields:[String:Any]) {
+            _ = chat.consume(Event(name:name,data:Record(fields),cursor:""))
+        }
+        push("tool",["id":"first","name":"Skill"])
+        push("tool_result",["id":"first"])
+        let column = ChatColumn(viewport:400,limit:960)
+        let view = VStack {
+            Transcript(store:store,chat:chat,column:column)
+            Composer(store:store,chat:chat,stop:{ _ in }).chatColumn(column)
+        }
+        let window = mount(view,width:400,height:650)
+        defer { window.orderOut(nil) }
+        func spins(_ layer:CALayer) -> Int {
+            (layer.animation(forKey:"spin") == nil ? 0 : 1) + (layer.sublayers ?? []).reduce(0) { $0 + spins($1) }
+        }
+        let center = NotificationCenter.default
+        center.post(name:NSApplication.willResignActiveNotification,object:NSApp)
+        push("text",["text":"开始检查"])
+        push("tool",["id":"read","name":"Read"])
+        push("tool",["id":"shell","name":"Bash","input":["description":"核对测试结果"]])
+        push("tool_result",["id":"shell","isError":true])
+        center.post(name:NSApplication.didBecomeActiveNotification,object:NSApp)
+        settle(0.3)
+        precondition(chat.newStep == 1)
+        let scroll = findTranscript(window.contentView!)!
+        let count = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 1
+        precondition(spins(scroll.documentView!.layer!) == count && spins(window.contentView!.layer!) == count,
+                     "Only the transcript should spin")
+        chat.draft = "继续"
+        push("text",["text":"检查完成。","claudeMessageStart":true])
+        push("done",["durationMs":5200])
+        chat.sending = false
+        chat.row.running = false
+        settle(0.3)
+        precondition(chat.newStep == nil && spins(window.contentView!.layer!) == 0)
+        print("Verified return marker, one inline activity ring and settlement in a narrow window")
+
+        func findTranscript(_ view:NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.bounds.height > 250 { return scroll }
+            return view.subviews.lazy.compactMap { findTranscript($0) }.first
+        }
     }
 
     @MainActor static func reader(_ view: NSView) -> NativeMarkdownTable.Reader? {
