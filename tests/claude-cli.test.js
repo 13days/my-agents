@@ -1,23 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { npmGlobalPrefix, globalCliCandidates } = require('../core/cli-installations');
-const { resolveClaude, supportsPromptSnapshot } = require('../engines/claude/cli');
+const { resolveClaude } = require('../engines/claude/cli');
 
-test('only request fresh system prompts from compatible Claude installations, including CLI overrides', async () => {
-  const unexpected = () => assert.fail('version was already known');
-  assert.equal(await supportsPromptSnapshot({version:'2.1.78'}, {}, unexpected), false);
-  assert.equal(await supportsPromptSnapshot({version:'2.1.257'}, {}, unexpected), true);
-  const env = { CLAUDE_CLI:'/example/claude' };
-  const info = resolveClaude({env});
-  const calls = [];
-  assert.equal(await supportsPromptSnapshot(info, env, async (file, args) => {
-    calls.push([file,args]);
-    return {stdout:'  --system-prompt-snapshot <on|off>   Record the prompt'};
-  }), true);
-  assert.deepEqual(calls, [[env.CLAUDE_CLI,['--help']]]);
-  assert.equal(await supportsPromptSnapshot(info, env, async () => ({stdout:'--system-prompt <text>'})), false);
-  assert.equal(await supportsPromptSnapshot(info, env, async () => { throw Error('unknown'); }), false);
-});
 test('npm installation directories are discovered instead of assuming a home, Homebrew or system prefix', () => {
   const calls = [];
   const prefix = npmGlobalPrefix({ env: { PATH: '/custom/node/bin' }, execute: (cmd, args) => { calls.push([cmd, args]); return '/arbitrary/npm/prefix\n'; } });
@@ -47,15 +32,17 @@ test('tool subprocesses inherit the selected Claude install without losing other
   assert.deepEqual(claudeEnvironment(env, { path: 'claude' }), env);
 });
 
-test('Claude progress is requested as public text before tool groups, independent of tool descriptions', () => {
+test('legacy Claude progress preferences do not change native prompt or snapshot arguments', () => {
   const {openClaudeSession} = require('../engines/claude/session');
   const stop = new Error('stop before launch');
-  const host = {spawn(_, args) {
-    const at = args.indexOf('--append-system-prompt');
-    assert.ok(at >= 0);
-    assert.match(args[at+1],/第一组工具.*正文/);
-    assert.match(args[at+1],/工具描述/);
-    throw stop;
-  }};
-  assert.throws(()=>openClaudeSession({host,sessionId:'example',progressUpdates:true}),stop);
+  for (const resume of [false, true]) {
+    const calls = [];
+    const host = {spawn(_, args) { calls.push(args); throw stop; }};
+    const options = {host, sessionId:'example', resume};
+    assert.throws(() => openClaudeSession(options), stop);
+    assert.throws(() => openClaudeSession({...options, progressUpdates:true, refreshSystemPrompt:true}), stop);
+    assert.deepEqual(calls[1], calls[0]);
+    assert.ok(!calls[0].includes('--system-prompt-snapshot'));
+    assert.doesNotMatch(calls[0].join(' '), /阶段汇报|进度消息|第一组工具/);
+  }
 });

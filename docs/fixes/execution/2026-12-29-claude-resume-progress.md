@@ -27,3 +27,19 @@ npm run test:package
 node --test --test-concurrency=2 tests/{mac-runtime,service-cli,project-docs,panel-updates}.test.js
 node --test --test-concurrency=2 tests/{chat-stream,claude-cli,claude-native-session,session-manager,engine-conformance,engine-workspace,cluster-server,history-worker,standard-events,remote-cli,proxy-router,permission-policy,project-docs,chat-job,execution-read,direct-agent-jobs,chat-history-follow,conversation-state,chat-progress,codex-history-incremental,chat-actions,chat-insights}.test.js
 ```
+
+## 2026-12-29 · Mac 1.6.4 撤销阶段提示和快照覆盖
+
+**原因**　上面的方案为改变模型汇报频率而修改了启动指令和快照策略。工具调用之间可能没有任何正文，这也是原生引擎允许的输出。此前的回归把提示送达作为成功条件，未保护原生默认行为。本节取代上面的启动策略。
+
+**处理**　[Mac 请求](../../../macos/Sources/MyAgents/Models.swift)和[远程能力目录](../../../remote/catalog.js)移除开关。[会话管理器](../../../core/session-manager.js)忽略旧客户端的字段。[Claude 适配器](../../../engines/claude/index.js)移除进度选项、能力探测和快照覆盖，原有的文件交付指令保持不变。Codex 启动流程未变。[Mac 消息展示](../ui/2026-12-28-macos-turn-layout.md)保持原生顺序与各组脚本的独立折叠。
+
+**边界**　在临时会话首轮加入测试标记，第二轮不传该标记。Claude Code 2.1.358 仍会在续聊请求中使用保存的标记。已有会话可能保留旧指令，直到引擎重建上下文。保留原生记录，不强制压缩、重发或重启活动任务。新建会话可从干净的上下文开始。仅回退客户端不能恢复阶段提示，旧版执行机仍可能接受旧开关。
+
+**验证**　修前 [Mac 请求检查](../../../macos/Tests/ClientChecks.swift)和 Node 启动、转发、目录检查失败。真实 CLI 回环续聊时两次请求都带有旧提示。修后验证旧客户端传参也不追加阶段要求，模拟上游主动发出的正文、工具及最终答复仍按顺序送达。两版 CLI（2.1.358 和 2.1.78）的回环检查、24 组客户端检查、原生窗口、打包、Mac 发布构建和签名校验通过。执行上节的 `npm run test:engines -- claude`、`npm run test:package`，另运行以下命令，Node 回归 364 项全部通过。
+
+```sh
+./macos/test.sh --window
+./macos/build.sh
+node --test --test-concurrency=2 tests/{mac-runtime,service-cli,panel-updates,chat-stream,claude-cli,claude-native-session,session-manager,engine-conformance,engine-workspace,cluster-server,history-worker,standard-events,remote-cli,proxy-router,permission-policy,project-docs,chat-job,execution-read,direct-agent-jobs,chat-history-follow,conversation-state,chat-progress,codex-history-incremental,chat-actions,chat-insights}.test.js
+```

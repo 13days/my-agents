@@ -98,3 +98,5 @@ node --test tests/claude-cli.test.js
 ```
 
 **2026-12-29 续聊排查**　若启动参数正确但上游仍只返回工具调用，还需核对实际请求是否沿用了旧系统提示。见[续聊时阶段要求未送达](../execution/2026-12-29-claude-resume-progress.md)。
+
+**2026-12-29 · 1.6.4**　[撤销额外阶段汇报要求](../execution/2026-12-29-claude-resume-progress.md)。启动参数和 Mac 请求不再控制模型写作，原生正文、工具分组、折叠和最终答复的显示规则保持不变。

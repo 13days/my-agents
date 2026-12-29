@@ -90,8 +90,10 @@ import Foundation
         assert(first["sessionId"] == nil)
         assert(first["accountId"] == nil)
         assert(first["cwd"] as? String == "/project")
-        assert(first["progressUpdates"] as? Bool == true && first["prompt"] as? String == "hello")
+        assert(first["progressUpdates"] == nil && first["prompt"] as? String == "hello")
         thread.row.id = "session"
+        let resumed = thread.payload(message:"resume")
+        assert(resumed["progressUpdates"] == nil && resumed["prompt"] as? String == "hello")
         thread.row.engine = "codex"
         thread.row.target = StopTarget("job-a","turn-a")
         thread.row.running = true

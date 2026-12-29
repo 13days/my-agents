@@ -115,7 +115,7 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 用 `chat start --engine codex --effort xhigh` 可以指定本次启动的推理强度。Codex 和 Claude Code 可选 `low`、`medium`、`high`、`xhigh`，省略时由面板代理按实际账号首选、引擎默认、工具自身设置依次取值。可用档位取决于上游模型。运行中可以用 `my-agents remote chat effort SESSION_ID --job-id JOB_ID --effort high` 调整面板代理的推理强度。用会话事件流的 `meta.jobId` 限定任务。返回 `applied:true` 后从下一次上游请求起使用该档位，已经发出的请求保持原样。传空字符串可取消覆盖。返回 `applied:false` 时当前连接不支持即时切换，空闲后用 `chat start --session-id SESSION_ID --effort high` 续聊。终端接管的会话由原终端控制。
 
-`chat start --engine claude --progress-updates true` 请求新启动或恢复的托管 Claude Code 进程在多步骤任务中简短汇报进展。对应 JSON 参数为 `progressUpdates: true`，默认关闭，Mac 客户端默认开启。使用固定提示，保留原提问和文件交付要求。开启此选项后，恢复托管会话时如检测到 CLI 支持 `--system-prompt-snapshot off`，执行机会让 CLI 重新构建系统提示，避免沿用早先缺少进度要求的快照。旧版或无法确认支持时沿用原启动参数。模型是否输出进度取决于任务和上游支持。运行中追加消息和接入原生终端不会改写当前进程的启动指令。
+聊天按原生引擎返回的顺序展示进度正文和工具事件。已移除 `--progress-updates` 选项，执行机忽略旧客户端传来的 `progressUpdates` 字段。面板不追加阶段汇报要求，也不覆盖 Claude Code 的系统提示快照设置。已启动的进程和旧会话可能沿用原生引擎保存的指令。文件交付目录规则保持不变。
 
 已有任务直接用 `chat send` 追加消息。网页事件流断开时，`chat start` 可带 `--join-running true` 和原 `--job-id` 接续仍在执行的任务。这个选项仍可在空闲时启动新一轮，投递结果不明时先核对消息记录。
 

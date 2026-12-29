@@ -45,13 +45,13 @@ function setup() {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-test('only an explicit Claude chat preference enables progress at process launch', async t => {
+test('legacy progress preferences are never forwarded to engines', async t => {
   const {registry, manager, opened} = setup();
   t.after(() => manager.shutdown());
   registry.register(fakeEngine('claude','assigned',opened));
   for (const [engine, progressUpdates] of [['claude',true],['claude',undefined],['assigned',true],['claude','custom']]) {
     await manager.start({engine,progressUpdates,prompt:'test'});
-    assert.equal(!!opened.at(-1).progressUpdates, engine === 'claude' && progressUpdates === true);
+    assert.ok(!Object.hasOwn(opened.at(-1), 'progressUpdates'));
     await settle();
   }
 });

@@ -20,18 +20,12 @@ const SKIP_NON_USER = head => {
 
 // One long-lived `claude -p --input-format stream-json` process per session.
 // Normalizes the CLI stream-json protocol into panel events.
-function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effort, progressUpdates, refreshSystemPrompt, settingsEnv, emit, onIdle, onClosed, transcript, transcriptPath, timeoutMs = 0, policyHooks = null }) {
+function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effort, settingsEnv, emit, onIdle, onClosed, transcript, transcriptPath, timeoutMs = 0, policyHooks = null }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--dangerously-skip-permissions'];
   args.push('--replay-user-messages');
   const deliveries = deliveryDirectory(sessionId);
-  const instructions = [];
-  if (deliveries) instructions.push(
+  if (deliveries) args.push('--append-system-prompt',
     `交付生成的文件时，将最终副本实际保存到当前工作区的 ./${deliveries}/ 下。确认文件存在后，在最终回复中使用指向该副本的相对 Markdown 链接。临时目录 /mnt/data 中的文件需要先复制到上述目录。`);
-  if (progressUpdates === true) instructions.push(
-    '多步骤任务中，请用用户的语言发送简短的进度消息。调用第一组工具前，先用一两句助手正文告诉用户准备查什么。每完成一个阶段、改变方向或连续调用多批工具后，在下一组工具之前用正文说明已核实的情况和下一步。工具描述、脚本注释和命令输出会折叠，不能代替进度消息。不要展示内部推理或逐条复述命令。最后单独给出完整答复。简单问题直接回答。用户要求只给结果或指定严格输出格式时，遵循用户要求，省略进度。');
-  if (instructions.length) args.push('--append-system-prompt', instructions.join('\n\n'));
-  // A resumed conversation can otherwise reuse a snapshot predating progress instructions.
-  if (refreshSystemPrompt) args.push('--system-prompt-snapshot', 'off');
   args.push(resume ? '--resume' : '--session-id', sessionId);
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);

@@ -581,7 +581,7 @@ test('managed Claude gives new and resumed sessions a workspace directory for fi
   }
 });
 
-test('opt-in Claude progress asks for short public updates without editing user input or duplicating CLI flags', async () => {
+test('legacy progress options leave Claude delivery instructions and user input unchanged', async () => {
   const { createClaudeEngine } = require('../engines/claude');
   for (const progressUpdates of [true, false, 'arbitrary text', undefined]) {
     const host = fakeHost();
@@ -593,7 +593,8 @@ test('opt-in Claude progress asks for short public updates without editing user 
     assert.equal(child.args.filter(x => x === '--append-system-prompt').length,1);
     const instructions = child.args[at + 1];
     assert.match(instructions,/artifacts\/test-session/);
-    assert.equal(instructions.includes('进度'), progressUpdates === true);
+    assert.doesNotMatch(instructions,/进度|阶段汇报|第一组工具/);
+    assert.ok(!child.args.includes('--system-prompt-snapshot'));
     assert.doesNotMatch(instructions,/arbitrary text/);
     session.submit('task',{prompt:'test'});
     assert.deepEqual(child.writes.find(m => m.type === "user").message.content,[{type:'text',text:'test'}]);

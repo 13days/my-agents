@@ -68,7 +68,7 @@ async function check(name) {
       if (!body.includes('check-turn-' + turn)) return res.writeHead(400).end();
       if (name === 'claude') {
         const system = JSON.stringify(JSON.parse(body).system || '');
-        progressOnWire.push(system.includes('第一组工具'));
+        progressOnWire.push(/第一组工具|简短的进度消息/.test(system));
       }
       const invokeSkill = name === 'claude' && !received;
       received = true;
@@ -117,7 +117,8 @@ async function check(name) {
       const events = [];
       const session = await engine.open({
         host:createLocalHost(),cwd:dir,sessionId,resume:turn===2,routeEnv,model:name==='codex'?'gpt-5':model,
-        progressUpdates:name==='claude' && turn===2,
+        // An older client may still request progress when resuming.
+        ...(name === 'claude' && turn === 2 && {progressUpdates:true}),
         emit:(event,data)=>events.push({event,data}), onIdle:finish, onClosed:finish,
       });
       try {
@@ -132,8 +133,8 @@ async function check(name) {
         if (turn === 2) assert.ok(history, 'resumed request omitted the first answer');
         if (name === 'claude') {
           console.log('Claude turn',turn,'progress instruction present per request:',progressOnWire);
-          assert.ok(progressOnWire.length && progressOnWire.every(value => value === (turn===2)),
-            'progress preference missing from the actual model request');
+          assert.ok(progressOnWire.length && !progressOnWire.some(Boolean),
+            'panel added progress instructions to a native model request');
           assert.ok(events.some(e => e.event === 'tool_result' && !e.data.isError && String(e.data.output).includes('profile-check')),
             'CLI could not invoke the native profile skill');
         }

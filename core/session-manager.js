@@ -364,7 +364,6 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       // Internal, synchronous guard: opening the CLI may outlive a revocable grant.
       beforeSubmit?.({ sessionId, cwd, nativeAttached:nativeOnly });
       session = await engine.open({ host, sessionId, routeEnv, resume: known, nativeOnly, recoveringWriter, cwd, model, effort, useAccountModel: !requestedModel && !nativeOnly,
-        ...(engineId === 'claude' && input.progressUpdates === true && {progressUpdates:true}),
         accountId: execution ? undefined : input.accountId, emit, onIdle: armIdle, onClosed });
       if (preparation.controller.signal.aborted) { session.close(); cancelled(); }
       const cancelLaunch = () => session.stop(); preparation.controller.signal.addEventListener('abort', cancelLaunch, { once: true });

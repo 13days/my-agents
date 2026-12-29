@@ -327,7 +327,6 @@ final class ThreadState {
             }
         }
         if !row.running {
-            if row.engine == "claude" { data["progressUpdates"] = true }
             if let account { data["accountId"] = account }
             if !model.isEmpty { data["model"] = model }
             if !effort.isEmpty { data["effort"] = effort }

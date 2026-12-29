@@ -30,6 +30,7 @@ test('catalog covers panel route families and statically addressed web actions',
   assert.equal(match('POST','schedules/example/run').access, 'manage');
   assert.match(match('POST','chat/example/stop').summary, /关闭回执/);
   const { allowed, validateInput } = require('../remote/catalog');
+  assert.doesNotMatch(match('POST','chat').input, /progressUpdates/);
   const queued = match('POST','chat/example/steer-queued');
   assert.equal(queued.name,'chat.steer-queued');
   assert.equal(allowed(queued,'manage'),true);

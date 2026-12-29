@@ -1,7 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile, execFileSync } = require('node:child_process');
-const runFile = require('node:util').promisify(execFile);
+const { execFileSync } = require('node:child_process');
 const { npmGlobalPrefix, globalCliCandidates, parseVersion, compareVersions } = require('../../core/cli-installations');
 let cached;
 function resolveClaude({ env = process.env, refresh = false, probe, globalPrefix, platform = process.platform } = {}) {
@@ -35,21 +34,4 @@ function claudeEnvironment(env = process.env, info = resolveClaude({ env })) {
   const dir = path.dirname(info.path);
   return { ...env, PATH: [dir, ...String(env.PATH || '').split(path.delimiter).filter(entry => entry && entry !== dir)].join(path.delimiter), CLAUDE_CLI: info.path, MY_AGENTS_CLAUDE_VERSION: info.version || '' };
 }
-
-let snapshotSupport;
-async function supportsPromptSnapshot(info, env, run = runFile) {
-  const version = parseVersion(info.version);
-  if (version) return compareVersions(version, [2, 1, 257]) >= 0;
-  // Explicit CLAUDE_CLI overrides bypass version discovery. Probe the selected
-  // executable only, without session arguments or account routing settings.
-  try {
-    const stat = path.isAbsolute(info.path) && fs.statSync(info.path, { throwIfNoEntry:false });
-    const key = stat && [info.path, stat.ino, stat.mtimeMs, stat.size].join(':');
-    if (key && snapshotSupport?.key === key) return snapshotSupport.supported;
-    const { stdout } = await run(info.path, ['--help'], { env, timeout:3000, windowsHide:true });
-    const supported = /(?:^|\s)--system-prompt-snapshot(?:\s|$)/.test(stdout);
-    if (key) snapshotSupport = { key, supported };
-    return supported;
-  } catch { return false; }
-}
-module.exports = { resolveClaude, claudeEnvironment, supportsPromptSnapshot };
+module.exports = { resolveClaude, claudeEnvironment };
