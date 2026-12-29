@@ -115,6 +115,8 @@ my-agents remote jobs submit --session-id SESSION_ID --prompt '检查移动端�
 
 用 `chat start --engine codex --effort xhigh` 可以指定本次启动的推理强度。Codex 和 Claude Code 可选 `low`、`medium`、`high`、`xhigh`，省略时由面板代理按实际账号首选、引擎默认、工具自身设置依次取值。可用档位取决于上游模型。运行中可以用 `my-agents remote chat effort SESSION_ID --job-id JOB_ID --effort high` 调整面板代理的推理强度。用会话事件流的 `meta.jobId` 限定任务。返回 `applied:true` 后从下一次上游请求起使用该档位，已经发出的请求保持原样。传空字符串可取消覆盖。返回 `applied:false` 时当前连接不支持即时切换，空闲后用 `chat start --session-id SESSION_ID --effort high` 续聊。终端接管的会话由原终端控制。
 
+Mac 1.7 与网页共用现有运行任务投递入口。Claude Code 回车追加，Codex 回车排队、Control + Return 打断并发送。“立即执行”调用 `chat.steer-queued`，只使用任务、当前轮和排队项的原标识。连接异常时只读核对，避免再次提交。
+
 聊天按原生引擎返回的顺序展示进度正文和工具事件。已移除 `--progress-updates` 选项，执行机忽略旧客户端传来的 `progressUpdates` 字段。面板不追加阶段汇报要求，也不覆盖 Claude Code 的系统提示快照设置。已启动的进程和旧会话可能沿用原生引擎保存的指令。文件交付目录规则保持不变。
 
 已有任务直接用 `chat send` 追加消息。网页事件流断开时，`chat start` 可带 `--join-running true` 和原 `--job-id` 接续仍在执行的任务。这个选项仍可在空闲时启动新一轮，投递结果不明时先核对消息记录。

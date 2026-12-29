@@ -312,6 +312,10 @@ final class ThreadState {
     var awaitingReceipt = false
     var followups: [Followup] = []
     var submittingFollowup = false
+    var recoveryID: String? {
+        if !finished { return messageID }
+        return followups.first?.id
+    }
     var job = ""
     var messageID = ""
     var cursor = ""
@@ -464,6 +468,7 @@ final class ThreadState {
             finished = true
         case "stopped":
             history[last].interrupted = true
+            followups.removeAll()
             finished = true
         default: break
         }

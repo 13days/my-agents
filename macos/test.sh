@@ -9,3 +9,7 @@ if [[ "${1:-}" == "--window" ]]; then
         Sources/MyAgents/*.swift Tests/WindowChecks.swift -o .build/window-checks
     node Tests/loopback.cjs --window
 fi
+if [[ "${1:-}" == "--engines" ]]; then
+    swiftc -parse-as-library Sources/MyAgents/{Panel,ImageInput,Models,LiveInput,RunDisplay,Workspace,ChatActions,ChatExport,Markdown,ReplyTurn,Questions,Appearance,ScrollIntent}.swift Tests/LiveInputChecks.swift -o .build/live-input-checks
+    node Tests/managed-input.cjs
+fi

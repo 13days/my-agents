@@ -13,6 +13,7 @@ async function run() {
   const warmReads = [];
   const followups = new Map();
   const controls = [];
+  let gap, gapMessage, gapReads=0, gapWrites=0;
   let forks = 0, sideSends = 0, branchReads = 0;
   const timestamp='2026-01-02T03:04:05.100Z', text='过程\n\n结论';
   let receipts = 0, reads = 0;
@@ -129,6 +130,30 @@ async function run() {
       if (seq) res.write('id: sample-job:' + seq + '\n');
       res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
     };
+    if (url.pathname === '/api/chat/gap/input') {
+      let raw = ''; for await (const part of req) raw+=part;
+      const body=JSON.parse(raw);
+      assert.equal(body.mode,'queue');
+      assert.equal(++gapWrites,1);
+      gapMessage=body.messageId;
+      gap();
+      return json({messageId:gapMessage});
+    }
+    if (url.pathname === '/api/chat/receipt' && url.searchParams.get('sessionId')==='gap') {
+      assert.equal(url.searchParams.get('messageId'),gapMessage);
+      return json({...meta,sessionId:'gap',delivery:'accepted',messageId:gapMessage});
+    }
+    if (url.pathname === '/api/chat/gap/events') {
+      assert.equal(++gapReads,1);
+      assert.equal(url.searchParams.get('after'),'sample-job:3');
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      send('meta',{...meta,sessionId:'gap'});
+      send('turn',{messageId:gapMessage},4);
+      send('text',{messageId:gapMessage,text:'resumed'},5);
+      send('done',{messageId:gapMessage},6);
+      return res.end();
+    }
+    if (url.pathname === '/api/sessions/gap/messages') return json({id:'gap',historyBefore:0,messages:[]});
     if (req.method === 'GET' && /^\/api\/sessions\/(source-01|branch-0\d)\/messages$/.test(url.pathname)) {
       if (url.pathname.includes('branch-01') && branchReads++ === 0) {
         return json({id:'branch-01',engine:'claude',historyBefore:0,messageCount:0,messages:[]});
@@ -153,6 +178,17 @@ async function run() {
       let body = '';
       for await (const b of req) body += b;
       const {messageId,sessionId,prompt} = JSON.parse(body);
+      if (prompt === 'test gap') {
+        res.writeHead(200,{'content-type':'text/event-stream'});
+        send('meta',{...meta,sessionId:'gap'});
+        send('text',{messageId,text:'initial'},1);
+        gap=()=>{
+          send('input',{id:gapMessage,activeMessageId:messageId},2);
+          send('done',{messageId},3);
+          res.end();
+        };
+        return;
+      }
       if (sessionId) {
         assert.equal(sessionId,'branch-02');
         assert.equal(prompt,'只发给旁支');
@@ -286,6 +322,8 @@ async function run() {
     assert.equal(forks,4);
     assert.equal(branchReads,2);
     assert.equal(sideSends,1);
+    assert.equal(gapWrites,1);
+    assert.equal(gapReads,1);
     assert.deepEqual(warmReads.sort(),['first','next']);
     assert.deepEqual(controls,['promote','steer','reject','lost','verify','stop']);
     console.log('Verified fork boundary, duplicate click, side destination, invalid receipt and navigation');

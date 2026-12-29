@@ -605,7 +605,7 @@ extension Workspace {
         Task {
             do {
                 try await panel.events("chat", body: content) { try self.receive($0, chat) }
-                if !chat.finished { await self.recover(chat) }
+                if chat.recoveryID != nil { await self.recover(chat) }
             } catch let error as PanelError where error.rejected {
                 chat.error = error.message
                 if chat.history.count >= 2 {
@@ -661,12 +661,14 @@ extension Workspace {
         for delay in [1, 3] {
             do {
                 try await Task.sleep(for: .seconds(delay))
-                var query = ["messageId":chat.messageID, "machineId":chat.row.machine]
+                guard let id = chat.recoveryID else { chat.awaitingReceipt = false; return }
+                var query = ["messageId":id, "machineId":chat.row.machine]
                 if !chat.isNew { query["sessionId"] = chat.row.id }
                 if !chat.job.isEmpty { query["jobId"] = chat.job }
                 let receipt = try await panel.json("chat/receipt", query)
-                guard receipt.string("delivery") == "accepted", receipt.string("messageId") == chat.messageID else { continue }
+                guard receipt.string("delivery") == "accepted", receipt.string("messageId") == id else { continue }
                 try chat.bind(receipt)
+                chat.acceptFollowup(id)
                 chats[chat.row.id] = chat
                 chat.error = ""
                 chat.awaitingReceipt = false
@@ -677,7 +679,7 @@ extension Workspace {
                 try await panel.events("chat/\(chat.row.id)/events", query: [
                     "machineId":chat.row.machine, "jobId":chat.job, "after":chat.cursor
                 ]) { try self.receive($0, chat) }
-                if chat.finished { return }
+                if chat.recoveryID == nil { return }
             } catch { continue }
         }
         if chat.awaitingReceipt {

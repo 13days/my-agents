@@ -48,6 +48,7 @@ import Foundation
             assert(!found[1].matches(ChatMessage(user:false,text:"内容已变化")))
             try await checkFollowups(workspace.panel)
             try await checkQueueControls(workspace.panel)
+            try await checkFollowupGap(workspace.panel)
             let entries = try await workspace.panel.questions(session: "outline")
             assert(entries.map(\.id) == [0,2,160,164])
             assert(entries[1].text == entries[3].text && entries[2].text == "图片消息")
@@ -77,6 +78,21 @@ import Foundation
             await checkRecentSessions(workspace.panel)
             try await checkWarmSessions(workspace.panel)
         }
+    }
+    @MainActor static func checkFollowupGap(_ panel:Panel) async throws {
+        let ws = Workspace(panel:panel)
+        ws.connected = true; ws.ready = true
+        let chat = ws.selected
+        chat.row.engine = "codex"; chat.row.cwd = NSTemporaryDirectory()
+        chat.draft = "test gap"
+        ws.submit(chat)
+        for _ in 0..<120 where chat.job.isEmpty { try await Task.sleep(for:.milliseconds(20)) }
+        chat.draft = "test next"
+        ws.submit(chat)
+        for _ in 0..<260 where chat.sending { try await Task.sleep(for:.milliseconds(20)) }
+        assert(chat.history.map(\.text) == ["test gap","initial","test next","resumed"])
+        assert(chat.error.isEmpty && chat.finished && !chat.sending && chat.followups.isEmpty)
+        print("Verified cursor recovery between two turns without repeating a queued write")
     }
     @MainActor static func checkQueueControls(_ panel:Panel) async throws {
         let ws = Workspace(panel:panel)

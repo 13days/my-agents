@@ -162,7 +162,9 @@ async function check(name) {
   }
 }
 
-(async () => {
+module.exports = { engines, model, reply };
+
+if (require.main === module) (async () => {
   const names = process.argv.slice(2);
   for (const name of names.length ? names : Object.keys(engines)) {
     if (!Object.hasOwn(engines,name)) throw Error('Expected claude, codex or deepseek');
