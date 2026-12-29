@@ -63,3 +63,21 @@ test('a web shortlist bounds the model payload and retains the foreground conver
   assert.equal(context.candidates[context.foreground].title,'Example 1');
   assert.ok(context.candidates.some(item=>item.title==='Example 0'));
 });
+
+test('workspace merges evidence, keeps manual selection and avoids guessing from recency',()=>{
+  const {destinations}=require('../panel/superagent');
+  const hits=[{id:'one',source:'keyword',confident:true},{id:'two',source:'recent'}];
+  const ai={id:'one',action:'existing'};
+  const result=destinations(hits,ai);
+  assert.deepEqual(result.map(row=>row.id),['one','two']);
+  assert.equal(result[0].confidence,'high');
+  assert.equal(destinations(hits,ai,{id:'two',action:'existing'})[0].confidence,'manual');
+  assert.equal(destinations(hits.slice(1))[0].confidence,'recent');
+  assert.equal(destinations(hits,{action:'new'})[0].action,'new');
+  assert.equal(destinations(hits,{action:'ask'})[0].id,'one');
+});
+test('workspace mounts inside the standard chat form without its own editor',()=>{
+  const html=require('node:fs').readFileSync(require.resolve('../index.html'),'utf8');
+  assert.doesNotMatch(html,/data-sa-input|data-sa-send/);
+  assert.match(html,/superagent\.mount\(/);
+});

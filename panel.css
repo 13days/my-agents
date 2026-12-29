@@ -3533,17 +3533,27 @@ pre[data-language] .hljs-deletion { color:var(--syntax-removed); }
 /* Superagent keeps the original transcript and executor controls in their pane. */
 #superagent-open { display:none; margin:4px var(--shell-gutter); text-align:start; color:var(--accent); }
 body[data-section="sessions"] #superagent-open { display:block; }
-#superagent-dock { margin:4px clamp(6px,2vw,24px) 10px; padding:10px 14px; border:1px solid var(--border); border-radius:14px; background:var(--panel); flex:none; }
+#superagent-dock { display:flex; align-items:center; gap:10px; margin:0 0 8px; min-width:0; font-size:.9rem; position:relative; }
 #superagent-dock[hidden], body:not([data-section="sessions"]) #superagent-dock { display:none; }
-body.superagent-active[data-section="sessions"] #chat-form { display:none; }
-.sa-route,.sa-compose { display:flex; align-items:center; gap:8px; }
-.sa-route { flex-wrap:wrap; }
-.sa-route strong { color:var(--accent); }
-.sa-route [data-sa-close] { margin-inline-start:auto; }
-[data-sa-status] { color:var(--muted); font-size:.86em; margin:6px 0; }
-.sa-compose textarea { min-width:0; flex:1; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:8px; font:inherit; padding:8px; resize:vertical; }
-.sa-candidates,.sa-candidates > div { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
-.sa-candidates { margin-block:5px; }
-.sa-candidates .sa-chip { display:inline-flex; gap:5px; align-items:baseline; max-width:100%; overflow:hidden; white-space:nowrap; }
-.sa-chip small { color:var(--muted); font-size:.8em; }
-[data-sa-model] .sa-chip { border-color:var(--accent); }
+.sa-route,.sa-strip,.sa-strip > div { display:flex; gap:5px; align-items:center; }
+.sa-route strong { color:var(--accent); margin-inline-end:5px; font-weight:600; }
+.sa-strip { overflow-x:auto; scrollbar-width:thin; min-width:0; overscroll-behavior-inline:contain; margin-inline-end:32px; }
+.sa-strip > div:empty { display:none; }
+#superagent-dock button { display:inline-flex; align-items:center; gap:7px; cursor:pointer; white-space:nowrap; color:var(--muted); background:transparent; font:inherit; padding:0 8px; height:31px; border:0; border-radius:9px; box-shadow:none; }
+#superagent-dock [data-sa-close] { position:absolute; inset-inline-end:0; top:0; font-size:1.15rem; }
+#superagent-dock .sa-chip { background:color-mix(in srgb,var(--text) 5%,transparent); color:var(--text); }
+.sa-chip span { max-width:clamp(7rem,15cqi,15rem); overflow:hidden; text-overflow:ellipsis; }
+.sa-chip small { color:var(--muted); font-size:.78em; }
+#superagent-dock button:is(:hover,[aria-pressed=true]) { color:var(--accent); background:color-mix(in srgb,var(--accent) 12%,transparent); }
+#superagent-dock .sa-chip[aria-pressed=true] { box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent); }
+.sa-chip[aria-pressed=true]::before { content:'✓'; }
+[data-sa-results] button::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--accent); }
+[data-sa-status]:not(:empty) { position:absolute; bottom:100%; inset-inline-end:0; padding:4px 9px; background:var(--panel); color:var(--muted); border-radius:8px; z-index:2; }
+body.superagent-active .chat-shell.chat-launch { justify-content:flex-end; padding:0 clamp(8px,1.2vw,18px) max(8px,env(safe-area-inset-bottom)); --composer-width:100%; }
+body.superagent-active .chat-launch-heading { margin-block:auto; }
+@container chat-dock (max-width:850px) {
+  #superagent-dock { align-items:stretch; flex-direction:column; gap:4px; }
+  .sa-strip { margin:0; }
+  #superagent-dock button { padding:0 6px; }
+  .sa-route { gap:1px; padding-inline-end:26px; flex-wrap:wrap; }
+}

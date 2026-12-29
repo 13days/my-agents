@@ -165,10 +165,13 @@ applyFontScale(savedFontScale);
     <textarea id="editor" spellcheck="false" aria-label="文件内容编辑器"></textarea>
   </div>
   <section id="superagent-dock" hidden aria-label="Superagent">
-    <div class="sa-route"><strong>✦ Superagent</strong><button type="button" class="btn" data-sa-pick></button><button type="button" class="btn" data-sa-new></button><button type="button" class="btn" data-sa-close>×</button></div>
-    <div class="sa-candidates"><div data-sa-local></div><div data-sa-model></div></div>
+    <div class="sa-route">
+      <strong>✦ Superagent</strong>
+      <button type="button" data-sa-auto></button><button type="button" data-sa-pick></button>
+      <button type="button" data-sa-new></button><button type="button" data-sa-close>×</button>
+    </div>
+    <div class="sa-strip"><div data-sa-results aria-live="polite"></div><div data-sa-local></div></div>
     <div data-sa-status role="status"></div>
-    <div class="sa-compose"><textarea rows="2" maxlength="8000" data-sa-input></textarea><button type="button" class="btn primary" data-sa-send>↑</button></div>
   </section>
   </section></div>
 </main>
@@ -1818,19 +1821,36 @@ const superagent = createSuperagentDock({
   rt, api, finder: conversationSearch,
   current: () => ({id:chatView.sessionId || '', context:(chatView.messages || []).filter(m=>['assistant','user'].includes(m.role) && m.text).slice(-5).map(m=>({role:m.role,text:ConversationState.visiblePromptText(m.text).slice(-500)}))}),
   title: id => listedConversation(id)?.name || id,
-  async submit(target,text,valid,onCreated) {
-    if (state.type !== 'sessions' || !valid()) return;
-    if (target.action === 'new') openNewChat();
-    else if (chatView.sessionId !== target.id || !$('#chat-prompt')) await openSessionChat(target.id);
-    if (state.type !== 'sessions' || !valid() || (target.action === 'new' ? chatView.sessionId : chatView.sessionId !== target.id)) return;
-    const box = $('#chat-prompt');
-    if (!box || box.value.trim() || chatView.attachments?.length)
-      throw Error(rt('目标会话有草稿或尚未就绪，消息已保留','Destination has a draft or is not ready','送信先の下書きまたは準備状態を確認してください'));
-    box.value=text;
-    let handed=false;
-    try { await sendChat('queue',()=>{handed=true;onCreated();},valid); }
-    finally { if (!handed && box.value===text) { box.value=''; if (box.isConnected) syncChatDraftButtons(chatView); } }
-    if (!handed) throw Error(rt('未提交，消息已保留','Not submitted. Message kept.','未送信です。入力は保持されました'));
+  ensureForm(){ if(!$('#chat-form'))openNewChat(); },
+  results:()=>sessionTaskTracker.completed().map(id=>state.items.find(row=>row.key===id))
+    .filter(Boolean).map(row=>({id:row.key,title:row.name,action:'existing'})),
+  async activate(row,signal){
+    const id=row.id||'', source=chatView, revision=detailRevision;
+    // Fetch off-screen. Commit the page and the shared composer in one paint.
+    const page=id&&!chatPageCache.has(id)
+      ? await readChatPage(id,signal) : null;
+    if(signal.aborted||source!==chatView||revision!==detailRevision||state.type!=='sessions')return;
+    const box=$('#chat-prompt');
+    if(!box||source.readingImages||source.changingModel||source.effortChange||(!page&&id&&!chatPageCache.has(id))||(page&&!Array.isArray(page.messages)))
+      throw Error(rt('会话尚未就绪，请稍后重试','Chat is not ready. Retry shortly.','準備中です。再試行してください'));
+    if(ChatDrafts.hasContent(id) && (box.value||source.attachments?.length))
+      throw Error(rt('目标有未发送内容，请先处理','Destination has an unsent draft','送信先に下書きがあります'));
+    const draft={text:box.value,images:source.attachments||[],start:box.selectionStart,end:box.selectionEnd};
+    const focused=document.activeElement===box;
+    if(draft.text||draft.images.length){
+      source.autoDraft?.take();box.value='';source.attachments=[];
+      paintChatAttachments(source);syncChatDraftButtons(source);
+    }
+    if(id)await openSessionChat(id,{page});
+    else openNewChat();
+    const next=$('#chat-prompt');
+    if(!next||chatView.sessionId!==id)return;
+    if(draft.text||draft.images.length){
+      next.value=draft.text;next.setSelectionRange(draft.start,draft.end);
+      chatView.attachments=draft.images;paintChatAttachments(chatView);syncChatDraftButtons(chatView);
+      chatView.autoDraft?.capture();
+    }
+    if(focused)next.focus({preventScroll:true});
   },
 });
 let hitNavigation = 0;
@@ -4538,6 +4558,7 @@ function restoreChatPage(key) {
   chatChrome(listedConversation(key)?.name||cached.title,cached.path);
   $('#render').replaceChildren(...cached.nodes);
   chatView.autoDraft?.sync();
+  superagent.mount();
   if (chatView.attachmentsChanged) {
     chatView.attachmentsChanged = false;
     paintChatAttachments(chatView); updateChatSendState(chatView);
@@ -4658,7 +4679,7 @@ function createSessionTaskTracker(storage) {
   }
   refresh();
   return {
-    refresh, status,
+    refresh, status, completed:()=>[...completedIds].reverse().slice(0,8),
     // A poll over a long list performs one storage read and at most one write.
     batch(fn) {
       refresh();
@@ -4786,6 +4807,7 @@ async function pollActivity(epoch) {
   if (Array.isArray(sources)) {
     applyActivity(sources);
     syncSessionTaskStates(sources,sampledAt);
+    superagent.updateResults();
     globalThis.replyNotifications?.observe(sources,sampledAt);
   }
   activityTimer = setTimeout(() => pollActivity(epoch), 2500);
@@ -5290,7 +5312,14 @@ function selectSessionInList(id) {
     if (row.dataset.sid) paintSessionActivity(row);
   }
 }
-async function openSessionChat(id, { fresh=false } = {}) {
+async function readChatPage(id,signal){
+  const [page]=await Promise.all([
+    api('GET',`sessions/${encodeURIComponent(id)}/messages?limit=${chatPageLimit()}&pending=1&view=chat`,null,signal?{signal}:undefined),
+    initialEngineLoad,
+  ]);
+  return page;
+}
+async function openSessionChat(id, { fresh=false, page=null } = {}) {
   rememberChatPage();
   openSessionChat.abort?.abort();
   refreshOpenChat.abort?.abort();
@@ -5306,9 +5335,9 @@ async function openSessionChat(id, { fresh=false } = {}) {
   if(!fresh&&restoreChatPage(id))return;
   const controller = openSessionChat.abort = typeof AbortController === 'function' ? new AbortController() : null;
   chatChrome(listedConversation(id)?.name || t('tabs').sessions, '');
-  $('#render').innerHTML = `<p class="route-muted">${esc(rt('正在读取会话…', 'Loading session…', '会話を読み込み中…'))}</p>`;
+  if(!page) $('#render').innerHTML = `<p class="route-muted">${esc(rt('正在读取会话…', 'Loading session…', '会話を読み込み中…'))}</p>`;
   try {
-    const [d] = await Promise.all([api('GET', `sessions/${encodeURIComponent(id)}/messages?limit=${chatPageLimit()}&pending=1&view=chat`, null, controller ? { signal: controller.signal } : undefined), initialEngineLoad]);
+    const d = page || await readChatPage(id,controller?.signal);
     if (state.type !== 'sessions' || state.current !== id || revision !== detailRevision) return;
     if (!Array.isArray(d.messages)) throw new Error(rt('会话数据暂未就绪，请稍后重试', 'Session data is not ready. Please try again.', '会話データを準備中です。しばらくしてから再試行してください'));
     chatView = { sessionId: id, effort: d.effort, modelChoice: d.modelChoice, transcriptModel: d.transcriptModel, cwd: d.project || '', workspaceId:d.workspaceId, worktree: d.worktree, lastLoginFailure: d.lastLoginFailure, detachedInputs: d.detachedInputs, messages: d.messages, truncated: d.truncated, historyBefore: d.historyBefore, revision: d.revision, followRevision: d.liveReplay ? '' : d.revision, partialHistory: !!d.checkpoint, machineId: d.machineId, engine: d.engine || LEGACY_ENGINE };
@@ -5759,7 +5788,7 @@ function renderChat(position = null) {
   $('#chat-model-refresh')?.addEventListener('click', () => v.sessionId && !v.switchMachine ? refreshChatModelState(v, { fresh: true, refreshCatalog: true }) : loadChatModels(true));
   paintChatModel(v); refreshChatModelState(v); loadChatModels();
   $('#chat-stop').onclick = () => openChatStop(v);
-  const submitChat = mode => sendChat(mode).catch(error => toast(rt('发送失败：', 'Send failed: ', '送信に失敗しました：') + error.message, false));
+  const submitChat = mode => superagent.submit(mode,sendChat).catch(error => toast(rt('发送失败：', 'Send failed: ', '送信に失敗しました：') + error.message, false));
   $('#chat-prompt').onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     if (touchKeyboard) return;
@@ -5845,6 +5874,7 @@ function renderChat(position = null) {
   if (v.detachedInputs?.length) paintNativeQueue(v, null, v.messages);
   $('#chat-prompt').oninput = () => syncChatDraftButtons(v);
   updateChatSendState(v);
+  superagent.mount();
   if (!position && !touchKeyboard && (splitFrame ? parent.restorePanelFocus?.(v.sessionId) : !splitWorkspace?.multiple())) $('#chat-prompt').focus({ preventScroll: true });
   restoreChatPosition(box, position);
   startChatHistoryFollow(v);

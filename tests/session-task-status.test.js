@@ -481,3 +481,50 @@ test('a preparation can show a spinner without creating a fresh unread result', 
   assert.deepEqual(states,[[false,false],[true,false],[false,false],[false,false],[false,true]]);
   assert.deepEqual(errors,[]);
 });
+
+test('Superagent switches the shared composer with images and exposes unread results', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const {page,errors,state}=await launchPanel(t,{initialRunning:['sess-a']});
+  await page.route('**/api/superagent/route',route=>route.fulfill({json:{action:'ask'}}));
+  await pollNow(page);
+  await page.click('#list .item[data-sid="sess-b"]');
+  await page.waitForSelector('#chat-prompt');
+  await page.click('#superagent-open');
+  await page.waitForSelector('#chat-form #superagent-dock');
+  await page.setInputFiles('#chat-image-file',{name:'test.png',mimeType:'image/png',
+    buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64')});
+  await page.waitForFunction(()=>chatView.attachments?.length===1&&!chatView.readingImages);
+  await page.fill('#chat-prompt','任务 C');
+  await page.waitForFunction(()=>chatView.sessionId==='sess-c'&&chatView.attachments?.length===1);
+  assert.equal(await page.inputValue('#chat-prompt'),'任务 C');
+  state.running.clear();await pollNow(page);
+  await page.click('[data-sa-results] button');
+  await page.waitForFunction(()=>chatView.sessionId==='sess-a');
+  await page.fill('#chat-prompt','任务 B');
+  await page.waitForTimeout(550);
+  assert.equal(await page.evaluate(()=>chatView.sessionId),'sess-a');
+  assert.equal(await page.locator('[data-sa-results] button').count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('Superagent keeps the old page during a slow read and ignores stale choices', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const {page,errors}=await launchPanel(t);
+  await page.click('#list .item[data-sid="sess-b"]');
+  await page.waitForSelector('#chat-prompt');
+  let release;
+  const wait=new Promise(resolve=>{release=resolve;});
+  await page.route('**/api/sessions/sess-c/messages*',async route=>{await wait;await route.fallback();});
+  await page.route('**/api/superagent/route',route=>route.fulfill({json:{action:'ask'}}));
+  await page.click('#superagent-open');
+  const request=page.waitForRequest('**/api/sessions/sess-c/messages*');
+  await page.fill('#chat-prompt','任务 C');
+  await request;
+  assert.equal(await page.evaluate(()=>chatView.sessionId),'sess-b');
+  assert.equal(await page.locator('#chat-form #chat-prompt').count(),1);
+  await page.fill('#chat-prompt','任务 A');
+  release();
+  await page.waitForFunction(()=>chatView.sessionId==='sess-a');
+  await page.evaluate(()=>{window.calls=[];sendChat=async(mode,done,valid)=>{if(valid()){calls.push(chatView.sessionId);done();}};});
+  await page.press('#chat-prompt','Enter');
+  assert.deepEqual(await page.evaluate(()=>calls),['sess-a']);
+  assert.deepEqual(errors,[]);
+});
