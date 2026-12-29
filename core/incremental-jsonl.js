@@ -162,4 +162,17 @@ function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, ma
   } finally { fs.closeSync(fd); }
 }
 
-module.exports = { updateJsonLines, forEachLine, detachString };
+// Use bytes consumed as a conservative working-set proxy, not a heap estimate.
+// Keep a single oversized open session so appends don't reparse it every poll.
+function retainHistory(cache, file, entry) {
+  cache.delete(file);
+  cache.set(file,entry);
+  let bytes = 0;
+  for (const value of cache.values()) bytes += value.offset;
+  while (cache.size > 1 && (cache.size > 8 || bytes > 96 * 1024 * 1024)) {
+    const [key,oldest] = cache.entries().next().value;
+    cache.delete(key);
+    bytes -= oldest.offset;
+  }
+}
+module.exports = { updateJsonLines, forEachLine, detachString, retainHistory };

@@ -5,7 +5,7 @@ const { publicRate } = require('../../core/model-pricing');
 const { toolModel } = require('../../core/tool-model');
 const fs = require('fs');
 const path = require('path');
-const { updateJsonLines } = require('../../core/incremental-jsonl');
+const { updateJsonLines, retainHistory } = require('../../core/incremental-jsonl');
 const { reasoningText, codexPhase } = require('./runner');
 const { messageTimestamp, annotateMessageTimings } = require('../../message-timing');
 
@@ -230,8 +230,7 @@ function createCodexSessions({ home } = {}) {
       }
     }, { skip: SKIP_HISTORY });
     if (!state) { messageCache.delete(fp); return null; }
-    messageCache.delete(fp); messageCache.set(fp, state);
-    while (messageCache.size > 2) messageCache.delete(messageCache.keys().next().value);
+    retainHistory(messageCache,fp,state);
     // A receipt or a prose item is not a turn-end event. Mark only the
     // currently open tail on the returned copy, never on cached history.
     function annotate(rows,end) {

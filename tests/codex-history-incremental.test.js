@@ -338,3 +338,22 @@ test('an open Codex turn stays expanded through a tool receipt until task_comple
   push('event_msg',{type:'task_complete',turn_id:'t'});
   assert.equal(page().workPending,undefined);
 });
+
+test('rotating four chats reuses cursors; a large rollout evicts smaller cursors before filling the cache', t => {
+  const {file,id,sessions}=fixture(t);
+  const ids = [1,2,3,4].map(n=>id.slice(0,-1)+n);
+  for(const key of ids) fs.writeFileSync(file.replace(id,key),user(key)+'\n');
+  for(const key of ids) assert.equal(sessions.messages(key).messages[0].text,key);
+  let bytes=0;
+  const read=fs.readSync;
+  fs.readSync=(...args)=>{const n=read(...args);bytes+=n;return n};
+  try {
+    for(const key of ids) sessions.messages(key);
+    assert.equal(bytes,0);
+  } finally { fs.readSync=read }
+  const cache = new Map(), { retainHistory } = require('../core/incremental-jsonl');
+  for(const key of ids) retainHistory(cache,key,{offset:30*1024*1024});
+  assert.deepEqual([...cache.keys()],ids.slice(1));
+  retainHistory(cache,'big',{offset:110*1024*1024});
+  assert.deepEqual([...cache.keys()],['big']);
+});

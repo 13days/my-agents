@@ -46,7 +46,7 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const { messageTimestamp, annotateMessageTimings } = require('./message-timing');
-const { updateJsonLines, detachString } = require('./core/incremental-jsonl');
+const { updateJsonLines, detachString, retainHistory } = require('./core/incremental-jsonl');
 const ChatTasks = require('./conversation-state').replyTasks;
 const { monitorState, monitorAtTime, consumeMonitorRow } = require('./core/claude-monitors');
 const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
@@ -836,15 +836,17 @@ function sessionMessages(id, options = {}) {
   if (!project) project = transcriptHead(fp).cwd;
   const stat = fs.statSync(fp), revision = [stat.dev,stat.ino,stat.mtimeMs,stat.size].join(':');
   const cached = sessionMessageCache.get(fp);
-  if (cached?.revision === revision) return pageSessionMessages(cached.value, options);
+  if (cached?.revision === revision) {
+    retainHistory(sessionMessageCache,fp,cached);
+    return pageSessionMessages(cached.value, options);
+  }
   // A failed append must not leave a partially advanced accumulator reusable.
   sessionMessageCache.delete(fp);
   const cursor = updateJsonLines(fp, cached?.cursor, () => ({ reader:createClaudeHistory(id) }),
     (state,row) => state.reader.consume(row, cached?.value.messages), { skip:skipHistoryBlob });
   if (!cursor) return null;
   const value = cursor.reader.snapshot(project);
-  sessionMessageCache.set(fp, { revision, value, cursor });
-  while (sessionMessageCache.size > 2) sessionMessageCache.delete(sessionMessageCache.keys().next().value);
+  retainHistory(sessionMessageCache,fp,{revision, value, cursor, offset:cursor.offset});
   return pageSessionMessages(value, options);
 }
 
