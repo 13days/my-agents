@@ -602,21 +602,7 @@ function pluginDetail(fullName, lang) {
 
 // ---------- 项目 / 会话 / 统计 ----------
 const HISTORY_FILE = path.join(CLAUDE_DIR, 'history.jsonl');
-let _histCache = { mtime: -1, entries: [] };
-function readHistory() {
-  try {
-    const st = fs.statSync(HISTORY_FILE);
-    if (st.mtimeMs !== _histCache.mtime) {
-      const entries = [];
-      for (const line of fs.readFileSync(HISTORY_FILE, 'utf8').split('\n')) {
-        if (!line.trim()) continue;
-        try { entries.push(JSON.parse(line)); } catch {}
-      }
-      _histCache = { mtime: st.mtimeMs, entries };
-    }
-  } catch { _histCache = { mtime: -1, entries: [] }; }
-  return _histCache.entries;
-}
+const readHistory = require('./core/prompt-history').createPromptHistory(HISTORY_FILE);
 
 // 从 history 提取真实项目路径（只保留磁盘上仍存在的目录）
 function knownProjects() {
@@ -825,7 +811,7 @@ function sessionMessages(id, options = {}) {
     const value = codexSessions.messages(id, { ...options, limit: options.limit ?? 80 });
     if (value) return typeof value.messageCount === 'number' ? value : pageSessionMessages(value, options);
   }
-  const prompts = readHistory().filter(e => e.sessionId === id);
+  const prompts = readHistory(id);
   let project = (prompts.find(e => e.project) || {}).project || '';
   let fp = project ? path.join(CLAUDE_DIR, 'projects', encodeProject(project), id + '.jsonl') : '';
   if (!fp || !fs.existsSync(fp)) fp = transcriptPathFor(id);
@@ -1240,7 +1226,7 @@ function codexSessionDetail(id, lang) {
 }
 function sessionDetail(id, lang) {
   if (isCodexSession(id)) return codexSessionDetail(id, lang);
-  const prompts = readHistory().filter(e => e.sessionId === id);
+  const prompts = readHistory(id);
   prompts.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
   let project = prompts[0] && prompts[0].project || '';
   let transcript = project ? path.join(CLAUDE_DIR, 'projects', encodeProject(project), id + '.jsonl') : '';
