@@ -1808,7 +1808,7 @@ function localRouteIndex() {
   if (routeItems!==state.items || routeListRevision!==revision || routeTags!==tags) {
     const groups=ConversationState.sessionGroups(state.items.filter(row=>row.key && !row.sourceUnavailable));
     routeIndex.update(groups.map(row=>({
-      id:row.key,title:row.name || row.key,project:(row.repository||row.cwd||'').split('/').pop(),
+      id:row.key,running:!!row.running,title:row.name || row.key,project:(row.repository||row.cwd||'').split('/').pop(),
       latest:row.description?.split(' · ').slice(3).join(' '),tags:sessionTagView.forItem(row).map(tag=>tag.name),
       last:Number(row.last)||Date.parse(row.last)||0,
     })));
@@ -1819,7 +1819,7 @@ function localRouteIndex() {
 const superagent = createSuperagentDock({
   search:(text,id)=>localRouteIndex().search(text,id), foreground:()=>chatView.sessionId||'',
   rt, api, finder: conversationSearch,
-  current: () => ({id:chatView.sessionId || '', context:(chatView.messages || []).filter(m=>['assistant','user'].includes(m.role) && m.text).slice(-5).map(m=>({role:m.role,text:ConversationState.visiblePromptText(m.text).slice(-500)}))}),
+  current: () => ({id:chatView.sessionId || '', busy:!!chatView.run||!!chatView.attachments?.length, context:(chatView.messages || []).slice(-15).filter(m=>['assistant','user'].includes(m.role) && m.text).slice(-5).map(m=>({role:m.role,text:ConversationState.visiblePromptText(m.text).slice(-500)}))}),
   title: id => listedConversation(id)?.name || id,
   ensureForm(){ if(!$('#chat-form'))openNewChat(); },
   results:()=>sessionTaskTracker.completed().map(id=>state.items.find(row=>row.key===id))

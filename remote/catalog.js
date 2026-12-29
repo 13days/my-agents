@@ -304,7 +304,7 @@ group('assistant', [
 ]);
 group('agent-auth',[['start','POST','agent-auth/start','发起外部 Agent 设备码配对','name?, clientHost?, role?, publicKey?, coldStart?'],['inspect','GET','agent-auth/inspect/:code','查询配对核对码公开信息','','read'],['poll','POST','agent-auth/poll','轮询配对审批状态并一次性换取凭据','deviceCode'],['fulfill','POST','agent-auth/fulfill','冷启动向暗号板回传端到端加密凭据','userCode, sealed'],['approve','POST','agent-auth/approve','批准外部 Agent 接入','userCode, role?, workspaceId?'],['deny','POST','agent-auth/deny','拒绝外部 Agent 接入','userCode']]);
 group('selfheal',[['status','GET','selfheal','自愈状态：故障、修复、上线进度和配置，区分 node.runningCommit 与 node.diskCommit','','read'],['config','PUT','selfheal','调整自愈配置','enabled?, autoFix?, threshold?, maxPerDay?, engine?'],['fix','POST','selfheal/fix/:id','立即为某个故障起草修复'],['review','POST','selfheal/review','批准、驳回或暂缓修复','id, decision'],['deploy','POST','selfheal/deploy','把指定提交灰度上线到所有节点','target']]);
-group('superagent',[['route','POST','superagent/route','用面板模型按上下文建议续聊、选择或新建，会话投递独立进行','prompt, foreground?, context?, shortlist?','owner']]);
+group('superagent',[['route','POST','superagent/route','按上下文推荐会话，mode=suggest 时仅建议下一句，不投递','prompt?, foreground?, context?, shortlist?, mode?','owner']]);
 group('updates',[
   ['status','GET','updates','查看界面版本 web.commit、完整发布 current、更新目标和当前等待原因','','read'],
   ['check','POST','updates/check','检查 GitHub / npm，保留已安排的更新','','manage'],

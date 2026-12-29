@@ -74,7 +74,7 @@
         const exact=row.normalTitle.length>=2 && q.includes(row.normalTitle);
         let score=exact?8:0;
         for(const t of terms) if(row.haystack.includes(t))score++;
-        return {id:row.id,title:row.title,project:row.project,last:row.last,score,
+        return {id:row.id,title:row.title,project:row.project,last:row.last,running:row.running,score,
           source:score?'keyword':row.id===foreground?'current':'recent',confident:exact};
       }).sort((a,b)=>b.score-a.score||Number(b.id===foreground)-Number(a.id===foreground)||b.last-a.last)
         .map((r,i,all)=>({...r,confident:i===0&&r.confident&&r.score-(all[1]?.score||0)>1}));
@@ -109,6 +109,8 @@
       else if(data.type==='search'&&index&&data.version===revision){
         const hits=index.search(data.text,data.foreground);
         const pool=new Set(hits.slice(0,24));
+        for(const row of [...hits].sort((a,b)=>b.last-a.last).slice(0,6))pool.add(row);
+        const current=hits.find(row=>row.id===data.foreground);if(current)pool.add(current);
         for(const source of ['recent','related']){
           const extra=hits.find(row=>row.source===source);
           if(extra)pool.add(extra);
@@ -132,7 +134,21 @@
     }
     return [...result.values()];
   }
-  return {createIndex,createLiveSearch,destinations};
+  function isFollowup(text){
+    return /^(?:(?:现在|那|这个|那个|刚刚|刚才|这边|项目|任务)*(?:(?:改|写|搞|弄|做|修|编译|处理|优化|完成|跑|执行|更新|发布|部署|测试|验证)(?:好|完|完毕|成功)?(?:了没|了吗|没|了么|了嘛|了吗呀|怎么样)|怎么样了?|怎样了?|好了吗|有进展吗|继续|进度如何|什么情况|然后呢|再试试|再看看|还在吗)|any updates?|done yet|continue|how is it going)$/i.test(text.trim().replace(/[?？。！!…]+$/,''));
+  }
+  function routeChoices(hits,text,origin,model,fixed,settled){
+    const current=hits.find(r=>r.id===origin);
+    const cutoff=Date.now()-48*3600000;
+    const recent=hits.filter(r=>r.last>cutoff).sort((a,b)=>Number(!!b.running)-Number(!!a.running)||b.last-a.last);
+    const anchor=origin&&(!current?.last||current.last>cutoff)?{id:origin}:recent[0];
+    const continuation=isFollowup(text)&&anchor;
+    const top=settled || (continuation&&{...continuation,confidence:'context'}) || (hits[0]?.confident&&{...hits[0],confidence:'high'});
+    const rows=destinations(hits,model,fixed||top);
+    if(!fixed&&top)rows[0].confidence=top.confidence;
+    return rows;
+  }
+  return {createIndex,createLiveSearch,destinations,routeChoices,isFollowup};
 });
 
 function createSuperagentDock({api,rt,finder,current,foreground,search,title,activate,ensureForm,results}) {
@@ -141,13 +157,61 @@ function createSuperagentDock({api,rt,finder,current,foreground,search,title,act
   const local=get('[data-sa-local]'), status=get('[data-sa-status]'), inbox=get('[data-sa-results]');
   const pick=get('[data-sa-pick]'), fresh=get('[data-sa-new]'), dismiss=get('[data-sa-close]');
   const labels={
-    ai:()=>rt('AI 推荐','AI pick','AI 推奨'),manual:()=>rt('已锁定','Pinned','固定'),high:()=>rt('高匹配','Strong','高一致'),
+    context:()=>rt('接着聊','Follow-up','続き'),ai:()=>rt('AI 推荐','AI pick','AI 推奨'),manual:()=>rt('已锁定','Pinned','固定'),high:()=>rt('高匹配','Strong','高一致'),
     match:()=>rt('关键词','Match','キーワード'),related:()=>rt('相关','Related','関連'),
     recent:()=>rt('最近','Recent','最近'),
   };
   const name=row=>row.action==='new'?fresh.textContent:
     String(row.title||title(row.id)).replace(/<forwarded_messages>[\s\S]*/i,rt('转发消息','Forwarded messages','転送メッセージ')).slice(0,80);
-  let origin, fixed, model, candidates=[], ranked=[], generation=0, timer, delay, request, switching, composing=false, sending=false;
+  let settled, origin, fixed, model, candidates=[], ranked=[], generation=0, timer, delay, request, switching, composing=false, sending=false;
+  const ghost=document.createElement('button');
+  ghost.type='button';ghost.className='sa-next';ghost.hidden=true;
+  const phrase=document.createElement('span'), key=document.createElement('kbd');
+  key.textContent='Tab';ghost.append(phrase,key);
+  let hintKey='', hintTimer, hintRequest, dismissed='', previousHint;
+  function resetHint(){
+    clearTimeout(hintTimer);hintRequest?.abort();hintRequest=null;hintKey='';
+    ghost.hidden=true;
+  }
+  function nextMessage(){
+    const box=input();
+    if(dock.hidden||!box||box.value||switching||sending||composing||document.hidden){resetHint();return;}
+    const view=current(), last=view.context.at(-1);
+    if(!view.id||view.busy||last?.role!=='assistant'){resetHint();return;}
+    const fingerprint=JSON.stringify([view.id,view.context]);
+    if(fingerprint===hintKey||dismissed===fingerprint)return;
+    resetHint();hintKey=fingerprint;
+    const show=text=>{
+      if(!text||hintKey!==fingerprint||box!==input()||box.value||current().busy||foreground()!==view.id)return;
+      previousHint={fingerprint,text};phrase.textContent=text;ghost.title=text;ghost.hidden=false;
+    };
+    if(previousHint?.fingerprint===fingerprint){show(previousHint.text);return;}
+    // Keep a relevant, non-authorizing fallback when the model is unreachable.
+    const fallback=()=>{
+      if(/失败|未完成|报错|错误|failed|error/i.test(last.text))show(rt('具体卡在哪里，下一步怎么排查？','What went wrong and how can we diagnose it?','原因と調査方法を教えてください'));
+      else if(/测试|验证|修复|更新|完成|实现|fixed|implemented|tested/i.test(last.text))show(rt('怎么验证这次改动？','How can I verify the changes?','変更を確認する方法は？'));
+    };
+    hintTimer=setTimeout(async()=>{
+      if(document.hidden||box!==input()||box.value||current().busy){resetHint();return;}
+      const controller=hintRequest=new AbortController();
+      try{
+        const result=await api('POST','superagent/route',{mode:'suggest',context:view.context},{signal:controller.signal});
+        if(controller.signal.aborted)return;
+        if(typeof result.suggestion==='string')show(result.suggestion.trim().slice(0,120));
+        else fallback();
+      }catch{if(!controller.signal.aborted)fallback();}
+    },650);
+  }
+  function accept(){
+    const box=input();
+    if(ghost.hidden||!box||box.value||composing)return;
+    const view=current();
+    if(view.busy||hintKey!==JSON.stringify([view.id,view.context])){resetHint();return;}
+    box.value=phrase.textContent;box.focus({preventScroll:true});box.setSelectionRange(box.value.length,box.value.length);
+    select({action:'existing',id:view.id});
+    box.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+  ghost.onclick=accept;
   function cancel(){
     generation++; clearTimeout(timer);clearTimeout(delay);request?.abort();switching?.abort();
     request=switching=null;
@@ -155,8 +219,9 @@ function createSuperagentDock({api,rt,finder,current,foreground,search,title,act
   function mount(){
     const form=document.querySelector('#chat-form');
     if(!form||dock.hidden)return;
+    resetHint();form.querySelector('.composer-line').append(ghost);
     form.insertBefore(dock,form.querySelector('#chat-attachment-count'));
-    if(!switching&&!sending){fixed=model=null;origin=current();changed();updateResults();}
+    if(!switching&&!sending){settled=fixed=model=null;origin=current();changed();updateResults();}
   }
   function chip(row,label,selected,click){
     const button=document.createElement('button'), text=document.createElement('span'), hint=document.createElement('small');
@@ -167,6 +232,7 @@ function createSuperagentDock({api,rt,finder,current,foreground,search,title,act
   }
   function updateResults(){
     if(dock.hidden)return;
+    nextMessage();
     const rows=results(), signature=JSON.stringify(rows);
     if(inbox.dataset.key===signature)return;
     inbox.dataset.key=signature;
@@ -174,13 +240,13 @@ function createSuperagentDock({api,rt,finder,current,foreground,search,title,act
   }
   function target(){
     const first=candidates[0];
-    return first?.confidence==='recent'?null:first;
+    return ['high','manual','ai','context'].includes(first?.confidence)?first:null;
   }
   function refresh(){
     if(dock.hidden||sending||!input())return;
     get('[data-sa-auto]').setAttribute('aria-pressed',String(!fixed));
     ranked=search(input().value,origin.id);
-    candidates=SuperagentSearch.destinations(ranked,model,fixed);
+    candidates=SuperagentSearch.routeChoices(ranked,input().value,origin.id,model,fixed,settled);
     const selected=target(), signature=JSON.stringify(candidates.map(r=>[r.id,name(r),r.confidence]));
     if(local.dataset.key!==signature){
       local.dataset.key=signature;
@@ -193,40 +259,48 @@ function createSuperagentDock({api,rt,finder,current,foreground,search,title,act
   }
   async function follow(row){
     if((row.id||'')===foreground())return true;
-    switching?.abort();
+    resetHint();switching?.abort();
     const token=switching=new AbortController();
     status.textContent=rt('切换中…','Opening…','切替中…');
     try{
       await activate(row,token.signal);
       if(token.signal.aborted)return false;
+      if(!fixed&&input()?.value.trim()&&(row.id||'')===foreground())settled={...row,prefix:input().value.trim()};
       status.textContent='';
       updateResults();
       return (row.id||'')===foreground();
     }catch(error){
       if(!token.signal.aborted)status.textContent=error.message;
       return false;
-    }finally{if(switching===token)switching=null;}
+    }finally{if(switching===token){switching=null;nextMessage();}}
   }
   function select(row){
     if(sending||dock.hidden)return;
-    cancel();fixed=row;model=null;status.textContent='';refresh();input()?.focus({preventScroll:true});
+    cancel();settled=null;fixed=row;model=null;status.textContent='';refresh();input()?.focus({preventScroll:true});
   }
   async function recommend(){
     const version=generation;
+    if(origin.id===foreground())origin=current();
     request=new AbortController();
     try{
       const choice=await api('POST','superagent/route',{prompt:input().value.trim().slice(0,8000),foreground:origin.id,
         context:origin.context,shortlist:ranked.slice(0,16).map(h=>h.id)},{signal:request.signal});
       if(version!==generation||fixed||dock.hidden)return;
       if(!['existing','new'].includes(choice.action))return;
-      if((target()?.id||'')!==(choice.id||'')){switching?.abort();switching=null;status.textContent='';}
+      if(switching||settled)return;
       model=choice;refresh();
+      if(target()?.confidence==='ai'&&(choice.id||'')===foreground())settled={...target(),prefix:input().value.trim()};
     }catch{/* Local suggestions remain usable when the model is offline. */}
   }
   function changed(){
     if(dock.hidden||!input())return;
+    const text=input().value.trim();
+    if(!text||!text.startsWith(settled?.prefix||''))settled=null;
+    if(!text)origin=current();
+
     cancel();model=null;status.textContent='';refresh();
-    if(!fixed&&!composing&&input().value.trim())timer=setTimeout(recommend,350);
+    nextMessage();
+    if(!fixed&&!settled&&!composing&&input().value.trim()&&target()?.confidence!=='context')timer=setTimeout(recommend,350);
   }
   async function submit(mode,send){
     if(dock.hidden)return send(mode);
@@ -251,7 +325,7 @@ function createSuperagentDock({api,rt,finder,current,foreground,search,title,act
     }
   }
   function close(){
-    cancel();fixed=model=null;composing=false;dock.hidden=true;
+    cancel();resetHint();fixed=model=null;composing=false;dock.hidden=true;
     document.body.classList.remove('superagent-active');trigger.setAttribute('aria-expanded','false');
   }
   trigger.onclick=()=>{
@@ -272,16 +346,21 @@ function createSuperagentDock({api,rt,finder,current,foreground,search,title,act
       refresh();
     }
   },true);
-  document.addEventListener('compositionstart',e=>{if(!dock.hidden&&e.target.id==='chat-prompt'){composing=true;cancel();}});
+  document.addEventListener('compositionstart',e=>{if(!dock.hidden&&e.target.id==='chat-prompt'){composing=true;resetHint();cancel();}});
   document.addEventListener('compositionend',e=>{if(e.target.id==='chat-prompt'){composing=false;changed();}});
   document.addEventListener('input',e=>{if(e.target.id==='chat-prompt')changed();});
   document.addEventListener('keydown',e=>{
+    if(!ghost.hidden&&e.target.id==='chat-prompt'&&!e.isComposing&&!composing&&e.keyCode!==229&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+      if(e.key==='Tab'){e.preventDefault();e.stopPropagation();accept();return;}
+      if(e.key==='Escape'){e.preventDefault();dismissed=hintKey;resetHint();return;}
+    }
     if(!dock.hidden&&e.target.id==='chat-prompt'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
       e.preventDefault();e.stopPropagation();pick.click();
     }
   },true);
+  document.addEventListener('visibilitychange',nextMessage);
   dismiss.onclick=close;fresh.onclick=()=>select({action:'new'});
   pick.onclick=()=>finder.pick(id=>select(id?{action:'existing',id}:{action:'new'}));
-  get('[data-sa-auto]').onclick=()=>{fixed=null;origin=current();changed();};
+  get('[data-sa-auto]').onclick=()=>{settled=fixed=null;origin=current();changed();};
   return {close,refresh,mount,submit,updateResults};
 }

@@ -81,3 +81,22 @@ test('workspace mounts inside the standard chat form without its own editor',()=
   assert.doesNotMatch(html,/data-sa-input|data-sa-send/);
   assert.match(html,/superagent\.mount\(/);
 });
+
+test('short follow-ups prefer current work and a later model cannot displace a settled preview',()=>{
+  const {routeChoices}=require('../panel/superagent');
+  const hits=[{id:'old',title:'旧任务',source:'keyword',last:1},{id:'now',title:'当前任务',source:'current',last:Date.now()}];
+  const ai={id:'old',action:'existing'};
+  for(const q of ['写好了吗','完成了吗？','继续','any updates?']){
+    assert.equal(routeChoices(hits,q,'now',ai)[0].id,'now');
+  }
+  assert.equal(routeChoices(hits,'继续优化布局','now',ai,null,{id:'now',confidence:'high'})[0].id,'now');
+  assert.equal(routeChoices(hits,'写好了吗','now',ai,{id:'old'})[0].id,'old');
+});
+test('model completion uses only recent dialogue and cannot send or navigate',async()=>{
+  const f=fixture({suggestion:'请解释下测试结果。',action:'new'});
+  const out=await f.route({mode:'suggest',context:[{role:'tool',text:'hidden'},{role:'assistant',text:'测试已完成'}]});
+  assert.equal(out.suggestion,'请解释下测试结果。');
+  assert.equal(out.action,undefined);
+  assert.equal(f.context().recent.length,1);
+  assert.equal(f.context().candidates,undefined);
+});

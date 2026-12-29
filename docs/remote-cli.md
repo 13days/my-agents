@@ -519,3 +519,5 @@ my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID --aft
 ### Superagent 模型路由
 
 所有者可调用 `POST /api/superagent/route` 或 `my-agents remote superagent route --prompt "继续处理这个问题"`。可附带当前会话 ID（`foreground`）及最近的用户、助手正文（`context`，元素含 role、text）。可附带 shortlist（最多 16 个候选会话 ID），模型在执行目录里可见的至多 24 个候选中判定。返回 action 为 existing、ask 或 new，existing 附带会话 id，模型运行成功时附带 model、reason。该接口只分析去向，发送仍使用原有的聊天操作。网页通过面板已配置的模型代理调用，超时或失败时保留输入并提供手选。
+
+同一接口传入 `mode: "suggest"` 和 `context` 时，省略 prompt，仅根据最近五条对话预测用户下一句，返回 suggestion 和可选的 model。没有明确建议时返回空字符串。该模式不读取会话目录，不执行建议。
