@@ -334,6 +334,13 @@ import Foundation
         assert(workspace.filtered.map(\.id) == ["two"])
         workspace.search = "Alpha"
         assert(workspace.filtered.isEmpty)
+        workspace.filter = "全部"; workspace.search = ""
+        workspace.rows.append(SessionRow(Record(["key":"other","cwd":"/repo","machineId":"peer"])))
+        workspace.rows.append(SessionRow(Record(["key":"fork","cwd":"/temp","repository":"/repo","engine":"codex"])))
+        workspace.projectFilter = workspace.rows[0].projectScope
+        assert(Set(workspace.filtered.map(\.id)) == ["one","fork"])
+        workspace.engineFilter = "codex"
+        assert(workspace.filtered.map(\.id) == ["fork"])
         workspace.selected.draft = "unsent"
         workspace.compose()
         assert(workspace.selected.draft == "unsent")

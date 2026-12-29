@@ -38,6 +38,7 @@ struct SessionRow: Identifiable, Equatable {
     var titleUpdatedAt: Int
     var engine: String
     var cwd: String
+    var repository: String
     var machine: String
     var last: Double
     var pin: Int
@@ -53,6 +54,7 @@ struct SessionRow: Identifiable, Equatable {
         titleUpdatedAt = item.integer("titleUpdatedAt")
         engine = item.string("engine").or("claude")
         cwd = item.string("cwd")
+        repository = item.string("repository")
         machine = item.string("machineId").or("local")
         last = (item.fields["last"] as? NSNumber)?.doubleValue ?? 0
         pin = item.integer("pinnedAt")

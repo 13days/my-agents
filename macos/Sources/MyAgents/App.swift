@@ -152,6 +152,11 @@ func rowActions(_ row: SessionRow, _ store: Workspace, _ edit: @escaping (Sessio
         Task { await store.update(row, action: "favorite", value: !row.favorite) }
     }
     Button("重命名…", systemImage: "pencil") { edit(row) }
+    if !row.projectScope.path.isEmpty {
+        Button("只看此项目",systemImage:"line.3.horizontal.decrease.circle") {
+            store.search = ""; store.filter = "全部"; store.engineFilter = ""; store.projectFilter = row.projectScope
+        }
+    }
     if store.side?.row.id == row.id {
         Button("移到主窗格",systemImage:"arrow.up.left.and.arrow.down.right") { store.promoteSide() }
     } else if store.selected.row.id != row.id {

@@ -125,7 +125,7 @@ struct Library: View {
 
     var body: some View {
         let rows = store.filtered
-        let running = store.rows.filter(\.running).count
+        let running = store.scopedRows.filter(\.running).count
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 LibraryTitle()
@@ -172,9 +172,20 @@ struct Library: View {
                     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
                 Spacer(minLength: 0)
+                scopeMenu
             }
             .padding(.horizontal, 11).padding(.top, 6)
             .background(alignment: .bottom) { style.line.frame(height: 1) }
+            if store.projectFilter != nil || !store.engineFilter.isEmpty {
+                HStack {
+                    Text(verbatim:[store.projectFilter?.label,store.engineFilter.isEmpty ? nil : store.engine(store.engineFilter).label]
+                        .compactMap{$0}.joined(separator:" · ")).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength:4)
+                    Button { store.projectFilter = nil; store.engineFilter = "" } label: {
+                        Image(systemName:"xmark.circle.fill")
+                    }.buttonStyle(.plain).help("清除项目和引擎筛选")
+                }.font(.caption).foregroundStyle(style.accent).padding(.horizontal,17).padding(.top,8)
+            }
             if rows.isEmpty {
                 Spacer()
                 if store.loading { ProgressView().controlSize(.small) }
@@ -208,6 +219,28 @@ struct Library: View {
         }
         .frame(maxHeight: .infinity).background(style.sidebar)
         .onChange(of: store.focusSearch) { searching = true }
+    }
+
+    private var scopeMenu: some View {
+        Menu {
+            Picker("项目",selection:$store.projectFilter) {
+                Text("所有项目").tag(ProjectScope?.none)
+                ForEach(store.scopes,id:\.self) { project in
+                    Text(verbatim:project.path + (project.machine == "local" ? "" : " · " + project.machine))
+                        .tag(Optional(project))
+                }
+            }.pickerStyle(.menu)
+            Picker("智能体",selection:$store.engineFilter) {
+                Text("所有智能体").tag("")
+                ForEach(Set(store.rows.map(\.engine)).sorted(),id:\.self) { id in
+                    Text(verbatim:store.engine(id).label).tag(id)
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            Image(systemName:"line.3.horizontal.decrease.circle").font(.system(size:14))
+                .foregroundStyle(store.projectFilter == nil && store.engineFilter.isEmpty ? style.muted : style.accent)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("按项目或智能体筛选").accessibilityLabel("按项目或智能体筛选")
     }
 
     @ViewBuilder private func section(_ group: SessionGroup, symbol: String, rows: [SessionRow]) -> some View {

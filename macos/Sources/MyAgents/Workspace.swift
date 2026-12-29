@@ -7,8 +7,15 @@ enum SessionGroup: String {
     case recent = "最近对话"
 }
 
+struct ProjectScope: Hashable {
+    let machine: String
+    let path: String
+    var label: String { path.lastFolder.or(path) + (machine == "local" ? "" : " · " + machine) }
+}
+
 extension SessionRow {
     var group: SessionGroup { pin > 0 ? .pinned : .recent }
+    var projectScope: ProjectScope { ProjectScope(machine:machine,path:repository.or(cwd)) }
 }
 
 private struct PageKey: Hashable {
@@ -34,6 +41,8 @@ final class Workspace {
     var folded: Set<SessionGroup> = []
     var search = "" { didSet { if !search.isEmpty { folded.removeAll() } } }
     var filter = "全部" { didSet { if filter != oldValue { folded.removeAll() } } }
+    var projectFilter: ProjectScope? { didSet { folded.removeAll() } }
+    var engineFilter = "" { didSet { folded.removeAll() } }
     var focusSearch = false
     var showingSwitcher = false
     var origins: [String:ForkOrigin] = [:]
@@ -104,12 +113,24 @@ final class Workspace {
         return folders
     }
 
-    var filtered: [SessionRow] {
+    var scopes: [ProjectScope] {
+        Set(rows.map(\.projectScope).filter { !$0.path.isEmpty }).sorted {
+            ($0.label,$0.path) < ($1.label,$1.path)
+        }
+    }
+    var scopedRows: [SessionRow] {
         let term = search.trimmed
         return rows.filter { row in
+            if let projectFilter, row.projectScope != projectFilter { return false }
+            if !engineFilter.isEmpty && row.engine != engineFilter { return false }
+            return term.isEmpty || [row.title,row.repository,row.cwd,row.engine,row.branch].contains { $0.localizedCaseInsensitiveContains(term) }
+        }
+    }
+    var filtered: [SessionRow] {
+        scopedRows.filter { row in
             if filter == "运行中" && !row.running { return false }
             if filter == "收藏" && !row.favorite { return false }
-            return term.isEmpty || [row.title, row.cwd, row.engine, row.branch].contains { $0.localizedCaseInsensitiveContains(term) }
+            return true
         }.sorted {
             if ($0.pin > 0) != ($1.pin > 0) { return $0.pin > 0 }
             if $0.pin != $1.pin { return $0.pin > $1.pin }
