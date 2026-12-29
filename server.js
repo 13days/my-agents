@@ -2489,6 +2489,8 @@ const panelAnalysisModel = {
   defaultModel: () => launchModel({engine:'codex'}),
 };
 const { createTopicModel, createTopicClassifier } = require('./core/session-topic-classifier');
+const routeSuperagent = require('./core/superagent').createSuperagent(panelAnalysisModel,
+  async () => (await sessionDirectory.list({cachedPeers:true})).sessions, () => sessionTags.read().tags || []);
 const topicClassifier = createTopicClassifier({
   store:sessionTags, model:createTopicModel(panelAnalysisModel), canRun:() => cluster?.canStart(),
   sessions:async () => (await sessionDirectory.list()).sessions,
@@ -3614,6 +3616,19 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, { provider: 'my-agents', protocol: 'Anthropic Messages', baseURL: env.ANTHROPIC_BASE_URL, key: env.ANTHROPIC_AUTH_TOKEN, model: env.ANTHROPIC_MODEL });
     }
     const type = parts[1];
+    if (type === 'superagent' && parts[2] === 'route' && parts.length === 3 && req.method === 'POST') {
+      if (grant && grant.role !== 'owner') return sendJSON(res,403,{error:'需要所有者权限'});
+      res.setHeader('Cache-Control','no-store');
+      let input;
+      try { input=JSON.parse(await readBody(req,64*1024)); } catch { return sendJSON(res,400,{error:'无效的路由请求'}); }
+      const controller=new AbortController();
+      const abort=()=>controller.abort();
+      res.once('close',abort);
+      const timer=setTimeout(abort,15000);
+      try { return sendJSON(res,200,await routeSuperagent(input,controller.signal)); }
+      catch(error) { if (!res.destroyed) return sendJSON(res,error.status||503,{error:error.status===400?error.message:'模型判断暂不可用，请手动选择会话'}); }
+      finally {clearTimeout(timer);res.off('close',abort);}
+    }
     if (type === 'selfheal' && selfHeal) {
       res.setHeader('Cache-Control', 'no-store');
       try {

@@ -6,7 +6,7 @@ function createJsonModel({ url, token, instructions, maxOutputTokens, defaultMod
     const headers = { authorization:'Bearer ' + token, 'content-type':'application/json' };
     if (!configuredModel && model) headers['x-my-agents-default-model'] = model;
     const response = await fetchImpl(url, {
-      method:'POST', headers, signal:AbortSignal.timeout(90000),
+      method:'POST', headers, signal:options.signal || AbortSignal.timeout(90000),
       body:JSON.stringify({ model, store:false, stream:true, instructions,
         max_output_tokens:options.maxOutputTokens || maxOutputTokens,
         input:[{role:'user',content:[{type:'input_text',text:JSON.stringify(context)}]}],

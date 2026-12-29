@@ -83,6 +83,7 @@ applyFontScale(savedFontScale);
 <dialog id="mobile-nav-drawer" data-i18n-aria-label="navigation"></dialog>
 <aside id="sidebar"><div class="library-header"><span id="libraryTitle">资源</span><span id="libraryCount"></span><button type="button" id="libraryCollapse" class="panel-toggle" aria-label="收起列表" title="收起列表"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="projbar"><select id="projSel"><option value="">全局</option></select></div>
+  <button type="button" id="superagent-open" class="btn" aria-controls="superagent-dock" aria-expanded="false">✦ Superagent</button>
   <div id="searchbox"><input id="search" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="搜索名称 / 描述…"><button type="button" id="conversation-search-open" aria-haspopup="dialog"><span></span><kbd></kbd></button>
   </div>
   <button type="button" id="session-tag-clear" hidden></button>
@@ -163,6 +164,11 @@ applyFontScale(savedFontScale);
     <div id="render"></div>
     <textarea id="editor" spellcheck="false" aria-label="文件内容编辑器"></textarea>
   </div>
+  <section id="superagent-dock" hidden aria-label="Superagent">
+    <div class="sa-route"><strong>✦ Superagent</strong><button type="button" class="btn" data-sa-pick></button><button type="button" class="btn" data-sa-new></button><button type="button" class="btn" data-sa-close>×</button></div>
+    <div data-sa-status role="status"></div>
+    <div class="sa-compose"><textarea rows="2" maxlength="8000" data-sa-input></textarea><button type="button" class="btn primary" data-sa-send>↑</button></div>
+  </section>
   </section></div>
 </main>
 
@@ -318,6 +324,7 @@ function renderUserGuide() {
 <script src="/panel/reply-notifications.js"></script>
 <script src="/panel/session-tags.js"></script>
 <script src="/panel/conversation-search.js"></script>
+<script src="/panel/superagent.js"></script>
 <script src="/panel/collaboration.js"></script>
 <script src="/panel-wallpaper.js"></script>
 <script src="/session-library.js"></script>
@@ -1199,6 +1206,7 @@ async function renderProductPage(type) {
 }
 
 async function switchType(type, updateRoute = true, initialKey = '') {
+  if (type !== 'sessions') superagent.close();
   if (updateRoute && type==='sessions' && state.type==='sessions' && $('#chat-messages, #render .shared-chat')) return;
   if (isResourceType(type) && !can(state.resourceEngine, 'resources', type)) {
     const compatible=resourceEngines().find(engine=>can(engine.id,'resources',type));
@@ -1786,6 +1794,25 @@ const conversationSearch = createConversationSearch({
     state.sessionDetail = false;
     if (id && chatView.sessionId === id && !hit && $('#chat-messages')) return;
     if (hit) await openSearchHit(hit); else await openItem(id);
+  },
+});
+const superagent = createSuperagentDock({
+  rt, api, finder: conversationSearch,
+  current: () => ({id:chatView.sessionId || '', context:(chatView.messages || []).filter(m=>['assistant','user'].includes(m.role) && m.text).slice(-5).map(m=>({role:m.role,text:ConversationState.visiblePromptText(m.text).slice(-500)}))}),
+  title: id => listedConversation(id)?.name || id,
+  async submit(target,text,valid,onCreated) {
+    if (state.type !== 'sessions' || !valid()) return;
+    if (target.action === 'new') openNewChat();
+    else if (chatView.sessionId !== target.id || !$('#chat-prompt')) await openSessionChat(target.id);
+    if (state.type !== 'sessions' || !valid() || (target.action === 'new' ? chatView.sessionId : chatView.sessionId !== target.id)) return;
+    const box = $('#chat-prompt');
+    if (!box || box.value.trim() || chatView.attachments?.length)
+      throw Error(rt('目标会话有草稿或尚未就绪，消息已保留','Destination has a draft or is not ready','送信先の下書きまたは準備状態を確認してください'));
+    box.value=text;
+    let handed=false;
+    try { await sendChat('queue',()=>{handed=true;onCreated();},valid); }
+    finally { if (!handed && box.value===text) { box.value=''; if (box.isConnected) syncChatDraftButtons(chatView); } }
+    if (!handed) throw Error(rt('未提交，消息已保留','Not submitted. Message kept.','未送信です。入力は保持されました'));
   },
 });
 let hitNavigation = 0;
@@ -6527,11 +6554,11 @@ async function stopChat(v, run, turn) {
   updateChatSendState(v);
   try { await request; } finally { if (v.stopRequest === request) v.stopRequest = null; updateChatSendState(v); }
 }
-async function sendChat(mode = 'auto') {
+async function sendChat(mode = 'auto', onTurnCreated, valid = () => true) {
   const v = chatView;
   // A wait for replay/stop/model change must not submit a draft typed in the meantime.
   const original = $('#chat-prompt')?.value, attached = (v.attachments || []).slice();
-  const unchanged = () => chatView === v && $('#chat-prompt')?.value === original &&
+  const unchanged = () => valid() && chatView === v && $('#chat-prompt')?.value === original &&
     attached.length === (v.attachments?.length || 0) && attached.every((image, i) => image === v.attachments[i]);
   while (v.effortChange) await v.effortChange;
   if (v.run?.restoring) { try { await v.run.ready; } catch { return; } }
@@ -6572,6 +6599,7 @@ async function sendChat(mode = 'auto') {
   }
   const turn = createChatTurn(v, prompt, images);
   turn.restoreDraft = v.autoDraft?.take();
+  onTurnCreated?.();
   v.attachments = []; paintChatAttachments(v); $('#chat-prompt').value = ''; syncChatDraftButtons(v);
   if (v.deliveryRun || v.run) {
     const run = v.deliveryRun || v.run;

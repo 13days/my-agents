@@ -1,7 +1,7 @@
 // Explicitly separate files served to browsers from files ONLY used by browsers.
 // The daemon also imports conversation-state.js and feishu-help.js.
 const files = new Set([
-  'panel/split-workspace.js', 'panel/reply-notifications.js', 'panel/session-tags.js', 'panel/conversation-search.js',
+  'panel/superagent.js', 'panel/split-workspace.js', 'panel/reply-notifications.js', 'panel/session-tags.js', 'panel/conversation-search.js',
   'panel/collaboration.js', 'panel/collaboration.css',
   'remote/access-ui.js', 'toolbox-ui.mjs', 'panel-wallpaper.js', 'reports-ui.js',
   'session-library.js', 'schedules-ui.js', 'directory-browser.js', 'heartflow-ui.js',

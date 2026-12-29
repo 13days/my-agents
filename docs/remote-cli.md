@@ -513,3 +513,7 @@ my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID --aft
 适配层的回放范围见[引擎兼容性检查](engine-compatibility.md)。
 
 查询 `GET /api/proxy/sessions` 时，账号的 `routeName` 是不带来源后缀的名称。回环代理的 `via` 和 Harness 的 `sourceLabels` 表示依赖的服务机器或候选机器。凭证来源和实际网络出口可能不同，不能从账号名推断执行位置。托管 Codex 会自动压缩大请求中的图片和超长工具输出，原文件不变。收到完整 413 后最多自动尝试一次更小的请求。若仍超限，请压缩上下文或减少附件，避免原样重试。
+
+### Superagent 模型路由
+
+所有者可调用 `POST /api/superagent/route` 或 `my-agents remote superagent route --prompt "继续处理这个问题"`。可附带当前会话 ID（`foreground`）及最近的用户、助手正文（`context`，元素含 role、text）。返回 action 为 existing、ask 或 new，existing 附带会话 id，模型运行成功时附带 model、reason。该接口只分析去向，发送仍使用原有的聊天操作。网页通过面板已配置的模型代理调用，超时或失败时保留输入并提供手选。

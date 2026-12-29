@@ -30,7 +30,7 @@ function createConversationSearch({
   let version = 0, timer, queryVersion = 0, search = {}, loadNotes = [], loading = false;
   let options = [], active = 0, limit = 40, taskTimer, taskNotes = [];
   const tr = (...copy) => rt(...copy);
-  let chat;
+  let chat, selectTarget;
   const chatLabel = () => tr('本次对话','This chat','この会話');
   const modes = () => [['all',tr('全部','All', 'すべて')], ...(chat ? [['current',chatLabel()]] : []),
     ['projects',tr('项目','Projects', 'プロジェクト')],['chats',tr('对话','Chats', '会話')],['tags',tr('标签','Tags', 'タグ')],['messages',tr('问答','Messages', '質問と回答')],['tasks',tr('任务','Tasks', 'タスク')]];
@@ -289,6 +289,7 @@ function createConversationSearch({
     if (scroll) nextNode?.scrollIntoView({block:'nearest'});
   }
   async function go(id, hit) {
+    if (selectTarget) { const pick=selectTarget; close(); pick(id); return; }
     close();
     if (state.type !== 'sessions') await switchType('sessions',false,id);
     if (state.type !== 'sessions') return;
@@ -400,7 +401,8 @@ function createConversationSearch({
             [entry.primaryPlace?.name,machineLabel(s.machineId),engineLabel(s.engine||'claude',true),...entry.tagTokens].filter(Boolean).join(' · '),()=>go(s.key));
         }, 'chats');
       }
-      if (project && tab==='chats' && !q) row('new-project-chat','plus',tr('在此项目新建对话','New chat in this project', 'このプロジェクトで会話を開始'),project.name,async ()=>{
+      if ((project || selectTarget) && tab==='chats' && (!q || selectTarget)) row('new-project-chat','plus',tr('在此项目新建对话','New chat in this project', 'このプロジェクトで会話を開始'),project?.name || '',async ()=>{
+        if (selectTarget) { const pick=selectTarget; close(); pick(null); return; }
         close();
         if (state.type!=='sessions') await switchType('sessions',false);
         if (state.type==='sessions') openNewChat();
@@ -522,9 +524,10 @@ function createConversationSearch({
     }));
     if (dialog.open && rev===version) {loading=false;paint();scheduleTaskRefresh(rev);}
   }
-  function close() { if(dialog.open) dialog.close(); }
+  function close() { selectTarget=null; if(dialog.open) dialog.close(); }
   dialog.addEventListener('close',()=>{
     if (dialog.open) return;
+    selectTarget=null;
     monitorSearchAbort?.abort(); monitorSearchAbort=null; ++version; ++queryVersion;
     clearTimeout(taskTimer); clearTimeout(timer); searchAbort?.abort(); searchAbort=null;
     chat=null; search={}; options=[]; list.replaceChildren();
@@ -562,6 +565,6 @@ function createConversationSearch({
     e.preventDefault();
     if (dialog.open) close(); else openFinder();
   });
-  return {open,close,matchesProject,syncTrigger,draftLocation,where,machineLabel,updateWorkspaces,
+  return {open,close,pick(callback){selectTarget=callback;return open('chats');},matchesProject,syncTrigger,draftLocation,where,machineLabel,updateWorkspaces,
     refreshMonitors() { if (dialog.open && taskSnapshot) { applyTasks(taskSnapshot); paint(); } }, refreshTags() { if (dialog.open) { chrome(); paint(); } }};
 }

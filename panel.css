@@ -3529,3 +3529,16 @@ pre[data-language] .hljs-deletion { color:var(--syntax-removed); }
   #reply-notifications { padding:14px; }
   #reply-notifications [data-mode], #reply-notifications .btn { min-height:44px; }
 }
+
+/* Superagent keeps the original transcript and executor controls in their pane. */
+#superagent-open { display:none; margin:4px var(--shell-gutter); text-align:start; color:var(--accent); }
+body[data-section="sessions"] #superagent-open { display:block; }
+#superagent-dock { margin:4px clamp(6px,2vw,24px) 10px; padding:10px 14px; border:1px solid var(--border); border-radius:14px; background:var(--panel); flex:none; }
+#superagent-dock[hidden], body:not([data-section="sessions"]) #superagent-dock { display:none; }
+body.superagent-active[data-section="sessions"] #chat-form { display:none; }
+.sa-route,.sa-compose { display:flex; align-items:center; gap:8px; }
+.sa-route { flex-wrap:wrap; }
+.sa-route strong { color:var(--accent); }
+.sa-route [data-sa-close] { margin-inline-start:auto; }
+[data-sa-status] { color:var(--muted); font-size:.86em; margin:6px 0; }
+.sa-compose textarea { min-width:0; flex:1; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:8px; font:inherit; padding:8px; resize:vertical; }

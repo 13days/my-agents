@@ -1,0 +1,36 @@
+const test=require('node:test'), assert=require('node:assert/strict');
+const {createSuperagent,candidates}=require('../core/superagent');
+const {match,allowed}=require('../remote/catalog');
+const rows=[{id:'example-old',title:'构建性能',last:1},{id:'example-new',title:'文档计划',last:4}];
+function fixture(output) {
+  let body, signal;
+  const route=createSuperagent({url:'https://example.invalid',token:'fixture',defaultModel:()=> 'test-model',
+    fetchImpl:async(_url, options)=>{
+      body=JSON.parse(options.body);signal=options.signal;
+      const event={type:'response.output_text.delta',delta:JSON.stringify(output)};
+      return new Response('data: '+JSON.stringify(event)+'\n');
+    }},async()=>rows,()=>[]);
+  return {route,context:()=>JSON.parse(body.input[0].content[0].text),signal:()=>signal};
+}
+test('foreground and recent assistant context reach the configured model even without matching words',async()=>{
+  const f=fixture({action:'existing',index:0,reason:'接续之前的建议'});
+  const signal=new AbortController().signal;
+  const result=await f.route({prompt:'那先减半',foreground:'example-old',context:[{role:'tool',text:'private'},{role:'assistant',text:'可降低并行度'}]},signal);
+  assert.equal(result.id,'example-old');assert.equal(result.model,'test-model');
+  assert.deepEqual(f.context().recent,[{role:'assistant',text:'可降低并行度'}]);
+  assert.equal(f.context().foreground,0); assert.equal(f.signal(),signal);
+});
+test('a model can suggest new, ask, or choose only a supplied candidate',async()=>{
+  for(const action of ['ask','new']){
+    const result=await fixture({action,index:0}).route({prompt:'看看'});assert.equal(result.action,action);assert.equal(result.id,undefined);
+  }
+  for(const output of [{action:'existing',index:500},{action:'existing',index:'1'},{action:'send'}])
+    await assert.rejects(fixture(output).route({prompt:'看看'}),/有效/);
+  await assert.rejects(fixture({}).route({prompt:''}),{status:400});
+});
+test('foreground and matching tags rank first without discarding older semantic candidates',()=>{
+  const many=Array.from({length:500},(_,i)=>({id:'example-'+i,title:'工作',last:i+1}));
+  const result=candidates(many,'预算复核','example-1',[{name:'预算',sessions:['example-0']}]);
+  assert.equal(result.length,500);assert.equal(result[0].id,'example-1');assert.equal(result[1].id,'example-0');
+  const op=match('POST','superagent/route');assert.equal(allowed(op,'owner'),true);assert.equal(allowed(op,'read'),false);
+});
