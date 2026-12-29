@@ -35,6 +35,7 @@ final class Workspace {
     var search = "" { didSet { if !search.isEmpty { folded.removeAll() } } }
     var filter = "全部" { didSet { if filter != oldValue { folded.removeAll() } } }
     var focusSearch = false
+    var showingSwitcher = false
     var origins: [String:ForkOrigin] = [:]
     var side: ThreadState?
     var sideFocused = false
@@ -113,6 +114,30 @@ final class Workspace {
             if ($0.pin > 0) != ($1.pin > 0) { return $0.pin > 0 }
             if $0.pin != $1.pin { return $0.pin > $1.pin }
             return $0.last > $1.last
+        }
+    }
+
+    // Quick open is independent of the sidebar's current group and filters.
+    func quickMatches(_ query:String) -> [SessionRow] {
+        let tokens = query.split(whereSeparator:\.isWhitespace).map(String.init)
+        let rank = Dictionary(uniqueKeysWithValues:recents.enumerated().map { ($0.element,$0.offset) })
+        func score(_ row:SessionRow) -> Int {
+            tokens.reduce(0) { $0 + (row.title.localizedCaseInsensitiveContains($1) ? 1 : 0) }
+        }
+        let matches = rows.filter { row in
+            tokens.allSatisfy { word in
+                [row.title,row.cwd,row.branch,row.engine,row.machine].contains { $0.localizedCaseInsensitiveContains(word) }
+            }
+        }
+        return matches.sorted { left,right in
+            let a = score(left), b = score(right)
+            if a != b { return a > b }
+            if tokens.isEmpty && (left.id == activeChat.row.id) != (right.id == activeChat.row.id) {
+                return right.id == activeChat.row.id
+            }
+            let x = rank[left.id] ?? Int.max, y = rank[right.id] ?? Int.max
+            if x != y { return x < y }
+            return left.last > right.last
         }
     }
 

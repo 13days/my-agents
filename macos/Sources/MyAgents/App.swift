@@ -27,6 +27,9 @@ struct MyAgentsApp: App {
         .defaultSize(width: 1170, height: 800)
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(replacing:.printItem) {
+                Button("快速打开会话…") { store.showingSwitcher = true }.keyboardShortcut("p")
+            }
             CommandGroup(replacing: .newItem) {
                 Button("新建会话") { store.compose() }.keyboardShortcut("n")
                 Button("选择项目…") { store.compose(); store.directoryPicker(store.selected) }.keyboardShortcut("o")
@@ -124,6 +127,7 @@ struct MainWindow: View {
         .environment(\.chatStyle, style)
         .navigationTitle(chat.isNew ? "My Agents" : chat.row.title)
         .onChange(of: store.focusSearch) { sidebar = true }
+        .sheet(isPresented:$store.showingSwitcher) { SessionSwitcher(store:store) }
         .alert("重命名对话", isPresented: Binding(get: {rename != nil}, set: { if !$0 { rename = nil } }), presenting: rename) { item in
             TextField("标题", text: $name)
             Button("取消", role: .cancel) {}

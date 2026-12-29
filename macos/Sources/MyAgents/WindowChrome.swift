@@ -59,6 +59,7 @@ struct WindowHeader: View {
                         .frame(width: 350, height: 336).buttonStyle(.automatic)
                 }
             Menu {
+                Button("快速打开会话…") { store.showingSwitcher = true }
                 Button("后退到上次浏览的会话") { store.travel(.previous) }.disabled(!store.canTravel(.previous))
                 Button("前进") { store.travel(.next) }.disabled(!store.canTravel(.next))
                 Divider()

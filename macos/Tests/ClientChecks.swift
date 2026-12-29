@@ -344,6 +344,11 @@ import Foundation
         store.rows = rows
         for row in rows.prefix(3) { store.select(row) }
         assert(store.recents == ["c","b","a"])
+        assert(store.quickMatches("").first?.id == "b")
+        store.rows[1].branch = "review"
+        store.rows[1].cwd = "/sample"
+        store.filter = "收藏"
+        assert(store.quickMatches("Review sample").map(\.id) == ["b"])
         store.rows.remove(at:1)
         store.travel(.previous)
         assert(store.activeChat.row.id == "a" && store.canTravel(.next))
