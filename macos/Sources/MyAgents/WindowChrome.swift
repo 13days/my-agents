@@ -59,6 +59,9 @@ struct WindowHeader: View {
                         .frame(width: 350, height: 336).buttonStyle(.automatic)
                 }
             Menu {
+                Button("后退到上次浏览的会话") { store.travel(.previous) }.disabled(!store.canTravel(.previous))
+                Button("前进") { store.travel(.next) }.disabled(!store.canTravel(.next))
+                Divider()
                 if !chat.isNew {
                     rowActions(chat.row, store, edit)
                     Button("查找本次对话中的提问") { chat.findSignal.toggle() }

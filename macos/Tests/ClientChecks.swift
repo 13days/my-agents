@@ -9,6 +9,7 @@ import Foundation
         await testFilteringAndDrafts()
         testSessionNavigation()
         testSplit()
+        testVisitTrail()
         testMarkdownBlocks()
         testTableBoundaries()
         testProseBlocks()
@@ -27,7 +28,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("25 client checks passed")
+        print("26 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
@@ -337,6 +338,22 @@ import Foundation
         workspace.compose()
         assert(workspace.selected.draft == "unsent")
     }
+    @MainActor static func testVisitTrail() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let rows = ["a","b","c","d"].map { SessionRow(Record(["key":$0])) }
+        store.rows = rows
+        for row in rows.prefix(3) { store.select(row) }
+        assert(store.recents == ["c","b","a"])
+        store.rows.remove(at:1)
+        store.travel(.previous)
+        assert(store.activeChat.row.id == "a" && store.canTravel(.next))
+        store.travel(.next)
+        assert(store.activeChat.row.id == "c")
+        store.travel(.previous)
+        store.select(rows[3])
+        assert(!store.canTravel(.next))
+    }
+
     @MainActor static func testSplit() {
         let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
         let rows = ["one","two","three"].map { SessionRow(Record(["key":$0,"name":$0])) }

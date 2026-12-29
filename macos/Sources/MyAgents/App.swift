@@ -37,6 +37,10 @@ struct MyAgentsApp: App {
                     .keyboardShortcut("]", modifiers: [.command, .shift])
             }
             CommandGroup(after: .toolbar) {
+                Button("后退到上次浏览的会话") { store.travel(.previous) }
+                    .keyboardShortcut("[",modifiers:.command).disabled(!store.canTravel(.previous))
+                Button("前进到下一次浏览的会话") { store.travel(.next) }
+                    .keyboardShortcut("]",modifiers:.command).disabled(!store.canTravel(.next))
                 Button("切换左右窗格") { store.switchPane() }
                     .keyboardShortcut("j", modifiers:[.command,.option]).disabled(store.side == nil)
                 Button("关闭右侧窗格") { store.closeSide() }.disabled(store.side == nil)

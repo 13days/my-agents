@@ -40,6 +40,9 @@ final class Workspace {
     var sideFocused = false
     var activeChat: ThreadState { sideFocused ? side ?? selected : selected }
     private var navigation = 0
+    private var visited: [String] = []
+    private var nextVisits: [String] = []
+    private(set) var recents: [String] = []
     private var activeIDs = Set<String>()
     private var chats: [String:ThreadState] = [:]
     @ObservationIgnored private(set) var positions: [String:ReadingPosition] = [:]
@@ -285,6 +288,40 @@ final class Workspace {
 
     enum Direction { case previous, next }
 
+    func canTravel(_ direction:Direction) -> Bool {
+        let candidates = direction == .previous ? visited : nextVisits
+        return candidates.contains { id in id != activeChat.row.id && rows.contains { $0.id == id } }
+    }
+
+    func travel(_ direction:Direction) {
+        let back = direction == .previous
+        while let id = back ? visited.popLast() : nextVisits.popLast() {
+            let current = activeChat.row.id
+            guard id != current, let row = rows.first(where: { $0.id == id }) else { continue }
+            if !current.isEmpty {
+                if back { nextVisits.append(current) } else { visited.append(current) }
+            }
+            select(row, traversing:true)
+            return
+        }
+    }
+
+    private func rememberVisit(_ next:String, traversing:Bool = false) {
+        let current = activeChat.row.id
+        guard next != current else { return }
+        if !next.isEmpty {
+            recents.removeAll { $0 == next }
+            recents.insert(next,at:0)
+            if recents.count > 30 { recents.removeLast() }
+        }
+        guard !traversing else { return }
+        nextVisits.removeAll()
+        if !current.isEmpty, visited.last != current {
+            visited.append(current)
+            if visited.count > 80 { visited.removeFirst() }
+        }
+    }
+
     func cycle(_ direction: Direction) {
         let visible = filtered.filter { !folded.contains($0.group) }
         guard !visible.isEmpty else { return }
@@ -300,8 +337,9 @@ final class Workspace {
         select(visible[target])
     }
 
-    func select(_ row: SessionRow, beside: Bool = false) {
+    func select(_ row: SessionRow, beside: Bool = false, traversing:Bool = false) {
         guard !row.id.isEmpty else { return }
+        rememberVisit(row.id,traversing:traversing)
         if let side, row.id == side.row.id { focus(side); return }
         if selected.row.id == row.id { focus(selected); return }
         let thread = chats[row.id] ?? ThreadState(row)
