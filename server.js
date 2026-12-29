@@ -4568,7 +4568,7 @@ const server = http.createServer(async (req, res) => {
           pinnedAt: Object.hasOwn(pins, s.id) ? pins[s.id] : 0,
           favoriteAt: Object.hasOwn(favorites, s.id) ? favorites[s.id] : 0,
           description: `${s.machineId} · ${path.basename(s.repository || s.project || '') || '?'}${s.gitBranch ? ' · ' + s.gitBranch : ''}${s.workspaceLabel ? ' · ' + s.workspaceLabel : ''} · ${s.last ? new Date(s.last).toISOString().slice(0, 16).replace('T',' ') : '?'}${s.latestPrompt ? ' · ' + s.latestPrompt.slice(0, 100) : ''}`,
-          machineId: s.machineId, cwd: s.project, repository: s.repository, running: s.running, stopTarget: s.running ? s.stopTarget : undefined, upstreamWait: s.running ? s.upstreamWait : undefined, gitBranch: s.gitBranch, sessionName: s.sessionName,
+          machineId: s.machineId, cwd: s.project, repository: s.repository, ...(s.sourceUnavailable && {sourceUnavailable:true}), running: s.running, stopTarget: s.running ? s.stopTarget : undefined, upstreamWait: s.running ? s.upstreamWait : undefined, gitBranch: s.gitBranch, sessionName: s.sessionName,
           origin: 'user',
           titleSource: s.titleSource, titleUpdatedAt:s.titleUpdatedAt, ...(s.titleNeedsHistory && { titleNeedsHistory:true }),
           engine: s.engine,

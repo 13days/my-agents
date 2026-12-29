@@ -8,7 +8,7 @@ function excerpt(value, limit) {
   return visiblePromptText(typeof value === 'string' ? value : '').replace(/<system-reminder\b[^>]*>[\s\S]*?(?:<\/system-reminder>|$)/gi, '').trim().slice(0, limit);
 }
 
-function candidates(rows, prompt, foreground, tags) {
+function candidates(rows, prompt, foreground, tags, preferred = new Set()) {
   const names = new Map();
   for (const tag of tags) for (const id of tag.sessions || []) names.set(id,[...(names.get(id)||[]),tag.name]);
   const q = prompt.toLowerCase();
@@ -23,7 +23,7 @@ function candidates(rows, prompt, foreground, tags) {
     const score = [...words].reduce((n,w)=>n+Number(haystack.includes(w)),0);
     return {id:group.key, data, score, last:Number(group.last)||Date.parse(group.last)||0,
       foreground:group.key===foreground||group.stages?.some(s=>s.key===foreground)};
-  }).sort((a,b)=>Number(!!b.foreground)-Number(!!a.foreground)||b.score-a.score||b.last-a.last).slice(0,640);
+  }).sort((a,b)=>Number(!!b.foreground)-Number(!!a.foreground)||Number(preferred.has(b.id))-Number(preferred.has(a.id))||b.score-a.score||b.last-a.last).slice(0,640);
 }
 
 function createSuperagent(config, directory, tags) {
@@ -31,7 +31,9 @@ function createSuperagent(config, directory, tags) {
   return async (input, signal)=>{
     const prompt=typeof input?.prompt==='string'?input.prompt.trim():'';
     if (!prompt || prompt.length>8000) throw Object.assign(Error('路由输入应为 1 至 8000 字符'),{status:400});
-    const rows=candidates(await directory(),prompt,input.foreground,tags());
+    const preferred = new Set(Array.isArray(input.shortlist) ? input.shortlist.slice(0,16).filter(validId) : []);
+    const ranked=candidates(await directory(),prompt,input.foreground,tags(),preferred);
+    const rows=preferred.size ? ranked.slice(0,24) : ranked;
     if (!rows.length) return {action:'new',reason:'没有可选会话',model:null};
     const turns=Array.isArray(input.context)?input.context.slice(-5).filter(m=>['user','assistant'].includes(m?.role))
       .map(m=>({role:m.role,text:excerpt(m.text,500)})).filter(m=>m.text):[];

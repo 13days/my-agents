@@ -3542,3 +3542,8 @@ body.superagent-active[data-section="sessions"] #chat-form { display:none; }
 .sa-route [data-sa-close] { margin-inline-start:auto; }
 [data-sa-status] { color:var(--muted); font-size:.86em; margin:6px 0; }
 .sa-compose textarea { min-width:0; flex:1; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:8px; font:inherit; padding:8px; resize:vertical; }
+.sa-candidates,.sa-candidates > div { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+.sa-candidates { margin-block:5px; }
+.sa-candidates .sa-chip { display:inline-flex; gap:5px; align-items:baseline; max-width:100%; overflow:hidden; white-space:nowrap; }
+.sa-chip small { color:var(--muted); font-size:.8em; }
+[data-sa-model] .sa-chip { border-color:var(--accent); }
