@@ -49,3 +49,20 @@
 ## 12 追加在两轮之间断线时核对正确回执，加入真实 CLI 复测
 
 前一轮已完成、排队项未开始时断线，旧逻辑会核对错误的消息标识。修前用例捕获错误回执，修后每条消息只有一次写入，按游标接续。执行 ./macos/test.sh --engines 验证 Claude 插入与 Codex 排队、打断、优先执行。首次临时联调脚本缺少历史回读，导致正确拒绝空对象，改用真实历史线程后四项通过。使用真实本机 CLI 和本地模拟上游，不代表实际供应商延迟。
+
+## 复查入口
+
+每轮检出对应版本，执行 Node 全量用例、状态栏、包内容、客户端检查、原生窗口和两种 CLI 回环。仅 macos 子树完全相同时可复用相同的测试二进制，仍需重跑检查。较早的提交不带性能脚本，可在新检出中将旧检出目录传给基准脚本。第十轮客户端的初次验收有一个浏览器启动失败，系统返回 Chrome 框架不可用。确认框架恢复后，该提交全量复测 1547 项通过，无跳过。
+
+```sh
+node --test --test-concurrency=5 tests/*.test.js
+python3 -B tests/proxy-statusline.test.py
+npm run test:package
+npm run test:engines -- claude codex
+./macos/test.sh --window
+./macos/test.sh --engines
+node scripts/bench-session-open.js --http
+node scripts/bench-session-directory.js
+```
+
+浏览器回归需配置可用的 Playwright 和 CHAT_WINDOW_CHROME。离屏测试不覆盖实体触控板和所有输入法。CLI 联调与模型厂商可用性独立。升级时保留原生提示词及现有会话，不主动重发输入。
