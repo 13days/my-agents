@@ -234,6 +234,13 @@ function createCodexSessions({ home } = {}) {
     // A receipt or a prose item is not a turn-end event. Mark only the
     // currently open tail on the returned copy, never on cached history.
     function annotate(rows,end) {
+      if (options?.inputsOnly) {
+        // Keep one slot per row for stable question indices. Do not clone full
+        // replies or base64 payloads just to discard them in the worker.
+        return rows.map(row => row.role === 'user'
+          ? {role:row.role, text:row.text, timestamp:row.timestamp, images:row.images?.length ? [null] : []}
+          : {role:row.role});
+      }
       const page=annotateMessageTimings(structuredClone(rows));
       const tail=page.at(-1);
       if (end===state.out.length && state.explicitTurn && state.hasPrompt && tail?.role==='assistant') tail.workPending=true;

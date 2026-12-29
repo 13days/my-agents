@@ -357,3 +357,15 @@ test('rotating four chats reuses cursors; a large rollout evicts smaller cursors
   retainHistory(cache,'big',{offset:110*1024*1024});
   assert.deepEqual([...cache.keys()],['big']);
 });
+
+test('input-only pages preserve absolute positions and attachment presence without cloning image bytes or answers', t=>{
+  const {file,id,sessions}=fixture(t);
+  const payload='a'.repeat(100000);
+  fs.writeFileSync(file,[user('first'),record('response_item',{type:'message',role:'assistant',content:[{type:'output_text',text:'private reply'}]}),
+    record('response_item',{type:'message',role:'user',content:[{type:'input_image',image_url:'data:image/png;base64,'+payload}]})].join('\n')+'\n');
+  const page=sessions.messages(id,{limit:2,inputsOnly:true});
+  assert.equal(page.historyBefore,1);
+  assert.deepEqual(page.messages[0],{role:'assistant'});
+  assert.deepEqual(page.messages[1].images,[null]);
+  assert.equal(sessions.messages(id).messages[2].images[0].data,payload);
+});
