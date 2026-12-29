@@ -6,7 +6,10 @@ import SwiftUI
     @MainActor static func main() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
-        if let arg = CommandLine.arguments.dropFirst().first, let port = Int(arg) { checkHistory(port:port) }
+        if let arg = CommandLine.arguments.dropFirst().first, let port = Int(arg) {
+            checkHistory(port:port)
+            checkSwitching(port:port)
+        }
         checkTableText()
         checkImagePaste()
         checkRing(running: false)
@@ -132,6 +135,63 @@ import SwiftUI
         print("Verified automatic paging, stable reading position and one deferred refresh")
     }
 
+    struct SelectedTranscript: View {
+        let store: Workspace
+        var body: some View {
+            if !store.selected.isNew {
+                Transcript(store:store,chat:store.selected,column:ChatColumn(viewport:760,limit:960))
+                    .id(ObjectIdentifier(store.selected))
+            }
+        }
+    }
+
+    @MainActor static func checkSwitching(port: Int) {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:port)))
+        let row = SessionRow(Record(["key":"reader"]))
+        store.select(row)
+        let window = mount(SelectedTranscript(store:store),width:760,height:520)
+        defer { window.orderOut(nil) }
+        func find(_ view:NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.bounds.height > 450 { return scroll }
+            return view.subviews.lazy.compactMap { find($0) }.first
+        }
+        let first = find(window.contentView!)!
+        let target = first.documentView!.subviews.first { $0.frame.height > 950 }!
+        first.contentView.scroll(to:CGPoint(x:0,y:target.frame.minY+163))
+        first.reflectScrolledClipView(first.contentView)
+        settle(0.15)
+        let distance = first.contentView.bounds.minY-target.frame.minY
+        precondition(abs(distance-163) < 1)
+        let other = SessionRow(Record(["key":"reader-two"]))
+        store.select(other)
+        settle(0.4)
+        func atEnd(_ s:NSScrollView) -> Bool {
+            abs(s.documentView!.bounds.height - s.contentView.bounds.maxY) <= 1
+        }
+        precondition(atEnd(find(window.contentView!)!),"A new session must still start at the end")
+        store.select(row)
+        settle(0.7)
+        let restored = find(window.contentView!)!
+        precondition(restored.documentView!.subviews.contains {
+            $0.frame.height > 950 && abs(restored.contentView.bounds.minY-$0.frame.minY-distance) < 1
+        },"Switching sessions lost the older message and its within-row offset")
+        store.select(other)
+        settle(0.4)
+        let second = find(window.contentView!)!
+        precondition(atEnd(second),"A session following its tail should keep following")
+        let top = second.contentView.bounds.minY - 230
+        second.contentView.scroll(to:CGPoint(x:0,y:top))
+        second.reflectScrolledClipView(second.contentView)
+        settle(0.2)
+        store.compose()
+        settle(0.1)
+        store.select(other)
+        settle(0.5)
+        precondition(abs(find(window.contentView!)!.contentView.bounds.minY-top) < 1,
+                     "Returning to a recent message lost the position")
+        print("Verified independent positions, tail following, recent rows and a bounded older window")
+    }
+
     @MainActor static func checkRing(running: Bool) {
         let row = SessionRow(Record(["key":"test-row","name":"示例任务","running":running]))
         let view = LibraryRow(row:row,engine:.claude,selected:false) {}
@@ -180,7 +240,6 @@ import SwiftUI
         push("tool_result",["id":"shell","isError":true])
         center.post(name:NSApplication.didBecomeActiveNotification,object:NSApp)
         settle(0.3)
-        precondition(chat.newStep == 1)
         let scroll = findTranscript(window.contentView!)!
         let count = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 1
         precondition(spins(scroll.documentView!.layer!) == count && spins(window.contentView!.layer!) == count,
@@ -191,8 +250,8 @@ import SwiftUI
         chat.sending = false
         chat.row.running = false
         settle(0.3)
-        precondition(chat.newStep == nil && spins(window.contentView!.layer!) == 0)
-        print("Verified return marker, one inline activity ring and settlement in a narrow window")
+        precondition(spins(window.contentView!.layer!) == 0)
+        print("Verified one inline activity ring and settlement in a narrow window")
 
         func findTranscript(_ view:NSView) -> NSScrollView? {
             if let scroll = view as? NSScrollView, scroll.bounds.height > 250 { return scroll }

@@ -31,38 +31,6 @@ struct ReplyTurn {
         case note(String)
         case summary(String, String)
         case tools(Range<Int>)
-
-        var length: Int {
-            switch self {
-            case .note(let text), .summary(_,let text): return text.utf16.count
-            case .tools(let range): return range.count
-            }
-        }
-    }
-
-    // Remember just the visible edge. History polling replaces message objects
-    // and the same run may grow without adding a new row.
-    struct ReadEdge {
-        let id: String
-        let firstTool: String?
-        let count: Int
-        let length: Int
-
-        init(_ item: ChatMessage, engine: String) {
-            id = item.id
-            firstTool = item.tools.first?.id
-            let steps = item.presentation(engine:engine,live:true).steps
-            count = steps.count
-            length = steps.last?.length ?? 0
-        }
-
-        func firstNewStep(_ item: ChatMessage, engine: String) -> Int? {
-            guard item.id == id || (firstTool != nil && item.tools.first?.id == firstTool) else { return nil }
-            let steps = item.presentation(engine:engine,live:true).steps
-            guard steps.count >= count else { return nil }
-            if count > 0 && steps[count - 1].length > length { return count - 1 }
-            return steps.count > count ? count : nil
-        }
     }
 
     var steps: [Step] = []
@@ -254,6 +222,39 @@ enum ToolKind: String {
     }
 }
 
+extension Invocation {
+    // Summarize only public activity titles. Do not interpret shell input,
+    // claim that a check succeeded or infer findings from its output.
+    fileprivate var progressTitle: String {
+        let title = label.prefix(180).split(whereSeparator:\.isWhitespace).joined(separator:" ")
+        let file = path.lastFolder
+        switch ToolKind(name) {
+        case .read where !file.isEmpty: return "读取 " + file
+        case .edit where !file.isEmpty: return "编辑 " + file
+        case .list where !file.isEmpty: return "查看目录 " + file
+        case .web: return website.isEmpty ? "搜索网页" : "查看 " + website
+        case .shell:
+            guard !title.isEmpty, title != script else { return "" }
+            let words = Set(title.lowercased().split { !$0.isLetter && !$0.isNumber })
+            if !words.isDisjoint(with:["check","inspect","verify","list","analyze","query","search","get","read","count","aggregate"]) {
+                if !words.isDisjoint(with:["log","logs"]) {
+                    if words.contains("panic") { return "查看崩溃日志" }
+                    if !words.isDisjoint(with:["error","errors"]) { return "查看错误日志" }
+                    if !words.isDisjoint(with:["warn","warning","warnings"]) { return "查看告警日志" }
+                    return "查看日志"
+                }
+                if !words.isDisjoint(with:["deploy","deployment","deployments","release","releases"]) { return "核对部署记录" }
+                if !words.isDisjoint(with:["count","counts","distribution","breakdown"]) { return "统计数据" }
+                if words.contains("source") && words.contains("code") { return "查看源码" }
+                if !words.isDisjoint(with:["config","configuration"]) { return "核对配置" }
+                if !words.isDisjoint(with:["ci","tests","test"]) { return "检查测试情况" }
+            }
+        default: break
+        }
+        return title.count > 64 ? String(title.prefix(63)) + "…" : title
+    }
+}
+
 // Keep a summary stable while its run grows. Only the trailing run of a
 // working turn gets a live label; a successful tool is not a completed turn.
 struct ToolRunLabel {
@@ -263,7 +264,7 @@ struct ToolRunLabel {
     let failures: Int
     let missing: Int
     let live: Bool
-    private(set) var recentCommands: [Invocation] = []
+    private(set) var progress: [String] = []
     var succeeded: Bool { !live && failures == 0 && missing == 0 }
 
     init(_ tools: ArraySlice<Invocation>, live: Bool) {
@@ -290,20 +291,18 @@ struct ToolRunLabel {
             } else { text = clauses.first ?? "" }
         }
         guard live, let latest else { preview = ""; return }
+        if tools.count >= 2 {
+            for call in tools.suffix(12).reversed() {
+                let title = call.progressTitle
+                guard !title.isEmpty, !progress.contains(title) else { continue }
+                progress.insert(title,at:0)
+                if progress.count == 3 { break }
+            }
+        }
         // Never promote raw commands, query strings or tool results into the compact row.
         switch ToolKind(latest.name) {
         case .web: preview = [latest.name, latest.website].filter { !$0.isEmpty }.joined(separator: " ")
-        case .shell:
-            preview = description.or(latest.name)
-            if kind == .shell {
-                // A long run without prose otherwise loses every earlier description.
-                // Never substitute the shell input or a result for a missing title.
-                for call in tools.dropLast().reversed() where !call.label.isEmpty && call.label != latest.label {
-                    guard !recentCommands.contains(where: { $0.label == call.label }) else { continue }
-                    recentCommands.insert(call, at: 0)
-                    if recentCommands.count == 2 { break }
-                }
-            }
+        case .shell: preview = description.or(latest.name)
         case .read, .edit, .list: preview = latest.path.lastFolder.or(description.lastFolder).or(latest.name)
         default: preview = description.or(latest.name)
         }

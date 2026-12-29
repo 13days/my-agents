@@ -34,6 +34,7 @@ final class Workspace {
     private var navigation = 0
     private var activeIDs = Set<String>()
     private var chats: [String:ThreadState] = [:]
+    @ObservationIgnored private(set) var positions: [String:ReadingPosition] = [:]
     private var newChat: ThreadState
     private var refreshing = false
     private var initialDirectory = ""
@@ -206,15 +207,19 @@ final class Workspace {
         UserDefaults.standard.set(engine, forKey: "engine")
     }
 
+    func rememberReadingPosition(_ chat: ThreadState) {
+        guard !chat.isNew, let gate = chat.refreshGate, !chat.history.isEmpty else { return }
+        positions[chat.row.id] = gate.readingPosition()
+    }
+
     private func release(_ old: ThreadState) {
-        old.leaveTurn()
+        rememberReadingPosition(old)
         // Retain in-flight state and per-session drafts, not a copy of every transcript.
         if !old.isNew, !old.sending, !old.awaitingReceipt {
-            let keepPosition = old.leftAt != nil || old.newStep != nil
             old.requestGeneration += 1
             old.loading = false
             old.history = []
-            if !keepPosition && !old.importingPictures && old.draft.isEmpty && old.pictures.isEmpty && old.error.isEmpty && old.account == nil &&
+            if !old.importingPictures && old.draft.isEmpty && old.pictures.isEmpty && old.error.isEmpty && old.account == nil &&
                 old.model.isEmpty && old.effort.isEmpty && old.reply == nil && old.sideDraft == nil && old.pendingFork == nil {
                 chats.removeValue(forKey: old.row.id)
             }
@@ -251,9 +256,7 @@ final class Workspace {
         if selected.row.id == row.id { focus(selected); return }
         let thread = chats[row.id] ?? ThreadState(row)
         present(thread)
-        if thread.sending {
-            thread.resumeTurn()
-        } else {
+        if !thread.sending {
             Task {
                 guard self.isOpen(thread) else { return }
                 await self.load(thread)
@@ -302,9 +305,6 @@ final class Workspace {
             let id = thread.row.id
             let result = try await panel.chatPage(session:id, query:query)
             guard !Task.isCancelled, generation == thread.requestGeneration, thread.row.id == id else { return }
-            defer {
-                if !earlier, NSApp?.isActive == true, isOpen(thread) { thread.resumeTurn() }
-            }
             guard let page = result else { return }
             let start = page.start
             let messages = page.messages

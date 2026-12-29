@@ -45,6 +45,17 @@ function setup() {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('only an explicit Claude chat preference enables progress at process launch', async t => {
+  const {registry, manager, opened} = setup();
+  t.after(() => manager.shutdown());
+  registry.register(fakeEngine('claude','assigned',opened));
+  for (const [engine, progressUpdates] of [['claude',true],['claude',undefined],['assigned',true],['claude','custom']]) {
+    await manager.start({engine,progressUpdates,prompt:'test'});
+    assert.equal(!!opened.at(-1).progressUpdates, engine === 'claude' && progressUpdates === true);
+    await settle();
+  }
+});
+
 test('a rejected execution proxy plan is not_sent before the CLI is opened', async t => {
   const {registry,opened} = setup();
   const location = {node:'local', machineId:'worker', cwd:os.tmpdir()};

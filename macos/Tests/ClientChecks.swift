@@ -15,7 +15,7 @@ import Foundation
         testStreamingParts()
         testLiveCommandSequence()
         testWorkingTranscript()
-        testReturnToLiveTurn()
+        testMixedProgress()
         try testRunningModel()
         testProgressSummaries()
         testCompactRuns()
@@ -90,6 +90,7 @@ import Foundation
         assert(first["sessionId"] == nil)
         assert(first["accountId"] == nil)
         assert(first["cwd"] as? String == "/project")
+        assert(first["progressUpdates"] as? Bool == true && first["prompt"] as? String == "hello")
         thread.row.id = "session"
         thread.row.engine = "codex"
         thread.row.target = StopTarget("job-a","turn-a")
@@ -97,6 +98,7 @@ import Foundation
         let queue = thread.payload(message:"second")
         assert(queue["jobId"] as? String == "job-a")
         assert(queue["mode"] as? String == "queue")
+        assert(queue["progressUpdates"] == nil)
         assert(queue["model"] == nil)
         assert(queue["cwd"] == nil)
         assert(thread.stop?.body["nativeAttached"] as? Bool == false)
@@ -523,45 +525,34 @@ import Foundation
                                           "workMessages":[["start":0,"toolsBefore":0],["start":4,"toolsBefore":9]]]),index:1)
         assert(generic.presentation(engine:"other",live:true).steps == [.note("说明"),.tools(0..<9),.note("结果")])
         let cmds = ToolRunLabel(item.tools[3...],live:true)
-        assert(cmds.recentCommands.map(\.label) == ["检查目标 6","检查目标 7"])
-        assert(batch.recentCommands.isEmpty && previous.recentCommands.isEmpty)
+        assert(cmds.progress == ["检查目标 6","检查目标 7","检查目标 8"])
+        assert(batch.progress == cmds.progress && previous.progress.isEmpty)
         var chunk = ChatMessage(user:false,text:"")
         chunk.appendText(Record(["text":"准备"]))
         chunk.appendText(Record(["text":"\n\n完成","workMessageStart":true]))
         assert(chunk.presentation(engine:"other",live:true).steps == [.note("准备"),.note("完成")])
     }
-    @MainActor static func testReturnToLiveTurn() {
-        let chat = ThreadState(SessionRow(Record(["engine":"claude","running":true])))
-        chat.history = [ChatMessage(user:true,text:"开始"),ChatMessage(user:false,text:"")]
-        func push(_ name:String, _ fields:[String:Any]) {
-            _ = chat.consume(Event(name:name,data:Record(fields),cursor:""))
+    static func testMixedProgress() {
+        func command(_ title: String, _ state: String = "done") -> Invocation {
+            Invocation(Record(["name":"Bash","state":state,
+                               "input":["description":title,"command":"private command"],"output":"private output"]))
         }
-        push("tool",["id":"a","name":"Skill"])
-        chat.leaveTurn()
-        push("tool_result",["id":"a"])
-        chat.resumeTurn()
-        assert(chat.newStep == nil, "A receipt alone adds no message")
-        chat.leaveTurn()
-        push("text",["text":"准备"])
-        push("tool",["id":"b","name":"Read"])
-        chat.resumeTurn()
-        assert(chat.newStep == 1)
-        push("tool",["id":"c","name":"Bash"])
-        assert(chat.newStep == 1)
-        chat.draft = "回复"
-        assert(chat.newStep == nil)
-        chat.leaveTurn()
-        push("tool",["id":"d","name":"Bash"])
-        chat.resumeTurn()
-        assert(chat.newStep == 2, "A growing run keeps the divider above its header")
-        chat.dismissNew()
-        push("text",["text":"下一步"])
-        chat.leaveTurn()
-        push("text",["text":"检查"])
-        chat.resumeTurn()
-        assert(chat.newStep == 3)
-        chat.begin("next")
-        assert(chat.newStep == nil)
+        let calls = [command("Check deployment version"),Invocation(Record(["name":"TaskStop","state":"done"])),
+                     command("Inspect source code"),command("Count rows by type"),
+                     command("Search warning logs","running")]
+        let label = ToolRunLabel(calls[...],live:true)
+        assert(label.progress == ["查看源码","统计数据","查看告警日志"])
+        assert(label.text.contains("4 条命令") && label.text.contains("1 个工具"))
+        assert(label.preview == "Search warning logs")
+        assert(ToolRunLabel(calls[...],live:false).progress.isEmpty)
+        let hidden = [command(""),command(""),command("")]
+        assert(ToolRunLabel(hidden[...],live:true).progress.isEmpty)
+        let mixed = [command("检查配置"),command("检查配置"),command("核对版本"),
+                     Invocation(Record(["name":"Read","input":["file_path":"/private/config.swift"]]))]
+        let activity = ToolRunLabel(mixed[...],live:true)
+        assert(activity.progress == ["检查配置","核对版本","读取 config.swift"])
+        assert(activity.preview == "config.swift")
+        assert(!activity.progress.joined().contains("private"))
     }
     static func testCompactRuns() {
         func call(_ name: String, _ state: String = "done") -> Invocation {

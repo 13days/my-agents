@@ -12,6 +12,8 @@ struct Transcript: View {
     @State private var scroll = TranscriptViewport()
     @State private var navigation: Task<Void, Never>?
     @State private var jumping = false
+    @State private var restored = false
+    @State private var restoringPage = false
     @State private var indexError = ""
     @State private var retry = 0
 
@@ -31,6 +33,7 @@ struct Transcript: View {
         GeometryReader { area in
             TranscriptScrollView(viewport: scroll, column: column, style: style, rows: rows(),
                                  earlier: earlierPage)
+            .opacity(restoringPage ? 0 : 1)
             .overlay(alignment: .trailing) {
                 if !entries.isEmpty {
                     ViewportRail(viewport: scroll, questions: entries,
@@ -58,24 +61,20 @@ struct Transcript: View {
             }
             .onAppear {
                 chat.refreshGate = scroll
-                scroll.scrollTo("last",anchor:.bottom)
+                restorePosition()
             }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
-                chat.leaveTurn()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                guard chat.leftAt != nil else { return }
-                if chat.sending || chat.isNew { chat.resumeTurn() }
-                else {
-                    Task {
-                        guard store.isOpen(chat) else { return }
-                        await store.load(chat)
-                    }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+                guard chat.row.running, !chat.sending else { return }
+                Task {
+                    guard store.isOpen(chat) else { return }
+                    await store.load(chat)
                 }
             }
-            .onChange(of: chat.history.last?.id) { old, _ in
-                if chat.sending && !chat.finished { latest(scroll) }
-                else if old == nil && reading == nil { scroll.scrollTo("last",anchor:.bottom) }
+            .onChange(of: chat.history.isEmpty) { _, empty in
+                if !empty { restorePosition() }
+            }
+            .onChange(of: chat.messageID) { _, id in
+                if chat.sending && !id.isEmpty { latest(scroll) }
             }
             .onChange(of: chat.jumpToReply) { _, id in
                 guard let id else { return }
@@ -110,7 +109,10 @@ struct Transcript: View {
         }
         .onDisappear {
             navigation?.cancel()
-            if chat.refreshGate === scroll { chat.refreshGate = nil }
+            if chat.refreshGate === scroll {
+                if store.isOpen(chat) { store.rememberReadingPosition(chat) }
+                chat.refreshGate = nil
+            }
         }
     }
 
@@ -163,15 +165,17 @@ struct Transcript: View {
         let lastAnswer = source.history.last(where: { !$0.user })?.id
         let liveID = reading == nil && chat.active ? chat.history.last?.id : nil
         var rows: [TranscriptRow] = []
-        for item in source.history {
+        for (index,item) in source.history.enumerated() {
             let current = item.id == liveID && !item.user
             let position = item.id.hasPrefix("history-") ? Int(item.id.dropFirst(8)) ?? Int.max : Int.max
             let latest = item.id == lastAnswer
             let selected = highlighted == position && item.user
             let snapshot = current || position == Int.max ? nil : TranscriptRow.Snapshot(
                 generation: item.generation, text: item.text, latest: latest, highlighted: selected)
+            let message = ReadingPosition.Message(index:source.before+index, user:item.user,
+                                                  timestamp:current ? "" : item.rawTimestamp)
             rows.append(TranscriptRow(id: item.id, estimate: item.user ? 72 : 260,
-                                      position: position, snapshot: snapshot) {
+                                      position: position, snapshot: snapshot, message:message) {
                 MessageView(store: store, chat: chat, item: item, live: current, viewport: scroll,
                             latest: latest, historySource: source, contentWidth: column.transcriptWidth) {
                     scroll.scrollTo(item.id, anchor: .top)
@@ -191,8 +195,53 @@ struct Transcript: View {
         return rows
     }
 
+    private func restorePosition() {
+        guard !restored, !chat.history.isEmpty else { return }
+        restored = true
+        let session = chat.row.id
+        guard let saved = store.positions[session] else {
+            scroll.scrollTo("last",anchor:.bottom)
+            return
+        }
+        let index = saved.message.index
+        let local = index - chat.before
+        if chat.history.indices.contains(local), saved.message.matches(chat.history[local]) {
+            scroll.scrollTo(chat.history[local].id, anchor:.top, saved:saved)
+            return
+        }
+        guard index < chat.before else { latest(scroll); return }
+        // Restore an older page without loading the intervening tool history
+        // or replacing the live thread that keeps receiving events.
+        jumping = true
+        restoringPage = true
+        // Keep the anchor pending even if the reader switches away before
+        // the bounded history request returns.
+        scroll.scrollTo("history-\(index)",anchor:.top,saved:saved)
+        navigation = Task { @MainActor in
+            defer { if !Task.isCancelled { jumping = false; restoringPage = false } }
+            do {
+                let end = min(index + 9,chat.before + chat.history.count)
+                let page = try await store.panel.transcriptWindow(session:session,before:end,limit:16)
+                try Task.checkCancellation()
+                guard store.isOpen(chat), chat.row.id == session else { return }
+                let i = index - page.offset
+                guard page.messages.indices.contains(i), saved.message.matches(page.messages[i]) else {
+                    scroll.scrollTo("last",anchor:.bottom)
+                    return
+                }
+                let snapshot = ThreadState(chat.row)
+                snapshot.before = page.offset
+                snapshot.history = page.messages
+                reading = snapshot
+            } catch {
+                if !Task.isCancelled { scroll.scrollTo("last",anchor:.bottom) }
+            }
+        }
+    }
+
     private func latest(_ scroll: TranscriptViewport) {
         navigation?.cancel()
+        restoringPage = false
         reading = nil
         jumping = false
         highlighted = nil
@@ -201,6 +250,7 @@ struct Transcript: View {
 
     private func jump(to question: Question, scroll: TranscriptViewport) {
         navigation?.cancel()
+        restoringPage = false
         let session = chat.row.id
         jumping = true
         navigation = Task { @MainActor in
@@ -286,7 +336,6 @@ struct MessageView: View {
             if !item.user {
                 TurnProcess(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch, disclosure: viewport.disclosure(for: item.id),
                             promptTime: live ? chat.history.last(where: { $0.user })?.timestamp : nil,
-                            newStep: latest && historySource === chat ? chat.newStep : nil,
                             progress: live ? chat.progressText : "", width: contentWidth)
             }
             if item.hasDeferredImage {

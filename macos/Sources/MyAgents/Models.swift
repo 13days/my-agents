@@ -262,7 +262,7 @@ struct ChatMessage: Identifiable {
 @Observable @MainActor
 final class ThreadState {
     var row: SessionRow
-    var draft = "" { didSet { if draft != oldValue { dismissNew() } } }
+    var draft = ""
     var reply: ReplyQuote?
     var pendingFork: Int?
     var sideDraft: SideDraft?
@@ -310,28 +310,6 @@ final class ThreadState {
         return active ? "处理中…" : ""
     }
 
-    @ObservationIgnored private(set) var leftAt: ReplyTurn.ReadEdge?
-    private var marker: (id: String, step: Int)?
-    var newStep: Int? { marker?.id == history.last?.id ? marker?.step : nil }
-
-    func leaveTurn() {
-        guard active, leftAt == nil, newStep == nil, let last = history.last, !last.user else { return }
-        leftAt = ReplyTurn.ReadEdge(last, engine: row.engine)
-    }
-
-    func resumeTurn() {
-        guard let edge = leftAt, let last = history.last else { return }
-        leftAt = nil
-        if !last.user, let index = edge.firstNewStep(last, engine:row.engine) {
-            marker = (last.id, index)
-        }
-    }
-
-    func dismissNew() {
-        leftAt = nil
-        if marker != nil { marker = nil }
-    }
-
     var stop: StopTarget? {
         guard !nativeAttached else { return nil }
         if sending { return StopTarget(job, messageID) }
@@ -353,6 +331,7 @@ final class ThreadState {
             }
         }
         if !row.running {
+            if row.engine == "claude" { data["progressUpdates"] = true }
             if let account { data["accountId"] = account }
             if !model.isEmpty { data["model"] = model }
             if !effort.isEmpty { data["effort"] = effort }
@@ -362,7 +341,6 @@ final class ThreadState {
     }
 
     func begin(_ id: String) {
-        dismissNew()
         launchModel = ""
         revision = ""
         requestGeneration += 1

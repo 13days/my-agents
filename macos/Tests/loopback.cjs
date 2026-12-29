@@ -8,6 +8,7 @@ const { once } = require('node:events');
 async function run() {
   const writes = [];
   let earlier = 0, refreshed = 0;
+  let visits = 0;
   let forks = 0, sideSends = 0, branchReads = 0;
   const timestamp='2026-01-02T03:04:05.100Z', text='过程\n\n结论';
   let receipts = 0, reads = 0;
@@ -60,6 +61,18 @@ async function run() {
     }
     assert.equal(req.method,'GET');
     switch (url.pathname) {
+    case '/api/sessions/reader-two/messages':
+    case '/api/sessions/reader/messages': {
+      if (url.searchParams.get('view') === 'inputs') return json({historyBefore:0,inputs:[]});
+      const id = url.pathname.split('/')[3];
+      const end = Number(url.searchParams.get('before')) || (id==='reader-two' || ++visits > 1 ? 106 : 86);
+      const n = Number(url.searchParams.get('limit'));
+      assert.ok(n <= 24,'Restoring a position should not fetch all intervening messages');
+      return json({id,historyBefore:end-n,messageCount:106,messages:Array.from({length:n},(_,i)=>{
+        const pos = i+end-n;
+        return {role:pos%2?'assistant':'user',text:('entry '+pos+'\n').repeat(pos===83 ? 58 : 18),timestamp};
+      })});
+    }
     case '/api/chat/observe/events':
       assert.equal(url.searchParams.get('jobId'),meta.jobId);
       assert.equal(url.searchParams.get('machineId'),'local');

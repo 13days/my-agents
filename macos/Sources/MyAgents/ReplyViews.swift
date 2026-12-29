@@ -1,13 +1,5 @@
 import SwiftUI
 
-// Retire the views of distant replies without losing their expansion state.
-@Observable final class TurnDisclosure {
-    var expanded: Bool?
-    var openRuns: Set<String> = []
-    var openCalls: Set<String> = []
-    var summaryVisibility: [String:Bool] = [:]
-}
-
 struct TurnProcess: View {
     @Environment(\.chatStyle) private var style
     let item: ChatMessage
@@ -17,7 +9,6 @@ struct TurnProcess: View {
     let fetch: () -> Void
     let disclosure: TurnDisclosure
     var promptTime: Date? = nil
-    var newStep: Int? = nil
     var progress = "处理中…"
     var width: CGFloat? = nil
 
@@ -35,9 +26,8 @@ struct TurnProcess: View {
                 if !turn.steps.isEmpty { timeline }
                 ProcessingLine(text:progress).padding(.top,4)
             }
-        } else {
-            if newStep != nil { NewMessagesLine() }
-            if !turn.steps.isEmpty { settled }
+        } else if !turn.steps.isEmpty {
+            settled
         }
     }
 
@@ -68,7 +58,6 @@ struct TurnProcess: View {
     private var timeline: some View {
         LazyVStack(alignment: .leading, spacing: live ? 15 : 13) {
             ForEach(turn.steps.indices, id: \.self) { i in
-                if live && newStep == i { NewMessagesLine() }
                 switch turn.steps[i] {
                 case .note(let text):
                     MarkdownText(text: text, width: width.map { live ? $0 : max(0, $0-15) }).equatable()
@@ -95,7 +84,7 @@ struct TurnProcess: View {
                     let open = disclosure.openRuns.contains(first)
                     VStack(alignment: .leading, spacing: 8) {
                         ToolRunButton(label: ToolRunLabel(tools, live: trailing), open: open,
-                                      showRecent: live && turn.steps.count == 1 && !open) {
+                                      showRecent: trailing && !open && (turn.steps.count == 1 || tools.count >= 6)) {
                             if open {
                                 disclosure.openRuns.remove(first)
                             } else {
@@ -151,17 +140,6 @@ struct ProcessingLine: View {
     }
 }
 
-private struct NewMessagesLine: View {
-    @Environment(\.chatStyle) private var style
-    var body: some View {
-        HStack(spacing:12) {
-            Text("新消息").font(.system(size:11,weight:.semibold)).tracking(0.5)
-            Rectangle().fill(style.accent.opacity(0.5)).frame(height:1)
-        }
-        .foregroundStyle(style.accent).allowsHitTesting(false)
-    }
-}
-
 private struct ToolRunButton: View {
     @Environment(\.chatStyle) private var style
     let label: ToolRunLabel
@@ -169,6 +147,11 @@ private struct ToolRunButton: View {
     let showRecent: Bool
     let toggle: () -> Void
     @State private var hovering = false
+
+    private var showProgress: Bool {
+        showRecent && !label.progress.isEmpty &&
+        (label.progress.count > 1 || label.progress.last != label.preview)
+    }
 
     private var summary: some View {
         Text(verbatim:label.text).font(style.prose)
@@ -181,7 +164,9 @@ private struct ToolRunButton: View {
     @ViewBuilder private var details: some View {
         if label.failures > 0 { Text("\(label.failures) 个失败").fixedSize() }
         if label.missing > 0 { Text("\(label.missing) 个未确认").fixedSize() }
-        if !label.preview.isEmpty { Text(verbatim:label.preview).lineLimit(1) }
+        if !label.preview.isEmpty && !(showProgress && label.progress.last == label.preview) {
+            Text(verbatim:label.preview).lineLimit(1)
+        }
     }
 
     private var words: some View {
@@ -201,15 +186,13 @@ private struct ToolRunButton: View {
     var body: some View {
         Button(action: toggle) {
             VStack(alignment:.leading,spacing:9) {
-                if showRecent {
-                    ForEach(label.recentCommands) { call in
-                        HStack(spacing:6) {
-                            Image(systemName:label.symbol).frame(width:14)
-                            Text(verbatim:call.label).lineLimit(1)
-                            if call.state == "done" { Image(systemName:"checkmark").font(.caption) }
-                            if call.state == "error" { Text("失败").foregroundStyle(style.danger).fixedSize() }
-                        }.font(style.messageFont(style.size - 1)).frame(minHeight:22)
-                    }
+                if showProgress {
+                    VStack(alignment:.leading,spacing:5) {
+                        Label("近期操作",systemImage:"list.bullet").font(style.font(12))
+                        Text(verbatim:label.progress.joined(separator:"  →  "))
+                            .foregroundStyle(style.ink).lineSpacing(style.lineSpacing)
+                            .fixedSize(horizontal:false,vertical:true)
+                    }.padding(.bottom,4)
                 }
                 HStack(alignment:.firstTextBaseline,spacing:6) {
                     Image(systemName:label.symbol).font(.system(size:13)).frame(width:14)

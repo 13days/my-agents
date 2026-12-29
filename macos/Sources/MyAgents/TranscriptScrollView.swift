@@ -16,6 +16,7 @@ struct TranscriptRow {
     let id: String
     let estimate: CGFloat
     let position: Int?
+    let message: ReadingPosition.Message?
     let snapshot: Snapshot?
     let content: () -> AnyView
 
@@ -29,11 +30,13 @@ struct TranscriptRow {
     }
 
     init<V: View>(id: String, estimate: CGFloat, position: Int? = nil, snapshot: Snapshot? = nil,
+                  message: ReadingPosition.Message? = nil,
                   @ViewBuilder content: @escaping () -> V) {
         self.id = id
         self.estimate = estimate
         self.snapshot = snapshot
         self.position = position
+        self.message = message
         self.content = { AnyView(content()) }
     }
 }
@@ -102,7 +105,7 @@ struct TranscriptScrollView: NSViewRepresentable {
 
     private var queued = false
     private var layingOut = false
-    private var jump: (id: String, anchor: UnitPoint)?
+    private var jump: (id: String, anchor: UnitPoint, saved: ReadingPosition?)?
     private var rows: [TranscriptRow] = []
     private var offsets: [CGFloat] = []
     private var views: [String: NSHostingView<AnyView>] = [:]
@@ -189,8 +192,22 @@ struct TranscriptScrollView: NSViewRepresentable {
         schedule()
     }
 
-    func scrollTo(_ id: String, anchor: UnitPoint) {
-        jump = (id, anchor)
+    func readingPosition() -> ReadingPosition? {
+        if let jump { return jump.saved }
+        guard !intent.following || rows.last?.id == "later",
+              let clip, !rows.isEmpty, offsets.count == rows.count + 1 else { return nil }
+        let top = max(0,clip.bounds.minY)
+        // Prefer the next row when only the gap below a message is visible.
+        let i = rowAt(top + 16)
+        let row = rows[i]
+        guard let message = row.message else { return nil }
+        return ReadingPosition(message:message, offset:top - offsets[i], width:column.transcriptWidth,
+                               height:heights[row.id] ?? row.estimate, disclosure:disclosures[row.id])
+    }
+
+    func scrollTo(_ id: String, anchor: UnitPoint, saved: ReadingPosition? = nil) {
+        if let disclosure = saved?.disclosure { disclosures[id] = disclosure }
+        jump = (id, anchor, saved)
         schedule()
     }
 
@@ -362,6 +379,12 @@ struct TranscriptScrollView: NSViewRepresentable {
         let stick = intent.following && (!moving || jump != nil)
         func top() -> CGFloat {
             if let target, let jump {
+                if let position = jump.saved {
+                    let height = offsets[target+1] - offsets[target] - 16
+                    let rescale = position.offset > 0 && position.width != column.transcriptWidth
+                    let y = rescale ? position.offset * height / max(1,position.height) : position.offset
+                    return offsets[target] + min(y,max(0,height-1))
+                }
                 return offsets[target] + (offsets[target + 1] - offsets[target] - 16 - bounds.height) * jump.anchor.y
             }
             if stick { return max(0, offsets.last! + 16 - bounds.height) }

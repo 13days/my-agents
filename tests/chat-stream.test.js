@@ -565,3 +565,23 @@ test('managed Claude gives new and resumed sessions a workspace directory for fi
     h.child.emit('close',0);
   }
 });
+
+test('opt-in Claude progress asks for short public updates without editing user input or duplicating CLI flags', async () => {
+  const { createClaudeEngine } = require('../engines/claude');
+  for (const progressUpdates of [true, false, 'arbitrary text', undefined]) {
+    const host = fakeHost();
+    const adapter = createClaudeEngine({env:{CLAUDE_CLI:'/bin/claude'},transcripts:{messages:()=>[]}});
+    const session = await adapter.open({host,sessionId:'test-session',resume:true,cwd:'/tmp',progressUpdates,
+      emit(){}, onIdle(){}, onClosed(){}});
+    const [child] = host.spawned;
+    const at = child.args.indexOf('--append-system-prompt');
+    assert.equal(child.args.filter(x => x === '--append-system-prompt').length,1);
+    const instructions = child.args[at + 1];
+    assert.match(instructions,/artifacts\/test-session/);
+    assert.equal(instructions.includes('进度'), progressUpdates === true);
+    assert.doesNotMatch(instructions,/arbitrary text/);
+    session.submit('task',{prompt:'test'});
+    assert.deepEqual(child.writes.find(m => m.type === "user").message.content,[{type:'text',text:'test'}]);
+    child.emit('close',0);
+  }
+});

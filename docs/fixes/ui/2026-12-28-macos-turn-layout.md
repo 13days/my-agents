@@ -69,3 +69,17 @@ node --test --test-concurrency=2 tests/{chat-stream,chat-insights,chat-job,chat-
 ```sh
 node --test --test-concurrency=2 tests/{chat-model-picker,chat-stream,chat-insights,chat-job,chat-history-follow,conversation-state,codex-history-incremental,history-worker,chat-progress,standard-events,chat-actions}.test.js
 ```
+
+## 2026-12-29 · 1.6.0 混合工具只显示调用数量，缺少面向用户的阶段进度
+
+**复现**　检索工具分组、reasoning、recentCommands、ReadEdge 和 Claude 启动参数。1.5.1 解决了已送达摘要的展示，但部分执行轮次持续返回工具调用。只读核对一个 46 次命令和 1 次其他调用的样本，此时没有助手正文和思考摘要。旧版只为纯命令组保留两条描述，混合调用会清空近期操作。用户也希望切回时不再插入蓝色「新消息」标记。
+
+**处置与边界**　删除标记及相应离开、返回和草稿监听。保留前台刷新和[阅读位置](2026-12-28-macos-scroll.md)。[Mac 提交](../../../macos/Sources/MyAgents/Models.swift)在启动 Claude 对话时请求阶段汇报。[执行管理器](../../../core/session-manager.js)仅接受显式布尔开关，[Claude 适配器](../../../engines/claude/session.js)将固定的简短进度要求和文件交付指令合并为单一启动参数，不改变用户原文、授权、账号和原生配置。不额外提交消息，不要求输出内部推理。只对新启动或恢复的托管进程生效，运行中加入沿用原进程。接口见[远程手册](../../remote-cli.md)。
+
+模型输出正文时继续按原顺序展示。连续工具组的「近期操作」从末尾最多 12 次调用中取至多 3 个不同操作，常见英文描述按关键词归类，其他描述保留短标题。归类可能不精确，可展开核实原调用。不从脚本、回执或隐藏内容生成结论。此展示不写入回复或历史。回退客户端会停止请求该开关，旧执行机忽略它。
+
+**回归**　修前复现 Mac 请求未带开关、执行机未传递提示、混合工具缺少摘要。首版模拟测试误把 Claude 初始化帧当作用户输入，已改为按帧类型核验。用模拟 CLI 验证原提问不变、只追加一次固定提示、未开启或传入字符串时不生效。用模拟数据检查宽窄窗，未新建付费请求，具体模型汇报频率未实测。以下 267 项面板回归通过。
+
+```sh
+node --test --test-concurrency=2 tests/{chat-stream,session-manager,claude-cli,claude-native-session,chat-job,remote-cli,history-worker,execution-read,direct-agent-jobs,chat-history-follow,conversation-state,chat-progress,codex-history-incremental,chat-actions,chat-insights,standard-events,cluster-server}.test.js
+```

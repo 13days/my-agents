@@ -1,5 +1,13 @@
 import SwiftUI
 
+// Retire the views of distant replies without losing their expansion state.
+@Observable final class TurnDisclosure {
+    var expanded: Bool?
+    var openRuns: Set<String> = []
+    var openCalls: Set<String> = []
+    var summaryVisibility: [String:Bool] = [:]
+}
+
 /// A reader moving a single line up should be left alone. A jump button is
 /// useful only further away. Content growth and viewport resizes aren't input.
 struct ScrollIntent {
@@ -20,7 +28,27 @@ struct ScrollIntent {
     }
 }
 
+/// Saved on navigation only. Keep no transcript, hosting view or tool output.
+struct ReadingPosition {
+    struct Message {
+        let index: Int
+        let user: Bool
+        let timestamp: String
+
+        func matches(_ item: ChatMessage) -> Bool {
+            user == item.user && (timestamp.isEmpty || item.rawTimestamp == timestamp)
+        }
+    }
+
+    let message: Message
+    let offset: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    let disclosure: TurnDisclosure?
+}
+
 /// One coalesced, read-only refresh may wait for a gesture to finish.
 @MainActor protocol HistoryRefreshGate: AnyObject {
     func deferRefresh(_ resume: @escaping @MainActor () -> Void) -> Bool
+    func readingPosition() -> ReadingPosition?
 }
