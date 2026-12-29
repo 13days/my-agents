@@ -402,7 +402,15 @@ final class ThreadState {
             cursor = event.cursor
         }
         if event.name == "end" || event.name == "idle" { return true }
-        if event.name == "input" { acceptFollowup(data.string("id")); return false }
+        if event.name == "input" {
+            acceptFollowup(data.string("id"),activeID:data.string("activeMessageId"))
+            return false
+        }
+        if event.name == "error", let i = followups.firstIndex(where: { $0.id == data.string("messageId") }) {
+            followups.remove(at:i)
+            error = data.string("error").or("追加消息未执行")
+            return finished && followups.isEmpty
+        }
         if event.name == "turn" { startFollowup(data.string("messageId").or(data.string("id"))) }
         if !data.string("messageId").isEmpty && data.string("messageId") != messageID { return false }
         guard !history.isEmpty else { return false }
@@ -455,6 +463,6 @@ final class ThreadState {
             finished = true
         default: break
         }
-        return finished && followups.isEmpty
+        return finished && (event.name == "stopped" || followups.isEmpty)
     }
 }

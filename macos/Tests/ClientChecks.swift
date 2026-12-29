@@ -31,6 +31,7 @@ import Foundation
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
             try await checkFollowups(workspace.panel)
+            try await checkQueueControls(workspace.panel)
             let entries = try await workspace.panel.questions(session: "outline")
             assert(entries.map(\.id) == [0,2,160,164])
             assert(entries[1].text == entries[3].text && entries[2].text == "图片消息")
@@ -60,6 +61,31 @@ import Foundation
             await checkRecentSessions(workspace.panel)
             try await checkWarmSessions(workspace.panel)
         }
+    }
+    @MainActor static func checkQueueControls(_ panel:Panel) async throws {
+        let ws = Workspace(panel:panel)
+        ws.ready = true; ws.connected = true
+        let chat = ws.selected
+        chat.row.engine = "codex"
+        chat.draft = "work"; chat.begin("active")
+        try chat.bind(Record(["sessionId":"action","jobId":"job"]))
+        chat.followups = [Followup(id:"pending",prompt:"queued",pictures:[],mode:"queue",accepted:true,activeID:"active")]
+        let target = chat.stop!
+        await ws.prioritize("pending",in:chat,target:StopTarget("wrong","active")!)
+        await ws.prioritize("pending",in:chat,target:target)
+        await ws.prioritize("pending",in:chat,target:target)
+        assert(chat.followups[0].promoted && chat.messageID == "active")
+        chat.followups.removeAll()
+        for text in ["now","reject","lost"] {
+            chat.draft = text
+            ws.submit(chat,steer:true)
+            for _ in 0..<150 where chat.submittingFollowup { try await Task.sleep(for:.milliseconds(20)) }
+            if text == "reject" { assert(chat.draft == text && chat.followups.isEmpty) }
+            else { assert(chat.draft.isEmpty && chat.followups.first?.accepted == true) }
+            chat.followups.removeAll()
+        }
+        await ws.stop(target,in:chat)
+        print("Verified explicit steer, stale job, single promotion, rejection, lost receipt and stop")
     }
     @MainActor static func checkFollowups(_ panel:Panel) async throws {
         for engine in ["claude","codex"] {

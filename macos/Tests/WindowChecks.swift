@@ -10,6 +10,7 @@ import SwiftUI
         checkWindowBackground()
         checkSingleSelection()
         if let arg = CommandLine.arguments.dropFirst().first, let port = Int(arg) {
+            checkRunningComposer(port:port)
             checkHistory(port:port)
             checkSwitching(port:port)
             checkInlineImage(port:port)
@@ -24,6 +25,28 @@ import SwiftUI
         checkWideViewport()
         checkScroll()
         checkExpansion()
+    }
+    @MainActor static func checkRunningComposer(port:Int) {
+        for engine in ["claude","codex"] {
+            let store = Workspace(panel:Panel(endpoint:Endpoint(port:port)))
+            store.ready = true; store.connected = true
+            let chat = store.selected
+            chat.row.engine = engine
+            chat.draft = "work"; chat.begin("active")
+            try! chat.bind(Record(["sessionId":"composer-"+engine,"jobId":"running"]))
+            chat.draft = "add"
+            let window = mount(Composer(store:store,chat:chat,stop:{ _ in preconditionFailure() }),width:720,height:280)
+            defer { window.orderOut(nil) }
+            guard let input = window.firstResponder as? NSTextView else { preconditionFailure() }
+            let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:engine == "claude" ? [] : .control,
+                timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,
+                characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36)!
+            input.keyDown(with:event)
+            for _ in 0..<50 where chat.submittingFollowup { settle(0.03) }
+            precondition(chat.draft.isEmpty && chat.followups.first?.accepted == true)
+            precondition(chat.stop?.message == "active" && chat.history.count == 2)
+        }
+        print("Verified native Return and Control-Return during streaming")
     }
     @MainActor static func checkWindowBackground() {
         let suite = "window-check-\(UUID().uuidString)"

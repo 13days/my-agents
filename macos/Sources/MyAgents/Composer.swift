@@ -95,6 +95,11 @@ struct Composer: View {
                                 Spacer()
                                 if item.unknown {
                                     Button("核对回执") { Task { await store.verifyFollowup(chat,id:item.id,job:chat.job) } }
+                                } else if item.mode == "queue", item.accepted, chat.canSteer,
+                                          let target = chat.stop, item.activeID == target.message, !chat.finished,
+                                          !chat.followups.contains(where:\.promoted) {
+                                    Button("立即执行") { Task { await store.prioritize(item.id,in:chat,target:target) } }
+                                        .buttonStyle(.link).help("中断当前回复，优先执行这条消息")
                                 }
                             }.frame(height:22)
                         }

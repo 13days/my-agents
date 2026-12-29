@@ -12,6 +12,7 @@ async function run() {
   let imageReads = 0, staleList = false, warmList = false;
   const warmReads = [];
   const followups = new Map();
+  const controls = [];
   let forks = 0, sideSends = 0, branchReads = 0;
   const timestamp='2026-01-02T03:04:05.100Z', text='过程\n\n结论';
   let receipts = 0, reads = 0;
@@ -19,6 +20,53 @@ async function run() {
   const server = http.createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost');
     const json = data => res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(data));
+    if (url.pathname.startsWith('/api/chat/composer-') && req.method === 'POST') {
+      let raw = '';
+      for await (const part of req) raw += part;
+      const body = JSON.parse(raw);
+      assert.equal(body.jobId,'running');
+      assert.equal(body.prompt,'add');
+      assert.equal(body.mode,url.pathname.endsWith('claude/input') ? 'insert' : 'steer');
+      return json({ok:true,messageId:body.messageId});
+    }
+    if (url.pathname.startsWith('/api/chat/action/')) {
+      let raw = '';
+      for await (const part of req) raw += part;
+      const body = JSON.parse(raw)
+      assert.equal(body.jobId,'job');
+      const method = url.pathname.split('/').pop()
+      if (method === 'steer-queued') {
+        assert.deepEqual(Object.keys(body).sort(),['activeMessageId','jobId','messageId'])
+        assert.equal(body.activeMessageId,'active')
+        assert.equal(body.messageId,'pending')
+        controls.push('promote')
+        return json({ok:true,...body})
+      }
+      if (method === 'stop') {
+        assert.equal(body.messageId,'active')
+        controls.push('stop')
+        return json({stopped:true})
+      }
+      assert.equal(method,'input')
+      if (body.prompt === 'reject') {
+        controls.push('reject')
+        return res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({delivery:'not_sent',error:'closed'}))
+      }
+      if (body.prompt === 'lost') {
+        controls.push('lost')
+        followups.set('lost',body.messageId)
+        return res.destroy()
+      }
+      assert.equal(body.mode,'steer')
+      assert.equal(body.prompt,'now')
+      controls.push('steer')
+      return json({ok:true,messageId:body.messageId})
+    }
+    if (url.pathname === '/api/chat/receipt' && url.searchParams.get('sessionId') === 'action') {
+      assert.equal(url.searchParams.get('messageId'),followups.get('lost'))
+      controls.push('verify')
+      return json({sessionId:'action',jobId:'job',messageId:followups.get('lost'),delivery:'accepted'})
+    }
     if (/^\/api\/chat\/stream-(claude|codex)\/input$/.test(url.pathname)) {
       const engine = url.pathname.split('/')[3].slice(7);
       let raw = '';
@@ -223,6 +271,7 @@ async function run() {
     assert.equal(branchReads,2);
     assert.equal(sideSends,1);
     assert.deepEqual(warmReads.sort(),['first','next']);
+    assert.deepEqual(controls,['promote','steer','reject','lost','verify','stop']);
     console.log('Verified fork boundary, duplicate click, side destination, invalid receipt and navigation');
     console.log('Reconnect verified with one POST and two recovery GETs');
   } finally {
