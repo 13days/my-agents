@@ -7,6 +7,7 @@ import Foundation
         try await testNewAndRunningRequests()
         try await testEventsBoundToOneTurn()
         await testFilteringAndDrafts()
+        testSessionNavigation()
         testMarkdownBlocks()
         testTableBoundaries()
         testProseBlocks()
@@ -21,7 +22,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("19 client checks passed")
+        print("20 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             let entries = try await workspace.panel.questions(session: "outline")
@@ -140,6 +141,57 @@ import Foundation
         workspace.compose()
         assert(workspace.selected.draft == "unsent")
     }
+    @MainActor static func testSessionNavigation() {
+        let ws = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let draft = ws.selected
+        draft.draft = "新对话草稿"
+        let pinned = SessionRow(Record(["key":"pin","pinnedAt":7,"running":true]))
+        let recent = SessionRow(Record(["key":"recent","last":4,"name":"项目 A","favoriteAt":1]))
+        let older = SessionRow(Record(["key":"older","last":2,"name":"项目 B","running":true]))
+        ws.cycle(.next)
+        assert(ws.selected === draft)
+        ws.rows = [older, recent, pinned]
+        ws.cycle(.next)
+        let first = ws.selected
+        assert(first.row == pinned)
+        first.draft = "待发送"
+        first.pictures = [Picture(mime:"image/png", data:Data([1]))]
+        ws.cycle(.previous)
+        assert(ws.activeChat.row == older)
+        ws.cycle(.next)
+        assert(ws.activeChat === first && first.draft == "待发送" && first.pictures.count == 1)
+        ws.cycle(.next)
+        assert(ws.activeChat.row == recent)
+        ws.filter = "运行中"
+        ws.cycle(.previous)
+        assert(ws.activeChat.row == older)
+        ws.cycle(.next)
+        assert(ws.activeChat === first)
+        ws.filter = "收藏"
+        ws.cycle(.next)
+        assert(ws.activeChat.row == recent)
+        ws.filter = "全部"
+        ws.search = "没有匹配"
+        ws.cycle(.next)
+        assert(ws.activeChat.row == recent)
+        ws.search = "项目"
+        ws.cycle(.next)
+        assert(ws.activeChat.row == older)
+        ws.search = ""
+        ws.folded.insert(.pinned)
+        ws.cycle(.next)
+        assert(ws.activeChat.row == recent)
+        let main = ws.selected
+        let side = ThreadState(older)
+        ws.side = side
+        ws.cycle(.next)
+        assert(ws.selected === main && ws.activeChat === side)
+        ws.cycle(.previous)
+        assert(ws.activeChat === main)
+        ws.compose()
+        assert(ws.activeChat === draft && draft.draft == "新对话草稿" && !draft.sending)
+    }
+
     @MainActor static func testReplyDraft() {
         let thread = ThreadState(SessionRow(Record(["engine":"claude"])))
         thread.draft = "追问"

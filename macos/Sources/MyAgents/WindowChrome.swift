@@ -88,7 +88,6 @@ struct Library: View {
     var rename: (SessionRow) -> Void
     @Environment(\.chatStyle) private var style
     @FocusState private var searching: Bool
-    @State private var folded: Set<String> = []
 
     var body: some View {
         let rows = store.filtered
@@ -148,12 +147,18 @@ struct Library: View {
                 else { Text(store.search.isEmpty ? "暂无会话" : "没有匹配的会话").foregroundStyle(style.muted) }
                 Spacer()
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        section("置顶", symbol: "pin", rows: rows.filter { $0.pin > 0 })
-                        section("最近对话", symbol: "clock", rows: rows.filter { $0.pin == 0 })
-                    }.padding(.horizontal, 8).padding(.bottom, 10)
-                }.scrollIndicators(.automatic)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            section(.pinned, symbol: "pin", rows: rows.filter { $0.group == .pinned })
+                            section(.recent, symbol: "clock", rows: rows.filter { $0.group == .recent })
+                        }.padding(.horizontal, 8).padding(.bottom, 10)
+                    }
+                    .scrollIndicators(.automatic)
+                    .onChange(of: store.activeChat.row.id, initial: true) { _, id in
+                        if !id.isEmpty { proxy.scrollTo(id) }
+                    }
+                }
             }
             style.line.frame(height: 1)
             HStack(spacing: 8) {
@@ -169,19 +174,17 @@ struct Library: View {
         }
         .frame(maxHeight: .infinity).background(style.sidebar)
         .onChange(of: store.focusSearch) { searching = true }
-        .onChange(of: store.search) { if !store.search.isEmpty { folded.removeAll() } }
-        .onChange(of: store.filter) { folded.removeAll() }
     }
 
-    @ViewBuilder private func section(_ title: String, symbol: String, rows: [SessionRow]) -> some View {
+    @ViewBuilder private func section(_ group: SessionGroup, symbol: String, rows: [SessionRow]) -> some View {
         if !rows.isEmpty {
-            let closed = folded.contains(title)
+            let closed = store.folded.contains(group)
             Button {
-                if closed { folded.remove(title) } else { folded.insert(title) }
+                if closed { store.folded.remove(group) } else { store.folded.insert(group) }
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: symbol).font(.system(size: 10))
-                    Text(title)
+                    Text(group.rawValue)
                     Text("\(rows.count)").monospacedDigit().fontWeight(.regular)
                     Spacer()
                     Image(systemName: closed ? "chevron.right" : "chevron.down").font(.system(size: 9))
@@ -192,7 +195,7 @@ struct Library: View {
                 ForEach(rows) { row in
                     LibraryRow(row: row, engine: store.engine(row.engine), selected: row.id == store.activeChat.row.id) {
                         store.select(row)
-                    }.contextMenu { rowActions(row, store, rename) }
+                    }.contextMenu { rowActions(row, store, rename) }.id(row.id)
                 }
             }
         }

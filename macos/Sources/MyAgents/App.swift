@@ -28,8 +28,13 @@ struct MyAgentsApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("新建对话") { store.compose() }.keyboardShortcut("n")
+                Button("新建会话") { store.compose() }.keyboardShortcut("n")
                 Button("选择项目…") { store.compose(); store.directoryPicker(store.selected) }.keyboardShortcut("o")
+                Divider()
+                Button("上一个会话") { store.cycle(.previous) }
+                    .keyboardShortcut("[", modifiers: [.command, .shift])
+                Button("下一个会话") { store.cycle(.next) }
+                    .keyboardShortcut("]", modifiers: [.command, .shift])
             }
             CommandGroup(after: .toolbar) {
                 Button("搜索会话") { store.focusSearch.toggle() }.keyboardShortcut("k")

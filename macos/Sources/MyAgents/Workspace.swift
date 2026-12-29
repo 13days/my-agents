@@ -2,6 +2,15 @@ import AppKit
 import Observation
 import UniformTypeIdentifiers
 
+enum SessionGroup: String {
+    case pinned = "置顶"
+    case recent = "最近对话"
+}
+
+extension SessionRow {
+    var group: SessionGroup { pin > 0 ? .pinned : .recent }
+}
+
 @Observable @MainActor
 final class Workspace {
     let panel: Panel
@@ -14,8 +23,9 @@ final class Workspace {
     var failure = ""
     var ready = false
     var selected: ThreadState
-    var search = ""
-    var filter = "全部"
+    var folded: Set<SessionGroup> = []
+    var search = "" { didSet { if !search.isEmpty { folded.removeAll() } } }
+    var filter = "全部" { didSet { if filter != oldValue { folded.removeAll() } } }
     var focusSearch = false
     var origins: [String:ForkOrigin] = [:]
     var side: ThreadState?
@@ -217,12 +227,34 @@ final class Workspace {
 
     func isOpen(_ chat: ThreadState) -> Bool { selected === chat || side === chat }
 
+    enum Direction { case previous, next }
+
+    func cycle(_ direction: Direction) {
+        let visible = filtered.filter { !folded.contains($0.group) }
+        guard !visible.isEmpty else { return }
+        let current = activeChat.row.id
+        let target: Int
+        if let i = visible.firstIndex(where: { $0.id == current }) {
+            let step = direction == .next ? 1 : -1
+            target = (i + step + visible.count) % visible.count
+        } else {
+            // New drafts and sessions outside the filter enter at the nearest end.
+            target = direction == .next ? 0 : visible.count - 1
+        }
+        select(visible[target])
+    }
+
     func select(_ row: SessionRow) {
         if let side, row.id == side.row.id { focus(side); return }
         if selected.row.id == row.id { focus(selected); return }
         let thread = chats[row.id] ?? ThreadState(row)
         present(thread)
-        if !thread.sending { Task { await self.load(thread) } }
+        if !thread.sending {
+            Task {
+                guard self.isOpen(thread) else { return }
+                await self.load(thread)
+            }
+        }
     }
 
     private func present(_ thread: ThreadState) {
