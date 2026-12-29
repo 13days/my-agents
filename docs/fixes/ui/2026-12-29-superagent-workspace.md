@@ -13,3 +13,7 @@
 ## 回归与防复发
 
 [推荐测试](../../../tests/superagent.test.js)修前缺少合并方法、页面仍有独立输入框，两项失败。设置 CHAT_WINDOW_CHROME 并提供 Playwright 后运行 node --test tests/{superagent,session-task-status,chat-drafts,remote-cli,chat-insights}.test.js，46 项通过。覆盖带图切换、未读结果跳转、慢响应与过期候选、手选锁定、模拟提交。npm run test:package 通过。桌面和手机宽度检查使用 Chrome，未在真机验证输入法，未向真实会话投递消息。
+
+## 2026-12-29 · 输入复用后的独立页面测试
+
+合并验证中，Enter、Control + Enter 和导航缓存的 7 个用例报 `superagent is not defined`。两个测试只加载了局部页面函数，缺少普通会话下隐藏推荐区的行为。为[输入用例](../../../tests/chat-model-picker.test.js)补上同模式转交发送，为[导航缓存](../../../tests/chat-navigation-cache.test.js)补上隐藏时挂载无操作。真实页面逻辑、投递断言和缓存断言保持不变。复测 `node --test --test-concurrency=2 tests/{chat-model-picker,chat-navigation-cache,superagent,session-task-status}.test.js` 共 55 项通过，无跳过。

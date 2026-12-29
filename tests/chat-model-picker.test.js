@@ -37,6 +37,8 @@ function fixture(active) {
   const stored = new Map([['panel-chat-model-claude', 'new-model']]);
   const ctx = vm.createContext({
     can: (engine, capability) => engine === 'claude' && capability === 'liveInput',
+    // Normal chat: the hidden Superagent dock forwards the original input mode.
+    superagent:{submit:(mode,send)=>send(mode)},
     localStorage: { setItem: (key, value) => stored.set(key, value), getItem: key => stored.get(key) ?? null },
     document: { querySelectorAll: () => [] },
     $: selector => selector === '#chat-prompt' ? prompt : model,
