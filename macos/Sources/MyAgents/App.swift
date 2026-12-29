@@ -17,10 +17,17 @@ struct MyAgentsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store = Workspace()
     @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("dockUnread") private var dockUnread = false
 
     var body: some Scene {
         Window("My Agents", id: "workspace") {
             MainWindow(store: store)
+                .onChange(of: dockUnread ? store.unread.count : 0, initial:true) { _, count in
+                    NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+                }
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+                    store.markRead(store.activeChat.row.id)
+                }
                 .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
                 .task { await store.start() }
         }
@@ -43,6 +50,10 @@ struct MyAgentsApp: App {
                     .keyboardShortcut("]", modifiers: [.command, .shift])
             }
             CommandGroup(after: .toolbar) {
+                Button("打开下一条未读回复") { store.showUnread() }
+                    .keyboardShortcut("u",modifiers:[.option,.command]).disabled(store.unread.isEmpty)
+                Button("全部标为已读") { store.markAllRead() }.disabled(store.unread.isEmpty)
+                Divider()
                 Button("后退到上次浏览的会话") { store.travel(.previous) }
                     .keyboardShortcut("[",modifiers:.command).disabled(!store.canTravel(.previous))
                 Button("前进到下一次浏览的会话") { store.travel(.next) }
@@ -70,6 +81,7 @@ struct MyAgentsApp: App {
                     ReadingSettings()
                 }
                 Section("客户端与本机服务") {
+                    Toggle("在程序坞显示未读会话数",isOn:$dockUnread)
                     LabeledContent("客户端版本", value: ClientVersion.current.details).textSelection(.enabled)
                     LabeledContent("本机面板", value: store.panel.endpoint.base.absoluteString)
                     LabeledContent("服务提交", value: store.build.or("未连接"))

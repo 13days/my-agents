@@ -226,6 +226,9 @@ struct Library: View {
 
     private var scopeMenu: some View {
         Menu {
+            Button("打开未读回复（\(store.unread.count)）") { store.showUnread() }.disabled(store.unread.isEmpty)
+            Button("全部标为已读") { store.markAllRead() }.disabled(store.unread.isEmpty)
+            Divider()
             Picker("项目",selection:$store.projectFilter) {
                 Text("所有项目").tag(ProjectScope?.none)
                 ForEach(store.scopes,id:\.self) { project in
@@ -294,6 +297,10 @@ struct LibraryRow: View {
                             .foregroundStyle(selected ? style.strong : style.ink).lineLimit(1)
                         Spacer(minLength: 0)
                         if row.running { RunningRing() }
+                        if store.unread.contains(row.id) {
+                            Circle().fill(style.accent).frame(width:7,height:7)
+                                .help("有新回复").accessibilityLabel("有新回复")
+                        }
                     }
                     HStack(spacing: 4) {
                         Image(systemName: row.favorite ? "star.fill" : "folder")

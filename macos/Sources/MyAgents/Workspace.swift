@@ -53,6 +53,31 @@ final class Workspace {
     private var visited: [String] = []
     private var nextVisits: [String] = []
     private(set) var recents: [String] = []
+    private(set) var unread: Set<String> = []
+    @ObservationIgnored private var replySeen: [String:Date] = [:]
+    @ObservationIgnored private let openedAt = Date()
+
+    // Use the executor's successful reply receipts, never a spinner transition.
+    func noteReplies(_ sources:[Record], foreground:Bool, now:Date = .now) {
+        replySeen = replySeen.filter { now.timeIntervalSince($0.value) < 180 }
+        for source in sources where !source.flag("unavailable") {
+            for item in source.list("replies") {
+                let id = item.string("id"), session = item.string("sessionId")
+                guard !id.isEmpty, !session.isEmpty, replySeen[id] == nil,
+                      let age = (item.fields["ageMs"] as? NSNumber)?.doubleValue,
+                      (0...120000).contains(age), now.addingTimeInterval(-age/1000) >= openedAt,
+                      rows.contains(where:{ $0.id == session && $0.engine == item.string("engine") }) else { continue }
+                replySeen[id] = now
+                if !foreground || activeChat.row.id != session { unread.insert(session) }
+            }
+        }
+    }
+
+    func markRead(_ id:String) { unread.remove(id) }
+    func markAllRead() { unread.removeAll() }
+    func showUnread() {
+        if let row = rows.first(where:{unread.contains($0.id)}) { select(row) }
+    }
     private var activeIDs = Set<String>()
     private var chats: [String:ThreadState] = [:]
     @ObservationIgnored private(set) var positions: [String:ReadingPosition] = [:]
@@ -233,6 +258,7 @@ final class Workspace {
                 }
             }
             if rows != list { rows = list }
+            unread.formIntersection(list.map(\.id))
             recentPages.removeAll { previousPage in !list.contains { PageKey($0) == previousPage.key } }
             warmRunningSessions()
             lastDirectory = .now
@@ -256,6 +282,7 @@ final class Workspace {
         defer { refreshing = false }
         do {
             let status = try await panel.json("chat/status", ["cluster":"1"])
+            noteReplies(status.list("sources"),foreground:NSApp.isActive)
             let ids = Set(status.fields["running"] as? [String] ?? [])
             let change = activeIDs != ids
             activeIDs = ids
@@ -326,6 +353,7 @@ final class Workspace {
 
     func focus(_ chat: ThreadState) {
         guard isOpen(chat) else { return }
+        markRead(chat.row.id)
         sideFocused = side === chat
         chat.focusInput += 1
     }

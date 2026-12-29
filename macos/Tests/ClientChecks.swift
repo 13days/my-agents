@@ -10,6 +10,7 @@ import Foundation
         testSessionNavigation()
         testSplit()
         testVisitTrail()
+        testUnread()
         testMarkdownBlocks()
         testTableBoundaries()
         testProseBlocks()
@@ -28,7 +29,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("26 client checks passed")
+        print("27 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
@@ -358,6 +359,27 @@ import Foundation
         workspace.compose()
         assert(workspace.selected.draft == "unsent")
     }
+    @MainActor static func testUnread() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        store.rows = ["a","b"].map { SessionRow(Record(["key":$0])) }
+        store.select(store.rows[0])
+        func sample(_ id:String,_ key:String,_ age:Int=0) -> Record {
+            Record(["replies":[["id":id,"sessionId":key,"ageMs":age,"engine":"claude"]]])
+        }
+        let rows = [sample("old","b",119000),sample("here","a"),sample("fresh","b"),sample("unknown","c")]
+        store.noteReplies([rows[0]],foreground:false)
+        assert(store.unread.isEmpty)
+        store.noteReplies(rows,foreground:true)
+        assert(store.unread == ["b"])
+        store.showUnread()
+        store.noteReplies(rows,foreground:true)
+        assert(store.activeChat.row.id == "b" && store.unread.isEmpty)
+        store.noteReplies([sample("another","b")],foreground:false)
+        assert(store.unread == ["b"])
+        store.markAllRead()
+        assert(store.unread.isEmpty)
+    }
+
     @MainActor static func testVisitTrail() {
         let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
         let rows = ["a","b","c","d"].map { SessionRow(Record(["key":$0])) }
