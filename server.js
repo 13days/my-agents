@@ -814,7 +814,7 @@ function sessionMessages(id, options = {}) {
     return meta?.project && !meta.deleted ? pageSessionMessages({ id, project: meta.project, messages: meta.initialPrompt ? [{ role: 'user', text: meta.initialPrompt }] : [] }, options) : null;
   }
   if (!project) project = transcriptHead(fp).cwd;
-  const stat = fs.statSync(fp), revision = [stat.dev,stat.ino,stat.mtimeMs,stat.size].join(':');
+  const stat = fs.statSync(fp), revision = [stat.dev,stat.ino,stat.mtimeMs,stat.ctimeMs,stat.size].join(':');
   const cached = sessionMessageCache.get(fp);
   if (cached?.revision === revision) {
     retainHistory(sessionMessageCache,fp,cached);
@@ -823,7 +823,7 @@ function sessionMessages(id, options = {}) {
   // A failed append must not leave a partially advanced accumulator reusable.
   sessionMessageCache.delete(fp);
   const cursor = updateJsonLines(fp, cached?.cursor, () => ({ reader:createClaudeHistory(id) }),
-    (state,row) => state.reader.consume(row, cached?.value.messages), { skip:skipHistoryBlob });
+    (state,row) => state.reader.consume(row, cached?.value.messages), { skip:skipHistoryBlob,verifyAppend:true });
   if (!cursor) return null;
   const value = cursor.reader.snapshot(project);
   retainHistory(sessionMessageCache,fp,{revision, value, cursor, offset:cursor.offset});

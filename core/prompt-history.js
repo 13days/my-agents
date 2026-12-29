@@ -16,8 +16,9 @@ function createPromptHistory(file) {
     try {
       const st = fs.statSync(file,{throwIfNoEntry:false});
       if (!st) state = null;
-      else if (!state || st.ino !== state.ino || st.dev !== state.dev || st.size !== state.offset || st.mtimeMs !== state.mtime) {
-        state = updateJsonLines(file,state,()=>({entries:[],bySession:new Map()}),append);
+      else if (!state || st.ino !== state.ino || st.dev !== state.dev || st.size !== state.offset ||
+               st.mtimeMs !== state.mtime || st.ctimeMs !== state.ctime) {
+        state = updateJsonLines(file,state,()=>({entries:[],bySession:new Map()}),append,{verifyAppend:true});
       }
     } catch { state = null; }
     return (id === undefined ? state?.entries : state?.bySession.get(id)) || [];

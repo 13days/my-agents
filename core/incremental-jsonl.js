@@ -77,18 +77,32 @@ function forEachLine(fp, consume, chunkSize = 256 * 1024, { skip, maxLineBytes =
   } finally { fs.closeSync(fd); }
 }
 
+// A rewrite can reuse an inode and grow past the previous EOF between polls.
+// Compare bounded samples of the old prefix before extending a live index.
+function prefixSample(fd, end) {
+  const n = Math.min(2048,end);
+  const data = Buffer.allocUnsafe(n);
+  const first = Math.min(n,1024);
+  if (fs.readSync(fd,data,0,first,0) !== first ||
+      (n > first && fs.readSync(fd,data,first,n-first,end-(n-first)) !== n-first)) return null;
+  return data;
+}
+
 // Each reader retains parsed state, not raw rollout records. Re-read only the
 // appended bytes; preserve an incomplete UTF-8/JSON line until the next append.
-function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, maxLineBytes = DEFAULT_MAX_LINE_BYTES, maxReadBytes = Infinity, completeLinesOnly = false } = {}) {
+function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, maxLineBytes = DEFAULT_MAX_LINE_BYTES, maxReadBytes = Infinity, completeLinesOnly = false, verifyAppend = false } = {}) {
   let fd;
   try { fd = fs.openSync(fp, 'r'); } catch { return null; }
   try {
     const stat = fs.fstatSync(fd);
+    if (verifyAppend && cached?.offset && stat.size > cached.offset &&
+        !prefixSample(fd,cached.offset)?.equals(cached.sample || Buffer.alloc(0))) cached = null;
     let extendedEof = false;
     if (cached?.eof && stat.size > cached.offset) {
       const first = Buffer.allocUnsafe(1); fs.readSync(fd, first, 0, 1, cached.offset); extendedEof = first[0] !== 10;
     }
-    if (!cached || extendedEof || cached.ino !== stat.ino || cached.dev !== stat.dev || stat.size < cached.offset || (stat.size === cached.offset && stat.mtimeMs !== cached.mtime)) {
+    if (!cached || extendedEof || cached.ino !== stat.ino || cached.dev !== stat.dev || stat.size < cached.offset ||
+        (stat.size === cached.offset && (stat.mtimeMs !== cached.mtime || (verifyAppend && stat.ctimeMs !== cached.ctime)))) {
       cached = { ...initialize(), ino: stat.ino, dev: stat.dev, offset: 0, mtime: stat.mtimeMs, pending: Buffer.alloc(0), skipping: false };
     }
     const consumeLine = (line, complete = true) => {
@@ -158,6 +172,8 @@ function updateJsonLines(fp, cached, initialize, consume, { skip, acceptLine, ma
       }
     }
     cached.mtime = stat.mtimeMs;
+    cached.ctime = stat.ctimeMs;
+    if (verifyAppend && remaining > 0) cached.sample = prefixSample(fd,cached.offset);
     return cached;
   } finally { fs.closeSync(fd); }
 }

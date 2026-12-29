@@ -239,3 +239,35 @@ test('Claude history keeps ordered assistant prose offsets across tool results a
   assert.equal(row.text,'先查\n\n再查\n\n过渡\n\n答案\n\n附录');
   assert.deepEqual(row.claudeMessages,[{start:0,toolsBefore:0},{start:4,toolsBefore:1},{start:8,toolsBefore:1},{start:12,toolsBefore:1}]);
 });
+
+test('Claude growing history agrees with a fresh file after every tool, acknowledgement, usage and turn boundary', async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'history-equivalence-'));
+  const projects=path.join(dir,'projects','sample');
+  fs.mkdirSync(projects,{recursive:true});
+  const worker=createHistoryWorker(path.join(__dirname,'../server.js'),{env:{...process.env,
+    HOME:dir,MY_AGENTS_HOME:dir,CLAUDE_DIR:dir,CODEX_HOME:path.join(dir,'codex'),MY_AGENTS_NO_PROXY_SETUP:'1'}});
+  t.after(async()=>{await worker.close();fs.rmSync(dir,{force:true,recursive:true})});
+  const file=id=>path.join(projects,id+'.jsonl');
+  const warm='11111111-1111-4111-8111-111111111111', cold='22222222-2222-4222-8222-222222222222';
+  const user=content=>({type:'user',message:{role:'user',content}});
+  const text=value=>({type:'text',text:value});
+  const answer=(id,content,n,stop_reason)=>({type:'assistant',message:{id,role:'assistant',model:'sample',content,
+    usage:{input_tokens:12,output_tokens:n},stop_reason}});
+  const records=[user('hello'),answer('msg',[text('step')],2),{type:'api-request-blob',data:'x'.repeat(1100000)},
+    answer('msg',[{type:'tool_use',name:'Read',id:'tool',input:{file_path:'a'}}],6,'tool_use'),
+    user([{type:'tool_result',tool_use_id:'tool',content:'ok'}]),{type:'api-request'},
+    answer('second',[text('final')],3,'end_turn'),{type:'system',subtype:'turn_duration',durationMs:321},
+    user('next'),answer('third',[text('part one')],1),answer('third',[text('part two')],4,'end_turn'),{type:'result'}];
+  const read=async id=>worker.read('messages',{id,page:{limit:12}},{cache:false});
+  let full='';
+  for (const [i,row] of records.entries()) {
+    const entry=JSON.stringify({...row,timestamp:new Date(1710000000000+i*1000).toISOString()})+'\n';
+    full+=entry;
+    fs.appendFileSync(file(warm),entry);
+    fs.writeFileSync(file(cold)+'.tmp',full);
+    fs.renameSync(file(cold)+'.tmp',file(cold));
+    const a=await read(warm), b=await read(cold);
+    assert.deepEqual(a.messages,b.messages,'different result at event '+i);
+    assert.deepEqual(a.transcriptModel,b.transcriptModel);
+  }
+});

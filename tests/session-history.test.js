@@ -76,6 +76,14 @@ test('history pages preserve all long text, cover every message, and reuse uncha
   assert.equal(read().text,'first\n\nlast');
   fs.writeFileSync(file, JSON.stringify({type:'user',message:{content:'fresh'}}));
   assert.equal(read().text,'fresh');
+  fs.writeFileSync(file, JSON.stringify({type:'user', message:{content:'replaced with a longer prompt'}})+'\n');
+  assert.equal(read().text,'replaced with a longer prompt');
+  fs.writeFileSync(file, JSON.stringify({type:'user', message:{content:'replacement ending with a newline'}})+'\n');
+  assert.equal(read().text,'replacement ending with a newline');
+  const initial = read();
+  fs.appendFileSync(file,JSON.stringify({type:'assistant',message:{content:[{type:'text',text:'after'}]}})+'\n');
+  assert.equal(read().text,'after');
+  assert.equal(initial.text,'replacement ending with a newline');
 });
 
 test('remote history pages and conditional reads execute on the transcript owner',async t=>{
