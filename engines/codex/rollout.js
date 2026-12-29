@@ -21,6 +21,7 @@ const { updateJsonLines } = require('../../core/incremental-jsonl');
 const { replyTasks } = require('../../conversation-state');
 const { createActivities, commandFields } = require('./activities');
 const { createTurnUsage } = require('./turn-usage');
+const { messageTimestamp } = require('../../message-timing');
 const skip = codexSkipFor(new Set(['event_msg','world_state','response_item','turn_context','token_usage_record']), {
   event_msg: new Set(['task_started','item_completed','task_complete','turn_aborted','thread_settings_applied','token_count']),
   response_item: new Set(['agent_message','function_call','function_call_output']),
@@ -88,7 +89,9 @@ function observeTurn(threadId, transcriptPath, emit) {
         // a previous turn or synthesize a new activity row for accounting.
         if (row.type === 'event_msg' && p.type === 'thread_settings_applied') meter.read(row.type,p);
         if (!active || (p.turn_id && p.turn_id !== active)) return;
-        if (row.type === 'turn_context' || row.type === 'token_usage_record' || p.type === 'token_count') meter.read(row.type,p);
+        if (row.type === 'turn_context' || row.type === 'token_usage_record' || p.type === 'token_count') {
+          meter.read(row.type,p,messageTimestamp(row.timestamp || p.timestamp));
+        }
         if (row.type === 'response_item') rememberCommand(p);
         if (row.type === 'event_msg' && ['task_complete','turn_aborted'].includes(p.type)) ended = true;
         else activity(row.type,p,row.timestamp);

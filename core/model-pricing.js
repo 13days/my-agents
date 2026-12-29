@@ -1,7 +1,7 @@
 // Local reference prices, USD per 1M tokens. No account lookup or network access.
 // Refresh from https://developers.openai.com/api/docs/pricing and the individual
 // model pages. The first three columns are uncached input, read, and output.
-const priceDate = '2026-12-24';
+const priceDate = '2026-12-29';
 const openai = new Map([
   ['gpt-6.3-astra', [8, .40, 40]],
   ['gpt-6.2-astra', [8, .40, 40]],
@@ -29,17 +29,38 @@ const anthropic = new Map([
   ['claude-fable-5', [10, 1, 50]],
   ['claude-mythos-5', [10, 1, 50]],
 ]);
+// Standard USD list prices, excluding limited-time promotions. The optional
+// last two columns are 5-minute and 1-hour cache creation rates.
+const standard = new Map([
+  // Global: https://cloud.google.com/model-garden/pricing
+  ['gemini-4-argon', [4, .20, 20]],
+  ['gemini-4-carbon', [4, .20, 20]],
+  ['gemini-4-hydrogen', [1.50, .075, 7.50]],
+  ['gemini-4-neon', [3, .15, 15]],
+  // https://docs.z.ai/guides/overview/pricing
+  ['glm-5.3', [1.40, .26, 4.40]],
+  ['glm-5.4', [1.40, .26, 4.40]],
+  // https://www.tencentcloud.com/document/product/1300/78937
+  ['hy4', [.834, .042, 2.501]],
+  // https://platform.kimi.ai/docs/pricing/chat
+  ['kimi-k3.1-pro', [2, .20, 10, 2, 4]],
+  // International, implicit cache: https://www.alibabacloud.com/help/en/model-studio/model-routing
+  ['qwen4-max', [1.50, .075, 4.50]],
+]);
 // Keep the recorded name for user overrides. Only resolve known aliases.
 const aliases = new Map([
   ['claude-deepseek-v4-1-flash-max','deepseek-flash'],
   ['deepseek-v4-flash','deepseek-flash'],
   ['deepseek-v4.1-flash','deepseek-flash'],
+  ['deepseek-v4.1-flash-1214','deepseek-flash'],
   ['deepseek-v4-1-flash','deepseek-flash'],
   ['deepseek-v4-1-flash-261214','deepseek-flash'],
   ['claude-gpt-6-1-sol-max','gpt-6.1-sol'],
+  ['gpt-6-2-sol','gpt-6.2-sol'],
 ]);
 function resolveModel(name) {
   const id=String(name || '').trim().toLowerCase().replace(/^group\/auto-/,'').replace(/\[1m\]$/,'')
+    .replace(/-eval-tag$/,'')
     .replace(/-(?:20\d{2}-\d{2}-\d{2}|20\d{6})$/,'');
   return aliases.get(id) || id;
 }
@@ -78,8 +99,11 @@ function publicRate(name,{input=0,tier,at}={}) {
       write5mUsd:i*speed*1.25,write1hUsd:i*speed*2};
   }
   if (fast) return null;
-  // https://ai.google.dev/gemini-api/docs/pricing#gemini-4-neon
-  if (model==='gemini-4-neon') return {model,band:'standard',inputUsd:3,cachedUsd:.15,outputUsd:15};
+  if (standard.has(model)) {
+    const [inputUsd,cachedUsd,outputUsd,write5mUsd,write1hUsd]=standard.get(model);
+    return {model,band:'standard',inputUsd,cachedUsd,outputUsd,
+      ...(write5mUsd!=null && {write5mUsd,write1hUsd})};
+  }
   if (model==='deepseek-flash' || model==='deepseek-v4-pro') {
     const peak=peakTime(at);
     if (peak===null) return null;

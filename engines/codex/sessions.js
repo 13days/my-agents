@@ -169,7 +169,7 @@ function createCodexSessions({ home } = {}) {
       if (kind === 'turn_context') state.turnModel = p.model;
       if (typeof model === 'string' && model) state.transcriptModel = { model, at: messageTimestamp(ts), source: 'settings' };
       const timestamp = messageTimestamp(ts || p.timestamp);
-      state.usage.read(kind,p);
+      state.usage.read(kind,p,timestamp);
       state.activity(kind,p,timestamp);
       if (kind === 'event_msg' && p.type === 'task_started') {
         state.hasPrompt = false;

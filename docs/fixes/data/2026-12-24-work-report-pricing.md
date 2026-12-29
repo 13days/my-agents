@@ -35,3 +35,32 @@ git diff --check
 ```
 
 两组回归分别为 132 项、4 项，合计 136 项全部通过，无跳过。打包与差异检查通过。独立核对 52 条已结束且有用量的会话，共 6,864 笔计量记录，数量和金额逐项相符。运行中的会话因计数持续变化，未纳入固定数值比对。
+
+## 2026-12-29 · eval-tag 回复和工作报告缺少 API 估价
+
+**现象与根因**　检索 eval-tag、publicRate、estimateUsd 和计价明细。此前只匹配部分代理前缀、日期和已知别名，未处理模型末尾的评估标记。单轮和报告均有用量但无法匹配基础价。Codex 的报告已有请求时间，单轮计量和上下文却缺少这个字段，无法判定分时价。历史接口仅按文件时间与大小校验缓存，价格表变化后旧窗口可能不重新取价。
+
+**处置与边界**　[本地价目表](../../../core/model-pricing.js)仅在匹配公开单价时去掉一次末尾的 `-eval-tag`。版本别名 `deepseek-v4.1-flash-1214` 对应 `deepseek-flash`，`gpt-6-2-sol` 对应 `gpt-6.2-sol`。未匹配的名称或不支持的档位不估算。保留原记录名、账号路由和报告手动价格优先级。[Codex 单轮计量](../../../engines/codex/turn-usage.js)沿用记录时间。[会话历史](../../../server.js)将价目表日期加入修订号，旧缓存可重新读取，无需重发提问或改写历史。回退本次提交会恢复原价格匹配规则。
+
+下表为每百万 Token 的美元公开标准价。按现有报告口径统一应用于历史。未计协议价、订阅、免费额度、地区差异、临时优惠和额外工具费用。缓存写入没有单独档位的兼容记录沿用普通输入价。代理模型名称仅作估算依据。
+
+| 原模型与官方价格来源 | 未缓存输入 | 缓存命中 | 输出 |
+| --- | ---: | ---: | ---: |
+| [Gemini 4 Neon](https://aistudio.google.com/docs/pricing#gemini-4-neon) | 3 | 0.15 | 15 |
+| [Gemini 4 Argon、Carbon，全球标准价](https://cloud.google.com/model-garden/pricing?hl=en) | 4 | 0.20 | 20 |
+| [Gemini 4 Hydrogen](https://aistudio.google.com/docs/pricing#gemini-4-hydrogen) | 1.50 | 0.075 | 7.50 |
+| [GLM-5.3、GLM-5.4](https://docs.z.ai/guides/overview/pricing) | 1.40 | 0.26 | 4.40 |
+| [Hy4，按刊例价，未计临时折扣](https://www.tencentcloud.com/document/product/1300/78937) | 0.834 | 0.042 | 2.501 |
+| [Kimi K3.1 Pro，5 分钟和 1 小时缓存写入分别为 2 和 4](https://platform.kimi.ai/docs/pricing/chat) | 2 | 0.20 | 10 |
+| [Qwen4-Max，国际站](https://www.alibabacloud.com/help/en/model-studio/qwen4-max)及[隐式缓存](https://www.alibabacloud.com/help/en/model-studio/model-routing) | 1.50 | 0.075 | 4.50 |
+| [GPT-6.2 Sol，标准短上下文](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | 2 | 0.10 | 10 |
+| [DeepSeek V4.1 Flash 1214，高峰 / 非高峰](https://api-docs.deepseek.com/quick_start/pricing/) | 0.30 / 0.15 | 0.006 / 0.003 | 1.20 / 0.60 |
+
+**回归**　修前 5 项失败，覆盖 Claude 实时底栏、Codex 跨峰谷单轮计价、旧缓存、11 个目录别名以及工作报告的手动覆盖。修后两组回归分别通过 173 项和 4 项，打包与差异检查通过。未向模型发起新请求，未核对供应商实际账单。
+
+```sh
+node --test --test-concurrency=2 tests/{work-report,claude-stats,chat-stream,codex,codex-history-incremental,codex-native,cluster-server,engine-workspace,history-worker,machine-reports,permission-policy,remote-cli,session-history,panel-language,prompt-sections,panel-theme,chat-insights,chat-actions,chat-window,conversation-state}.test.js
+node --test --test-name-pattern='Codex reply footer|Codex detail context usage|Codex completion time|Codex history keeps timestamps|Claude: completed replies show' tests/chat-progress.test.js
+npm run test:package
+git diff --check
+```

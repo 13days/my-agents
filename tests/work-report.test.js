@@ -48,6 +48,45 @@ test('work estimates use the published rate of the recorded model, with distinct
   assert.equal(estimate(null,{input:1,cached:0,output:0}),null);
 });
 
+test('eval-tag is a pricing-only suffix for known base models, aliases and tiers',()=>{
+  const {publicRate,estimate}=require('../core/model-pricing');
+  const at=Date.parse('2026-12-29T02:00:00Z');
+  for (const [name,input,cached,output] of [
+    ['gemini-4-neon',3,.15,15], ['gemini-4-argon',4,.20,20],
+    ['gemini-4-carbon',4,.20,20], ['gemini-4-hydrogen',1.50,.075,7.50],
+    ['glm-5.3',1.40,.26,4.40], ['glm-5.4',1.40,.26,4.40],
+    ['kimi-k3.1-pro',2,.20,10], ['hy4',.834,.042,2.501], ['qwen4-max',1.50,.075,4.50],
+    ['gpt-6-2-sol',2,.10,10], ['deepseek-v4.1-flash-1214',.30,.006,1.20],
+  ]) {
+    const rate=publicRate(name+'-eval-tag',{at});
+    assert.ok(rate,name);
+    assert.deepEqual(rate,publicRate(name,{at}));
+    assert.deepEqual([rate.inputUsd,rate.cachedUsd,rate.outputUsd],[input,cached,output],name);
+  }
+  const kimi=publicRate('kimi-k3.1-pro-eval-tag');
+  assert.equal(estimate(kimi,{input:0,cached:0,output:0,write5m:1e6,write1h:1e6}),6);
+  const long={input:272001,tier:'priority'};
+  assert.deepEqual(publicRate('group/auto-GPT-6-2-SOL-EVAL-TAG[1m]',long),publicRate('gpt-6.2-sol',long));
+  assert.deepEqual(publicRate('claude-opus-4-6-20261201-eval-tag'),publicRate('claude-opus-4-6'));
+  for (const unknown of ['unlisted-eval-tag','gemini-4-neon-eval-tag-extra','private/gemini-4-neon-eval-tag',
+    'gemini-4-neon-eval-tag-eval-tag','gemini-4-neon-tag']) assert.equal(publicRate(unknown),null);
+  assert.equal(publicRate('deepseek-v4.1-flash-1214-eval-tag'),null);
+  assert.equal(publicRate('gemini-4-neon-eval-tag',{tier:'unknown'}),null);
+});
+
+test('work reports keep the recorded name and prefer its manual rate over an eval-tag alias',()=>{
+  const {addUsage}=require('../core/work-report');
+  const name='gemini-4-neon-eval-tag';
+  const report=rates=>buildWorkReport([{id:'a',last:Date.now()}],{days:0},(_,__,add)=>{
+    addUsage(add,rates,'2026-01-01',name,{input:1e6,cached:1e6,output:1e6});
+  });
+  const standard=report(new Map([['gemini-4-neon',{inputUsd:1,cachedUsd:0,outputUsd:0}]]));
+  assert.equal(standard.breakdown[0].model,name);
+  assert.equal(standard.breakdown[0].rate?.model,'gemini-4-neon');
+  assert.equal(standard.totals.costUsd,18.15);
+  assert.equal(report(new Map([[name,{inputUsd:1,cachedUsd:0,outputUsd:0}]])).totals.costUsd,1);
+});
+
 test('manual work prices override all bands; usage remains visible when a model is unpriced',()=>{
   const {addUsage}=require('../core/work-report');
   const rows=[{id:'a',engine:'codex',last:Date.now()},{id:'b',engine:'claude',last:Date.now()-1}];

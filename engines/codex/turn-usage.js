@@ -18,18 +18,18 @@ function createTurnUsage({resumed=false}={}) {
     amount = 0;
   }
   reset();
-  function add(total,delta,request,model) {
+  function add(total,delta,request,model,at) {
     if (!delta[0] && !delta[2]) return;
     usage = total;
     const [input,cached,output] = delta;
     const last = counts(request);
     // A gap can span several length bands. A cache write without a
     // retention interval also cannot be priced from token counts alone.
-    const cost = estimateMicros(publicRate(model,{input,tier}), {input:input-cached,cached,output});
+    const cost = estimateMicros(publicRate(model,{input,tier,at}), {input:input-cached,cached,output});
     if (cost===null || (last && last.some((n,i)=>n!==delta[i])) || request?.cache_write_input_tokens) priced=false;
     else amount+=cost;
   }
-  function read(kind,p) {
+  function read(kind,p,at) {
     const settings = kind==='event_msg' && p.type==='thread_settings_applied' ? p.thread_settings : kind==='turn_context' ? p : null;
     if (settings) {
       if (typeof settings.model==='string' && settings.model) configuredModel=settings.model;
@@ -45,7 +45,7 @@ function createTurnUsage({resumed=false}={}) {
       const delta = total.map((n,i)=>n-usage[i]);
       if (!delta[0] && !delta[2]) return;
       reportedModel = reportedModel && reportedModel!==p.model ? 'multiple' : p.model;
-      add(total,delta,p.usage,p.model);
+      add(total,delta,p.usage,p.model,at);
       return;
     }
     if (kind!=='event_msg') return;
@@ -60,7 +60,7 @@ function createTurnUsage({resumed=false}={}) {
     const delta = before && !resetCounter ? total.map((n,i)=>n-before[i])
       : counts(p.info.last_token_usage) || (!resumed && !resetCounter ? total : null);
     if (!delta) { priced=false; return; }
-    add(usage.map((n,i)=>n+delta[i]),delta,p.info.last_token_usage,configuredModel);
+    add(usage.map((n,i)=>n+delta[i]),delta,p.info.last_token_usage,configuredModel,at);
   }
   function snapshot() {
     const [input,cached,output,reasoning] = usage;
@@ -110,7 +110,7 @@ function createContextUsage() {
       window = p.model_context_window;
     }
     if (kind==='token_usage_record' && turn && p.turn_id && turn!==p.turn_id) return;
-    meter.read(kind,p);
+    meter.read(kind,p,at);
     const settings = kind==='turn_context' || kind==='token_usage_record' ? p : p.thread_settings;
     if (typeof settings?.model==='string') model=settings.model;
     if (kind==='token_usage_record') {

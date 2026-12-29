@@ -21,6 +21,7 @@ test('history pages preserve all long text, cover every message, and reuse uncha
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const { forEachLine } = require('../core/incremental-jsonl');
   const context = vm.createContext({ ChatTasks:require('../conversation-state').replyTasks, ...require('../core/claude-monitors'), ...require('../message-timing'), ...require('../core/tool-model'), ...require('../engines/claude/result'), ...require('../engines/claude/turn-usage'), forEachLine: (...args) => { reads++; return forEachLine(...args); }, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, path,
+    priceDate: require('../core/model-pricing').priceDate,
     readHistory: () => [], transcriptPathFor: () => file, transcriptHead: () => ({ cwd: dir }),
     transcriptUserText: text => text, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage, CLAUDE_DIR: dir,
   });
@@ -41,6 +42,9 @@ test('history pages preserve all long text, cover every message, and reuse uncha
   const page = context.sessionHistoryPage('session-id', {before:1,limit:1});
   assert.deepEqual(Array.from(page.messages, m=>m.text), ['question-0']);
   assert.equal(context.sessionHistoryPage('session-id',{since:page.revision}).unchanged,true);
+  const stat=fs.statSync(file);
+  assert.ok(context.sessionHistoryPage('session-id',{since:stat.mtimeMs+':'+stat.size}).messages,
+    'A pre-pricing revision must reload estimates even when the transcript did not change');
   const compact = context.sessionHistoryPage('session-id', {inputsOnly:true, limit:80});
   assert.equal(compact.historyBefore,120);
   assert.equal(compact.messages.length,80);

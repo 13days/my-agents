@@ -192,6 +192,27 @@ test('Codex meters each request once, prices long context per request and isolat
   assert.deepEqual(sessions.messages(id,{before:2}).messages,first);
 });
 
+test('Codex eval-tag history, live usage and context all use the request time for peak pricing', t=>{
+  const {file,id,sessions}=fixture(t);
+  fs.writeFileSync(file,'');
+  const watch=require('../engines/codex/rollout').observeTurn(id,()=>file,()=>{});
+  const model='deepseek-v4.1-flash-1214-eval-tag';
+  const charge=(timestamp,n)=>{
+    const usage={input_tokens:100*n,cached_input_tokens:40*n,output_tokens:10*n};
+    return JSON.stringify({timestamp,type:'token_usage_record',payload:{turn_id:'a',model,
+      usage:{input_tokens:100,cached_input_tokens:40,output_tokens:10},turn_token_usage:usage,thread_token_usage:usage}});
+  };
+  fs.appendFileSync(file,[record('event_msg',{type:'task_started',turn_id:'a'}),user('test'),
+    record('response_item',{type:'message',role:'assistant',content:[{type:'output_text',text:'ok'}]}),
+    charge('2026-12-29T03:59:59Z',1),charge('2026-12-29T04:00:00Z',2),
+    record('event_msg',{type:'task_complete',turn_id:'a'}),''].join('\n'));
+  watch(id);
+  const usd=(60*.30+40*.006+10*1.20)*1.5/1e6;
+  for(const usage of [sessions.messages(id).messages.at(-1).codexUsage,watch.usage(),sessions.contextUsage(id).total]) {
+    assert.ok(Math.abs(usage.estimateUsd-usd)<1e-12);
+  }
+});
+
 test('Codex turn records include pre-prompt compaction once and supersede thread snapshots in history and live observation', t=>{
   const {file,id,sessions}=fixture(t);
   const {observeTurn}=require('../engines/codex/rollout');
