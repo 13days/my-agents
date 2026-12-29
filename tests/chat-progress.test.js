@@ -625,8 +625,12 @@ test('Codex work: only active commands get a row, then one disclosure precedes t
   await send('tool',{id:'b',name:'shell',input:{command:'/bin/bash -lc "node --test /private/path"'}});
   await rows.nth(1).waitFor();
   assert.equal(await rows.count(),2);
-  assert.match(await rows.first().innerText(),/git diff/);
-  assert.match(await rows.last().innerText(),/node --test/);
+  // Assert both names immediately, then wait for the first painted text.
+  // content-visibility can defer layout after both buttons have a size.
+  assert.match(await rows.first().textContent(),/git diff/);
+  assert.match(await rows.last().textContent(),/node --test/);
+  assert.match(await visibleText(page,'.assistant .codex-command:first-child'),/git diff/);
+  assert.match(await visibleText(page,'.assistant .codex-command:last-child'),/node --test/);
   assert.match(await reply.innerText(),/检查第一项/);
   assert.doesNotMatch(await reply.innerText(),/检查依据|hidden|secret|private|zsh|bash/);
   assert.equal(await reply.locator('.chat-activity:visible').count(),1);
@@ -641,7 +645,8 @@ test('Codex work: only active commands get a row, then one disclosure precedes t
   await page.evaluate(()=>applyFontScale(100));
   await send('tool_result',{id:'b',output:'private output'});
   assert.equal(await rows.count(),1);
-  assert.match(await rows.first().innerText(),/git diff/);
+  assert.match(await rows.first().textContent(),/git diff/);
+  assert.match(await visibleText(page,'.assistant .codex-command'),/git diff/);
   await send('tool_result',{id:'a',output:'ok'});
   assert.equal(await rows.count(),0);
   await send('text',{text:'\n\n检查第二项',codexPhase:'commentary'});

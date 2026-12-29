@@ -43,3 +43,9 @@ node --test --test-concurrency=1 tests/chat*.test.js tests/{reply-tasks,codex,co
 ### 2026-12-29 · 运行中展开
 
 另见[各引擎运行中的进度展示](2026-12-29-live-turn-display.md)。原有回归覆盖了有过程文字的消息分段和完成后的收起，本次补充无正文的并行命令、工具结束后仍在输出、等待授权及重连期间的展示。
+
+## 2026-12-29 · 并行命令行偶发读到空文本
+
+逐版回归时，两个命令按钮已可见，第一次读取按钮 innerText 却为空。原提交仅复测该用例 10 次通过 10 次，未稳定复现。与已有自动跳过屏外内容布局的时序问题相似，未能证明首个空文本由哪次渲染导致。
+
+[进度测试](../../../tests/chat-progress.test.js)先用 textContent 立即核对两条命令名称与顺序，再按已有 visibleText 辅助函数等待非空的首次绘制，仍要求命令正确、已完成命令消失，保留敏感参数不显示等断言。未改运行时代码。修改后单独运行 `node --test --test-name-pattern='Codex work: only active commands get a row' tests/chat-progress.test.js` 通过，需配置 CHAT_WINDOW_CHROME。
