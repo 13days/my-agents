@@ -56,7 +56,7 @@ struct WindowHeader: View {
                 .help("聊天外观").accessibilityLabel("聊天外观")
                 .popover(isPresented: $appearance, arrowEdge: .bottom) {
                     Form { ReadingSettings() }.formStyle(.grouped)
-                        .frame(width: 338, height: 244).buttonStyle(.automatic)
+                        .frame(width: 350, height: 336).buttonStyle(.automatic)
                 }
             Menu {
                 if !chat.isNew {

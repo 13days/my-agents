@@ -120,7 +120,7 @@ struct Composer: View {
                 controls
             }
             .padding(6)
-            .background(style.lifted, in: RoundedRectangle(cornerRadius:12))
+            .background(style.composer, in: RoundedRectangle(cornerRadius:12))
             .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(focused ? style.accent.opacity(0.42) : style.outline))
             .overlay(alignment:.topLeading) {
                 if !choices.isEmpty { suggestions.alignmentGuide(.top) { $0[.bottom]+5 } }

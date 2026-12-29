@@ -65,7 +65,7 @@ struct MyAgentsApp: App {
                     Text("客户端与网页共用本机服务。退出客户端后，运行中的任务仍会继续。")
                         .foregroundStyle(.secondary).font(.callout)
                 }
-            }.formStyle(.grouped).frame(width: 460, height: 560)
+            }.formStyle(.grouped).frame(width: 460, height: 640)
                 .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
         }
     }
@@ -77,12 +77,15 @@ struct MainWindow: View {
     @AppStorage("proseSize") private var size = 14
     @AppStorage("monospaced") private var mono = true
     @AppStorage("columnWidth") private var width = "wide"
+    @AppStorage("transparentBackground") private var transparent = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var sidebar = true
     @State private var rename: SessionRow?
     @State private var name = ""
 
     var body: some View {
-        let style = ChatStyle(dark: scheme == .dark, points: size, mono: mono, width: width)
+        let style = ChatStyle(dark: scheme == .dark, points: size, mono: mono, width: width,
+                              transparent: transparent && !reduceTransparency)
         let chat = store.selected
         HSplitView {
             if sidebar {
@@ -101,12 +104,13 @@ struct MainWindow: View {
                 }
             }
             .frame(minWidth: 450)
-            .background(style.canvas)
+            .background(style.pane)
             .ignoresSafeArea(.container, edges: .top)
         }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 820, minHeight: 560)
-        .background(style.canvas)
+        .background(style.pane)
+        .background(WindowBackground(style:style).ignoresSafeArea())
         .foregroundStyle(style.ink)
         .tint(style.accent)
         .environment(\.chatStyle, style)
@@ -204,7 +208,7 @@ private struct ChatPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .id(ObjectIdentifier(chat))
-        .background(style.canvas)
+        .background(style.pane)
         .simultaneousGesture(TapGesture().onEnded {
             if !compact && store.isOpen(chat) { store.sideFocused = store.side === chat }
         })

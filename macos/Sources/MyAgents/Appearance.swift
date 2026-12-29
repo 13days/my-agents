@@ -8,11 +8,13 @@ struct ChatStyle: Equatable {
     let size: CGFloat
     let mono: Bool
     let column: CGFloat
+    let transparent: Bool
 
-    init(dark: Bool, points: Int = 14, mono: Bool = true, width: String = "wide") {
+    init(dark: Bool, points: Int = 14, mono: Bool = true, width: String = "wide", transparent: Bool = false) {
         self.dark = dark
         self.size = CGFloat(min(Self.sizes.upperBound, max(Self.sizes.lowerBound, points)))
         self.mono = mono
+        self.transparent = transparent
         column = width == "full" ? .infinity : width == "comfortable" ? 736 : 960
     }
 
@@ -23,12 +25,16 @@ struct ChatStyle: Equatable {
     }
 
     var canvas: Color { color(0x282C34, 0xFFFFFF) }
-    var sidebar: Color { color(0x21252C, 0xF4F5F7) }
-    var header: Color { color(0x242830, 0xFAFBFC) }
+    // When enabled, only the window paints the canvas. Stacking translucent
+    // panels would make the transcript darker than the rest of the window.
+    var pane: Color { transparent ? .clear : canvas }
+    var sidebar: Color { transparent ? .clear : color(0x21252C, 0xF4F5F7) }
+    var header: Color { transparent ? .clear : color(0x242830, 0xFAFBFC) }
     var lifted: Color { color(0x30343C, 0xFFFFFF) }
+    var composer: Color { transparent ? lifted.opacity(0.60) : lifted }
     var hover: Color { color(0x30353E, 0xE8EBF0) }
     var selected: Color { color(0x314259, 0xDCEBFC) }
-    var bubble: Color { color(0x373B43, 0xF3F5F7) }
+    var bubble: Color { color(0x373B43, 0xF3F5F7).opacity(transparent ? 0.68 : 1) }
     var code: Color { color(0x30343C, 0xF7F8FA) }
     var chip: Color { color(0x3D4149, 0xECEEF2) }
     var line: Color { color(0x393E47, 0xE3E6EB) }
@@ -104,6 +110,9 @@ struct ReadingSettings: View {
     @AppStorage("proseSize") private var size = 14
     @AppStorage("monospaced") private var mono = true
     @AppStorage("columnWidth") private var width = "wide"
+    @AppStorage("transparentBackground") private var transparent = false
+    @AppStorage("backgroundTransparency") private var amount = WindowBackground.defaultAmount
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         Picker("外观", selection: $appearance) {
@@ -111,6 +120,21 @@ struct ReadingSettings: View {
             Text("浅色").tag("light")
             Text("深色").tag("dark")
         }.pickerStyle(.segmented)
+        Toggle("透明背景", isOn:$transparent)
+            .toggleStyle(.switch)
+            .disabled(reduceTransparency)
+        if reduceTransparency {
+            Text("系统已开启“降低透明度”，窗口保持不透明。")
+                .font(.callout).foregroundStyle(.secondary)
+        } else {
+            LabeledContent("透明度") {
+                Slider(value:$amount, in:WindowBackground.range, step:5)
+                    .accessibilityLabel("背景透明度")
+                    .accessibilityValue("\(Int(amount))%")
+                Text("\(Int(amount))%").monospacedDigit().frame(width:44,alignment:.trailing)
+            }
+            .disabled(!transparent)
+        }
         Picker("正文字体", selection: $mono) {
             Text("SF Mono").tag(true)
             Text("系统字体").tag(false)
@@ -125,9 +149,58 @@ struct ReadingSettings: View {
         }.pickerStyle(.segmented)
         HStack {
             Spacer()
-            Button("恢复默认") { appearance = "system"; size = 14; mono = true; width = "wide" }
-                .disabled(appearance == "system" && size == 14 && mono && width == "wide")
+            Button("恢复默认") {
+                appearance = "system"; size = 14; mono = true; width = "wide"
+                transparent = false; amount = WindowBackground.defaultAmount
+            }
+            .disabled(appearance == "system" && size == 14 && mono && width == "wide" &&
+                      !transparent && amount == WindowBackground.defaultAmount)
         }
+    }
+}
+
+/// Keep the percentage outside ChatStyle so dragging the slider does not
+/// invalidate text measurement and the transcript's scroll geometry.
+struct WindowBackground: NSViewRepresentable {
+    static let defaultAmount = 25.0
+    static let range = 5.0...100.0
+    let style: ChatStyle
+    @AppStorage("backgroundTransparency") private var amount = defaultAmount
+
+    final class Anchor: NSView {
+        var tint: NSColor? { didSet { apply() } }
+        private var original: (color:NSColor, opaque:Bool, title:Bool)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); apply() }
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow !== window { restore() }
+            super.viewWillMove(toWindow:newWindow)
+        }
+        func restore() {
+            guard let window, let original else { return }
+            window.backgroundColor = original.color
+            window.isOpaque = original.opaque
+            window.titlebarAppearsTransparent = original.title
+            self.original = nil
+        }
+        private func apply() {
+            guard let window else { return }
+            guard let tint else { restore(); return }
+            if original == nil {
+                original = (window.backgroundColor,window.isOpaque,window.titlebarAppearsTransparent)
+            }
+            window.isOpaque = false
+            window.titlebarAppearsTransparent = true
+            window.backgroundColor = tint
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {
+        let value = min(Self.range.upperBound, max(Self.range.lowerBound, amount))
+        let tint = style.transparent ? NSColor(style.canvas).withAlphaComponent(1 - value / 100) : nil
+        if view.tint != tint { view.tint = tint }
     }
 }
 

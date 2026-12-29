@@ -7,6 +7,7 @@ import SwiftUI
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
         checkClientVersion()
+        checkWindowBackground()
         checkSingleSelection()
         if let arg = CommandLine.arguments.dropFirst().first, let port = Int(arg) {
             checkHistory(port:port)
@@ -23,6 +24,49 @@ import SwiftUI
         checkWideViewport()
         checkScroll()
         checkExpansion()
+    }
+    @MainActor static func checkWindowBackground() {
+        let suite = "window-check-\(UUID().uuidString)"
+        let prefs = UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        let ws = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        ws.selected.history = [ChatMessage(user:false,text:"可读文字")]
+        let view = MainWindow(store:ws).defaultAppStorage(prefs).preferredColorScheme(.dark)
+        let window = mount(view,width:1200,height:690)
+        defer { window.orderOut(nil) }
+        func transcripts(_ view:NSView) -> [NSScrollView] {
+            if let scroll = view as? NSScrollView, let doc = scroll.documentView,
+               String(describing:type(of:doc)).contains("TranscriptDocument") { return [scroll] }
+            return view.subviews.flatMap(transcripts)
+        }
+        let initial = transcripts(window.contentView!)
+        precondition(initial.count == 1 && initial[0].drawsBackground)
+        prefs.set(40.0,forKey:"backgroundTransparency")
+        prefs.set(true,forKey:"transparentBackground")
+        settle(0.25)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            precondition(initial[0].drawsBackground)
+            return
+        }
+        precondition(!window.isOpaque && abs(window.backgroundColor.alphaComponent - 0.6) < 0.01)
+        precondition(window.alphaValue == 1 && !initial[0].drawsBackground && !initial[0].documentView!.isOpaque)
+        prefs.set(100.0,forKey:"backgroundTransparency")
+        let side = ThreadState(SessionRow(Record(["key":"other"])))
+        side.history = [ChatMessage(user:true,text:"旁支")]
+        ws.side = side
+        settle(0.35)
+        let both = transcripts(window.contentView!)
+        precondition(both.count == 2 && both.allSatisfy { !$0.drawsBackground && !$0.documentView!.isOpaque })
+        precondition(window.backgroundColor.alphaComponent == 0 && window.alphaValue == 1)
+        let light = mount(MainWindow(store:ws).defaultAppStorage(prefs).preferredColorScheme(.light),
+                          width:850,height:600)
+        defer { light.orderOut(nil) }
+        precondition(!light.isOpaque && light.backgroundColor.alphaComponent == 0)
+        prefs.set(false,forKey:"transparentBackground")
+        settle(0.3)
+        precondition(window.isOpaque && light.isOpaque && window.backgroundColor.alphaComponent == 1)
+        precondition(both.allSatisfy { $0.drawsBackground && $0.documentView!.isOpaque })
+        print("Verified transparent window, split transcripts, live slider, saved preference and opaque restoration")
     }
     @MainActor static func checkInlineImage(port:Int) {
         let ws = Workspace(panel:Panel(endpoint:Endpoint(port:port)))

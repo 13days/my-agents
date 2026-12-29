@@ -4,12 +4,15 @@ import SwiftUI
 /// None of the three responsive scrolling surfaces overrides scrollWheel.
 private final class TranscriptDocument: NSView {
     override var isFlipped: Bool { true }
-    override var isOpaque: Bool { true }
+    override var isOpaque: Bool { canvas.alphaComponent == 1 }
     override var wantsUpdateLayer: Bool { true }
     var canvas = NSColor.windowBackgroundColor {
         didSet { needsDisplay = true }
     }
-    override func updateLayer() { layer?.backgroundColor = canvas.cgColor }
+    override func updateLayer() {
+        layer?.isOpaque = isOpaque
+        layer?.backgroundColor = canvas.cgColor
+    }
 }
 
 struct TranscriptRow {
@@ -59,7 +62,7 @@ struct TranscriptScrollView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroller = NSScrollView()
-        scroller.drawsBackground = true
+        scroller.drawsBackground = !style.transparent
         scroller.hasVerticalScroller = true
         scroller.scrollerStyle = .overlay
         scroller.horizontalScrollElasticity = .none
@@ -75,10 +78,11 @@ struct TranscriptScrollView: NSViewRepresentable {
 
     func updateNSView(_ view: NSScrollView, context: Context) {
         if let document = view.documentView as? TranscriptDocument {
-            let canvas = NSColor(style.canvas)
+            let canvas = NSColor(style.pane)
             if document.canvas != canvas {
                 document.canvas = canvas
                 view.backgroundColor = canvas
+                view.drawsBackground = !style.transparent
             }
         }
         viewport.update(rows, column: column, style: style, earlier: earlier)
