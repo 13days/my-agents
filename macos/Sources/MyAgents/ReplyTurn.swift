@@ -97,7 +97,8 @@ struct ReplyTurn {
 }
 
 extension ChatMessage {
-    mutating func appendText(_ data: Record) {
+    mutating func appendText(_ data: Record, toolsBefore: Int? = nil) {
+        let position = toolsBefore ?? tools.count
         var delta = data.string("text")
         guard !delta.isEmpty else { return }
         let phase = data.string("codexPhase")
@@ -105,9 +106,9 @@ extension ChatMessage {
             delta = "\n\n" + delta
         }
         if starts.isEmpty || data.flag("claudeMessageStart") || data.flag("workMessageStart") ||
-            !phase.isEmpty || starts.last?.toolsBefore != tools.count || summaries.last?.offset == text.utf16.count {
+            !phase.isEmpty || starts.last?.toolsBefore != position || summaries.last?.offset == text.utf16.count {
             let prefix = !text.isEmpty && delta.hasPrefix("\n\n") ? 2 : 0
-            starts.append(MessageStart(offset: text.utf16.count + prefix, toolsBefore: tools.count, phase: phase))
+            starts.append(MessageStart(offset: text.utf16.count + prefix, toolsBefore: position, phase: phase))
         }
         text += delta
     }
@@ -169,7 +170,8 @@ extension ChatMessage {
         // contain headings, multiple tables and fenced code.
         if !live, let finalIndex = parts.lastIndex(where: { $0.0.phase == "final_answer" }) {
             answer = parts.remove(at: finalIndex).1
-        } else if !live, let (last, value) = parts.last, last.phase != "commentary" {
+        } else if !live, let (last, value) = parts.last, last.phase != "commentary",
+                  last.toolsBefore == tools.count {
             answer = value
             parts.removeLast()
         }
@@ -222,49 +224,14 @@ enum ToolKind: String {
     }
 }
 
-extension Invocation {
-    // Summarize only public activity titles. Do not interpret shell input,
-    // claim that a check succeeded or infer findings from its output.
-    fileprivate var progressTitle: String {
-        let title = label.prefix(180).split(whereSeparator:\.isWhitespace).joined(separator:" ")
-        let file = path.lastFolder
-        switch ToolKind(name) {
-        case .read where !file.isEmpty: return "读取 " + file
-        case .edit where !file.isEmpty: return "编辑 " + file
-        case .list where !file.isEmpty: return "查看目录 " + file
-        case .web: return website.isEmpty ? "搜索网页" : "查看 " + website
-        case .shell:
-            guard !title.isEmpty, title != script else { return "" }
-            let words = Set(title.lowercased().split { !$0.isLetter && !$0.isNumber })
-            if !words.isDisjoint(with:["check","inspect","verify","list","analyze","query","search","get","read","count","aggregate"]) {
-                if !words.isDisjoint(with:["log","logs"]) {
-                    if words.contains("panic") { return "查看崩溃日志" }
-                    if !words.isDisjoint(with:["error","errors"]) { return "查看错误日志" }
-                    if !words.isDisjoint(with:["warn","warning","warnings"]) { return "查看告警日志" }
-                    return "查看日志"
-                }
-                if !words.isDisjoint(with:["deploy","deployment","deployments","release","releases"]) { return "核对部署记录" }
-                if !words.isDisjoint(with:["count","counts","distribution","breakdown"]) { return "统计数据" }
-                if words.contains("source") && words.contains("code") { return "查看源码" }
-                if !words.isDisjoint(with:["config","configuration"]) { return "核对配置" }
-                if !words.isDisjoint(with:["ci","tests","test"]) { return "检查测试情况" }
-            }
-        default: break
-        }
-        return title.count > 64 ? String(title.prefix(63)) + "…" : title
-    }
-}
-
 // Keep a summary stable while its run grows. Only the trailing run of a
 // working turn gets a live label; a successful tool is not a completed turn.
 struct ToolRunLabel {
     let text: String
     let symbol: String
-    let preview: String
     let failures: Int
     let missing: Int
     let live: Bool
-    private(set) var progress: [String] = []
     var succeeded: Bool { !live && failures == 0 && missing == 0 }
 
     init(_ tools: ArraySlice<Invocation>, live: Bool) {
@@ -279,32 +246,7 @@ struct ToolRunLabel {
         missing = live ? 0 : tools.filter { $0.state != "done" && $0.state != "error" }.count
         let kind = order.count == 1 ? order[0] : .other
         symbol = kind.rawValue
-        let latest = tools.last
-        let lone = !live && kind == .shell && tools.count == 1
-        let description = latest?.label.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
-        if lone && !description.isEmpty {
-            text = description
-        } else {
-            let clauses = order.map { $0.clause(counts[$0] ?? 0, live: live) }
-            if clauses.count > 1, let last = clauses.last {
-                text = clauses.dropLast().joined(separator: "、") + " 和 " + last
-            } else { text = clauses.first ?? "" }
-        }
-        guard live, let latest else { preview = ""; return }
-        if tools.count >= 2 {
-            for call in tools.suffix(12).reversed() {
-                let title = call.progressTitle
-                guard !title.isEmpty, !progress.contains(title) else { continue }
-                progress.insert(title,at:0)
-                if progress.count == 3 { break }
-            }
-        }
-        // Never promote raw commands, query strings or tool results into the compact row.
-        switch ToolKind(latest.name) {
-        case .web: preview = [latest.name, latest.website].filter { !$0.isEmpty }.joined(separator: " ")
-        case .shell: preview = description.or(latest.name)
-        case .read, .edit, .list: preview = latest.path.lastFolder.or(description.lastFolder).or(latest.name)
-        default: preview = description.or(latest.name)
-        }
+        let clauses = order.map { $0.clause(counts[$0] ?? 0, live: live) }
+        text = clauses.joined(separator: clauses.count == 2 ? " 和 " : "、")
     }
 }

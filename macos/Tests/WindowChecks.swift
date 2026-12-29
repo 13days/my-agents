@@ -17,6 +17,7 @@ import SwiftUI
         checkRing(running: false)
         checkRing(running: true)
         checkLiveProgress()
+        checkStageDisclosure()
         checkModelDetails()
         checkWideViewport()
         checkScroll()
@@ -330,6 +331,43 @@ import SwiftUI
             if let scroll = view as? NSScrollView, scroll.bounds.height > 250 { return scroll }
             return view.subviews.lazy.compactMap { findTranscript($0) }.first
         }
+    }
+
+    @MainActor static func checkStageDisclosure() {
+        let state = TurnDisclosure()
+        var item = ChatMessage(user:false,text:"")
+        item.appendText(Record(["text":"先检查。"]))
+        item.tools.append(Invocation(Record(["id":"a","name":"Bash","state":"done",
+                                             "input":["command":"echo example","description":"Example"]])))
+        item.appendText(Record(["text":"继续核对。","claudeMessageStart":true]))
+        item.tools.append(Invocation(Record(["id":"b","name":"Bash","state":"done"])))
+        func process(_ live:Bool) -> TurnProcess {
+            TurnProcess(item:item,turn:item.presentation(engine:"claude",live:live),live:live,
+                        fetching:false,fetch:{},disclosure:state)
+        }
+        let host = NSHostingView(rootView:process(true))
+        let window = NSWindow(contentRect:CGRect(x:-5000,y:-5000,width:560,height:600),
+                              styleMask:.borderless,backing:.buffered,defer:false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        settle(0.25)
+        let liveHeight = host.fittingSize.height
+        precondition(state.openRuns.isEmpty && liveHeight > 90)
+        state.openRuns.insert("a")
+        state.openCalls.insert("a")
+        settle(0.2)
+        precondition(host.fittingSize.height > liveHeight && !state.openRuns.contains("b"))
+        item.appendText(Record(["text":"完成。","claudeMessageStart":true]))
+        host.rootView = process(false)
+        settle(0.25)
+        let foldedHeight = host.fittingSize.height
+        precondition(!state.expanded && state.openRuns.isEmpty && state.openCalls.isEmpty,
+                     "Finishing must fold the whole process and reset script disclosures")
+        state.expanded = true
+        settle(0.2)
+        precondition(host.fittingSize.height > foldedHeight && host.fittingSize.height < liveHeight)
+        print("Verified live messages, independent script groups and settled process disclosure")
     }
 
     @MainActor static func checkModelDetails() {

@@ -30,3 +30,16 @@ test('tool subprocesses inherit the selected Claude install without losing other
   assert.equal(next.EXTRA_SETTING, 'kept'); assert.equal(env.PATH, '/old/bin:/custom/npm/bin:/usr/bin');
   assert.deepEqual(claudeEnvironment(env, { path: 'claude' }), env);
 });
+
+test('Claude progress is requested as public text before tool groups, independent of tool descriptions', () => {
+  const {openClaudeSession} = require('../engines/claude/session');
+  const stop = new Error('stop before launch');
+  const host = {spawn(_, args) {
+    const at = args.indexOf('--append-system-prompt');
+    assert.ok(at >= 0);
+    assert.match(args[at+1],/第一组工具.*正文/);
+    assert.match(args[at+1],/工具描述/);
+    throw stop;
+  }};
+  assert.throws(()=>openClaudeSession({host,sessionId:'example',progressUpdates:true}),stop);
+});

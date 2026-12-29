@@ -13,54 +13,61 @@ struct TurnProcess: View {
     var width: CGFloat? = nil
 
     var body: some View {
-        if live {
-            VStack(alignment: .leading, spacing: 12) {
-                if let start = item.startedAt ?? promptTime {
-                    TimelineView(.periodic(from: start, by: 1)) { tick in
-                        let elapsed = Int(tick.date.timeIntervalSince(start) * 1000)
-                        Text("已工作 " + ReplyTurn.duration(elapsed))
-                            .font(style.prose).monospacedDigit().foregroundStyle(style.faint)
-                            .frame(minHeight:24)
-                    }
+        Group {
+            if live { working }
+            else if !turn.steps.isEmpty { settled }
+        }
+        .onChange(of:live) { _, running in
+            if !running { disclosure.collapse() }
+        }
+    }
+
+    private var working: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let start = item.startedAt ?? promptTime {
+                TimelineView(.periodic(from: start, by: 1)) { tick in
+                    let elapsed = Int(tick.date.timeIntervalSince(start) * 1000)
+                    Text("已工作 " + ReplyTurn.duration(elapsed))
+                        .font(style.prose).monospacedDigit().foregroundStyle(style.faint)
+                        .frame(minHeight:24)
                 }
-                if !turn.steps.isEmpty { timeline }
-                ProcessingLine(text:progress).padding(.top,4)
             }
-        } else if !turn.steps.isEmpty {
-            settled
+            if !turn.steps.isEmpty { timeline }
+            ProcessingLine(text:progress).padding(.top,4)
         }
     }
 
     private var settled: some View {
-        let open = disclosure.expanded ?? (turn.answer.isEmpty || item.interrupted)
-        return VStack(alignment: .leading, spacing: 10) {
-            Button { disclosure.expanded = !open } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: open ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold)).frame(width: 12)
-                    Text(item.durationMs > 0 ? "已工作 " + ReplyTurn.duration(item.durationMs) : "执行过程")
-                        .monospacedDigit()
+        VStack(alignment:.leading,spacing:12) {
+            Button {
+                if disclosure.expanded { disclosure.collapse() }
+                else { disclosure.expanded = true }
+            } label: {
+                HStack(spacing:6) {
+                    Text(item.durationMs > 0 ? "工作了 " + ReplyTurn.duration(item.durationMs) : "执行过程")
+                        .font(style.prose).monospacedDigit()
+                    Image(systemName:disclosure.expanded ? "chevron.down":"chevron.right")
+                        .font(.system(size:10))
                     let failures = item.tools.filter { $0.state == "error" }.count
-                    if failures > 0 { Text("\(failures) 次失败").foregroundStyle(style.danger) }
+                    if failures > 0 && !disclosure.expanded {
+                        Text("\(failures) 次失败").font(.callout).foregroundStyle(style.danger)
+                    }
                 }
-                .font(.callout).foregroundStyle(style.faint).contentShape(Rectangle())
+                .frame(minHeight:24).foregroundStyle(style.faint).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if open {
-                timeline.padding(.leading, 15)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(style.outline).frame(width: 2)
-                    }
-            }
+            .help(disclosure.expanded ? "收起执行过程" : "展开执行过程")
+            .accessibilityValue(disclosure.expanded ? "已展开" : "已收起")
+            if disclosure.expanded { timeline }
         }
     }
 
     private var timeline: some View {
-        LazyVStack(alignment: .leading, spacing: live ? 15 : 13) {
+        VStack(alignment: .leading, spacing: 15) {
             ForEach(turn.steps.indices, id: \.self) { i in
                 switch turn.steps[i] {
                 case .note(let text):
-                    MarkdownText(text: text, width: width.map { live ? $0 : max(0, $0-15) }).equatable()
+                    MarkdownText(text: text, width: width).equatable()
                 case .summary(let id,let text):
                     let visible = disclosure.summaryVisibility[id] ?? live
                     VStack(alignment:.leading,spacing:6) {
@@ -83,8 +90,7 @@ struct TurnProcess: View {
                     let trailing = live && i == turn.steps.count - 1
                     let open = disclosure.openRuns.contains(first)
                     VStack(alignment: .leading, spacing: 8) {
-                        ToolRunButton(label: ToolRunLabel(tools, live: trailing), open: open,
-                                      showRecent: trailing && !open && (turn.steps.count == 1 || tools.count >= 6)) {
+                        ToolRunButton(label:ToolRunLabel(tools,live:trailing),open:open) {
                             if open {
                                 disclosure.openRuns.remove(first)
                             } else {
@@ -144,65 +150,47 @@ private struct ToolRunButton: View {
     @Environment(\.chatStyle) private var style
     let label: ToolRunLabel
     let open: Bool
-    let showRecent: Bool
     let toggle: () -> Void
     @State private var hovering = false
 
-    private var showProgress: Bool {
-        showRecent && !label.progress.isEmpty &&
-        (label.progress.count > 1 || label.progress.last != label.preview)
-    }
-
-    private var summary: some View {
-        Text(verbatim:label.text).font(style.prose)
+    private var counts: some View {
+        Text(verbatim:label.text)
             .foregroundStyle(label.live ? style.ink : style.faint)
-            .lineLimit(2)
+            .fixedSize(horizontal:false,vertical:true)
     }
 
-    // Keep the number and its unit together, even when the preview moves
-    // below the summary in a split pane.
-    @ViewBuilder private var details: some View {
-        if label.failures > 0 { Text("\(label.failures) 个失败").fixedSize() }
-        if label.missing > 0 { Text("\(label.missing) 个未确认").fixedSize() }
-        if !label.preview.isEmpty && !(showProgress && label.progress.last == label.preview) {
-            Text(verbatim:label.preview).lineLimit(1)
-        }
-    }
-
-    private var words: some View {
-        ViewThatFits(in:.horizontal) {
-            HStack(alignment:.firstTextBaseline,spacing:6) {
-                summary.fixedSize()
-                if label.failures + label.missing > 0 { Text("·") }
-                details
-            }
-            VStack(alignment:.leading,spacing:4) {
-                summary
-                HStack(alignment:.firstTextBaseline,spacing:6) { details }
-            }
-        }.font(style.messageFont(style.size - 2))
+    private var issues: some View {
+        HStack(spacing:6) {
+            if label.failures > 0 { Text("\(label.failures) 个失败") }
+            if label.missing > 0 { Text("\(label.missing) 个未确认") }
+        }.font(style.messageFont(style.size-2))
     }
 
     var body: some View {
         Button(action: toggle) {
-            VStack(alignment:.leading,spacing:9) {
-                if showProgress {
-                    VStack(alignment:.leading,spacing:5) {
-                        Label("近期操作",systemImage:"list.bullet").font(style.font(12))
-                        Text(verbatim:label.progress.joined(separator:"  →  "))
-                            .foregroundStyle(style.ink).lineSpacing(style.lineSpacing)
-                            .fixedSize(horizontal:false,vertical:true)
-                    }.padding(.bottom,4)
+            HStack(alignment:.firstTextBaseline,spacing:6) {
+                Image(systemName:label.symbol).font(.system(size:13)).frame(width:14)
+                if label.failures + label.missing == 0 {
+                    counts
+                } else {
+                    ViewThatFits(in:.horizontal) {
+                        HStack(alignment:.firstTextBaseline,spacing:6) {
+                            counts
+                            Text("·")
+                            issues
+                        }.fixedSize()
+                        VStack(alignment:.leading,spacing:4) {
+                            counts
+                            issues
+                        }
+                    }
                 }
-                HStack(alignment:.firstTextBaseline,spacing:6) {
-                    Image(systemName:label.symbol).font(.system(size:13)).frame(width:14)
-                    words
-                    if label.succeeded { Image(systemName:"checkmark").font(.caption) }
-                    Image(systemName:open ? "chevron.up" : "chevron.down")
-                        .font(.caption2).opacity(open || hovering ? 1 : 0)
-                    Spacer(minLength:0)
-                }.frame(minHeight:24)
+                if label.succeeded { Image(systemName:"checkmark").font(.caption) }
+                Image(systemName:open ? "chevron.down":"chevron.right")
+                    .font(.caption2).opacity(open || hovering ? 1 : 0)
+                Spacer(minLength:0)
             }
+            .frame(minHeight:24)
             .font(style.prose)
             .foregroundStyle(style.faint)
             .contentShape(Rectangle())

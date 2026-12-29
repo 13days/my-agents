@@ -86,13 +86,13 @@ extension ThreadState {
     }
 
     // An already running turn may have been started elsewhere. The transcript
-    // can omit progress summaries. Only watch the exact job and message, and
+    // can lag behind the SSE stream. Only watch the exact job and message, and
     // never put replay events through the sending/receipt state machine.
     func watchSummaries(_ target: StopTarget, panel: Panel) async {
         let session = row.id, machine = row.machine
         var verified = false, replay = true
-        var tools = Set<String>(), offset = 0
-        var pending: [ProgressSummary] = []
+        var tools = Set<String>()
+        var pending = ChatMessage(user:false,text:"")
         let query = ["machineId":machine, "jobId":target.job]
         try? await panel.events("chat/\(session)/events",query:query) { event in
             guard !Task.isCancelled, self.row.id == session, self.row.machine == machine,
@@ -110,15 +110,17 @@ extension ThreadState {
                       event.cursor.hasPrefix(target.job + ":") else { return false }
                 switch event.name {
                 case "tool": tools.insert(data.string("id")); return false
-                case "text": offset += data.string("text").utf16.count; return false
+                case "text": pending.appendText(data, toolsBefore:tools.count)
                 case "reasoning":
-                    ProgressSummary.record(data, in:&pending, before:tools.count, offset:offset)
+                    ProgressSummary.record(data, in:&pending.summaries, before:tools.count, offset:pending.text.utf16.count)
                 case "done", "error", "stopped": return true
                 default: return false
                 }
             }
-            if !replay && !pending.isEmpty {
-                self.history[self.history.count-1].summaries = pending
+            if !replay {
+                let index = self.history.count - 1
+                if !pending.summaries.isEmpty { self.history[index].summaries = pending.summaries }
+                self.history[index].extendProgress(from:pending)
             }
             return false
         }
@@ -128,12 +130,13 @@ extension ThreadState {
     // only across matching turns, never by a recycled array index alone.
     func replaceHistory(_ incoming: [ChatMessage]) {
         var page = incoming
-        if let old = history.last, !old.user, !old.summaries.isEmpty,
+        if let old = history.last, !old.user,
            let last = page.last, !last.user,
            let prompt = history.last(where:{ $0.user }), let next = page.last(where:{ $0.user }),
            prompt.text == next.text,
            (old.id == last.id && prompt.timestamp != nil && prompt.timestamp == next.timestamp) ||
             (!old.tools.isEmpty && old.tools.first?.id == last.tools.first?.id) {
+            if row.running && !sending { page[page.count-1].extendProgress(from:old) }
             if last.summaries.isEmpty {
                 page[page.count-1].summaries = old.summaries
             } else if last.summaries.map(\.id) == old.summaries.map(\.id) {
@@ -144,5 +147,16 @@ extension ThreadState {
             }
         }
         history = page
+    }
+}
+
+extension ChatMessage {
+    // A snapshot and its stream represent the same text. Never concatenate
+    // the two or guess where a message belongs when tools haven't loaded.
+    mutating func extendProgress(from stream: ChatMessage) {
+        guard let last = stream.starts.last, last.toolsBefore <= tools.count,
+              stream.text.utf16.count > text.utf16.count, stream.text.hasPrefix(text) else { return }
+        text = stream.text
+        starts = stream.starts
     }
 }

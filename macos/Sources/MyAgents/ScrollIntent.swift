@@ -2,10 +2,17 @@ import SwiftUI
 
 // Retire the views of distant replies without losing their expansion state.
 @Observable final class TurnDisclosure {
-    var expanded: Bool?
+    var expanded = false
     var openRuns: Set<String> = []
     var openCalls: Set<String> = []
     var summaryVisibility: [String:Bool] = [:]
+
+    func collapse() {
+        expanded = false
+        openRuns.removeAll()
+        openCalls.removeAll()
+        summaryVisibility.removeAll()
+    }
 }
 
 /// A reader moving a single line up should be left alone. A jump button is

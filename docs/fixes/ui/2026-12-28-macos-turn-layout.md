@@ -83,3 +83,16 @@ node --test --test-concurrency=2 tests/{chat-model-picker,chat-stream,chat-insig
 ```sh
 node --test --test-concurrency=2 tests/{chat-stream,session-manager,claude-cli,claude-native-session,chat-job,remote-cli,history-worker,execution-read,direct-agent-jobs,chat-history-follow,conversation-state,chat-progress,codex-history-incremental,chat-actions,chat-insights,standard-events,cluster-server}.test.js
 ```
+
+## 2026-12-29 · 1.6.3 阶段消息被工具描述干扰，整轮展开时脚本也被打开
+
+**复现**　检索 ToolRunLabel、TurnProcess、阶段折叠和只读事件回放。上一版尝试用命令描述补足无正文阶段，导致长标题与工具摘要重复。单条已完成命令还会直接显示标题。只读观察其他入口发起的任务时，正文事件只用于计算摘要偏移，显示需等历史刷新。旧的展开状态可能让手动查看过的脚本在任务结束后继续展开。
+
+**处理**　[消息分段](../../../macos/Sources/MyAgents/ReplyTurn.swift)保留模型发出的正文和工具相对位置，删除本机对工具标题的概括。工具前的阶段文字不能作为末尾答复，完成事件单独返回的最终文字只补一次。[只读观察](../../../macos/Sources/MyAgents/RunDisplay.swift)按任务和消息校验，只有已知工具位置并且正文前缀一致时才补入更新。[原生视图](../../../macos/Sources/MyAgents/ReplyViews.swift)独立折叠各阶段，脚本、参数、标题和输出按需展开。结束后用时栏收起过程，重新打开时只展开阶段列表。保留错误和中断提示，不恢复分隔线。开启阶段更新的[托管进程](../../../engines/claude/session.js)请求助手在工具组之前发出面向用户的普通正文。已有进程沿用启动时的指令，未发出的消息不能补造。回退客户端和执行服务可恢复原展示，无需迁移数据。
+
+**验证**　修前复现单条脚本标题出现在收起行，且启动提示缺少工具描述与公开正文的区别。修后 `./macos/test.sh --window` 的 24 组客户端检查、回环和原生窗口验证通过，覆盖部分参数去重、阶段顺序、终态折叠、答复边界和跨轮隔离。新增模拟用例最初重复使用上一轮的工具编号，改为使用当前轮次后复测通过。用已有记录只读复现三组调用与两段阶段消息交替，确认最终答复完整。合成数据检查深浅色、宽窄窗口、无正文和折叠前后状态。发布构建、安装包解压内容和签名通过。未对真实会话重发任务或检查供应商是否遵循新增提示。相关 Node 回归和调整后的启动参数检查通过。
+
+```sh
+node --test --test-concurrency=2 tests/{chat-stream,session-manager,claude-cli,claude-native-session,chat-job,remote-cli,history-worker,execution-read,direct-agent-jobs,chat-history-follow,conversation-state,chat-progress,codex-history-incremental,chat-actions,chat-insights,standard-events,cluster-server}.test.js
+node --test tests/claude-cli.test.js
+```

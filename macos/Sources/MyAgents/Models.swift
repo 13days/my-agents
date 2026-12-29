@@ -79,7 +79,6 @@ struct Invocation: Identifiable {
     var deferred: Bool
     var label: String
     var script = ""
-    var website = ""
     var path = ""
     var standalone: Bool
 
@@ -98,9 +97,6 @@ struct Invocation: Identifiable {
         let description = args.string("description").or(args.string("title"))
         standalone = ["agent","task","collab_tool_call","askuserquestion","request_user_input","request_user_input_async"]
             .contains(String(operation ?? "")) || args.flag("run_in_background")
-        if let url = URL(string: args.string("url")), ["https","http"].contains(url.scheme?.lowercased() ?? "") {
-            website = url.host ?? ""
-        }
         switch ToolKind(name) {
         case .shell:
             // Codex's custom exec input can be JavaScript. Never reinterpret
@@ -422,7 +418,15 @@ final class ThreadState {
             history[last].applyUsage(data)
             history[last].interrupted = data.flag("interrupted")
             if data.flag("isError") { error = data.string("error").or(data.string("result")).or("任务执行失败") }
-            else if history[last].text.isEmpty { history[last].text = data.string("result") }
+            else if !history[last].interrupted {
+                let final = data.string("finalText").or(data.string("result"))
+                let item = history[last]
+                if !final.isEmpty && !item.text.hasSuffix(final) &&
+                    (item.text.isEmpty || item.starts.last?.phase == "commentary" ||
+                     (item.starts.last?.toolsBefore ?? item.tools.count) < item.tools.count) {
+                    history[last].appendText(Record(["text":final, "claudeMessageStart":true, "codexPhase":"final_answer"]))
+                }
+            }
             finished = true
         case "stopped":
             history[last].interrupted = true

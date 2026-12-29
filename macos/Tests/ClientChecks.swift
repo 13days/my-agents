@@ -15,7 +15,7 @@ import Foundation
         testStreamingParts()
         testLiveCommandSequence()
         testWorkingTranscript()
-        testMixedProgress()
+        testScriptStages()
         try testRunningModel()
         testProgressSummaries()
         testCompactRuns()
@@ -199,9 +199,15 @@ import Foundation
         chat.history = [input,output]
         await chat.watchSummaries(chat.summaryTarget!,panel:panel)
         assert(chat.history[1].presentation(engine:"claude",live:true).steps == [
-            .summary("s1","第一步"),.tools(0..<1),.summary("s2","第二步")])
+            .summary("s1","第一步"),.tools(0..<1),.summary("s2","第二步"),.note("继续检查。")])
         assert(!chat.sending && chat.job.isEmpty && chat.cursor.isEmpty && chat.permission == nil)
-        assert(chat.history[1].text.isEmpty && chat.history[1].tools.count == 1)
+        assert(chat.history[1].text == "继续检查。" && chat.history[1].tools.count == 1)
+        chat.replaceHistory([input,output])
+        assert(chat.history[1].text == "继续检查。","A delayed poll should not erase newer progress")
+        var changed = output
+        changed.text = "另一轮"
+        chat.replaceHistory([ChatMessage(user:true,text:"不同问题"),changed])
+        assert(chat.history[1].text == "另一轮" && chat.history[1].summaries.isEmpty)
         print("Verified read-only summary replay, turn isolation and incremental updates")
     }
 
@@ -517,42 +523,60 @@ import Foundation
         assert(item.presentation(engine:"claude",live:true).steps == [.tools(0..<1),.note("我先检查。"),.tools(1..<9)])
         let batch = ToolRunLabel(item.tools[1...],live:true)
         assert(batch.text == "正在读取 2 个文件 和 正在运行 6 条命令", "Mixed tool groups should match the live transcript")
-        assert(batch.symbol == "wrench" && batch.failures == 1 && batch.preview == "检查目标 8" && !batch.succeeded)
+        assert(batch.symbol == "wrench" && batch.failures == 1 && !batch.succeeded)
         let previous = ToolRunLabel(item.tools[..<1],live:false)
         assert(previous.text == "已使用 1 个工具" && previous.succeeded)
         assert(chat.progressText == "处理中…")
         let generic = ChatMessage(Record(["role":"assistant","text":"说明\n\n结果","tools":calls,
                                           "workMessages":[["start":0,"toolsBefore":0],["start":4,"toolsBefore":9]]]),index:1)
         assert(generic.presentation(engine:"other",live:true).steps == [.note("说明"),.tools(0..<9),.note("结果")])
-        let cmds = ToolRunLabel(item.tools[3...],live:true)
-        assert(cmds.progress == ["检查目标 6","检查目标 7","检查目标 8"])
-        assert(batch.progress == cmds.progress && previous.progress.isEmpty)
         var chunk = ChatMessage(user:false,text:"")
         chunk.appendText(Record(["text":"准备"]))
         chunk.appendText(Record(["text":"\n\n完成","workMessageStart":true]))
         assert(chunk.presentation(engine:"other",live:true).steps == [.note("准备"),.note("完成")])
     }
-    static func testMixedProgress() {
-        func command(_ title: String, _ state: String = "done") -> Invocation {
-            Invocation(Record(["name":"Bash","state":state,
-                               "input":["description":title,"command":"private command"],"output":"private output"]))
+    @MainActor static func testScriptStages() {
+        let chat = ThreadState(SessionRow(Record(["engine":"claude"])))
+        chat.begin("stage")
+        func event(_ name:String,_ fields:[String:Any]) {
+            _ = chat.consume(Event(name:name,data:Record(fields),cursor:""))
         }
-        let calls = [command("Check deployment version"),Invocation(Record(["name":"TaskStop","state":"done"])),
-                     command("Inspect source code"),command("Count rows by type"),
-                     command("Search warning logs","running")]
-        let label = ToolRunLabel(calls[...],live:true)
-        assert(label.progress == ["查看源码","统计数据","查看告警日志"])
-        assert(label.text.contains("4 条命令") && label.text.contains("1 个工具"))
-        assert(label.preview == "Search warning logs")
-        assert(ToolRunLabel(calls[...],live:false).progress.isEmpty)
-        let hidden = [command(""),command(""),command("")]
-        assert(ToolRunLabel(hidden[...],live:true).progress.isEmpty)
-        let mixed = [command("检查配置"),command("检查配置"),command("核对版本"),
-                     Invocation(Record(["name":"Read","input":["file_path":"/private/config.swift"]]))]
-        let activity = ToolRunLabel(mixed[...],live:true)
-        assert(activity.progress == ["检查配置","核对版本","读取 config.swift"])
-        assert(activity.preview == "config.swift")
-        assert(!activity.progress.joined().contains("private"))
+        func scripts(_ count:Int) {
+            for _ in 0..<count {
+                let id = "action-\(chat.history.last!.tools.count)"
+                event("tool",["name":"Bash","id":id,"input":["description":"internal title","command":"echo hidden"]])
+                event("tool_result",["id":id,"output":"internal output"])
+            }
+        }
+        scripts(1)
+        let batch = ToolRunLabel(chat.history[1].tools[...],live:false)
+        assert(batch.text == "已运行 1 条命令","A collapsed stage should show counts only")
+        event("text",["text":"先检查配置。"])
+        scripts(25)
+        event("text",["text":"🔎 继续","claudeMessageStart":true])
+        event("text",["text":"核对。"])
+        scripts(25)
+        let expected:[ReplyTurn.Step] = [.tools(0..<1),.note("先检查配置。"),.tools(1..<26),
+                                         .note("🔎 继续核对。"),.tools(26..<51)]
+        let item = chat.history[1]
+        assert(item.presentation(engine:"claude",live:true).steps == expected)
+        let stopped = item.presentation(engine:"claude",live:false)
+        assert(stopped.answer.isEmpty && stopped.steps == expected, "A progress message before more tools is not a final answer")
+        event("text",["text":"检查完成。","claudeMessageStart":true])
+        let live = chat.history[1].presentation(engine:"claude",live:true)
+        assert(live.steps == expected + [.note("检查完成。")] && live.answer.isEmpty)
+        event("done",["finalText":"检查完成。"])
+        let final = chat.history[1].presentation(engine:"claude",live:false)
+        assert(final.steps == expected && final.answer == "检查完成。")
+        assert(chat.history[1].tools[0].script == "echo hidden")
+        assert(chat.history[1].tools[0].label == "internal title")
+        assert(chat.history[1].tools[0].output == "internal output")
+        chat.begin("next")
+        event("text",["text":"正在检查。"])
+        scripts(2)
+        event("done",["finalText":"最终答复。"])
+        let result = chat.history.last!.presentation(engine:"claude",live:false)
+        assert(result.steps == [.note("正在检查。"),.tools(0..<2)] && result.answer == "最终答复。")
     }
     static func testCompactRuns() {
         func call(_ name: String, _ state: String = "done") -> Invocation {
@@ -562,15 +586,15 @@ import Foundation
         }
         let web = Array(repeating:call("WebFetch"),count:4)
         let batch = ToolRunLabel(web[...],live:false)
-        assert(batch.text == "已搜索网页 4 次" && batch.succeeded && batch.preview.isEmpty)
+        assert(batch.text == "已搜索网页 4 次" && batch.succeeded)
         let live = ToolRunLabel(web.prefix(3),live:true)
-        assert(live.text == "正在进行 3 次网页搜索" && live.preview == "WebFetch example.org" && !live.succeeded)
+        assert(live.text == "正在进行 3 次网页搜索" && !live.succeeded)
         let mixed = ToolRunLabel([call("mcp__a"),call("mcp__b"),call("WebSearch")][...],live:false)
         assert(mixed.text == "已调用 2 次集成 和 已搜索网页 1 次")
         let command = ToolRunLabel([call("Bash")][...],live:false)
-        assert(command.text == "检查分支" && command.preview.isEmpty)
+        assert(command.text == "已运行 1 条命令")
         let working = ToolRunLabel([call("Bash"),call("Bash","running")][...],live:true)
-        assert(working.preview == "检查分支" && working.text == "正在运行 2 条命令")
+        assert(working.text == "正在运行 2 条命令")
         let failed = ToolRunLabel([call("Read","error"),call("Read","interrupted")][...],live:false)
         assert(!failed.succeeded && failed.failures == 1 && failed.missing == 1)
         var item = ChatMessage(user:false,text:"")

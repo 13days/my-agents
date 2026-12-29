@@ -85,8 +85,11 @@ async function run() {
       send('reasoning',{messageId:'watch',id:'s2',text:'第二'},5);
       send('replay_end',{});
       send('reasoning',{messageId:'watch',id:'s2',text:'第二步'},6);
-      send('permission',{messageId:'watch',id:'ignored'},7);
-      send('done',{messageId:'watch'},8);
+      send('text',{messageId:'watch',text:'继续'},7);
+      send('text',{messageId:'other',text:'过期消息'},8);
+      send('text',{messageId:'watch',text:'检查。'},9);
+      send('permission',{messageId:'watch',id:'ignored'},10);
+      send('done',{messageId:'watch'},11);
       return res.end();
     case '/api/sessions/auto-history/messages':
       if (url.searchParams.get('view') === 'inputs') return json({historyBefore:0,inputs:[]});
