@@ -1,36 +1,16 @@
 import SwiftUI
 
-@Observable private final class ReadingPosition {
-    var index = Int.max
-}
-
-// Measure the first page (6) and one preceding page (12) once. With only
-// a few long replies, lazy row estimates can shift by entire screens.
-private struct TranscriptStack<Content: View>: View {
-    let count: Int
-    @ViewBuilder var content: () -> Content
-    var body: some View {
-        if count <= 18 {
-            VStack(spacing: 16, content: content)
-        } else {
-            LazyVStack(spacing: 16, content: content)
-        }
-    }
-}
-
 struct Transcript: View {
     let store: Workspace
     let chat: ThreadState
     let column: ChatColumn
     @Environment(\.chatStyle) private var style
-    @State private var follow = true
-    @State private var showJump = false
     @State private var recent: [Question] = []
     @State private var older = false
     @State private var outline: [Question] = []
     @State private var reading: ThreadState?
     @State private var highlighted: Int?
-    @State private var marker = ReadingPosition()
+    @State private var scroll = TranscriptViewport()
     @State private var navigation: Task<Void, Never>?
     @State private var jumping = false
     @State private var indexError = ""
@@ -49,56 +29,45 @@ struct Transcript: View {
 
     var body: some View {
         let entries = questions
-        ScrollViewReader { scroll in
-            GeometryReader { area in
-                ScrollView {
-                    history(scroll, area.size)
-                        .background(ScrollObserver(following:$follow, showJump:$showJump))
-                }
-                .coordinateSpace(name: "thread")
-                .overlay(alignment: .trailing) {
-                    if !entries.isEmpty {
-                        QuestionRail(questions: entries, active: highlighted ?? (follow && reading == nil ? Int.max : marker.index),
-                                     available: area.size, searchSignal: chat.findSignal) { entry in
-                            jump(to: entry, scroll: scroll)
-                        }
+        GeometryReader { area in
+            TranscriptScrollView(viewport: scroll, column: column, style: style, rows: rows())
+            .overlay(alignment: .trailing) {
+                if !entries.isEmpty {
+                    ViewportRail(viewport: scroll, questions: entries,
+                                 override: highlighted,
+                                 available: area.size, searchSignal: chat.findSignal) { entry in
+                        jump(to: entry, scroll: scroll)
                     }
                 }
-                .overlay {
-                    if jumping || (displayed.history.isEmpty && displayed.loading) {
-                        ProgressView().controlSize(.small)
-                    } else if displayed.history.isEmpty {
-                        ContentUnavailableView("暂无消息",systemImage:"text.bubble")
-                    }
+            }
+            .overlay {
+                if jumping || (displayed.history.isEmpty && displayed.loading) {
+                    ProgressView().controlSize(.small)
+                } else if displayed.history.isEmpty {
+                    ContentUnavailableView("暂无消息",systemImage:"text.bubble")
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    if showJump || reading != nil {
-                        Button { latest(scroll) } label: {
-                            Image(systemName:"arrow.down").frame(width:29,height:29)
-                                .background(style.lifted,in:Circle()).overlay(Circle().stroke(style.outline))
-                        }.buttonStyle(.plain).padding(.trailing, 38).padding(.bottom, 10).help("回到最新消息")
-                    }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                LatestButton(viewport: scroll, reading: reading != nil) { latest(scroll) }
+            }
+            .overlay(alignment: .top) {
+                if !indexError.isEmpty {
+                    Button(indexError + " · 重试") { retry += 1 }
+                        .buttonStyle(.bordered).padding(.top, 6)
                 }
-                .overlay(alignment: .top) {
-                    if !indexError.isEmpty {
-                        Button(indexError + " · 重试") { retry += 1 }
-                            .buttonStyle(.bordered).padding(.top, 6)
-                    }
-                }
-                .onAppear { scroll.scrollTo("last",anchor:.bottom) }
-                .onChange(of: chat.history.last?.id) { old, _ in
-                    if chat.sending && !chat.finished { latest(scroll) }
-                    else if old == nil && !older && reading == nil { scroll.scrollTo("last",anchor:.bottom) }
-                }
-                .onChange(of: chat.jumpToReply) { _, id in
-                    guard let id else { return }
-                    chat.jumpToReply = nil
-                    if displayed.history.contains(where: { $0.id == id }) {
-                        follow = false
-                        scroll.scrollTo(id, anchor:.center)
-                    } else {
-                        chat.error = "引用的消息未在当前页面中，请加载对应的历史记录"
-                    }
+            }
+            .onAppear { scroll.scrollTo("last",anchor:.bottom) }
+            .onChange(of: chat.history.last?.id) { old, _ in
+                if chat.sending && !chat.finished { latest(scroll) }
+                else if old == nil && !older && reading == nil { scroll.scrollTo("last",anchor:.bottom) }
+            }
+            .onChange(of: chat.jumpToReply) { _, id in
+                guard let id else { return }
+                chat.jumpToReply = nil
+                if displayed.history.contains(where: { $0.id == id }) {
+                    scroll.scrollTo(id, anchor:.center)
+                } else {
+                    chat.error = "引用的消息未在当前页面中，请加载对应的历史记录"
                 }
             }
         }
@@ -120,65 +89,96 @@ struct Transcript: View {
         .onDisappear { navigation?.cancel() }
     }
 
-    private func history(_ scroll: ScrollViewProxy, _ size: CGSize) -> some View {
+    // Reading progress changes independently of transcript content.
+    private struct LatestButton: View {
+        @ObservedObject var viewport: TranscriptViewport
+        let reading: Bool
+        let action: () -> Void
+        @Environment(\.chatStyle) private var style
+
+        var body: some View {
+            let shown = reading || viewport.showJump
+            Button(action: action) {
+                Image(systemName: "arrow.down").frame(width: 29, height: 29)
+                    .background(style.lifted, in: Circle()).overlay(Circle().stroke(style.outline))
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 38).padding(.bottom, 10)
+            .help("回到最新消息")
+            .opacity(shown ? 1 : 0).disabled(!shown).allowsHitTesting(shown).accessibilityHidden(!shown)
+        }
+    }
+
+    private struct ViewportRail: View {
+        @ObservedObject var viewport: TranscriptViewport
+        let questions: [Question]
+        let override: Int?
+        let available: CGSize
+        let searchSignal: Bool
+        let select: (Question) -> Void
+
+        var body: some View {
+            QuestionRail(questions: questions, active: override ?? viewport.index,
+                         available: available, searchSignal: searchSignal, select: select)
+        }
+    }
+
+    private func rows() -> [TranscriptRow] {
         let source = displayed
         let lastAnswer = source.history.last(where: { !$0.user })?.id
         let liveID = reading == nil && chat.active ? chat.history.last?.id : nil
-        return TranscriptStack(count: source.history.count) {
-            if source.before > 0 {
+        var rows: [TranscriptRow] = []
+        if source.before > 0 {
+            rows.append(TranscriptRow(id: "earlier", estimate: 22) {
                 Button(source.loading ? "加载中…" : "加载更早的消息") {
                     let anchor = source.history.first?.id
                     older = true
                     Task {
                         await store.load(source, earlier: true)
                         await Task.yield()
-                        if let anchor, displayed === source { follow = false; scroll.scrollTo(anchor,anchor:.top) }
+                        if let anchor, displayed === source { scroll.scrollTo(anchor,anchor:.top) }
                         older = false
                     }
                 }.buttonStyle(.plain).font(.callout).foregroundStyle(style.muted).disabled(source.loading)
-            }
-            ForEach(source.history) { item in
-                let current = item.id == liveID && !item.user
-                let position = item.id.hasPrefix("history-") ? Int(item.id.dropFirst(8)) ?? Int.max : Int.max
-                MessageView(store: store, chat: chat, item: item, live: current,
-                            latest: item.id == lastAnswer, historySource: source, contentWidth: column.transcriptWidth) {
-                    follow = false
+            })
+        }
+        for item in source.history {
+            let current = item.id == liveID && !item.user
+            let position = item.id.hasPrefix("history-") ? Int(item.id.dropFirst(8)) ?? Int.max : Int.max
+            let latest = item.id == lastAnswer
+            let selected = highlighted == position && item.user
+            let snapshot = current || position == Int.max ? nil : TranscriptRow.Snapshot(
+                generation: item.generation, text: item.text, latest: latest, highlighted: selected)
+            rows.append(TranscriptRow(id: item.id, estimate: item.user ? 72 : 260,
+                                      position: position, snapshot: snapshot) {
+                MessageView(store: store, chat: chat, item: item, live: current, viewport: scroll,
+                            latest: latest, historySource: source, contentWidth: column.transcriptWidth) {
                     scroll.scrollTo(item.id, anchor: .top)
                 }
-                .onGeometryChange(for: Bool.self) { geo in
-                    let rect = geo.frame(in:.named("thread"))
-                    let y = size.height * 0.12
-                    return rect.minY <= y && rect.maxY + 16 > y
-                } action: { active in
-                    if active && marker.index != position { marker.index = position }
-                }
-                .background(highlighted == position && item.user ? style.accent.opacity(0.08) : .clear,
+                .background(selected ? style.accent.opacity(0.08) : .clear,
                             in: RoundedRectangle(cornerRadius: 9))
-                .id(item.id)
-            }
-            if reading != nil {
+            })
+        }
+        if reading != nil {
+            rows.append(TranscriptRow(id: "later", estimate: 24) {
                 HStack {
                     Button("继续向后阅读") { later(scroll) }.disabled(jumping)
                     Button("回到最新消息") { latest(scroll) }
                 }.controlSize(.small)
-            }
-            Color.clear.frame(height: 16).id("last")
+            })
         }
-        .chatColumn(column, transcript:true)
-        .padding(.top, 40)
-        .frame(minHeight: size.height, alignment: .top)
+        return rows
     }
 
-    private func latest(_ scroll: ScrollViewProxy) {
+    private func latest(_ scroll: TranscriptViewport) {
         navigation?.cancel()
-        reading = nil; jumping = false; highlighted = nil; follow = true; showJump = false
-        Task { @MainActor in
-            await Task.yield()
-            if reading == nil && follow { scroll.scrollTo("last", anchor: .bottom) }
-        }
+        reading = nil
+        jumping = false
+        highlighted = nil
+        scroll.scrollTo("last", anchor: .bottom)
     }
 
-    private func jump(to question: Question, scroll: ScrollViewProxy) {
+    private func jump(to question: Question, scroll: TranscriptViewport) {
         navigation?.cancel()
         let session = chat.row.id
         jumping = true
@@ -201,8 +201,7 @@ struct Transcript: View {
                     reading = snapshot
                     anchor = "history-\(question.id)"
                 }
-                follow = false
-                marker.index = question.id
+                scroll.index = question.id
                 highlighted = question.id
                 await Task.yield()
                 try Task.checkCancellation()
@@ -216,7 +215,7 @@ struct Transcript: View {
         }
     }
 
-    private func later(_ scroll: ScrollViewProxy) {
+    private func later(_ scroll: TranscriptViewport) {
         guard let reading else { return }
         let start = reading.before + reading.history.count
         guard start < chat.before + chat.history.count else { latest(scroll); return }
@@ -245,6 +244,7 @@ struct MessageView: View {
     let chat: ThreadState
     let item: ChatMessage
     let live: Bool
+    let viewport: TranscriptViewport
     var latest = false
     var historySource: ThreadState? = nil
     let contentWidth: CGFloat
@@ -253,6 +253,7 @@ struct MessageView: View {
     @State private var fetching = false
     @State private var preview: Picture?
     @State private var hovering = false
+    @State private var hoverTask: Task<Void, Never>?
     @FocusState private var controlsFocused: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
@@ -262,7 +263,7 @@ struct MessageView: View {
         let reveal = hovering || controlsFocused || voiceOver
         VStack(alignment: item.user ? .trailing : .leading, spacing: item.user ? 2 : 8) {
             if !item.user {
-                TurnProcess(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch,
+                TurnProcess(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch, disclosure: viewport.disclosure(for: item.id),
                             promptTime: live ? chat.history.last(where: { $0.user })?.timestamp : nil)
             }
             if item.hasDeferredImage {
@@ -347,7 +348,20 @@ struct MessageView: View {
         }
         .frame(maxWidth:.infinity,alignment:item.user ? .trailing : .leading)
         .contentShape(Rectangle())
-        .onHover { over in hovering = over }
+        .onHover { over in
+            hoverTask?.cancel()
+            // Avoid mounting and removing a toolbar under a stationary pointer
+            // on every row boundary during a swipe.
+            if over && viewport.scrolling {
+                hoverTask = Task { @MainActor in
+                    repeat {
+                        do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                    } while viewport.scrolling
+                    hovering = true
+                }
+            } else { hovering = over }
+        }
+        .onDisappear { hoverTask?.cancel() }
         .sheet(item:$preview) { image in
             VStack {
                 if let picture = NSImage(data: image.data) {

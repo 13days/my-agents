@@ -2,6 +2,10 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-29 · Mac 1.3.2 连续滚动与惯性
+
+参考 Orca 1.4.324 的[阅读输入](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/viewport/scroll/native-chat-reader-scroll-input.ts)及[可见消息和锚点](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/viewport/virtualization/use-native-chat-transcript-window.ts)。[原生聊天区](../macos/Sources/MyAgents/TranscriptScrollView.swift)沿用系统手势和惯性，每个窗格独立管理阅读位置。滑动时保护当前可见行，松手后等惯性结束再校正远处的估计高度。对话区提前准备附近的消息，保留已测高度和工具展开状态。导航与返回按钮独立于消息列刷新，鼠标悬停工具栏等滚动停稳后再出现，键盘焦点和辅助功能入口保留。验证范围和未测项见[连续滚动记录](fixes/ui/2026-12-29-macos-trackpad.md)。
+
 ## 2026-12-29 · Mac 1.3.1 全屏滚动
 
 [对话列](../macos/Sources/MyAgents/Transcript.swift)沿用阅读宽度、边距和上滑解除跟随规则。首屏及第一次向前翻页预先排好消息高度，长历史保持按需加载。提问导航只接收跨行变化。[表格](../macos/Sources/MyAgents/NativeMarkdownTable.swift)复用原有列宽、字号和主题色，适宽内容随聊天区纵向滚动，超宽内容仍可单独横向查看。保留原文复制、文字选择和链接。普通窗口、系统全屏、窄窗及长短历史的检查见[全屏滚动记录](fixes/ui/2026-12-29-macos-fullscreen-scrolling.md)。

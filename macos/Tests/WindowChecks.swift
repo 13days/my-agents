@@ -11,6 +11,7 @@ import SwiftUI
         checkTableText()
         checkWideViewport()
         checkScroll()
+        checkExpansion()
     }
 
     @MainActor static func mount<V: View>(_ view: V, width: CGFloat, height: CGFloat) -> NSWindow {
@@ -92,6 +93,11 @@ import SwiftUI
         print("Wide viewport with fitting tables, scroll views:",initial.count)
         precondition(initial.count == 1, "Fitting tables must not install nested scrolling containers")
         let scroll = initial[0], clip = scroll.contentView
+        for view in [scroll as NSView, clip, scroll.documentView!] {
+            print("Scroll layer", type(of:view), type(of:view).isCompatibleWithResponsiveScrolling)
+            precondition(type(of:view).isCompatibleWithResponsiveScrolling,
+                         "Transcript must allow native responsive scrolling")
+        }
         let height = scroll.documentView!.bounds.height
         precondition(height > 2 * clip.bounds.height)
         let start = clip.bounds.minY
@@ -153,14 +159,42 @@ import SwiftUI
             settle(0.003)
         }
         precondition(end() > 10000 && abs(end() - clip.bounds.minY) <= 4)
+        let extent = end()
+        var sizeChanges = 0
+        let center = NotificationCenter.default
+        center.post(name:NSScrollView.willStartLiveScrollNotification, object:scroll)
         var times: [Double] = []
         for _ in 0..<120 {
             let start = ProcessInfo.processInfo.systemUptime
             move(clip.bounds.minY-37)
+            if abs(end() - extent) > 1 { sizeChanges += 1 }
             times.append((ProcessInfo.processInfo.systemUptime - start)*1000)
         }
         // Timing includes run-loop waits and varies by host. Gate only on behavior.
         print("120 scroll steps, p95 \(times.sorted()[113].formatted()) ms")
+        print("Static history extent", extent, end(), "steps at a changed extent", sizeChanges)
+        precondition(sizeChanges == 0, "Scrolling through static history changed the document extent")
+        center.post(name:NSScrollView.didEndLiveScrollNotification, object:scroll)
+        // AppKit may continue sending momentum after the finger is lifted.
+        for delta in [32,29,24,19,15,12,9,7,5,3,2,1] {
+            let next = clip.bounds.minY - CGFloat(delta)
+            move(next)
+            precondition(abs(clip.bounds.minY - next) <= 0.5, "Momentum was overwritten by a delayed scroll")
+        }
+        let doc = scroll.documentView!
+        let visible = doc.subviews.first { $0.frame.intersects(clip.bounds) }!
+        let visualOffset = visible.frame.minY - clip.bounds.minY
+        settle(0.35)
+        precondition(abs(visible.frame.minY - clip.bounds.minY - visualOffset) <= 1,
+                     "Settling the measured heights moved the reader")
+        precondition(doc.subviews.count < chat.history.count / 2, "Offscreen rows should be reused or retired")
+        // Check both ends, after dropping and remounting the corresponding views.
+        move(0)
+        settle(0.3)
+        precondition(doc.subviews.contains { abs($0.frame.minY - 40) < 1 && $0.frame.height > 1 })
+        chat.jumpToReply = "history-100"
+        settle(0.4)
+        precondition(doc.subviews.contains { abs($0.frame.midY - clip.bounds.midY) <= 1 })
         move(end())
         settle(0.3)
         move(end()-32)
@@ -179,5 +213,50 @@ import SwiftUI
         settle(0.4)
         precondition(abs(end() - clip.bounds.minY) <= 4, "Returning to bottom did not resume following")
         print("Verified running ring, reading position and resumed following")
+    }
+
+    @MainActor static func checkExpansion() {
+        let viewport = TranscriptViewport()
+        let item = ChatMessage(Record(["role":"assistant", "text":"完成",
+                                       "tools":[["name":"Bash","state":"done","id":"tool"]]]),index:0)
+        let state = viewport.disclosure(for:item.id)
+        let row = TranscriptRow(id:item.id, estimate:80) {
+            TurnProcess(item:item, turn:item.presentation(engine:"claude",live:false), live:false,
+                        fetching:false, fetch:{}, disclosure:state)
+        }
+        let rows = [row] + (1...90).map { i in
+            TranscriptRow(id:"history-\(i)", estimate:90) {
+                Text("占位 \(i)").frame(height:90)
+            }
+        }
+        let view = TranscriptScrollView(viewport:viewport,
+                                        column:ChatColumn(viewport:850,limit:960),style:ChatStyle(dark:true),rows:rows)
+        let window = mount(view,width:850,height:600)
+        defer { window.orderOut(nil) }
+        func find(_ v: NSView) -> NSScrollView? {
+            if let scroll = v as? NSScrollView { return scroll }
+            return v.subviews.lazy.compactMap { find($0) }.first
+        }
+        let scroll = find(window.contentView!)!
+        let doc = scroll.documentView!
+        func firstRow() -> NSView { doc.subviews.first { $0.frame.minY == 40 }! }
+        viewport.scrollTo(item.id,anchor:.top)
+        settle(0.2)
+        let original = firstRow().frame.height
+        state.expanded = true
+        state.openRuns.insert("tool")
+        settle(0.2)
+        let expanded = firstRow().frame.height
+        print("Disclosure height", original, expanded)
+        precondition(expanded > original, "Expanding tool details did not reflow the transcript")
+        viewport.scrollTo("last",anchor:.bottom)
+        settle(0.25)
+        precondition(!doc.subviews.contains { $0.frame.minY == 40 })
+        viewport.scrollTo(item.id,anchor:.top)
+        settle(0.2)
+        precondition(firstRow().frame.height == expanded && viewport.disclosure(for:item.id).openRuns.contains("tool"))
+        state.expanded = false
+        settle(0.2)
+        precondition(firstRow().frame.height == original)
     }
 }

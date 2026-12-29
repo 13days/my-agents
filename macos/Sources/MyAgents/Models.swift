@@ -125,6 +125,9 @@ struct Invocation: Identifiable {
 }
 
 struct ChatMessage: Identifiable {
+    // Reloading a history row may refresh tools or media without changing its
+    // absolute index or text. Copies of one snapshot retain this generation.
+    let generation = UUID()
     var id: String
     var user: Bool
     var text: String

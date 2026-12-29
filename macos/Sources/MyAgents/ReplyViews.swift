@@ -1,5 +1,12 @@
 import SwiftUI
 
+// Retire the views of distant replies without losing their expansion state.
+@Observable final class TurnDisclosure {
+    var expanded: Bool?
+    var openRuns: Set<String> = []
+    var openCalls: Set<String> = []
+}
+
 struct TurnProcess: View {
     @Environment(\.chatStyle) private var style
     let item: ChatMessage
@@ -7,10 +14,8 @@ struct TurnProcess: View {
     let live: Bool
     let fetching: Bool
     let fetch: () -> Void
+    let disclosure: TurnDisclosure
     var promptTime: Date? = nil
-    @State private var expanded: Bool?
-    @State private var openRuns: Set<String> = []
-    @State private var openCalls: Set<String> = []
 
     var body: some View {
         if live {
@@ -25,9 +30,9 @@ struct TurnProcess: View {
                 timeline
             }
         } else if !turn.steps.isEmpty {
-            let open = expanded ?? (turn.answer.isEmpty || item.interrupted)
+            let open = disclosure.expanded ?? (turn.answer.isEmpty || item.interrupted)
             VStack(alignment: .leading, spacing: 10) {
-                Button { expanded = !open } label: {
+                Button { disclosure.expanded = !open } label: {
                     HStack(spacing: 6) {
                         Image(systemName: open ? "chevron.down" : "chevron.right")
                             .font(.system(size: 10, weight: .semibold)).frame(width: 12)
@@ -59,23 +64,23 @@ struct TurnProcess: View {
                     let tools = item.tools[range]
                     let first = item.tools[range.lowerBound].id
                     let trailing = live && i == turn.steps.count - 1
-                    let open = openRuns.contains(first)
+                    let open = disclosure.openRuns.contains(first)
                     VStack(alignment: .leading, spacing: 8) {
                         ToolRunButton(label: ToolRunLabel(tools, live: trailing), open: open) {
                             if open {
-                                openRuns.remove(first)
+                                disclosure.openRuns.remove(first)
                             } else {
-                                openRuns.insert(first)
-                                if tools.count == 1 { openCalls.insert(first) }
+                                disclosure.openRuns.insert(first)
+                                if tools.count == 1 { disclosure.openCalls.insert(first) }
                             }
                         }
                         if open {
                             LazyVStack(alignment: .leading, spacing: 12) {
                                 ForEach(tools) { tool in
                                     ToolDetail(tool: tool, fetching: fetching, fetch: fetch,
-                                               details: openCalls.contains(tool.id)) {
-                                        if openCalls.contains(tool.id) { openCalls.remove(tool.id) }
-                                        else { openCalls.insert(tool.id) }
+                                               details: disclosure.openCalls.contains(tool.id)) {
+                                        if disclosure.openCalls.contains(tool.id) { disclosure.openCalls.remove(tool.id) }
+                                        else { disclosure.openCalls.insert(tool.id) }
                                     }
                                 }
                             }
