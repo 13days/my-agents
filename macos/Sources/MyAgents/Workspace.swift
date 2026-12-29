@@ -300,7 +300,8 @@ final class Workspace {
         select(visible[target])
     }
 
-    func select(_ row: SessionRow) {
+    func select(_ row: SessionRow, beside: Bool = false) {
+        guard !row.id.isEmpty else { return }
         if let side, row.id == side.row.id { focus(side); return }
         if selected.row.id == row.id { focus(selected); return }
         let thread = chats[row.id] ?? ThreadState(row)
@@ -317,7 +318,15 @@ final class Workspace {
                 thread.lastLoaded = cached.date
             }
         }
-        present(thread)
+        if beside {
+            navigation += 1
+            if let side { release(side) }
+            side = thread
+            chats[row.id] = thread
+            focus(thread)
+        } else {
+            present(thread)
+        }
         if !thread.sending {
             Task {
                 guard self.isOpen(thread) else { return }
@@ -346,6 +355,11 @@ final class Workspace {
         guard let side else { return }
         self.side = nil
         present(side)
+    }
+
+    func switchPane() {
+        guard let side else { return }
+        focus(sideFocused ? selected : side)
     }
 
     func load(_ thread: ThreadState, earlier: Bool = false) async {

@@ -7,12 +7,16 @@ struct SideHeader: View {
 
     var body: some View {
         HStack(spacing:8) {
-            ForkGlyph().foregroundStyle(style.accent)
-            Text("旁支").fontWeight(.medium)
+            if store.origins[chat.row.id] != nil {
+                ForkGlyph().foregroundStyle(style.accent)
+                Text("旁支").fontWeight(.medium)
+            } else {
+                Image(systemName:store.engine(chat.row.engine).symbol).foregroundStyle(style.engineColor(chat.row.engine))
+            }
             Text(chat.row.title).lineLimit(1).foregroundStyle(style.muted)
             Spacer(minLength:0)
             Button { chat.findSignal.toggle() } label: { Image(systemName:"magnifyingglass") }
-                .help("查找这条旁支的提问")
+                .help("查找当前对话中的提问")
             SideButtons(store:store)
         }.font(.system(size:13)).buttonStyle(QuietButton())
             .padding(.horizontal,12).frame(height:48).background(style.header)
@@ -24,9 +28,9 @@ struct SideButtons: View {
     let store: Workspace
     var body: some View {
         Button { store.promoteSide() } label: { Image(systemName:"arrow.up.left.and.arrow.down.right") }
-            .help("在主窗格打开旁支")
+            .help("移到主窗格")
         Button { store.closeSide() } label: { Image(systemName:"xmark") }
-            .help("关闭旁支窗格，保留会话和任务")
+            .help("关闭右侧窗格，保留会话和任务")
     }
 }
 

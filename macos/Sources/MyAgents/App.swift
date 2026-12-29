@@ -37,6 +37,10 @@ struct MyAgentsApp: App {
                     .keyboardShortcut("]", modifiers: [.command, .shift])
             }
             CommandGroup(after: .toolbar) {
+                Button("切换左右窗格") { store.switchPane() }
+                    .keyboardShortcut("j", modifiers:[.command,.option]).disabled(store.side == nil)
+                Button("关闭右侧窗格") { store.closeSide() }.disabled(store.side == nil)
+                Divider()
                 Button("搜索会话") { store.focusSearch.toggle() }.keyboardShortcut("k")
                 Button("查找本次对话中的提问") { store.activeChat.findSignal.toggle() }
                     .keyboardShortcut("f").disabled(store.activeChat.isNew)
@@ -140,6 +144,11 @@ func rowActions(_ row: SessionRow, _ store: Workspace, _ edit: @escaping (Sessio
         Task { await store.update(row, action: "favorite", value: !row.favorite) }
     }
     Button("重命名…", systemImage: "pencil") { edit(row) }
+    if store.side?.row.id == row.id {
+        Button("移到主窗格",systemImage:"arrow.up.left.and.arrow.down.right") { store.promoteSide() }
+    } else if store.selected.row.id != row.id {
+        Button("在右侧打开",systemImage:"rectangle.split.2x1") { store.select(row,beside:true) }
+    }
     if row.machine == "local" && !row.cwd.isEmpty {
         Button("在此项目新建对话", systemImage: "square.and.pencil") { store.compose(in: row.cwd) }
         Button("在访达中打开", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: row.cwd)]) }

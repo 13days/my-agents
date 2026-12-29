@@ -8,6 +8,7 @@ import Foundation
         try await testEventsBoundToOneTurn()
         await testFilteringAndDrafts()
         testSessionNavigation()
+        testSplit()
         testMarkdownBlocks()
         testTableBoundaries()
         testProseBlocks()
@@ -26,7 +27,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("24 client checks passed")
+        print("25 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
@@ -336,6 +337,26 @@ import Foundation
         workspace.compose()
         assert(workspace.selected.draft == "unsent")
     }
+    @MainActor static func testSplit() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let rows = ["one","two","three"].map { SessionRow(Record(["key":$0,"name":$0])) }
+        store.rows = rows
+        store.select(rows[0])
+        let primary = store.selected
+        primary.draft = "left"
+        store.select(rows[1],beside:true)
+        let side = store.activeChat
+        side.draft = "right"
+        assert(store.selected === primary && store.side === side)
+        store.switchPane()
+        assert(store.activeChat === primary)
+        store.select(rows[2],beside:true)
+        store.select(rows[1],beside:true)
+        assert(store.side === side && store.activeChat.draft == "right")
+        store.closeSide()
+        assert(store.activeChat === primary && primary.draft == "left" && !side.sending)
+    }
+
     @MainActor static func testSessionNavigation() {
         let ws = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
         let draft = ws.selected
