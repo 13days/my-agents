@@ -12,10 +12,20 @@ function directoryReply(rows, id, since) {
 const time = value => typeof value === 'number' ? value : Date.parse(value || '') || 0;
 function searchSessions(rows, query = '') {
   const words = String(query).toLowerCase().trim().split(/\s+/).filter(Boolean);
-  return rows.filter(row => {
+  const matches = !words.length ? rows.slice() : rows.filter(row => {
     const text = [row.id, row.title, row.sessionName, row.firstTitle, row.latestPrompt, row.project, row.repository, row.gitBranch, row.machineId, row.engine].filter(Boolean).join(' ').toLowerCase();
     return words.every(word => text.includes(word));
-  }).sort((a, b) => Number(!!b.running) - Number(!!a.running) || time(b.last) - time(a.last));
+  });
+  return matches.sort((a, b) => Number(!!b.running) - Number(!!a.running) || time(b.last) - time(a.last));
+}
+function byId(rows) {
+  const index = new Map();
+  for (const row of rows) {
+    const matches = index.get(row.id);
+    if (matches) matches.push(row);
+    else index.set(row.id,[row]);
+  }
+  return index;
 }
 function normalize(row, source, native = false) {
   const project = row.cwd || row.project || '', split = project.split('/.claude/worktrees/');
@@ -33,6 +43,11 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
   let cache = [], unavailable = [], at = 0, pending;
   const remoteCache = new Map();
   let localCache = [];
+  let localIndex = new Map(), peerIndex = new Map();
+  function updateLocal(rows) {
+    localCache = rows.map(row => normalize(row, selfId(), row.native));
+    localIndex = byId(localCache);
+  }
   function merge(localRows, remoteRows) {
     const all = new Map();
     for (const row of [...localRows, ...remoteRows]) {
@@ -53,9 +68,12 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
       const stopTarget = (row.running && row.stopTarget) || (previous?.running && previous.stopTarget) || undefined;
       all.set(row.id, running ? { ...metadata, running:true, upstreamWait:upstreamWait || undefined, stopTarget } : metadata);
     }
-    return searchSessions([...all.values()]);
+    return all;
   }
-  const snapshot = () => { localCache = local().map(row => normalize(row, selfId(), row.native)); return merge(localCache, cache); };
+  const snapshot = () => {
+    updateLocal(local());
+    return searchSessions([...merge(localCache,cache).values()]);
+  };
   async function list({ refresh = false, query = '', cachedPeers = false } = {}) {
     if (!pending && (refresh || now() - at >= ttl || !at)) pending = (async () => {
       const connected = peers(), failed = [];
@@ -80,11 +98,12 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
         // A controller's foreign checkpoint was advertised solely for its live turn.
         return rows.filter(row => !offline || row.machineId === id).map(row => ({ ...row, sourceUnavailable: offline, running: !offline && row.running, stopTarget: !offline && row.running ? row.stopTarget : undefined, upstreamWait: !offline && row.running ? row.upstreamWait : undefined }));
       });
+      peerIndex = byId(cache);
       at = now();
     })().finally(() => { pending = null; });
     const [rows] = await Promise.all([localList(), cachedPeers ? null : pending]);
-    localCache = rows.map(row => normalize(row, selfId(), row.native));
-    return { sessions: searchSessions(merge(localCache, cache), query), unavailable };
+    updateLocal(rows);
+    return { sessions: searchSessions([...merge(localCache,cache).values()], query), unavailable };
   }
   async function peerRenamed(owner, id, title, titleUpdatedAt) {
     // An older history.list may already be in flight. Apply the acknowledged edit
@@ -99,7 +118,9 @@ function createSessionDirectory({ local, localList = local, selfId, peers, ttl =
   }
   // Ownership checks used by manager.busy must not call snapshot(): the local
   // listing itself asks manager.busy and would recurse.
-  return { list, snapshot, peerRenamed, find: id => snapshot().find(row => row.id === id), findCached: id => merge(localCache.filter(row => row.id === id), cache.filter(row => row.id === id))[0], hasCachedNative: id => cache.some(row => row.id === id && row.native) };
+  const findCached = id => merge(localIndex.get(id) || [],peerIndex.get(id) || []).get(id);
+  return { list, snapshot, peerRenamed, find: id => snapshot().find(row => row.id === id), findCached,
+    hasCachedNative: id => peerIndex.get(id)?.some(row => row.native) ?? false };
 }
 function liveSessionMetadata(meta, item) {
   return item?.native && !item.sourceUnavailable && meta.machineId === item.machineId && item.project ? { ...meta, project: item.project } : meta;

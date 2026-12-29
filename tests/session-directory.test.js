@@ -193,3 +193,17 @@ test('a native transcript and a controller checkpoint contribute execution and n
   const [merged] = (await dir.list()).sessions;
   assert.equal(merged.title,row.title); assert.equal(merged.titleUpdatedAt,7); assert.equal(merged.project,'/native'); assert.equal(merged.previousSessionId,'previous');
 });
+
+test('empty search skips unrelated text and keeps input order intact; cache lookup tracks replacements',async()=>{
+  const rows = [{id:'a',last:1,get latestPrompt(){throw Error('unexpected text scan')}},{id:'b',last:2}];
+  assert.deepEqual(searchSessions(rows).map(r=>r.id),['b','a']);
+  assert.equal(rows[0].id,'a');
+  let source = [{id:'a',title:'first',machineId:'local',native:true}];
+  const directory = createSessionDirectory({local:()=>source,peers:()=>[],selfId:()=> 'local'});
+  await directory.list();
+  assert.equal(directory.findCached('a').title,'first');
+  source = [{id:'b',title:'new',machineId:'local',native:true}];
+  await directory.list();
+  assert.equal(directory.findCached('a'),undefined);
+  assert.equal(directory.findCached('b').title,'new');
+});
