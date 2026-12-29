@@ -35,6 +35,7 @@ struct StopTarget: Equatable {
 struct SessionRow: Identifiable, Equatable {
     var id: String
     var title: String
+    var titleUpdatedAt: Int
     var engine: String
     var cwd: String
     var machine: String
@@ -49,6 +50,7 @@ struct SessionRow: Identifiable, Equatable {
     init(_ item: Record) {
         id = item.string("key")
         title = item.string("name").trimmed.or("未命名对话")
+        titleUpdatedAt = item.integer("titleUpdatedAt")
         engine = item.string("engine").or("claude")
         cwd = item.string("cwd")
         machine = item.string("machineId").or("local")
@@ -150,6 +152,21 @@ struct ChatMessage: Identifiable {
     var apiEstimate = ""
     var detail = Record()
     var hasDeferredImage = false
+    var attachmentCount = 0
+    // Claude writes one marker before each attachment. Keep the transcript
+    // intact for matching, copying the original record and forks.
+    var displayText: String {
+        guard user, attachmentCount > 0, text.hasPrefix("[Image #1]") else { return text }
+        var rest = text[...]
+        for number in 1...attachmentCount {
+            let marker = "[Image #\(number)]"
+            guard rest.hasPrefix(marker) else { break }
+            let next = rest.dropFirst(marker.count)
+            guard next.isEmpty || next.first?.isNewline == true else { break }
+            rest = next.dropFirst()
+        }
+        return String(rest)
+    }
     var interrupted = false
     var starts: [MessageStart] = []
     var summaries: [ProgressSummary] = []
@@ -193,8 +210,10 @@ struct ChatMessage: Identifiable {
             reportModel(call)
         }
         detail = data.object("detailRef")
-        hasDeferredImage = data.list("images").contains { $0.flag("deferred") }
-        images = data.list("images").compactMap {
+        let attachments = data.list("images")
+        attachmentCount = attachments.count
+        hasDeferredImage = attachments.contains { $0.flag("deferred") }
+        images = attachments.compactMap {
             guard let bytes = Data(base64Encoded: $0.string("data")), !bytes.isEmpty else { return nil }
             return Picture(mime: $0.string("mimeType"), data: bytes)
         }

@@ -72,6 +72,71 @@ enum ImageInput: Sendable {
     }
 }
 
+// Decode only thumbnails near the viewport. The panel supplies an opaque
+// payload key, which changes if the transcript or the image is replaced.
+actor TranscriptImages {
+    private final class Album {
+        let images: [Picture]
+        init(_ images: [Picture]) { self.images = images }
+    }
+    private let albums = NSCache<NSString, Album>()
+    private var pending: [String:Task<[Picture],Error>] = [:]
+
+    init() {
+        albums.countLimit = 20
+        albums.totalCostLimit = 24 * 1024 * 1024
+    }
+
+    private func thumbnails(_ images: [Picture]) throws -> [Picture] {
+        guard !images.isEmpty else { throw PanelError(message:"未找到图片") }
+        return try images.map { picture in
+            try Task.checkCancellation()
+            return try autoreleasepool {
+                var result = picture
+                let options: [CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,
+                    kCGImageSourceCreateThumbnailWithTransform:true, kCGImageSourceThumbnailMaxPixelSize:480,
+                    kCGImageSourceShouldCacheImmediately:true]
+                guard let source = CGImageSourceCreateWithData(picture.data as CFData, nil),
+                      let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    throw PanelError(message:"图片数据不完整")
+                }
+                result.thumbnail = thumb
+                return result
+            }
+        }
+    }
+
+    func load(_ item: ChatMessage, session: String, panel: Panel) async throws -> [Picture] {
+        guard item.hasDeferredImage else { return try thumbnails(item.images) }
+        let key = item.detail.string("key"), before = item.detail.integer("before")
+        guard !key.isEmpty, before > 0 else { throw PanelError(message:"未找到图片位置") }
+        let id = "\(session):\(before):\(key)"
+        while true {
+            try Task.checkCancellation()
+            if let cached = albums.object(forKey:id as NSString) { return cached.images }
+            if let request = pending[id] { return try await request.value }
+            guard pending.count >= 2, let first = pending.values.first else { break }
+            _ = await first.result
+        }
+        let request = Task<[Picture],Error> {
+            defer { pending[id] = nil }
+            let query = ["source":"transcript","view":"chat-detail","before":String(before),"limit":"1"]
+            guard let page = try await panel.chatPage(session:session,query:query), page.start == before-1,
+                  let message = page.messages.first, message.detail.string("key") == key else {
+                throw PanelError(message:"图片所在的消息已变化，请刷新对话")
+            }
+            let images = try thumbnails(message.images)
+            let cost = images.reduce(0) { total, image in
+                total + image.data.count + (image.thumbnail.map { $0.bytesPerRow * $0.height } ?? 0)
+            }
+            albums.setObject(Album(images), forKey:id as NSString,cost:cost)
+            return images
+        }
+        pending[id] = request
+        return try await request.value
+    }
+}
+
 private actor PictureLoader {
     static let shared = PictureLoader()
     func load(_ inputs: [ImageInput], remaining: Int) throws -> [Picture] {

@@ -112,15 +112,15 @@ struct MainWindow: View {
         .environment(\.chatStyle, style)
         .navigationTitle(chat.isNew ? "My Agents" : chat.row.title)
         .onChange(of: store.focusSearch) { sidebar = true }
-        .alert("重命名对话", isPresented: Binding(get: {rename != nil}, set: { if !$0 { rename = nil } })) {
+        .alert("重命名对话", isPresented: Binding(get: {rename != nil}, set: { if !$0 { rename = nil } }), presenting: rename) { item in
             TextField("标题", text: $name)
             Button("取消", role: .cancel) {}
             Button("保存") {
-                if let item = rename {
-                    let title = name.trimmed
-                    Task { await store.update(item, action: "rename", value: title) }
-                }
-            }.disabled(name.trimmed.isEmpty)
+                let title = name.trimmed
+                Task { await store.update(item, action: "rename", value: title) }
+            }.disabled(name.trimmed.isEmpty || name.trimmed.utf16.count > 80)
+        } message: { _ in
+            Text("请输入 1–80 个字符")
         }
     }
 

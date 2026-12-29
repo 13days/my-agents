@@ -11,6 +11,7 @@ import SwiftUI
         if let arg = CommandLine.arguments.dropFirst().first, let port = Int(arg) {
             checkHistory(port:port)
             checkSwitching(port:port)
+            checkInlineImage(port:port)
         }
         checkTableText()
         checkImagePaste()
@@ -22,6 +23,35 @@ import SwiftUI
         checkWideViewport()
         checkScroll()
         checkExpansion()
+    }
+    @MainActor static func checkInlineImage(port:Int) {
+        let ws = Workspace(panel:Panel(endpoint:Endpoint(port:port)))
+        let chat = ThreadState(SessionRow(Record(["key":"illustrated"])))
+        ws.selected = chat
+        let raw = Record(["role":"user","text":"[Image #1]\n说明","detailRef":["key":"asset","before":1],
+                          "images":[["mimeType":"image/png","deferred":true]]])
+        chat.history = [ChatMessage(raw,index:0)]
+        let view = Transcript(store:ws,chat:chat,column:ChatColumn(viewport:680,limit:960))
+        let window = mount(view,width:680,height:430)
+        defer { window.orderOut(nil) }
+        settle(0.3)
+        chat.replaceHistory([ChatMessage(raw,index:0)])
+        settle(0.3)
+        precondition(chat.history[0].text == "[Image #1]\n说明" && chat.error.isEmpty)
+        // The fixture is a solid black square. Verify the thumbnail actually
+        // renders, independently of whether the HTTP detail request completed.
+        let host = window.contentView!
+        let pixels = host.bitmapImageRepForCachingDisplay(in:host.bounds)!
+        host.cacheDisplay(in:host.bounds,to:pixels)
+        var black = 0
+        for y in stride(from:0,to:pixels.pixelsHigh,by:6) {
+            for x in stride(from:0,to:pixels.pixelsWide,by:6) {
+                if let c = pixels.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),
+                   c.alphaComponent > 0.9, c.redComponent + c.greenComponent + c.blueComponent < 0.08 { black += 1 }
+            }
+        }
+        precondition(black > 250, "The inline image did not replace the placeholder")
+        print("Mounted a deferred image twice without pressing a button")
     }
 
     @MainActor static func mount<V: View>(_ view: V, width: CGFloat, height: CGFloat) -> NSWindow {
@@ -187,6 +217,7 @@ import SwiftUI
         }
         precondition(atEnd(find(window.contentView!)!),"A new session must still start at the end")
         store.select(row)
+        precondition(!store.selected.history.isEmpty,"A recent session should not open on a spinner")
         settle(0.7)
         let restored = find(window.contentView!)!
         precondition(restored.documentView!.subviews.contains {
@@ -238,6 +269,17 @@ import SwiftUI
         let a = materialize(pinned)
         defer { a.orderOut(nil) }
         precondition(highlighted(a))
+        func titlePixels() -> Data {
+            let view = a.contentView!
+            let rect = CGRect(x:40,y:4,width:160,height:44)
+            let rep = view.bitmapImageRepForCachingDisplay(in:rect)!
+            view.cacheDisplay(in:rect,to:rep)
+            return rep.representation(using:.png,properties:[:])!
+        }
+        let before = titlePixels()
+        store.rows[0].title = "另一条更长的手动标题"
+        settle(0.2)
+        precondition(before != titlePixels(), "A retained sidebar row kept the previous title")
         store.select(recent)
         let b = materialize(recent)
         defer { b.orderOut(nil) }

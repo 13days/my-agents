@@ -9,6 +9,8 @@ async function run() {
   const writes = [];
   let earlier = 0, refreshed = 0;
   let visits = 0;
+  let imageReads = 0, staleList = false, warmList = false;
+  const warmReads = [];
   let forks = 0, sideSends = 0, branchReads = 0;
   const timestamp='2026-01-02T03:04:05.100Z', text='过程\n\n结论';
   let receipts = 0, reads = 0;
@@ -16,6 +18,50 @@ async function run() {
   const server = http.createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost');
     const json = data => res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(data));
+    if (url.pathname === '/api/test-warm') {
+      warmList = true;
+      return json({});
+    }
+    if (url.pathname === '/api/sessions' && warmList) {
+      warmList = false;
+      return json({items:['first','next','extra','remote'].map((key,i)=>({
+        key,name:key,running:true,pinnedAt:10-i,machineId:key==='remote'?'other':'local'
+      }))});
+    }
+    if (/^\/api\/sessions\/(first|next|extra|remote)\/messages$/.test(url.pathname)) {
+      const id = url.pathname.split('/')[3];
+      assert.equal(req.method,'GET');
+      if (url.searchParams.has('since')) return json({unchanged:true});
+      warmReads.push(id);
+      return setTimeout(()=>json({id,historyBefore:0,revision:'v1',messages:[{role:'user',text:id}]}),200);
+    }
+    if (url.pathname === '/api/sessions/quick' && req.method === 'PATCH') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      assert.equal(JSON.parse(body).title,'新标题');
+      staleList = true;
+      return json({ok:true,title:'新标题',titleSource:'manual',titleUpdatedAt:200});
+    }
+    if (url.pathname === '/api/sessions' && staleList) {
+      staleList = false;
+      return json({items:[{key:'quick',name:'旧标题',titleUpdatedAt:100,pinnedAt:9,running:true}]});
+    }
+    if (url.pathname === '/api/sessions/quick/messages') {
+      if (url.searchParams.has('since')) {
+        assert.equal(url.searchParams.get('since'),'first');
+        return setTimeout(()=>json({id:'quick',historyBefore:0,revision:'next',messages:[{role:'user',text:'changed'}]}),250);
+      }
+      return json({id:'quick',historyBefore:0,revision:'first',messages:[{role:'user',text:'cached'}]});
+    }
+    if (url.pathname === '/api/sessions/illustrated/messages') {
+      assert.equal(req.method,'GET');
+      assert.equal(url.searchParams.get('view'),'chat-detail');
+      assert.equal(url.searchParams.get('before'),'1');
+      assert.equal(url.searchParams.get('limit'),'1');
+      imageReads++;
+      return json({id:'illustrated',historyBefore:0,revision:'img',messages:[{role:'user',text:'[Image #1]\n说明',
+        detailRef:{key:'asset',before:1},images:[{mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}]}]});
+    }
     const send = (event, data, seq) => {
       if (seq) res.write('id: sample-job:' + seq + '\n');
       res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
@@ -68,7 +114,7 @@ async function run() {
       const end = Number(url.searchParams.get('before')) || (id==='reader-two' || ++visits > 1 ? 106 : 86);
       const n = Number(url.searchParams.get('limit'));
       assert.ok(n <= 24,'Restoring a position should not fetch all intervening messages');
-      return json({id,historyBefore:end-n,messageCount:106,messages:Array.from({length:n},(_,i)=>{
+      return json({id,historyBefore:end-n,revision:'rev-'+end,messageCount:106,messages:Array.from({length:n},(_,i)=>{
         const pos = i+end-n;
         return {role:pos%2?'assistant':'user',text:('entry '+pos+'\n').repeat(pos===83 ? 58 : 18),timestamp};
       })});
@@ -149,6 +195,7 @@ async function run() {
       assert.equal(status,0);
       assert.equal(earlier,1);
       assert.equal(refreshed,1);
+      assert.equal(imageReads,1);
       return;
     }
     const child = spawn('.build/client-checks',[String(server.address().port)],{stdio:'inherit',timeout:20000});
@@ -160,6 +207,7 @@ async function run() {
     assert.equal(forks,4);
     assert.equal(branchReads,2);
     assert.equal(sideSends,1);
+    assert.deepEqual(warmReads.sort(),['first','next']);
     console.log('Verified fork boundary, duplicate click, side destination, invalid receipt and navigation');
     console.log('Reconnect verified with one POST and two recovery GETs');
   } finally {

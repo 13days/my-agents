@@ -56,7 +56,55 @@ import Foundation
             assert(chat.history.last?.timestamp == ChatMessage.date("2026-01-02T03:04:05.123Z"))
             assert(chat.history.last?.usage == "90 tokens" && chat.history.last?.apiEstimate == "API 估算 $1.23")
             await testForkActions(panel: workspace.panel)
+            await checkRecentSessions(workspace.panel)
+            try await checkWarmSessions(workspace.panel)
         }
+    }
+    @MainActor static func checkWarmSessions(_ panel:Panel) async throws {
+        let ws = Workspace(panel:panel)
+        try await panel.json("test-warm")
+        await ws.reload(discover:false)
+        ws.select(ws.rows[0])
+        for _ in 0..<100 where ws.selected.history.isEmpty { try await Task.sleep(for:.milliseconds(20)) }
+        assert(ws.selected.history.first?.text == "first")
+        try await Task.sleep(for:.milliseconds(120))
+        ws.select(ws.rows[1])
+        assert(ws.selected.history.first?.text == "next", "A preloaded page should be available synchronously")
+        ws.compose()
+        var moved = ws.rows[1]
+        moved.machine = "other"
+        ws.select(moved)
+        assert(ws.selected.history.isEmpty,"Do not reuse a page across machines")
+        ws.compose()
+        let marked = ChatMessage(Record(["role":"user","text":"[Image #1]\n[Image #2]\n说明",
+            "images":[["deferred":true],["deferred":true]]]),index:0)
+        assert(marked.displayText == "说明" && marked.text.hasPrefix("[Image #1]"))
+        assert(ChatMessage(user:true,text:"[Image #1]\n原文").displayText == "[Image #1]\n原文")
+        print("Verified running session prefetch, machine isolation and attachment markers")
+    }
+    @MainActor static func checkRecentSessions(_ panel: Panel) async {
+        let ws = Workspace(panel:panel)
+        let row = SessionRow(Record(["key":"quick","pinnedAt":9,"running":true,"name":"旧标题"]))
+        ws.rows = [row]
+        ws.select(row)
+        for _ in 0..<100 where ws.selected.history.isEmpty { try? await Task.sleep(for:.milliseconds(20)) }
+        assert(ws.selected.history.first?.text == "cached")
+        ws.compose()
+        let start = Date()
+        ws.select(row)
+        let immediate = ws.selected.history.first?.text == "cached"
+        print("Reselected cached session in", Date().timeIntervalSince(start) * 1000,"ms")
+        ws.loading = true
+        await ws.update(row,action:"rename",value:"新标题")
+        let acknowledged = ws.rows.first?.title == "新标题" && ws.selected.row.title == "新标题"
+        ws.loading = false
+        await ws.reload(discover:false)
+        print("Showed last page immediately:", immediate, "applied rename during reload:", acknowledged,
+              "kept title after old response:", ws.rows.first?.title == "新标题")
+        assert(immediate && acknowledged && ws.rows.first?.title == "新标题")
+        for _ in 0..<100 where ws.selected.history.first?.text != "changed" { try? await Task.sleep(for:.milliseconds(20)) }
+        assert(ws.selected.history.first?.text == "changed" && ws.selected.row.title == "新标题")
+        assert(ws.selected.row.running && ws.selected.row.pin == 9)
     }
     static func testEndpointIsLoopbackEvenWithBadPortOrHost() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: UUID().uuidString)

@@ -70,6 +70,7 @@ struct EventReader {
 
 final class Panel {
     let endpoint: Endpoint
+    let transcriptImages = TranscriptImages()
     private let session: URLSession
 
     init(endpoint: Endpoint = .discover()) {
@@ -145,11 +146,15 @@ struct ChatPage {
     let model: String
     let effort: String
     let revision: String
+    let byteCount: Int
 }
 
 extension Panel {
     func chatPage(session: String, query: [String:String]) async throws -> ChatPage? {
-        let page = try await json("sessions/\(session)/messages", query)
+        let (data, response) = try await self.session.data(for: request("sessions/\(session)/messages", query: query))
+        try check(response, data)
+        try Task.checkCancellation()
+        let page = try Record.read(data)
         try Task.checkCancellation()
         if page.flag("unchanged"), query["since"] != nil { return nil }
         let provisional = page.flag("checkpoint") || page.flag("liveReplay")
@@ -164,6 +169,7 @@ extension Panel {
             return item
         }
         return ChatPage(start:start, messages:messages, model:page.string("modelChoice"),
-                        effort:page.string("effort"), revision:provisional ? "" : page.string("revision"))
+                        effort:page.string("effort"), revision:provisional ? "" : page.string("revision"),
+                        byteCount:data.count)
     }
 }

@@ -11,6 +11,14 @@ extension SessionRow {
     var group: SessionGroup { pin > 0 ? .pinned : .recent }
 }
 
+private struct PageKey: Hashable {
+    let session: String, machine: String, engine: String, job: String, message: String
+    init(_ row: SessionRow) {
+        session = row.id; machine = row.machine; engine = row.engine
+        job = row.target?.job ?? ""; message = row.target?.message ?? ""
+    }
+}
+
 @Observable @MainActor
 final class Workspace {
     let panel: Panel
@@ -41,6 +49,37 @@ final class Workspace {
     private var fallbackEngine = "claude"
     private var lastDirectory = Date.distantPast
     private var polling = false
+    // Only compact, revisioned transcript pages. Never store a live controller,
+    // a draft, expanded tool results or an entire paginated conversation here.
+    @ObservationIgnored private var recentPages: [(key:PageKey, page:ChatPage, date:Date)] = []
+    @ObservationIgnored private var warming: [PageKey:Task<ChatPage?,Error>] = [:]
+    private var didWarm = false
+
+    private func remember(_ page: ChatPage, for key: PageKey) {
+        recentPages.removeAll { $0.key == key }
+        guard !page.revision.isEmpty, !page.messages.isEmpty, page.messages.count <= 24,
+              page.byteCount <= 2 * 1024 * 1024 else { return }
+        recentPages.insert((key,page,.now), at:0)
+        if recentPages.count > 6 { recentPages.removeLast() }
+    }
+
+    private func warmRunningSessions() {
+        guard !didWarm else { return }
+        didWarm = true
+        for row in filtered.lazy.filter({ $0.running && $0.machine == "local" }).prefix(2) {
+            let key = PageKey(row)
+            guard chats[row.id] == nil, warming[key] == nil else { continue }
+            warming[key] = Task(priority:.utility) { [weak self, panel] in
+                defer { self?.warming[key] = nil }
+                let page = try await panel.chatPage(session:key.session, query:["source":"transcript","view":"chat","limit":"6"])
+                if let self, let page, self.chats[key.session] == nil,
+                   self.rows.contains(where:{ PageKey($0) == key }) {
+                    self.remember(page,for:key)
+                }
+                return page
+            }
+        }
+    }
 
     init(panel: Panel = Panel()) {
         self.panel = panel
@@ -126,6 +165,14 @@ final class Workspace {
             async let profile: Void = loadProfile(discover: discover)
             let source = try await library
             var list = source.list("items").map(SessionRow.init).filter { !$0.id.isEmpty }
+            // A directory read can have started before a successful PATCH.
+            let previous = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for i in list.indices {
+                if let old = previous[list[i].id], old.titleUpdatedAt > list[i].titleUpdatedAt {
+                    list[i].title = old.title
+                    list[i].titleUpdatedAt = old.titleUpdatedAt
+                }
+            }
             for (id, chat) in chats where (chat.sending || chat === side || chat === selected) && !list.contains(where: { $0.id == id }) {
                 list.append(chat.row)
             }
@@ -137,6 +184,8 @@ final class Workspace {
                 }
             }
             if rows != list { rows = list }
+            recentPages.removeAll { previousPage in !list.contains { PageKey($0) == previousPage.key } }
+            warmRunningSessions()
             lastDirectory = .now
             connected = true
             failure = ""
@@ -214,7 +263,7 @@ final class Workspace {
 
     private func release(_ old: ThreadState) {
         rememberReadingPosition(old)
-        // Retain in-flight state and per-session drafts, not a copy of every transcript.
+        // In-flight state and drafts are independent of the small read-only page cache.
         if !old.isNew, !old.sending, !old.awaitingReceipt {
             old.requestGeneration += 1
             old.loading = false
@@ -255,6 +304,19 @@ final class Workspace {
         if let side, row.id == side.row.id { focus(side); return }
         if selected.row.id == row.id { focus(selected); return }
         let thread = chats[row.id] ?? ThreadState(row)
+        if thread.history.isEmpty, !thread.sending, !thread.awaitingReceipt,
+           let i = recentPages.firstIndex(where: { $0.key == PageKey(row) && Date().timeIntervalSince($0.date) < 300 }) {
+            let cached = recentPages.remove(at:i)
+            recentPages.insert(cached,at:0)
+            thread.before = cached.page.start
+            thread.history = cached.page.messages
+            thread.revision = cached.page.revision
+            if thread.lastLoaded == .distantPast {
+                thread.model = cached.page.model
+                thread.effort = cached.page.effort
+                thread.lastLoaded = cached.date
+            }
+        }
         present(thread)
         if !thread.sending {
             Task {
@@ -303,8 +365,22 @@ final class Workspace {
         else if !thread.revision.isEmpty && !thread.history.isEmpty { query["since"] = thread.revision }
         do {
             let id = thread.row.id
-            let result = try await panel.chatPage(session:id, query:query)
-            guard !Task.isCancelled, generation == thread.requestGeneration, thread.row.id == id else { return }
+            let key = PageKey(thread.row)
+            let result: ChatPage?
+            if !earlier, thread.history.isEmpty, let task = warming[key] {
+                result = try await task.value
+            } else {
+                result = try await panel.chatPage(session:id, query:query)
+            }
+            guard !Task.isCancelled, generation == thread.requestGeneration else { return }
+            guard PageKey(thread.row) == key else {
+                // A task can finish during a slow first read. The directory's
+                // own load was skipped while this request held the loading flag.
+                if isOpen(thread), !earlier, !thread.sending {
+                    Task { if self.isOpen(thread) { await self.load(thread) } }
+                }
+                return
+            }
             guard let page = result else { return }
             let start = page.start
             let messages = page.messages
@@ -314,6 +390,7 @@ final class Workspace {
                 }
                 thread.history.insert(contentsOf: messages, at: 0)
             } else {
+                remember(page,for:key)
                 if thread.lastLoaded == .distantPast {
                     thread.model = page.model
                     thread.effort = page.effort
@@ -364,8 +441,20 @@ final class Workspace {
         let key = action == "pin" ? "pinned" : action == "favorite" ? "favorite" : "title"
         let suffix = key == "title" ? "" : "/\(action)"
         do {
-            try await panel.json("sessions/\(row.id)" + suffix, method: key == "title" ? "PATCH" : "PUT", body: [key:value])
-            await reload()
+            let saved = try await panel.json("sessions/\(row.id)" + suffix, method: key == "title" ? "PATCH" : "PUT", body: [key:value])
+            guard action == "rename" else { await reload(); return }
+            let title = saved.string("title").trimmed
+            let stamp = saved.integer("titleUpdatedAt")
+            guard !title.isEmpty else { throw PanelError(message:"未收到保存后的标题，请刷新核对") }
+            func apply(_ target: inout SessionRow) {
+                guard target.id == row.id, target.titleUpdatedAt <= stamp else { return }
+                target.title = title
+                target.titleUpdatedAt = stamp
+            }
+            if let i = rows.firstIndex(where:{ $0.id == row.id }) { apply(&rows[i]) }
+            if let thread = chats[row.id] { apply(&thread.row) }
+            else if selected.row.id == row.id { apply(&selected.row) }
+            else if let side, side.row.id == row.id { apply(&side.row) }
         } catch { failure = error.localizedDescription }
     }
 }
@@ -373,6 +462,7 @@ final class Workspace {
 extension Workspace {
     func send(_ chat: ThreadState) {
         guard ready, connected, !chat.importingPictures, !chat.sending, !chat.awaitingReceipt, !chat.draft.trimmed.isEmpty || !chat.pictures.isEmpty else { return }
+        recentPages.removeAll { $0.key.session == chat.row.id }
         if chat.isNew && !FileManager.default.fileExists(atPath: chat.row.cwd) {
             chat.error = "请先选择可用的工作目录"
             return

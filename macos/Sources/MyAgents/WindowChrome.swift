@@ -223,8 +223,7 @@ struct Library: View {
             }.buttonStyle(.plain).padding(.top, 7)
             if !closed {
                 ForEach(rows) { row in
-                    LibraryRow(store:store, row:row)
-                        .contextMenu { rowActions(row, store, rename) }.id(row.id)
+                    LibraryRow(store:store, row:row, rename:rename).id(row.id)
                 }
             }
         }
@@ -234,12 +233,14 @@ struct Library: View {
 struct LibraryRow: View {
     let store: Workspace
     let row: SessionRow
+    var rename: ((SessionRow) -> Void)? = nil
     @State private var hover = false
     @Environment(\.chatStyle) private var style
 
     var body: some View {
         // Lazy sections can retain their rows across focus changes. Observe
         // the active session here so the old and new rows update together.
+        let row = store.rows.first(where: { $0.id == self.row.id }) ?? self.row
         let selected = row.id == store.activeChat.row.id
         let engine = store.engine(row.engine)
         Button { store.select(row) } label: {
@@ -276,6 +277,9 @@ struct LibraryRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }.help(row.title)
+        .contextMenu {
+            if let rename { rowActions(row, store, rename) }
+        }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

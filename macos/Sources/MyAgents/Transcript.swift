@@ -14,6 +14,7 @@ struct Transcript: View {
     @State private var jumping = false
     @State private var restored = false
     @State private var restoringPage = false
+    @State private var cachedStart: Int?
     @State private var indexError = ""
     @State private var retry = 0
 
@@ -61,6 +62,7 @@ struct Transcript: View {
             }
             .onAppear {
                 chat.refreshGate = scroll
+                cachedStart = chat.history.isEmpty ? nil : chat.before
                 restorePosition()
             }
             .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
@@ -86,9 +88,20 @@ struct Transcript: View {
                 }
             }
         }
-        .onChange(of: chat.before) {
+        .onChange(of: chat.before) { old, start in
             if outline.isEmpty { recent = Question.loaded(in: chat) }
+            // Revalidation can move the whole tail past the cached reading
+            // position. Recover that bounded window, without jumping to the end.
+            if cachedStart == old, start > old, reading == nil, !jumping, !chat.sending,
+               let saved = store.positions[chat.row.id],
+               (old..<start).contains(saved.message.index),
+               !chat.history.isEmpty {
+                restored = false
+                restorePosition()
+            }
+            cachedStart = nil
         }
+        .onChange(of: chat.loading) { _, loading in if !loading { cachedStart = nil } }
         .task(id:chat.summaryTarget) {
             if let target = chat.summaryTarget { await chat.watchSummaries(target,panel:store.panel) }
         }
@@ -241,6 +254,7 @@ struct Transcript: View {
 
     private func latest(_ scroll: TranscriptViewport) {
         navigation?.cancel()
+        cachedStart = nil
         restoringPage = false
         reading = nil
         jumping = false
@@ -310,6 +324,62 @@ struct Transcript: View {
     }
 }
 
+private struct MessagePictures: View {
+    let panel: Panel
+    let session: String
+    let item: ChatMessage
+    let width: CGFloat
+    let preview: (Picture) -> Void
+    @State private var images: [Picture] = []
+    @State private var failure = ""
+    @State private var retry = 0
+
+    var body: some View {
+        Group {
+            if !images.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    strip.fixedSize(horizontal:true,vertical:false)
+                    ScrollView(.horizontal) { strip }
+                }
+            } else if !failure.isEmpty {
+                Button("图片读取失败，重试", systemImage:"arrow.clockwise") { retry += 1 }
+                    .help(failure)
+            } else {
+                RoundedRectangle(cornerRadius:10).fill(.secondary.opacity(0.08))
+                    .frame(width:min(210,width)).overlay { ProgressView().controlSize(.small) }
+                    .accessibilityLabel("正在加载图片")
+            }
+        }
+        .frame(height:154)
+        .frame(maxWidth:width,alignment:item.user ? .trailing : .leading)
+        .task(id:retry) {
+            guard images.isEmpty else { return }
+            failure = ""
+            do {
+                let loaded = try await panel.transcriptImages.load(item,session:session,panel:panel)
+                try Task.checkCancellation()
+                images = loaded
+            } catch {
+                if !Task.isCancelled { failure = error.localizedDescription }
+            }
+        }
+    }
+
+    private var strip: some View {
+        HStack(spacing:8) {
+            ForEach(images) { image in
+                if let thumb = image.thumbnail {
+                    Button { preview(image) } label: {
+                        Image(decorative:thumb, scale:2).resizable().scaledToFit()
+                            .frame(width:min(210,width,154 * CGFloat(thumb.width) / CGFloat(max(1,thumb.height))))
+                            .clipShape(RoundedRectangle(cornerRadius:10))
+                    }.buttonStyle(.plain).accessibilityLabel("查看大图")
+                }
+            }
+        }
+    }
+}
+
 struct MessageView: View {
     let store: Workspace
     let chat: ThreadState
@@ -338,29 +408,16 @@ struct MessageView: View {
                             promptTime: live ? chat.history.last(where: { $0.user })?.timestamp : nil,
                             progress: live ? chat.progressText : "", width: contentWidth)
             }
-            if item.hasDeferredImage {
-                Button(fetching ? "正在读取…" : "显示图片", systemImage: "photo", action: fetch).disabled(fetching)
-            }
-            if !item.images.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(item.images) { image in
-                            if let picture = NSImage(data: image.data) {
-                                Button { preview = image } label: {
-                                    Image(nsImage: picture).resizable().scaledToFit().frame(maxWidth: 210, maxHeight: 154)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
+            if item.hasDeferredImage || !item.images.isEmpty {
+                MessagePictures(panel:store.panel,session:chat.row.id,item:item,width:contentWidth) { preview = $0 }
+                    .id(item.detail.string("key").or(item.images.first?.id.uuidString ?? item.id))
             }
             if item.user {
-                if !item.text.isEmpty {
-                    let parsed = ReplyQuote.parse(item.text)
+                if !item.displayText.isEmpty {
+                    let parsed = ReplyQuote.parse(item.displayText)
                     VStack(alignment:.leading, spacing:6) {
                         if let parsed { QuoteSummary(quote:parsed.quote) }
-                        let text = parsed?.body ?? item.text
+                        let text = parsed?.body ?? item.displayText
                         if !text.isEmpty {
                             Text(verbatim:text).textSelection(.enabled).font(style.prose).lineSpacing(style.lineSpacing)
                                 .foregroundStyle(style.strong)
@@ -371,8 +428,8 @@ struct MessageView: View {
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style.outline.opacity(0.72)))
                     .frame(maxWidth:contentWidth * 0.8,alignment:.trailing)
                     .contextMenu {
-                        Button("复制消息") { copyMessage(item.text) }
-                        Button("引用") { store.quote(item.text,item:item,in:chat) }
+                        Button("复制消息") { copyMessage(item.displayText) }
+                        Button("引用") { store.quote(item.displayText,item:item,in:chat) }
                     }
                 }
                 if reveal {
