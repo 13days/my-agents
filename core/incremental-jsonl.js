@@ -175,4 +175,37 @@ function retainHistory(cache, file, entry) {
     bytes -= oldest.offset;
   }
 }
-module.exports = { updateJsonLines, forEachLine, detachString, retainHistory };
+module.exports = { updateJsonLines, forEachLine, detachString, retainHistory, newestJsonRows };
+
+// Find Claude prompts from the end without doubling the entire suffix. Track
+// offsets across chunk boundaries; only materialize candidate records.
+function* newestJsonRows(fd,size) {
+  const chunk=Buffer.allocUnsafe(Math.min(size,65536));
+  let end=size, pos=size;
+  while (pos>0) {
+    const n=Math.min(pos,chunk.length);
+    pos-=n;
+    if (fs.readSync(fd,chunk,0,n,pos)!==n) throw Error('Transcript changed during read');
+    let cursor=n;
+    while (cursor>0) {
+      const lf=chunk.lastIndexOf(10,cursor-1);
+      if (lf<0 && pos>0) break;
+      const from=lf+1, start=pos+from, length=end-start;
+      end=start-1;
+      cursor=lf;
+      if (length<=0) continue;
+      const head=chunk.toString('latin1',from,Math.min(n,from+64));
+      if (/^\{"type":"(?:assistant|api-request(?:-blob|-shape)?|call-started|cost-state)",/.test(head)) continue;
+      let bytes;
+      if (from+length<=n) bytes=chunk.subarray(from,from+length);
+      else {
+        bytes=Buffer.allocUnsafe(length);
+        if (fs.readSync(fd,bytes,0,length,start)!==length) throw Error('Transcript changed during read');
+      }
+      let row;
+      try { row=JSON.parse(bytes.toString('utf8')); } catch { continue; }
+      if (row && typeof row==='object') yield row;
+    }
+    // A newline at byte zero leaves no preceding line in this block.
+  }
+}

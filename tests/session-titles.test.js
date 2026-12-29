@@ -70,7 +70,10 @@ test('latest transcript prompt scans backwards past large replies, tools and int
     const context = vm.createContext({ ...require('../core/incremental-jsonl'), visiblePromptText: require('../conversation-state').visiblePromptText, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, Buffer, normalizeTitle, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage });
     vm.runInContext(source.slice(start, end), context);
     context.file = file;
+    let bytes = 0;
+    context.fs = { ...fs, readSync(...args) { const n = fs.readSync(...args); bytes += n; return n; } };
     assert.equal(vm.runInContext('latestTranscriptPrompt(file).title', context), '最新的问题');
+    assert.ok(bytes <= fs.statSync(file).size + 1024, 'large assistant body should not be repeatedly read');
     fs.appendFileSync(file, JSON.stringify({ type: 'user', message: { content: 'Another question' } }) + '\n');
     assert.equal(vm.runInContext('latestTranscriptPrompt(file).title', context), 'Another question');
     const envelope = '[my-agents 飞书发送上下文，本轮有效]\n' + 'internal '.repeat(30) + '[/my-agents 飞书发送上下文]';
@@ -104,4 +107,20 @@ test('sending again moves the sidebar row without renaming it', () => {
   context.registerChatInSidebar(view, '补充测试');
   assert.equal(state.items[0].name, '排查手机发送失败');
   assert.equal(heading.firstChild.textContent, '排查手机发送失败');
+});
+
+test('reverse scan handles a UTF-8 prompt across exact block boundaries with a torn tail',t=>{
+  const {newestJsonRows}=require('../core/incremental-jsonl');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'reverse-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'history');
+  const prompt='问'.repeat(47000);
+  const rows=[{id:1},{id:2,prompt},{id:3}];
+  const body=rows.map(v=>JSON.stringify(v)).join('\n');
+  for(const suffix of ['','\n','\n{"part"', '\n'+' '.repeat(65536)]) {
+    fs.writeFileSync(file,body+suffix);
+    const fd=fs.openSync(file,'r');
+    try { assert.deepEqual([...newestJsonRows(fd,fs.fstatSync(fd).size)],rows.slice().reverse()); }
+    finally { fs.closeSync(fd); }
+  }
 });

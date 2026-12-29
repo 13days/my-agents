@@ -46,7 +46,7 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const { messageTimestamp, annotateMessageTimings } = require('./message-timing');
-const { updateJsonLines, detachString, retainHistory } = require('./core/incremental-jsonl');
+const { updateJsonLines, detachString, retainHistory, newestJsonRows } = require('./core/incremental-jsonl');
 const ChatTasks = require('./conversation-state').replyTasks;
 const { monitorState, monitorAtTime, consumeMonitorRow } = require('./core/claude-monitors');
 const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
@@ -732,20 +732,13 @@ function latestTranscriptPrompt(fp) {
     let value = { title: '', at: 0 };
     const fd = fs.openSync(fp, 'r');
     try {
-      for (let size = Math.min(65536, st.size); size; size = Math.min(size * 2, st.size)) {
-        const start = st.size - size, buffer = Buffer.alloc(size);
-        fs.readSync(fd, buffer, 0, size, start);
-        const lines = buffer.toString('utf8').split('\n');
-        for (let i = lines.length - 1; i >= (start ? 1 : 0); i--) {
-          let d; try { d = JSON.parse(lines[i]); } catch { continue; }
-          const relay = claudeRelayMessage(d);
-          if (d.isSidechain || d.isCompactSummary || (!relay && (d.type !== 'user' || d.isMeta || !d.message))) continue;
-          const content = d.message?.content;
-          const title = normalizeTitle(relay?.text || transcriptUserText(content));
-          const hasImage = Array.isArray(content) && content.some(b => b.type === 'image');
-          if (title || hasImage) { value = { title: title || '图片对话', at: Date.parse(d.timestamp) || st.mtimeMs }; break; }
-        }
-        if (value.title || size === st.size) break;
+      for (const d of newestJsonRows(fd,st.size)) {
+        const relay = claudeRelayMessage(d);
+        if (d.isSidechain || d.isCompactSummary || (!relay && (d.type !== 'user' || d.isMeta || !d.message))) continue;
+        const content = d.message?.content;
+        const title = normalizeTitle(relay?.text || transcriptUserText(content));
+        const hasImage = Array.isArray(content) && content.some(b => b?.type === 'image');
+        if (title || hasImage) { value = { title: title || '图片对话', at: Date.parse(d.timestamp) || st.mtimeMs }; break; }
       }
     } finally { fs.closeSync(fd); }
     value = { title: detachString(value.title), at: value.at };
