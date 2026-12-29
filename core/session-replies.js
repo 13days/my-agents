@@ -23,11 +23,15 @@ function collectMedia(state, text, videoOnly = false) {
     if (fence || !line.includes('](')) continue;
     for (const match of line.matchAll(markdownLinks)) {
       if (!match[4]) continue;
-      const file = replyFilePath(match[4].replace(/^<|>$/g, ''));
+      const target = match[4].replace(/^<|>$/g, '').trim();
+      const file = replyFilePath(target);
       if (!file || (videoOnly && !mediaType(file).startsWith('video/'))) continue;
       const path = detachString(file);
       if (absoluteMedia(path)) state.media.set(path, path);
-      else if (state.cwd) state.media.set(path, { path, cwd:state.cwd });
+      else if (state.cwd) {
+        const sandbox = /^sandbox:\/mnt\/data\//i.test(target) && path.startsWith('/mnt/data/');
+        state.media.set(path, { path, cwd:state.cwd, ...(sandbox && {sandbox:true}) });
+      }
     }
   }
 }

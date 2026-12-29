@@ -146,6 +146,8 @@ my-agents remote sessions media SESSION_ID --path "$MEDIA_PATH" > output.mp4
 my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > output.zip
 ```
 
+托管 Claude 将交付文件保存在原工作区的 `artifacts/<会话 ID>/`。对于正文中的 `sandbox:/mnt/data/report.md`，CLI 传入 `--path /mnt/data/report.md`；执行机可以从该会话交付目录读取对应的文档。只读或可协作的会话分享仅传递正文。同事需要文件时，所有者可下载后通过 IM 发送附件。
+
 接口 `GET /api/sessions/:id/media?path=…` 支持单段 `Range` 请求。浏览器加上 `download=1` 时按原文件名下载。只出现在用户输入、工具输出或代码示例里的路径无法通过此接口读取。
 
 ## 安全策略、定时任务、Skill 校验与 ACP

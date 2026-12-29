@@ -4,6 +4,8 @@ const { createHash } = require('node:crypto');
 const { validId } = require('./session-links');
 const { mediaType, absoluteMedia } = require('../conversation-state').links;
 
+const { deliveryDirectory } = require('./session-delivery');
+
 const CHUNK = 1024 * 1024;
 const missing = () => Object.assign(Error('文件不存在，或未在本会话的助手消息中提供'), { status:404 });
 
@@ -42,7 +44,10 @@ function createMediaReader(readPaths) {
       if (typeof entry === 'object') {
         if (!paths.isAbsolute(entry.cwd)) throw missing();
         const root = await fs.promises.realpath(entry.cwd);
-        const relative = paths.relative(entry.cwd, paths.resolve(entry.cwd, path));
+        let relative = paths.relative(entry.cwd, paths.resolve(entry.cwd, path));
+        if (entry.sandbox && path.startsWith('/mnt/data/') && (relative === '..' || relative.startsWith('..' + paths.sep))) {
+          relative = paths.join(deliveryDirectory(id), path.slice('/mnt/data/'.length));
+        }
         if (!relative || paths.isAbsolute(relative) || relative.split(paths.sep).some(part => part.startsWith('.'))) throw missing();
         target = paths.join(root, relative);
         if (await fs.promises.realpath(paths.dirname(target)) !== paths.dirname(target)) throw missing();

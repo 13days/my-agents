@@ -194,3 +194,24 @@ test('padded file links authorize the exact original video without allowing trav
   const read = createReplyReader(()=>'',()=>log);
   assert.deepEqual((await read(id)).media,[file]);
 });
+
+test('sandbox document links resolve only to the session’s workspace delivery directory', async t => {
+  const { dir } = fixture(t);
+  const log = path.join(dir, 'transcript');
+  const deliveries = path.join(dir,'artifacts',id);
+  fs.mkdirSync(deliveries, {recursive:true});
+  fs.writeFileSync(path.join(deliveries,'report.md'), 'delivered');
+  fs.writeFileSync(path.join(deliveries,'bare.md'), 'not a sandbox link');
+  fs.symlinkSync(path.join(deliveries,'report.md'), path.join(deliveries,'alias.md'));
+  const text = '[report](sandbox:/mnt/data/report.md) [bare](/mnt/data/bare.md) [alias](sandbox:/mnt/data/alias.md)';
+  fs.writeFileSync(log,JSON.stringify({type:'assistant',sessionId:id,cwd:dir,message:{stop_reason:'end_turn',content:[{type:'text',text}]}})+'\n');
+  const read = createReplyReader(()=>log,()=>null);
+  const open = createMediaReader(async session=>(await read(session)).media);
+  const target = '/mnt/data/report.md';
+  const result = await open({id,path:target});
+  try { assert.equal(await result.file.readFile('utf8'), 'delivered'); }
+  finally { await result.file.close(); }
+  for (const file of ['bare.md','alias.md','absent.md'])
+    await assert.rejects(open({id,path:'/mnt/data/'+file}), {status:404});
+  await assert.rejects(open({id:'another-session',path:target}), {status:404});
+});

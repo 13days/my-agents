@@ -10,6 +10,8 @@ const { cliResultError, noResponseMarker, claudeTextBoundary } = require('./resu
 const { imageContent, imageMessage } = require('../../core/chat-input');
 const { updateJsonLines } = require('../../core/incremental-jsonl');
 
+const { deliveryDirectory } = require('../../core/session-delivery');
+
 const MAX_STDOUT_LINE = 32 * 1024 * 1024;
 const SKIP_NON_USER = head => {
   const text = head.toString('utf8');
@@ -21,6 +23,9 @@ const SKIP_NON_USER = head => {
 function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effort, settingsEnv, emit, onIdle, onClosed, transcript, transcriptPath, timeoutMs = 0, policyHooks = null }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--dangerously-skip-permissions'];
   args.push('--replay-user-messages');
+  const deliveries = deliveryDirectory(sessionId);
+  if (deliveries) args.push('--append-system-prompt',
+    `交付生成的文件时，将最终副本实际保存到当前工作区的 ./${deliveries}/ 下。确认文件存在后，在最终回复中使用指向该副本的相对 Markdown 链接。临时目录 /mnt/data 中的文件需要先复制到上述目录。`);
   args.push(resume ? '--resume' : '--session-id', sessionId);
   if (model) args.push('--model', model);
   if (effort) args.push('--effort', effort);

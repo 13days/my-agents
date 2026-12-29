@@ -555,3 +555,13 @@ test('Claude separates two indexed text blocks of one response without splitting
     h.partial({type:'content_block_delta',index,delta:{type:'text_delta',text}});
   assert.deepEqual(h.events().filter(e=>e.type==='text').map(e=>!!e.data.claudeMessageStart),[false,true,false]);
 });
+
+test('managed Claude gives new and resumed sessions a workspace directory for file delivery', () => {
+  for (const resume of [false,true]) {
+    const h = streamHarness(null,{resume});
+    const at = h.child.args.indexOf('--append-system-prompt');
+    assert.ok(at >= 0);
+    assert.ok(h.child.args[at+1].includes('./artifacts/test-session/'));
+    h.child.emit('close',0);
+  }
+});
