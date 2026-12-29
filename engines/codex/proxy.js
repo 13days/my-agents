@@ -198,16 +198,22 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
     // summary request can report to the Claude session doing the compaction.
     const trace = authenticated ? observation?.resolve(req.headers[TRACE_HEADER]) : null;
     let report;
-    if (managed && sessionId && !req.headers['x-openai-subagent'] &&
-        (!req.headers['thread-id'] || req.headers['thread-id'] === sessionId)) {
+    const mainTurn = managed && /^[\w.-]{1,100}$/.test(sessionId) && !req.headers['x-openai-subagent'] &&
+      (!req.headers['thread-id'] || req.headers['thread-id'] === sessionId) &&
+      (!req.headers['session-id'] || req.headers['session-id'] === sessionId);
+    // The pool knows if a CLI startup account was superseded by follow-global.
+    // An effective pin still wins over every hint and sets selectedAccount.explicit.
+    const historyEligible = mainTurn && !trace && !req.headers[TRACE_HEADER];
+    if (mainTurn) {
       try {
         if (trace?.purpose === 'compaction') report = bindCompaction?.(trace.sessionId);
         else if (!req.headers[TRACE_HEADER]) report = bindProgress?.(sessionId);
       } catch {}
     }
-    if (authenticated) {
-      if (!req.headers['x-my-agents-local-account'] && relay.resolve) {
-        const selected = await relay.resolve(route.mode, String(req.headers['session-id'] || req.headers['thread-id'] || ''), [], forcedAccount).catch(onResolveError);
+    const refusedAccounts = new Set();
+    const selectAccount = async historyAccount => {
+      if (pooled && relay.resolve) {
+        const selected = await relay.resolve(route.mode, String(req.headers['session-id'] || req.headers['thread-id'] || ''), [], forcedAccount, {historyAccount}).catch(onResolveError);
         selectedAccount = selected;
         if (selected?.url) { delegatedURL = selected.url; swap = { authorization: `Bearer ${selected.token}`, 'x-my-agents-local-account': '1' }; }
       }
@@ -216,6 +222,12 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
         res.writeHead(401, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: { message: failedAccounts.size ? 'Codex 登录刷新失败。本轮尝试的账号：' + [...failedAccounts].join('、') + '。请到「AI 账号 → Codex」重新授权。' : '共享账号池未登录或没有可用凭证，请在任一节点登录一次并同步', type: 'invalid_request_error' } }));
       }
+    };
+    // Only a managed main turn needs the parsed input before choosing an account.
+    const deferSelection = historyEligible && relay.lastCodexAccount && relay.resolve;
+    if (authenticated && !deferSelection) {
+      await selectAccount();
+      if (!swap || res.destroyed) return;
     }
     const info = reserveCapture();
     if (trace) info.observation = { ...trace, hop: 1 };
@@ -257,6 +269,14 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
     };
     const dispatch = async (body,payload) => {
       const started = Date.now();
+      const encryptedHistory = historyEligible && Array.isArray(payload?.input) && payload.input.some(item =>
+        item?.type === 'reasoning' && typeof item.encrypted_content === 'string' && item.encrypted_content.length > 0);
+      if (deferSelection) {
+        const previous = encryptedHistory ? relay.lastCodexAccount(sessionId) : undefined;
+        await selectAccount(previous);
+        if (cancelled() || !swap) return;
+      }
+      if (!mainTurn || req.headers[TRACE_HEADER]) info.routing.auxiliary = true;
       const override = managed && sessionId ? liveEffort('codex', sessionId) : undefined;
       const startup = managed && (inheritEffort || trace?.inheritEffort) ? 'auto' : undefined;
       info.routing.effort = reasoningEffort(payload);
@@ -304,15 +324,19 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
       };
       const switchAccount = async (status, retryAfter) => {
         if (!pooled || !selectedAccount || !relay.resolve || res.headersSent || res.destroyed) return false;
-        // A model-specific rejection excludes this route for this request only.
-        // It is not evidence that other models on that account are unhealthy.
-        if (status === 'model') {
+        // A model or history incompatibility is not a health failure for other turns.
+        if (status === 'model' || status === 'history') {
           if (selectedAccount.mode !== 'failover' || selectedAccount.explicit) return false;
+          if (status === 'history') {
+            if (!encryptedHistory || !selectedAccount.accountId) return false;
+            refusedAccounts.add(selectedAccount.accountId);
+          }
         } else relay.rejected?.(selectedAccount, status, retryAfter);
         if (selectedAccount.label || selectedAccount.accountId) failedAccounts.add(selectedAccount.label || selectedAccount.accountId.slice(-8));
         if (!excluded.includes(selectedAccount.id)) excluded.push(selectedAccount.id);
-        const next = await relay.resolve(route.mode, sessionId, excluded, forcedAccount).catch(onResolveError);
-        if (!next || excluded.includes(next.id) || res.destroyed) return false;
+        const next = await relay.resolve(route.mode, sessionId, excluded, forcedAccount, {refusedAccounts}).catch(onResolveError);
+        if (!next || excluded.includes(next.id) || res.destroyed || res.headersSent) return false;
+        if (refusedAccounts.size && (next.explicit || next.mode !== 'failover' || !next.accountId || refusedAccounts.has(next.accountId))) return false;
         selectedAccount = next; delegatedURL = next.url || null;
         egressId = '';
         key = routeKey();
@@ -444,9 +468,12 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
             return rejectLargeRequest(res, true);
           }
           if (checkModel) {
-            const reason = rejectionBody && rejection.classify(rejectionBody);
+            const reason = rejectionBody && rejection.classify(rejectionBody, {fromHarness:selectedAccount.harness});
             if (reason === 'model_unavailable' && await switchAccount('model')) return send();
+            const historyRefusal = reason === 'invalid_encrypted_content' || reason === 'gateway_invalid_request';
+            if (code === 400 && encryptedHistory && historyRefusal && await switchAccount('history')) return send();
             if (res.destroyed) return;
+            if (reason === 'gateway_invalid_request') return rejection.reject(res, 'provider_rejected', code);
             if (reason) return rejection.reject(res, reason, code);
             if (!rejectionBody) return rejection.reject(res, 'provider_rejected');
             res.writeHead(code, {'content-type':response.headers['content-type'] || 'application/json'});

@@ -122,6 +122,15 @@ function createCaptureStore(file, options) {
   const records = new Map(), messages = new Map(), proxyRoutes = new Map();
   let sequence = 0, needsNewline = false, revision = 0, loading = null, loadError = '', generation = 0;
   let pausedUntil = 0, pausedExternally = false, enospcStreak = 0, droppedCount = 0;
+  // A routing hint, not a grant. Never reopen a capture body during a turn.
+  const codexSuccess = new Map();
+  function indexCodex(meta) {
+    if (meta.engine !== 'codex' || meta.method !== 'POST' || meta.purpose !== 'model_request' ||
+        !meta.sessionId || meta.sessionSource !== 'metadata' || meta.observation || meta.routing?.auxiliary ||
+        !meta.upstreamId || meta.incomplete || meta.status !== 200 || meta.streamOutcome !== 'success') return;
+    const last = codexSuccess.get(meta.sessionId);
+    if (!last || compareCaptures(meta,last) > 0) codexSuccess.set(meta.sessionId,meta);
+  }
   const toolCaptures = new Map();
   const toolKey = (session, call) => JSON.stringify([session, call]);
   function indexTools(meta) {
@@ -140,6 +149,7 @@ function createCaptureStore(file, options) {
     entry.segment = segment;
     records.set(id, entry);
     indexTools(entry.meta);
+    indexCodex(entry.meta);
     updateRoutes(proxyRoutes, routeRecord(entry.meta));
     const msg = entry.meta.respMsgId;
     if (msg && Number(messages.get(msg) || 0) < Number(id)) messages.set(msg, id);
@@ -156,7 +166,7 @@ function createCaptureStore(file, options) {
     return parts;
   }
   function load() {
-    records.clear(); messages.clear(); proxyRoutes.clear(); toolCaptures.clear(); sequence = 0;
+    records.clear(); messages.clear(); proxyRoutes.clear(); toolCaptures.clear(); codexSuccess.clear(); sequence = 0;
     for (const segment of snapshots()) {
       const fd = fs.openSync(segment.file, 'r');
       try { scanCaptureFile(fd, segment.bytes, (rec, offset, length) => accept(String(rec.id), captureEntry(rec, offset, length), segment)); }
@@ -193,9 +203,10 @@ function createCaptureStore(file, options) {
   function forget(segment) {
     segment.removed = true;
     for (const [id, entry] of records) if (entry.segment === segment) records.delete(id);
-    messages.clear(); proxyRoutes.clear(); toolCaptures.clear();
+    messages.clear(); proxyRoutes.clear(); toolCaptures.clear(); codexSuccess.clear();
     for (const [id, {meta}] of records) {
       indexTools(meta);
+      indexCodex(meta);
       if (meta.respMsgId && Number(messages.get(meta.respMsgId) || 0) < Number(id)) messages.set(meta.respMsgId,id);
       updateRoutes(proxyRoutes, routeRecord(meta));
     }
@@ -269,6 +280,7 @@ function createCaptureStore(file, options) {
       return rec.responseModel ? toolModel(rec.responseModel) : toolModel(rec.routing?.actualModel || rec.model, 'route');
     },
     metadata: id => records.get(String(id))?.meta || null,
+    lastCodexAccount: sessionId => codexSuccess.get(sessionId.toLowerCase())?.upstreamId,
     latestProxyRoute(sessionId, window) {
       const latest = proxyRoutes.get(sessionId);
       if (!latest || !Number.isFinite(window?.until) ||

@@ -23,6 +23,23 @@ test('byte indexing reads multibyte records across chunks without retaining bodi
   assert.equal(store.get(99), null);
 });
 
+test('Codex history affinity survives reindexing, ignores failed or unrelated turns and expires with captures', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'capture-routes-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file = path.join(dir,'captures.jsonl'), store = createCaptureStore(file);
+  const add = (id, extra = {}) => store.append({id,requestOrder:id,sessionId:'thread',engine:'codex',
+    path:'/backend-api/codex/responses',method:'POST',status:200,streamOutcome:'success',incomplete:false,
+    upstreamId:'account-'+id,...extra});
+  add(2); add(1); add(3,{status:400}); add(4,{incomplete:true}); add(5,{streamOutcome:'error'});
+  add(6,{streamOutcome:'unknown'}); add(7,{observation:{hop:1}}); add(8,{engine:'claude'});
+  add(9,{path:'/backend-api/codex/models'}); add(10,{sessionId:'other'}); add(11,{routing:{auxiliary:true}});
+  assert.equal(store.lastCodexAccount('thread'),'account-2');
+  const reloaded=createCaptureStore(file); await reloaded.loadAsync();
+  assert.equal(reloaded.lastCodexAccount('thread'),'account-2');
+  assert.equal(reloaded.lastCodexAccount('other'),'account-10');
+  reloaded.clear(); assert.equal(reloaded.lastCodexAccount('thread'),undefined);
+});
+
 test('an incomplete final line is preserved and does not swallow future captures', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-tail-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

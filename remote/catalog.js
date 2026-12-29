@@ -259,7 +259,7 @@ group('accounts', [
     [engine+'-check','POST','accounts/'+engine+'/check','检查账号及可用模型','accountId'],
     [engine+'-import','POST','accounts/'+engine,'导入授权','auth?, name?'],
     [engine+'-proxy','POST','accounts/'+engine+'/proxy','配置代理账号','url, token, name?'],
-    [engine+'-route','PUT','accounts/'+engine+'/routing','设置新对话的账号选择方式、首选账号或备用顺序','mode?, selected?, order?'],
+    [engine+'-route','PUT','accounts/'+engine+'/routing',engine==='codex' ? '设置全局账号策略、首选和备用顺序；故障切换时加密续聊优先用仍可用的上次成功账号' : '设置新对话的账号选择方式、首选账号或备用顺序','mode?, selected?, order?'],
     [engine+'-edit','PUT','accounts/'+engine+'/:id','修改账号。自动发现的代理仅在来源电脑启停，接入时会发送一次模型验证请求','账号配置对象，自动发现的代理仅接受 enabled 布尔值'],
     [engine+'-remove','DELETE','accounts/'+engine+'/:id','移除账号'],
   ]),

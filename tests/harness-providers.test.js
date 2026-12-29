@@ -288,6 +288,111 @@ test('explicitly ordered Codex backups remain selectable after the preferred Har
   n.pool.setRouting({mode:'manual',selected:id}); assert.equal(n.pool.codexRoute('chatgpt','thread',[first.id]),null);
 });
 
+test('follow-global can reach an ordered Harness behind a normal account without opting in unrelated routes',async t=>{
+  const n=await node(t,'local'); n.configure(); n.login('origin');
+  n.pool.importCodex({OPENAI_API_KEY:'primary'});
+  const primary=n.pool.codexRoute('chatgpt').accountId, backup=await enable(n);
+  n.pool.setRouting({mode:'failover',selected:primary,order:[primary]});
+  n.pool.pinCodex('thread','');
+  const first=n.pool.codexRoute('chatgpt','thread');
+  const next=()=>n.pool.codexRoute('chatgpt','thread',[first.id]);
+  assert.equal(next(),null);
+  n.pool.setRouting({order:[primary,backup]});
+  assert.equal(next()?.accountId,backup);
+  assert.equal(n.pool.codexRoute('chatgpt','thread',[],'',{subscriptionOnly:true}),null);
+  n.pool.setRouting({mode:'round-robin'});assert.equal(next(),null);
+  n.pool.setRouting({mode:'manual'});assert.equal(next(),null);
+});
+
+const encryptedInput = [{type:'reasoning',id:'rs_example',encrypted_content:'opaque-fixture'},
+  {type:'function_call',call_id:'paired',name:'example',arguments:'{}'},
+  {type:'function_call_output',call_id:'paired',output:'ok'}, {type:'message',role:'user',content:'next'}];
+const gatewayRejection = {type:'gateway_error',code:'upstream_http_400',status:400,reason:'invalid_request',upstream_code:'-4003'};
+
+test('encrypted follow-global turns start on the last successful eligible route without rewriting history',async t=>{
+  const {createCodexProxy}=require('../engines/codex/proxy');
+  const n=await node(t,'local');n.configure();n.login('origin');
+  let hits=0;
+  const origin=await listen(t,(req,res)=>{req.resume();hits++;res.end('{}');});
+  n.pool.importCodex({OPENAI_API_KEY:'primary',base_url:origin});
+  const primary=n.pool.codexRoute('chatgpt').accountId, backup=await enable(n);
+  n.pool.setRouting({mode:'failover',selected:primary,order:[primary,backup]});n.pool.pinCodex('thread','');
+  const proxy=createCodexProxy({relay:{token:'test',resolve:n.pool.resolveCodex,lastCodexAccount:id=>id==='thread'?backup:undefined}});
+  const url=await listen(t,proxy.handle);
+  const send=(input=encryptedInput,extra={})=>post({upstream:url+'/backend-api/codex',headers:{authorization:'Bearer test','session-id':'thread','x-my-agents-default-model':'*',...extra}},{model:'other',input});
+  assert.equal((await send()).status,200);assert.equal(hits,0);
+  assert.deepEqual(n.calls[0].body,{model:'beta',input:encryptedInput});
+  // A live CLI can still carry its old startup account after the user unpins it.
+  await send(encryptedInput,{'x-my-agents-codex-account':primary});
+  assert.equal(hits,0,'follow-global overrides stale startup account');
+  assert.equal(n.calls.length,2);
+  await send('no history');await send(encryptedInput,{'x-openai-subagent':'review'});
+  await send(encryptedInput,{'thread-id':'different'});
+  n.pool.pinCodex('thread',primary);await send();
+  n.pool.pinCodex('thread','');n.pool.setRouting({mode:'manual'});await send();
+  n.pool.setRouting({mode:'failover',order:[primary]});await send();
+  n.pool.setRouting({order:[primary,backup]});n.pool.rejected({accountId:backup},429,'120');await send();
+  assert.equal(hits,7);assert.equal(n.calls.length,2);
+});
+
+test('a remote provider preserves the refusal category, not its body, for the executor to switch once',async t=>{
+  const {createCodexProxy}=require('../engines/codex/proxy');
+  const source=await node(t,'source'), worker=await node(t,'worker');
+  source.configure();source.login('fixture');
+  const primary=await enable(source);
+  worker.connect(source);await worker.pool.refresh();
+  const calls=[];
+  const backup=await listen(t,async(req,res)=>{
+    const chunks=[];for await(const chunk of req) chunks.push(chunk);
+    calls.push(JSON.parse(Buffer.concat(chunks)));res.end('{}');
+  });
+  worker.pool.importCodex({OPENAI_API_KEY:'backup',base_url:backup});
+  const second=worker.pool.codexRoute('chatgpt').accountId;
+  worker.pool.setRouting({mode:'failover',selected:primary,order:[primary,second]});
+  const proxy=createCodexProxy({relay:{token:'pool',resolve:worker.pool.resolveCodex}});
+  const url=await listen(t,proxy.handle);
+  const send=()=>post({upstream:url+'/backend-api/codex',headers:{authorization:'Bearer pool','session-id':'remote-test'}},{model:'beta',input:encryptedInput});
+  source.state.status=400;
+  for(const error of [{code:'invalid_encrypted_content'},gatewayRejection]) {
+    source.state.body=JSON.stringify({error:{...error,message:'private-detail'}});
+    assert.equal((await send()).status,200);
+  }
+  assert.deepEqual(calls,Array(2).fill({model:'beta',input:encryptedInput}));
+  worker.pool.pinCodex('remote-test',primary);
+  const refused=await send();assert.equal(refused.status,400);
+  assert.doesNotMatch(await refused.text(),/private-detail/);
+  assert.equal(source.calls.length,3);assert.equal(calls.length,2);
+});
+
+test('complete encrypted and gateway refusals advance once per eligible account without changing the payload or cooling accounts',async t=>{
+  const {createCodexProxy}=require('../engines/codex/proxy');
+  const calls=[], cooled=[]; let failure={code:'invalid_encrypted_content'};
+  const origin=await listen(t,async(req,res)=>{
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const id=req.url.split('/')[1];calls.push({id,body:JSON.parse(Buffer.concat(chunks))});
+    if(id==='c')return res.end('{}');
+    res.writeHead(400);res.end(JSON.stringify({error:{...(id==='a'?failure:gatewayRejection),message:'private-detail'}}));
+  });
+  const routes=['a','b','c'].map(id=>({id,accountId:id,mode:'failover',headers:{},preferredModel:id,upstream:origin+'/'+id}));
+  const proxy=createCodexProxy({relay:{token:'test',resolve:async(mode,sid,excluded)=>routes.find(r=>!excluded.includes(r.id)),rejected:r=>cooled.push(r.id)}});
+  const url=await listen(t,proxy.handle);
+  const send=(input=encryptedInput,extra={})=>post({upstream:url+'/backend-api/codex',headers:{authorization:'Bearer test','session-id':'thread',...extra}},{model:'requested',input});
+  assert.equal((await send()).status,200);
+  assert.deepEqual(calls.map(c=>c.id),['a','b','c']);
+  for(const c of calls)assert.deepEqual(c.body,{model:'requested',input:encryptedInput});
+  calls.length=0;
+  assert.equal((await send(encryptedInput,{'x-my-agents-default-model':'*'})).status,200);
+  assert.deepEqual(calls.map(c=>c.body.model),['a','b','c']);assert.deepEqual(cooled,[]);
+  calls.length=0;
+  for(const error of [{code:'invalid_request_error'},{...gatewayRejection,upstream_code:'other'}, {code:'invalid_image'}, {code:'context_length_exceeded'}]) {
+    failure=error;assert.equal((await send()).status,400);
+  }
+  failure={code:'invalid_encrypted_content'};
+  assert.equal((await send('plain')).status,400);
+  routes[0].explicit=true;assert.equal((await send()).status,400);
+  assert.deepEqual(calls.map(c=>c.id),Array(6).fill('a'));
+});
+
 test('Codex recovers from a complete model rejection, but never replays invalid input or a fixed route', async t => {
   const {createCodexProxy} = require('../engines/codex/proxy');
   const n = await node(t,'local'); n.configure(); n.login('origin');

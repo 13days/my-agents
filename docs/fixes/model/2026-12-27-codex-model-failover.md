@@ -17,3 +17,10 @@
 ## 回归与防复发
 
 修复前有序备用账号为空、模型错误分类丢失、默认模型请求缺字段、刷新后失败提示为零。修复后[回环路由](../../../tests/harness-providers.test.js)、[旧任务与连续追问](../../../tests/conversations.test.js)、[手机重绘](../../../tests/chat-progress.test.js)覆盖上述路径。启用 Chrome 的 `node --test --test-concurrency=2 tests/{account-pool,codex-relay,codex,codex-payload,harness-providers,conversations,chat-progress,chat-model-picker,session-manager,session-list,proxy-router,codex-bridge,remote-cli,project-docs,run-store}.test.js` 320 项通过。`npm run test:package` 和 `npm run test:engines -- codex` 通过。没有可用账号或模型时仍需用户恢复授权或选择可用模型，不能伪造完成。
+
+### 2026-12-29 · 跟随全局漏选配置代理，续聊出现 invalid_encrypted_content（本地验证通过）
+
+- 复发差异：前次仅验证配置代理作首选，普通账号作首选时却过滤了全部配置代理。解除固定时 `followGlobal` 不再记录粘性账号，旧 CLI 还可能携带原启动选择。一次明确拒绝加密记录，其余三次为网关参数拒绝，不能据此断言四次都是同一上游原因。
+- [账号池](../../../core/account-pool.js)在故障切换模式允许已明确排序的配置代理接替普通账号。带加密推理项的托管主请求优先采用[本机成功索引](../../../capture-store.js)中同会话仍合规的账号；只认完整成功流，不凭响应头授权。账号池重新检查固定、停用、冷却和授权。保留手选模型，自动模型随账号重算。
+- [转发](../../../engines/codex/proxy.js)仅在这一场景中，完整收到 HTTP 400 且尚未输出时，按明确的加密记录拒绝或严格匹配的网关拒绝（`gateway_error`、`upstream_http_400`、`invalid_request`、`-4003`）尝试其他候选。同一逻辑账号拒绝后本请求内不再使用，不冷却整号。跨机仅保留安全分类。保留原始历史，不解密、删记录或重放已结束的输入。普通 400、截断、已输出及未知投递不走此重试。回滚用反向提交，不改账号和历史。
+- 修前分别复现备用缺失、成功索引缺失、首选错误及 400 终止。补测另发现旧启动选择和跨机二次分类丢失，两项先失败再通过。按上节命令增加 `tests/{capture-store,codex-progress,proxy-observation,account-transport,cluster-server,chat-stream,claude-cli,executor-proxy,chat-delivery}.test.js`，最终 436 项通过，无跳过。[代理回环](../../../tests/harness-providers.test.js)覆盖连续两次不同拒绝后第三账号成功，[截断回归](../../../tests/codex-relay.test.js)确认不重复发送。打包、真实 Codex CLI 本地回环均通过。未重放生产会话，未验证真实上游是否仍接受原始历史。

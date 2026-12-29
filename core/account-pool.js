@@ -218,21 +218,30 @@ function createAccountPool({ accounts, codex, claude = { read: () => null }, ren
     upstream:entry.mode === 'api-key' ? entry.auth.base_url || 'https://api.openai.com/v1' : 'https://chatgpt.com/backend-api/codex',
     headers: codexCredentials(entry.auth, entry.mode || mode),
   });
-  function codexRoute(mode, sessionId = '', excluded = [], forced = '', { subscriptionOnly = false } = {}) {
+  function codexRoute(mode, sessionId = '', excluded = [], forced = '', { subscriptionOnly = false, historyAccount, refusedAccounts } = {}) {
     const config = routing(), pin = sessionId && vault.preference('codex-pin:' + sessionId);
     const explicit = pin?.followGlobal ? '' : pin?.manual ? pin.accountId : forced;
     let candidates = codexEntries(mode, !subscriptionOnly).map(entry => routeFor(entry, mode)).filter(route => route.headers && !excluded.includes(route.id) && (explicit || config.mode === 'manual' || (vault.preference('codex-health:' + route.accountId)?.cooldownUntil || 0) <= now()));
+    if (refusedAccounts?.size) {
+      // A history refusal applies to the logical account, even after token rotation.
+      if (explicit || subscriptionOnly || config.mode !== 'failover') return null;
+      candidates = candidates.filter(row => !refusedAccounts.has(row.accountId));
+    }
     if (explicit) candidates = candidates.filter(route => route.accountId === explicit).map(route => ({ ...route, explicit: true }));
-    else if (!subscriptionOnly && config.mode !== 'round-robin' && isHarness(config.selected)) {
-      // A discovered provider is opt-in, not a reason to discard the user's
-      // explicitly ordered backups. Never expand a pin or an implicit pool.
+    else if (!subscriptionOnly && config.mode !== 'round-robin') {
+      // A configured provider on either side requires an explicit selection or backup order.
+      const selectedProvider = isHarness(config.selected);
       candidates = candidates.filter(row => row.accountId === config.selected ||
-        (config.mode === 'failover' && config.order.includes(row.accountId)));
+        (!selectedProvider && !row.harness) || (config.mode === 'failover' && config.order.includes(row.accountId)));
     } else candidates = candidates.filter(row => !row.harness);
     if (!candidates.length) return null;
     if (explicit) return candidates[0];
     const selected = candidates.find(route => route.accountId === config.selected);
     if (config.mode === 'manual') return selected || null;
+    if (historyAccount && !subscriptionOnly && config.mode === 'failover') {
+      const previous = candidates.find(route => route.accountId === historyAccount);
+      if (previous) return previous;
+    }
     const sticky = pin && candidates.find(route => route.accountId === pin.accountId);
     if (sticky) return sticky;
     if (config.mode === 'failover') return selected || candidates[0];

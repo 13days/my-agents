@@ -212,7 +212,7 @@ test('a connection reset fails over to another pooled account and records the fa
   assert.equal(fixed.status, 502); await fixed.text(); assert.equal(sent.length, 3, 'an explicit account is never replaced');
 });
 
-for (const code of [429, 503, 502]) {
+for (const code of [400, 429, 503, 502]) {
   test(`truncated ${code} ${code === 502 ? 'egress' : 'pool'} response settles once without replay`, async t => {
     const captures = [];
     let hits = 0, resolves = 0, egressCalls = 0;
@@ -220,7 +220,7 @@ for (const code of [429, 503, 502]) {
       hits++;
       req.resume();
       res.writeHead(code, { 'content-length': 100, connection: 'close' });
-      res.end('partial upstream error');
+      res.end(code === 400 ? '{"error":{"code":"invalid_encrypted_content"}}' : 'partial upstream error');
     });
     await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
     const url = 'http://127.0.0.1:' + upstream.address().port;
@@ -232,7 +232,7 @@ for (const code of [429, 503, 502]) {
     const proxy = createCodexProxy({ request: { http, https }, record: (...args) => captures.push(args), relay: {
       token: 'pool', resolve: async () => {
         resolves++;
-        return { id: 'one', accountId: 'one', headers: {}, upstream: code === 502 ? undefined : url };
+        return { id: 'one', accountId: 'one', mode:'failover', headers: {}, upstream: code === 502 ? undefined : url };
       },
       egress: () => ++egressCalls === 1 ? { id: 'remote', url, token: 'test' } : null,
     } });
@@ -240,13 +240,14 @@ for (const code of [429, 503, 502]) {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     t.after(() => { for (const s of [server, upstream]) { s.closeAllConnections(); s.close(); } });
     const response = await fetch(`http://127.0.0.1:${server.address().port}/backend-api/codex/responses`, {
-      method: 'POST', headers: { authorization: 'Bearer pool', 'session-id': 'thread' }, body: '{}', signal: AbortSignal.timeout(3000),
+      method: 'POST', headers: { authorization: 'Bearer pool', 'session-id': 'thread' },
+      body: JSON.stringify({input:[{type:'reasoning',encrypted_content:'fixture'}]}), signal: AbortSignal.timeout(3000),
     });
     assert.equal(response.status, 422);
     assert.match((await response.json()).error.message, /未自动重发/);
     assert.deepEqual([hits, resolves, egressCalls], [1, 1, code === 502 ? 1 : 0]);
     assert.deepEqual(captures.map(args => args[1]), code === 502 ? [502, 502] : [code]);
-    assert.equal(captures.at(-1)[4].toString(), 'partial upstream error');
+    assert.equal(captures.at(-1)[4].toString(), code === 400 ? '{"error":{"code":"invalid_encrypted_content"}}' : 'partial upstream error');
     assert.equal(captures.at(-1)[10].incomplete, true);
     assert.equal(proxy.sessions()[0].running, false);
   });

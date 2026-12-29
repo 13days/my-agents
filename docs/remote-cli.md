@@ -372,7 +372,7 @@ my-agents remote accounts claude-check --account-id ACCOUNT_ID
 
 接入成功后，在对话中选择该账号或将它设为首选。原有默认账号和轮换保持不变。`configSource` 标明配置来自 `claude`、`codex` 或 `deepseek`。`sourceLabels` 列出已接入来源，`localEnabled` 表示本机授权。执行机优先用本机登录，也可以直连同一集群里的其他来源。只接入一台时，该机需要保持在线。要撤销本机授权，把 `enabled` 改为 `false`，其他来源仍可用。
 
-Codex 使用「故障切换」且首选为配置代理时，只有已启用且在 `order` 中的备用账号参与接替。自动选模型时按每个账号重新取默认值；手选模型保留原 ID。明确的模型不可用拒绝可换账号，普通 HTTP 400、无效图片、上下文超限或投递结果未知不自动换账号。全局手动或会话固定不跨账号。若原线路不兼容历史，建议在当前会话切回上次成功的账号。
+Codex 选择「跟随全局」并使用「故障切换」时，已启用且在 `order` 中的配置代理也能接替普通账号。带加密推理记录的续聊优先使用本机记录中上次成功且仍可用的账号，不写入手动固定。若线路明确拒绝加密历史，或该请求遇到已识别的网关参数拒绝，收到完整 HTTP 400 且尚未输出时继续尝试其他合规线路。自动选模型时重新读取每个账号的默认值，手选模型保留原 ID。普通 400、无效图片、上下文超限、响应截断或投递结果未知不按此规则换账号。全局手动或会话固定不跨账号。没有可用的兼容线路时保留错误和原始历史。
 
 `sessions messages` 可在原用户消息上返回 `failureCode`：`model_unavailable`、`no_available_model`、`provider_rejected`、`invalid_encrypted_content`、`invalid_image`、`context_length_exceeded` 或 `request_too_large`。只作提示；缺失不表示成功。核实终态用原执行机的 `jobs result` 和对应 `--message-id`，不要靠重复提交判断。
 

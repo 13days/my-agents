@@ -233,7 +233,8 @@ function createHarnessProviders(options) {
           if (response.complete === false) return fail(res,422);
           if (inspect) {
             const rejection = require('../engines/codex/rejection');
-            const code = rejection.classify(Buffer.concat(parts,bytes));
+            // A remote source already reduced the upstream error to a safe category.
+            const code = rejection.classify(Buffer.concat(parts,bytes), {fromHarness:!target.local});
             if (code || status === 400) return rejection.reject(res,code || 'provider_rejected',status);
           }
           // The source maps ambiguous upstream failures to 422. A relay
