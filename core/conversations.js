@@ -88,9 +88,25 @@ function createConversations({ dir, publish = () => {} }) {
         messages.push(reply);
       }
       if (event === 'text' || outcome?.finalText) {
-        const text = outcome?.finalText ?? (reply.text + (data.text || ''));
+        let text = outcome?.finalText ?? (reply.text + (data.text || ''));
+        // Harnesses without a complete native transcript rely on these bounded
+        // snapshots. Save offsets only, never command bodies or output.
+        if ((row.engine==='deepseek' || row.engine==='antigravity') && !reply.truncated) {
+          const parts=reply.workMessages || [], last=parts.at(-1);
+          const before=reply.tools?.length || 0;
+          if (event==='text' && data.text && (!last || last.toolsBefore!==before || data.workMessageStart)) {
+            reply.workMessages=[...parts,{start:reply.text.length,toolsBefore:before}];
+          } else if (outcome?.finalText && last && text!==reply.text) {
+            // Keep completed steps when the engine confirms or corrects only the final text.
+            const start=last.toolsBefore<before ? reply.text.length : last.start;
+            if (start && !text.startsWith(reply.text.slice(0,start))) {
+              if (start===reply.text.length) reply.workMessages=[...parts,{start,toolsBefore:before}];
+              text=reply.text.slice(0,start)+text;
+            } else if (text.length < last.start) delete reply.workMessages;
+          }
+        }
         if (outcome?.finalText && !reply.toolsTruncated) delete reply.truncated;
-        if (text.length > 6000) reply.truncated = true;
+        if (text.length > 6000) { reply.truncated = true; delete reply.workMessages; }
         reply.text = text.length > 6000 ? text.slice(0,2000) + '…[中间省略]…' + text.slice(-3992) : text;
       } else {
         // Replicas only need status evidence, never arguments, outputs, or credentials.
@@ -98,7 +114,7 @@ function createConversations({ dir, publish = () => {} }) {
         if (typeof id !== 'string' || id.length > 160 || !/^[\w.-]{1,80}$/.test(data.name)) return;
         const tools = reply.tools || [];
         if (!tools.some(t => t.id === id)) {
-          if (tools.length >= 8) reply.toolsTruncated = reply.truncated = true;
+          if (tools.length >= 8) { reply.toolsTruncated = reply.truncated = true; delete reply.workMessages; }
           reply.tools = [...tools.slice(-7), { id, name:data.name, state:'unknown' }];
         }
       }
@@ -115,6 +131,12 @@ function createConversations({ dir, publish = () => {} }) {
         : event === 'tool_result' ? row.state || 'running'
         : event === 'end' && row.state === 'completed' ? 'completed'
         : ['error','stopped','end'].includes(event) ? 'interrupted' : 'running';
+      if (row.engine==='deepseek' || row.engine==='antigravity') {
+        const reply=messages.findLast(m=>m.role==='assistant' && m.id===key);
+        if (reply && state==='running') reply.workPending=true;
+        else if (reply) delete reply.workPending;
+        if (event==='end' || event==='stopped') for (const m of messages) delete m.workPending;
+      }
       put(id, { messages:messages.slice(-24), state });
     }
     if (['done','error','stopped'].includes(event)) flush();

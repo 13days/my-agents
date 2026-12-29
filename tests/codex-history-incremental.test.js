@@ -300,3 +300,19 @@ test('late usage records replace provisional snapshots without losing older turn
   fs.appendFileSync(file,event('token_count',{rate_limits:{primary:{used_percent:12}}})+'\n');
   assert.equal(sessions.stats().rateLimits.primary.used_percent,12);
 });
+
+test('an open Codex turn stays expanded through a tool receipt until task_complete',t=>{
+  const {file,id,sessions}=fixture(t);
+  const push=(kind,payload)=>fs.appendFileSync(file,record(kind,payload)+'\n');
+  push('event_msg',{type:'task_started',turn_id:'t'});
+  fs.appendFileSync(file,user('question')+'\n');
+  push('response_item',{type:'message',role:'assistant',phase:'commentary',content:[{type:'output_text',text:'checking'}]});
+  push('response_item',{type:'function_call',name:'shell',call_id:'first',arguments:'{}'});
+  push('response_item',{type:'function_call_output',call_id:'first',output:'ok'});
+  const page=()=>sessions.messages(id,{limit:1}).messages.at(-1);
+  assert.equal(page().workPending,true);
+  push('response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'final'}]});
+  assert.equal(page().workPending,true);
+  push('event_msg',{type:'task_complete',turn_id:'t'});
+  assert.equal(page().workPending,undefined);
+});

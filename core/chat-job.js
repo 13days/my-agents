@@ -81,7 +81,7 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
         const first = row.seq - ends.length + 1;
         for (let i = Math.max(0, after + 1 - first); i < ends.length && rows.length < 128; i++) {
           const data = {...row.data, text:row.data.text.slice(ends[i-1] || 0, ends[i])};
-          if (i) { delete data.codexPhase; delete data.claudeMessageStart; } // Only the first delta starts an assistant item.
+          if (i) { delete data.codexPhase; delete data.claudeMessageStart; delete data.workMessageStart; } // Only the first delta starts an assistant item.
           rows.push({event:row.event, seq:first+i, data});
         }
       }
@@ -177,7 +177,7 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
   const remember = (event, data, seq) => {
     sequence = Math.max(sequence, seq);
     const last = events[events.length - 1];
-    if (event === 'text' && !data.codexPhase && !data.claudeMessageStart && last?.event === 'text' && last.data.messageId === data.messageId &&
+    if (event === 'text' && !data.codexPhase && !data.claudeMessageStart && !data.workMessageStart && last?.event === 'text' && last.data.messageId === data.messageId &&
         last.seq + 1 === seq && (textEnds.get(last)?.length || 1) < 128) {
       const added = Buffer.byteLength(String(data.text || '')) + 8;
       const ends = textEnds.get(last) || [(last.data.text || '').length];

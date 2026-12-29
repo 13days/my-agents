@@ -96,7 +96,7 @@ function createDeepseekEngine({ dir, env = process.env, route } = {}) {
             rejectReady(Error(error)); emit('error', { messageId: id, error });
           } else {
             if (!sawText && final.text) emit('text', { messageId: id, text: final.text });
-            emit('done', { ...deliveryMetadata(final.text), messageId: id });
+            emit('done', { ...deliveryMetadata(final.text), messageId: id, ...(typeof final.text==='string' && final.text && {finalText:final.text}) });
           }
           queue.finish();
         });

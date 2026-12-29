@@ -370,6 +370,8 @@ Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮�
 
 Claude Code 回复及完成事件可带 `claudeUsage`。按主会话响应去重，同一轮的多次请求分别估价再合计。`model` 是实际返回的模型，混用时为 `multiple`。`input` 已含缓存命中 `cached` 和缓存写入 `cacheWrite`，总量为 `input + output`。计数缺失时可能只有模型，任一请求缺少可用单价时省略 `estimateUsd`。运行中的记录可能还在变化，估算金额不代表账单。
 
+网页对话中，Claude Code、Codex、DeepSeek Harness 和 Antigravity 在运行时展示已收到的进度和工具，确认整轮结束后收起过程。Codex 沿用 `codexMessages` 和消息阶段，Antigravity 文本事件在新步骤起点可带 `workMessageStart: true`。DeepSeek Harness 与 Antigravity 历史回复的 `workMessages` 可包含 `start` 和 `toolsBefore`，含义与下文 Claude Code 相同。缺少可靠边界或历史经过截断时保留可读原文。可选的 `workPending` 只用于在未得到结束记录时保持展开，不能据此启停任务或判断投递结果。
+
 Claude Code 的 `text` 事件可在一个新文本块开始时带 `claudeMessageStart: true`。原生历史中，助手回复的可选 `claudeMessages` 记录每个块的起始位置 `start`（原文中的 UTF-16 偏移）和之前的工具数 `toolsBefore`。网页按顺序展示进度说明与工具组，结束后收起过程、保留最后的正文。消息 `text` 沿用原始全文，检索和分叉无需更改。没有明确边界的旧记录不按段落猜测。
 
 读取 Claude Code 原生记录时，最后一条消息可带 `claudeActivity`。其中 `startedAt` 是本轮用户输入时间，`at` 是阶段记录时间，`phase` 可为 `thinking`（模型请求）、`tools`（工具调用）、`waiting`（已收到工具结果，等待后续）和 `finished`（本轮结束）。仅供显示，不能据此停止任务、重投消息或判断执行机归属。旧记录和旧节点可不提供此字段。

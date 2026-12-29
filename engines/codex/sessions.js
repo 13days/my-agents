@@ -232,6 +232,14 @@ function createCodexSessions({ home } = {}) {
     if (!state) { messageCache.delete(fp); return null; }
     messageCache.delete(fp); messageCache.set(fp, state);
     while (messageCache.size > 2) messageCache.delete(messageCache.keys().next().value);
+    // A receipt or a prose item is not a turn-end event. Mark only the
+    // currently open tail on the returned copy, never on cached history.
+    function annotate(rows,end) {
+      const page=annotateMessageTimings(structuredClone(rows));
+      const tail=page.at(-1);
+      if (end===state.out.length && state.explicitTurn && state.hasPrompt && tail?.role==='assistant') tail.workPending=true;
+      return page;
+    }
     // Callers retain launch-time replay snapshots. Later appends must not
     // mutate those snapshots through shared cached message/tool objects.
     // Slice before structuredClone so paged reads never clone the full rollout.
@@ -241,10 +249,10 @@ function createCodexSessions({ home } = {}) {
       const limit = options.limit ?? 80;
       const start = Math.max(0, end - limit);
       const contextStart = Math.max(0, start - 1);
-      const cloned = annotateMessageTimings(structuredClone(state.out.slice(contextStart, end))).slice(start - contextStart);
+      const cloned = annotate(state.out.slice(contextStart,end),end).slice(start-contextStart);
       return { id, engine: 'codex', project: state.project, ...(state.transcriptModel && { transcriptModel: state.transcriptModel }), messages: cloned, truncated: start > 0, historyBefore: start, messageCount: total };
     }
-    return { id, engine: 'codex', project: state.project, ...(state.transcriptModel && { transcriptModel: state.transcriptModel }), messages: annotateMessageTimings(structuredClone(state.out)) };
+    return { id, engine: 'codex', project: state.project, ...(state.transcriptModel && { transcriptModel: state.transcriptModel }), messages: annotate(state.out,state.out.length) };
   }
 
   // On-demand, independent from the message cache. Even the first read of

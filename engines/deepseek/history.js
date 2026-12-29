@@ -43,11 +43,14 @@ function createHarnessHistory(dir, home = process.env.DSH_HOME || path.join(os.h
         chunks.push(buffer);
       }
       const messages = [];
+      let lastModelTurn, activeTurn;
       let cwd = '';
       const candidates = new Map();
       for (const line of Buffer.concat(chunks).toString('utf8').split('\n')) {
         if (!line) continue;
         const row = JSON.parse(line);
+        if (row.type==='turn/start') activeTurn=row.data?.turn;
+        if (row.type==='turn/end' && activeTurn===row.data?.turn) activeTurn=undefined;
         if (row.type === 'session') { cwd = row.cwd || ''; continue; }
         const msg = row.type === 'assistant/message' ? row.data?.message : row.type === 'user/message' && row.data?.source?.kind === 'user' ? row.data : null;
         if (options.repliesOnly) {
@@ -68,8 +71,19 @@ function createHarnessHistory(dir, home = process.env.DSH_HOME || path.join(os.h
         if (!text) continue;
         const output = { role: msg.role, text, timestamp: row.time };
         if (options.repliesOnly) candidates.set(row.data.turn, output);
-        else messages.push(output);
+        else {
+          const turn=msg.role==='assistant' && msg.source?.kind==='model' ? row.data.turn : null;
+          const previous=messages.at(-1);
+          if (turn!=null && turn===lastModelTurn && previous?.role==='assistant') {
+            const parts=previous.workMessages ||= [{start:0,toolsBefore:0}];
+            parts.push({start:previous.text.length+2,toolsBefore:0});
+            previous.text+='\n\n'+text;
+            previous.timestamp=row.time || previous.timestamp;
+          } else messages.push(output);
+          lastModelTurn=turn;
+        }
       }
+      if (!options.repliesOnly && activeTurn!=null && activeTurn===lastModelTurn && messages.at(-1)?.role==='assistant') messages.at(-1).workPending=true;
       return { id, project: cwd, engine: 'deepseek', revision, messages: annotateMessageTimings(messages) };
     } catch (error) {
       if (error.code === 'ENOENT') locations.delete(id);

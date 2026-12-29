@@ -66,7 +66,13 @@ test('reads every native Harness frame and only displays user questions and mode
   const history = await read(id);
   assert.equal(history.project, '/project');
   assert.deepEqual(history.messages.map(m=>m.text), ['question','reply']);
-  assert.equal((await read(id, { since:history.revision })).unchanged, true);
+  assert.equal((await read(id, { since:history.revision })).unchanged,true);
+  const extra = ['update','final\n\nsecond paragraph'].map(text=>({type:'assistant/message',data:{turn:2,message:message('assistant','model',text)}}));
+  fs.appendFileSync(path.join(folder,'session.v4.jsonl.zstd'),require('node:zlib').zstdCompressSync(extra.map(row=>JSON.stringify(row)).join('\n')+'\n'));
+  const grouped=(await read(id)).messages.at(-1);
+  assert.equal(grouped.text,'update\n\nfinal\n\nsecond paragraph');
+  assert.deepEqual(grouped.workMessages,[{start:0,toolsBefore:0},{start:8,toolsBefore:0}]);
+  assert.equal((await read(id, {since:history.revision})).messages.length,3);
   assert.equal(await read('../invalid'), null);
 });
 

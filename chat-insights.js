@@ -77,53 +77,32 @@
   }
   // Live managed turns and read-only transcript followers share the same
   // presentation. No timer or execution control belongs to a history row.
-  function claudeWork(article, startedAt, tools, tr, awaitingTool=false) {
-    if (!article.classList.contains('claude-working')) {
-      article.classList.add('claude-working');
+  function liveWork(article, startedAt, tr, awaitingTool=false) {
+    if (!article.classList.contains('turn-working')) {
+      article.classList.add('turn-working');
       article.querySelector('.chat-message-body')?.followClaude?.(true,awaitingTool);
     }
     if (Number.isFinite(startedAt)) {
-      let clock=article.querySelector('.claude-elapsed');
+      let clock=article.querySelector('.turn-elapsed');
       if (!clock) {
-        clock=el('div'); clock.className='claude-elapsed';
+        clock=el('span'); clock.className='turn-elapsed';
         clock.setAttribute('aria-live','off');
         article.prepend(clock);
       }
+      const heading=article.querySelector('.codex-work[data-live] > summary');
+      if (heading && clock.parentElement!==heading) heading.replaceChildren(clock);
       const sec=Math.max(0,Math.floor((Date.now()-startedAt)/1000));
       const h=Math.floor(sec/3600), m=Math.floor(sec/60)%60, s=sec%60;
       const duration=(hr,min,second)=>(h?h+hr:'')+(m || h?m+min:'')+s+second;
       const value=tr('已工作 '+duration(' 小时 ',' 分 ',' 秒'),'Working for '+duration('h ','m ','s'),'作業中 '+duration('時間 ','分 ','秒'));
       if (clock.textContent!==value) clock.textContent=value;
     }
-    const trace=article.querySelector('.chat-tool-trace');
-    if (!tools?.length || !trace?.count || trace.steps) return;
-    let line=trace.count.querySelector('.claude-tool-line');
-    if (!line) {
-      line=el('span'); line.className='claude-tool-line';
-      line.insertAdjacentHTML('afterbegin',icon('terminal'));
-      line.append(el('span'),el('span'));
-      trace.count.insertBefore(line,trace.count.lastChild);
-    }
-    // The history reader marks calls without a receipt as interrupted. Only
-    // describe them as active while the matching native turn is in tool use.
-    const current=tools.findLast(tool=>tool.state==='running' || (awaitingTool && tool.state==='interrupted'));
-    const latest=current || tools.at(-1), n=tools.length;
-    const bash=tools.every(tool=>tool.name==='Bash');
-    const count=bash
-      ? tr((current?'已启动 ':'已执行 ')+n+' 条命令',(current?'Started ':'Ran ')+n+(n===1?' command':' commands'),'コマンド '+n+' 件')
-      : tr('已调用 '+n+' 次工具',n+(n===1?' tool call':' tool calls'),'ツール呼び出し '+n+' 回');
-    // Never put a raw shell command, tool arguments or results in the summary.
-    const description=text(latest.input?.description).replace(/\s+/g,' ') || latest.name || 'Tool';
-    const caption=line.lastElementChild;
-    if (caption.previousElementSibling.textContent!==count) caption.previousElementSibling.textContent=count;
-    if (caption.textContent!==description) caption.textContent=caption.title=description;
   }
-  function endClaudeWork(article) {
-    if (!article?.classList.contains('claude-working')) return;
-    article.classList.remove('claude-working');
+  function endLiveWork(article) {
+    if (!article?.classList.contains('turn-working')) return;
+    article.classList.remove('turn-working');
     article.querySelector('.chat-message-body')?.followClaude?.(false);
-    article.querySelector('.claude-elapsed')?.remove();
-    article.querySelector('.claude-tool-line')?.remove();
+    article.querySelector('.turn-elapsed')?.remove();
   }
 
   function followClaude(box,view,observed,tr) {
@@ -148,7 +127,7 @@
     const start=Date.parse(signal?.startedAt || (prompt?.role==='user' ? prompt.timestamp : undefined));
     const keepOpen=row && row!==previous?.row && previous?.start===start && previous.article.querySelector('.chat-tool-trace[open]');
     if (previous && (!row || row!==previous.row || row.historyRecord!==last)) {
-      endClaudeWork(previous.article);
+      endLiveWork(previous.article);
       previous.article.removeAttribute('aria-busy');
       previous.activity.remove();
       if (previous.article!==previous.row) previous.article.remove();
@@ -180,10 +159,10 @@
     }
     const {article,label}=box.claudeFollower;
     const awaitingTool=signal?.phase==='tools' || (signal?.phase==='waiting' && last.tools?.some(t=>t.state==='interrupted'));
-    claudeWork(article,start,last.tools,tr,awaitingTool);
+    liveWork(article,start,tr,awaitingTool);
     if (keepOpen) {
-      const batches=new Set([...keepOpen.querySelectorAll('.claude-batch[open]')].map(g=>g.dataset.first));
-      for (const group of article.querySelectorAll('.claude-batch')) {
+      const batches=new Set([...keepOpen.querySelectorAll('.tool-batch[open]')].map(g=>g.dataset.first));
+      for (const group of article.querySelectorAll('.tool-batch')) {
         if (batches.has(group.dataset.first) || group.querySelector('.chat-tool[open]')) group.open=true;
       }
     }
@@ -203,18 +182,18 @@
   }
   // Deltas and Markdown paragraphs are not separate assistant messages.
   // Older streams still have tool boundaries even without a response marker.
-  function appendClaudeText(answer,{text,claudeMessageStart}) {
+  function appendStepText(answer,{text,claudeMessageStart,workMessageStart}) {
     if (!text) return;
-    const parts=answer.claudeMessages ||= [], before=answer.tools.length;
-    if (!parts.length || claudeMessageStart || parts.at(-1).toolsBefore!==before) {
+    const parts=answer.workMessages ||= [], before=answer.tools.length;
+    if (!parts.length || claudeMessageStart || workMessageStart || parts.at(-1).toolsBefore!==before) {
       const prefix=answer.text && text.startsWith('\n\n') ? 2 : 0;
       parts.push({start:answer.text.length+prefix,toolsBefore:before});
     }
     answer.text+=text;
   }
-  function claudeReply(message,live) {
-    const text=message.text || '', parts=message.claudeMessages;
-    if (!parts?.length) return {reply:text,steps:message.claudeSteps || []};
+  function stepReply(message,live) {
+    const text=message.text || '', parts=message.workMessages || message.claudeMessages;
+    if (!parts?.length) return {reply:text,steps:message.workSteps || []};
     const steps=parts.map(({start,toolsBefore},i)=>({
       toolsBefore,text:parts[i+1]?text.slice(start,parts[i+1].start).trimEnd():text.slice(start),
     }));
@@ -225,25 +204,24 @@
 
   // One disclosure per consecutive run of tools. Use only the origin host
   // for web requests, never the query, credentials, command or tool output.
-  function labelClaudeBatch(group,tr,awaitingTool) {
+  const isCommand=tool=>/^(Bash|shell|exec_command|local_shell_call|run_command|run_shell_command)$/i.test(tool?.name || '');
+  function labelToolBatch(group,tr,awaitingTool) {
     const tools=group.items.map(item=>item.tool);
     const active=tools.findLast(t=>t.state==='running' || (awaitingTool && t.state==='interrupted'));
     const failed=tools.filter(t=>t.state==='error').length;
     const latest=active || tools.at(-1);
     const category=t=>/^(WebFetch|WebSearch)$/i.test(t.name)?'web'
-      : t.name==='Bash'?'shell':t.name?.startsWith('mcp__')?'integration':'other';
+      : t.name?.startsWith('mcp__')?'integration':'other';
     const counts=new Map();
     for (const tool of tools) {
       const type=category(tool);
       counts.set(type,(counts.get(type)||0)+1);
     }
-    const main=category(latest), web=main==='web', shell=main==='shell';
+    const main=category(latest), web=main==='web';
     const label=Array.from(counts,([type,count])=>{
       const running=active && main===type;
       if (type==='web') return tr(running?'正在进行 '+count+' 次网页搜索':'已搜索网页 '+count+' 次',
         (running?'Searching the web':'Web searches')+' · '+count,'ウェブ検索 '+count+' 回');
-      if (type==='shell') return tr((running?'已启动 ':'已执行 ')+count+' 条命令',
-        (running?'Started ':'Ran ')+count+(count===1?' command':' commands'),'コマンド '+count+' 件');
       if (type==='integration') return tr('已调用 '+count+' 次集成','Integration calls · '+count,'連携ツール '+count+' 回');
       return tr('已调用 '+count+' 次工具','Tool calls · '+count,'ツール呼び出し '+count+' 回');
     }).join(' · ');
@@ -259,7 +237,7 @@
     const mark=failed ? tr(failed+' 次失败',failed+' failed',failed+' 件失敗')
       : active ? '' : tools.every(t=>t.state==='done') ? '✓' : tr('未收到结果','No result','結果未受信');
     const summary=group.firstElementChild;
-    const kind=web?'web':shell?'terminal':'plugins';
+    const kind=web?'web':'plugins';
     if (group.kind!==kind) {
       group.kind=kind;
       summary.innerHTML=web
@@ -272,11 +250,11 @@
     summary.lastChild.textContent=mark;
     group.dataset.state=failed?'error':active?'running':'done';
   }
-  function paintClaudeSteps(trace,steps,render,tr,live,awaitingTool=false) {
+  function paintStepLog(trace,steps,render,tr,live,awaitingTool=false) {
     if (!trace.steps) {
-      trace.classList.add('claude-work');
+      trace.classList.add('turn-work');
       trace.steps=[];
-      trace.log=el('div'); trace.log.className='claude-log';
+      trace.log=el('div'); trace.log.className='turn-log';
       trace.count.replaceWith(el('summary'));
       trace.append(trace.log);
     }
@@ -290,27 +268,41 @@
     const tools=[...trace.tools.values()], rows=[];
     let cursor=0;
     function addTools(end) {
-      if (end<=cursor) return;
-      const items=tools.slice(cursor,end);
-      cursor=end;
+      // A shell description is frequently the only visible explanation of a
+      // step. Give each call its own native disclosure and keep its identity.
+      end=Math.min(end,tools.length);
+      while (cursor<end) {
+        const item=tools[cursor];
+        if (isCommand(item.tool)) {
+          item.showCommandState?.(live && awaitingTool);
+          rows.push(item);
+          cursor++;
+        } else {
+          const from=cursor++;
+          while (cursor<end && !isCommand(tools[cursor].tool)) cursor++;
+          addBatch(tools.slice(from,cursor));
+        }
+      }
+    }
+    function addBatch(items) {
       if (!items.length) return;
       // Following a still-running transcript can split a group previously
       // rendered as one. A group belongs to its first tool only.
-      let group=items[0].closest('.claude-batch');
+      let group=items[0].closest('.tool-batch');
       if (group?.items[0]!==items[0]) {
-        group=el('details'); group.className='claude-batch';
+        group=el('details'); group.className='tool-batch';
         group.dataset.first=items[0].dataset.toolId;
         group.append(el('summary'));
       }
       group.items=items;
       for (const item of items) if (item.parentElement!==group) group.append(item);
-      labelClaudeBatch(group,tr,awaitingTool);
+      labelToolBatch(group,tr,awaitingTool);
       rows.push(group);
     }
     steps.forEach(({text,toolsBefore},i)=>{
       addTools(toolsBefore);
       const step=trace.steps[i] ||= el('div');
-      step.className='claude-step';
+      step.className='turn-step';
       if (step.source!==text) { step.source=text; step.innerHTML=render(text); }
       rows.push(step);
     });
@@ -360,10 +352,10 @@
     return {reply:pending ? '' : steps.pop().text+notice, steps};
   }
   function revealStep(article,snippet,at) {
-    const trace = article?.querySelector('.codex-work,.claude-work');
+    const trace = article?.querySelector('.codex-work,.turn-work');
     if (!trace || !snippet) return;
     const record = article.querySelector('.chat-message-body').timing;
-    const parts = record?.codexMessages || record?.claudeMessages;
+    const parts = record?.codexMessages || record?.workMessages || record?.claudeMessages;
     const step = parts && Number.isInteger(at)
       ? trace.steps[parts.findLastIndex(part=>part.start <= at)]
       : trace.steps.find(node=>node.source.replace(/\s+/g,' ').includes(snippet));
@@ -476,6 +468,13 @@
   }
   function setupCodexLog(trace,tr) {
     const log = trace.log = el('div');
+    if (trace.parentElement.hasAttribute('aria-busy')) {
+      trace.live=true;
+      const clock=trace.parentElement.querySelector('.turn-elapsed');
+      if (clock) trace.firstElementChild.replaceChildren(clock);
+      trace.setAttribute('data-live','');
+      trace.open=true;
+    }
     log.className = 'codex-log'; trace.append(log);
     trace.addEventListener('toggle',()=>{
       if (trace.open && trace.closest('.is-streaming') && !log.contains(document.activeElement)) log.scrollTop = log.scrollHeight;
@@ -627,6 +626,18 @@
         const opened = new Set(Array.from(previous?.querySelectorAll('details[open]') || [],row=>row.dataset.key));
         const pending = [], pendingStates = [];
         rows.forEach(({task,tool},i)=>{
+          // Never show the same active process both inline and in the footer.
+          // Once the turn settles, still-running processes regain their own card.
+          if (body.stepTrace && isCommand(tool)) {
+            const inline=article.hasAttribute('aria-busy') && states[i]==='running';
+            const ids=body.inlineBackground ||= new Set();
+            if (inline) {
+              ids.add(tool.id);
+              body.recordCommand(tool);
+              return;
+            }
+            if (ids.delete(tool.id)) body.recordCommand(tool);
+          }
           if (finishedCommands.has(states[i])) {
             // Only a structured launch association may update the original call.
             body.recordCommand(tool,commandReport(task,tool,tr),previous?.open && opened.has(task.key));
@@ -889,7 +900,7 @@
       if (box.isConnected) repaint();
     }, Math.min(due - now, 2147483647));
   }
-  const api = { replyTasks, tickTasks, claudeWork, endClaudeWork, followClaude, appendClaudeText, claudeReply, paintClaudeSteps, labelClaudeBatch, appendCodexText, codexReply, codexCommands, shellTitle, revealStep, setupCodexLog, groupCommands, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
+  const api = { isCommand, replyTasks, tickTasks, liveWork, endLiveWork, followClaude, appendStepText, stepReply, paintStepLog, labelToolBatch, appendCodexText, codexReply, codexCommands, shellTitle, revealStep, setupCodexLog, groupCommands, monitorState, refresh, contextUsage, annotate, planSteps, planTools, captures, inputUsage };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.ChatInsights = api;
 })();

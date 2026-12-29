@@ -202,3 +202,21 @@ test('payload failure remains attached to the right input across native reloads'
   assert.equal(result[1].failureCode,undefined);
   assert.equal(native[0].failureCode,undefined);
 });
+
+test('Harness checkpoints keep prose boundaries across tools and never expose raw inputs',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'work-checkpoint-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const store=createConversations({dir});store.put('saved-session',{engine:'antigravity'});
+ const send=(event,data)=>store.record('saved-session',event,{...data,messageId:'first'});
+ send('input',{id:'first',prompt:'go'});
+ send('text',{text:'checking'});
+ send('tool',{id:'one',name:'Read',input:{path:'private-path'}});
+ send('tool_result',{id:'one',output:'secret-output'});
+ send('text',{text:'answer'});send('text',{text:'\n\nnext'});
+ send('done',{finalText:'answer\n\nnext'});
+ const reply=store.get('saved-session').messages.at(-1);
+ assert.equal(reply.text,'checkinganswer\n\nnext');
+ assert.deepEqual(reply.workMessages,[{start:0,toolsBefore:0},{start:8,toolsBefore:1}]);
+ assert.doesNotMatch(JSON.stringify(reply),/private-path|secret-output/);
+ send('text',{text:'x'.repeat(9000)});
+ assert.equal(store.get('saved-session').messages.at(-1).workMessages,undefined);
+});

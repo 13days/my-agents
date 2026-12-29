@@ -11,6 +11,7 @@ async function launch(t) {
   t.after(() => browser.close());
   const page = await browser.newPage({locale:'zh-CN',hasTouch:true,isMobile:true,viewport:{width:375,height:812}});
   page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(20000);
   const html = require(root+'/http/panel-themes').loadPanelThemes(path.join(root,'themes')).render(read('index.html'));
   const engines = ['codex','claude','deepseek'].map(id => ({id,label:id,capabilities:{accounts:true,images:true,
     ...(id==='codex' && {steer:'restart'})}}));
@@ -130,18 +131,19 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
   assert.match(await row.innerText(),/3 字符/);
   await send('tool',{id:'a',name:'Read',input:{}});
   await send('tool',{id:'b',name:'Bash',input:{command:'private'}});
-  assert.match(await row.innerText(),/Bash.*2/);
+  assert.match(await row.getAttribute('title'),/Bash.*2/);
+  assert.match(await row.innerText(),/正在执行工具/);
   assert.doesNotMatch(await row.innerText(),/private/);
   await send('permission',{id:'permit',tool:'Bash',input:{}});
   assert.match(await row.innerText(),/等待授权/);
   await send('permission_resolved',{id:'permit',behavior:'allow'});
-  assert.match(await row.innerText(),/Bash/);
+  assert.match(await row.getAttribute('title'),/Bash/);
   await send('tool_result',{id:'b',output:'private'});
-  assert.match(await row.innerText(),/Read/);
+  assert.match(await row.getAttribute('title'),/Read/);
   await send('tool_result',{id:'a',isError:true});
   assert.match(await row.innerText(),/Read.*失败/);
   for(const [responseId,outputTokens] of [['a',12],['a',15],['b',3]]) await send('status',{kind:'output_usage',responseId,outputTokens});
-  assert.match(await row.innerText(),/18 tokens/);
+  assert.match(await row.getAttribute('title'),/18 tokens/);
   await send('warning',{kind:'upstream_retry',httpStatus:503,warning:'retry'});
   assert.match(await row.innerText(),/等待模型响应/);
   for (const [id,description] of [['c','检查部署'],['d','运行测试'],['e','核对日志']]) {
@@ -151,7 +153,8 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
   }
   const taskStatus=(id,state)=>send('status',{kind:'background_task',id:'task-'+id,state});
   await taskStatus('e','failed');
-  assert.equal(await page.locator('.chat-tool-trace + .chat-message-body ~ .chat-activity ~ .reply-commands').count(),1);
+  assert.equal(await page.locator('.reply-commands:visible').count(),0);
+  assert.match(await page.locator('[data-tool-id=c] > summary').innerText(),/检查部署.*后台执行中/s);
   await send('done',{finalText:'最终答复'});
   await row.waitFor({state:'detached'});
   assert.equal(await visibleAnswer(page),'最终答复');
@@ -233,7 +236,7 @@ test('Claude reopen never displays an intermediate reply and retains tasks on na
   await page.waitForFunction(()=>chatView.followRevision==='latest');
   // Following the native revision replaces the whole article after the first paint.
   assert.equal(await page.evaluate(()=>chatView.messages.at(-1).durationMs),70000);
-  assert.match(await visibleText(page,'.assistant .chat-message-meta'),/1分10秒/);
+  assert.match(await visibleText(page,'.assistant .turn-work > summary'),/工作了 1 分 10 秒/);
   const totals=await visibleText(page,'.assistant .ca-usage summary');
   assert.match(totals,/多个模型.*210 tokens/s);
   assert.doesNotMatch(totals,/API 估算/);
@@ -316,7 +319,7 @@ test('mobile: switching away while queued resumes both replies at the original c
   await page.waitForFunction(()=>chatView.run?.lastSeq===6);
   await page.waitForFunction(()=>document.querySelector('.assistant .codex-step')?.textContent.includes('before after'));
   assert.equal(await replies.first().locator('.chat-message-body').textContent(),'');
-  assert.match(await replies.first().locator('.chat-activity').textContent(),/Read/);
+  assert.match(await replies.first().locator('.chat-activity').getAttribute('title'),/Read/);
   assert.match(await replies.last().locator('.chat-activity').textContent(),/已排队/);
   await page.evaluate(()=>{
     pushData('tool_result',{id:'a',messageId:'first'},7);
@@ -386,7 +389,7 @@ test('mobile: Codex task details show elapsed time and final output, without exp
   await task('one','running');await task('two','completed',{durationMs:2000});
   assert.equal(await page.locator('.codex-command:visible').count(),1);
   assert.equal(await page.locator('.reply-commands:visible').count(),0);
-  await page.locator('.codex-work > summary').tap();
+  await page.locator('.codex-command').first().tap();
   const group=page.locator('.reply-commands'),summary=group.locator(':scope > summary');
   assert.equal(await group.count(),1);
   assert.match(await visibleText(page,'.reply-commands > summary'),/1 执行中/);
@@ -404,10 +407,10 @@ test('mobile: Codex task details show elapsed time and final output, without exp
   assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await send('tool',{id:'later',name:'exec',model:'demo-6.3-model',input:{}});
   const trace=page.locator('.chat-tool-trace > summary');
-  assert.equal(await page.locator('.codex-tool-count .chat-tool-model').evaluate(el=>el.getClientRects().length),1,'wrap the model label as a unit');
+  assert.match(await page.locator('.codex-tool-count .chat-tool-model').textContent(),/demo-6.3-model/);
   await page.evaluate(()=>applyFontScale(100));
   assert.ok(await trace.evaluate(el=>el.clientHeight>=44));
-  await summary.tap();
+  assert.equal(await group.evaluate(el=>el.open),true);
   assert.doesNotMatch(await summary.innerText(),/已完成/);
   assert.match(await page.locator('.chat-command-result > summary').innerText(),/已完成.*2s/);
   const first=group.locator('details').first();
@@ -416,7 +419,7 @@ test('mobile: Codex task details show elapsed time and final output, without exp
   assert.equal(await clock.getAttribute('data-start'),String(start));
   const elapsed=Number((await clock.innerText()).match(/^(\d+)s$/)?.[1]);
   assert.ok(elapsed>=6 && elapsed<=Math.floor((Date.now()-start)/1000),'show elapsed time from the recorded start');
-  await first.locator('summary').tap();
+  assert.equal(await first.evaluate(el=>el.open),true);
   await task('one','failed',{durationMs:8000,exitCode:2,detail:'<b>check failed</b>'});
   await group.waitFor({state:'detached'});
   const result=page.locator('.chat-command-result[data-state=error]');
@@ -486,12 +489,12 @@ test('a command with only a shell ID gains its safe name in place when the resul
   const {page,send,errors}=await openLiveTurn(t,'codex');
   const update=(state,name)=>send('status',{kind:'codex_task',task:{key:'cmd',id:'shell:42',kind:'background',state,name}});
   await update('running','');
-  await page.locator('.codex-work > summary').tap();
+  await page.locator('.codex-command').first().tap();
   const group=page.locator('.reply-commands');
-  await group.locator(':scope > summary').tap();
+  assert.equal(await group.evaluate(el=>el.open),true);
   const title=group.locator('details summary > span');
   assert.equal(await title.textContent(),'Shell #42');
-  await title.tap();
+  assert.equal(await group.locator('details').evaluate(el=>el.open),true);
   await update('completed','D=/private/folder; export MY_KEY="fake;secret"; /usr/bin/gh run watch 987 --token hidden');
   await group.waitFor({state:'detached'});
   const result=page.locator('.codex-log > .chat-command-result');
@@ -513,7 +516,7 @@ test('live agent and background states stay independent in either source and lan
   await update('background','running');
   await send('tool',{id:'a',name:'exec',input:{}});
   await update('agent','running');
-  await page.locator('.codex-work > summary').tap();
+  await page.locator('.codex-command').first().tap();
   const agent=page.locator('.reply-tasks'), cmd=page.locator('.reply-commands');
   assert.match(await visibleText(page,'.reply-tasks > summary'),/子 Agent 1/);
   assert.match(await agent.innerText(),/检查文档/);
@@ -558,7 +561,9 @@ test('mobile: only the confirmed output turn animates across queue, insertion an
     ['input',{id:'next',prompt:'more',mode:'insert'},6]],'claude');
   const replies=page.locator('.assistant'), dots=page.locator('.chat-activity-dots:visible');
   assert.equal(await dots.count(),1);
-  assert.match(await replies.first().innerText(),/已执行 1 条命令[\s\S]*Bash[\s\S]*思考中/);
+  await replies.first().locator('.turn-log .chat-tool').waitFor();
+  assert.match(await replies.first().innerText(),/Bash.*思考中/s);
+  assert.equal(await replies.first().locator('.chat-tool').getAttribute('data-state'),'done');
   assert.match(await replies.nth(1).innerText(),/已排队/);
   await page.evaluate(()=>pushData('turn',{id:'next',inserted:true},7));
   await page.waitForFunction(()=>chatView.run?.lastSeq===7);
@@ -622,8 +627,9 @@ test('Codex work: only active commands get a row, then one disclosure precedes t
   assert.equal(await rows.count(),2);
   assert.match(await rows.first().innerText(),/git diff/);
   assert.match(await rows.last().innerText(),/node --test/);
-  assert.doesNotMatch(await reply.innerText(),/检查第一项|检查依据|hidden|secret|private|zsh|bash/);
-  assert.equal(await reply.locator('.chat-activity:visible').count(),0);
+  assert.match(await reply.innerText(),/检查第一项/);
+  assert.doesNotMatch(await reply.innerText(),/检查依据|hidden|secret|private|zsh|bash/);
+  assert.equal(await reply.locator('.chat-activity:visible').count(),1);
   await page.setViewportSize({width:320,height:812});
   await page.evaluate(()=>applyFontScale(150));
   assert.ok(await rows.last().locator('span').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
@@ -641,7 +647,7 @@ test('Codex work: only active commands get a row, then one disclosure precedes t
   await send('text',{text:'\n\n检查第二项',codexPhase:'commentary'});
   await send('tool',{id:'c',name:'exec_command',input:{cmd:'npm run build'}});
   await send('tool_result',{id:'c',output:'ok'});
-  await heading.tap();
+  assert.equal(await work.evaluate(e=>e.open),true);
   await work.locator('.codex-step').nth(1).waitFor();
   await send('text',{text:'\n\n**结论**',codexPhase:'final_answer'});
   await send('text',{text:'\n\n| A | B |\n| --- | --- |\n| 1 | 2 |'});
@@ -792,7 +798,7 @@ test('Codex interaction: a background command opens the matching process and lon
   const work=page.locator('.codex-work'), log=work.locator('.codex-log');
   // Enqueuing SSE frames does not mean the reader has consumed the full history.
   await page.waitForFunction(()=>document.querySelectorAll('.codex-log .chat-tool[data-state=done]').length===28,undefined,{timeout:15000});
-  await work.locator(':scope > summary').tap();
+  assert.equal(await work.evaluate(e=>e.open),true);
   assert.equal(await log.count(),1);
   await page.waitForFunction(()=>document.querySelector('.codex-log').scrollTop>0);
   await send('text',{codexPhase:'commentary',text:'progress\n\nmore progress'});
@@ -1236,7 +1242,8 @@ test('Codex completion time moves below the answer once, with usage and controls
   await reply.locator('.codex-command').waitFor();
   assert.equal(await reply.locator('.chat-message-meta time').count(),0);
   assert.equal(await footer.isVisible(),false);
-  assert.equal(await reply.locator(':scope > .chat-message-label').isVisible(),true);
+  assert.equal(await reply.locator(':scope > .chat-message-label').isVisible(),false);
+  assert.equal(await reply.locator('.turn-elapsed').isVisible(),true);
   await send('tool_result',{id:'cmd',output:'ok'});
   await send('text',{text:'最终答复',codexPhase:'final_answer'});
   await send('done',{timestamp,durationMs:86000,codexUsage:{model:'demo-model',input:1000,cached:600,output:100}});
@@ -1327,19 +1334,18 @@ test('Claude: a live tool-only transcript keeps the elapsed clock and latest com
   },{user,last});
   const reply=page.locator('.chat-transcript > article.assistant').last();
   await reply.scrollIntoViewIfNeeded();
-  const line=reply.locator('.claude-tool-line'),clock=reply.locator('.claude-elapsed');
+  const line=reply.locator('[data-tool-id=b37] > summary'),clock=reply.locator('.turn-elapsed');
   assert.doesNotMatch(await reply.innerText(),/未收到文字回复|耗时|private/);
   await line.waitFor();
-  assert.match(await line.innerText(),/38 条命令.*检查任务 38/s);
+  assert.match(await line.innerText(),/检查任务 38/s);
   assert.match(await clock.innerText(),/已工作 1 分 \d+ 秒/);
   assert.match(await reply.locator('.chat-activity').innerText(),/思考中/);
   assert.equal(await reply.locator('.chat-activity-dots:visible').count(),1);
   assert.equal(await page.locator('#chat-stop').isVisible(),false);
   const before=await clock.innerText();
-  await page.waitForFunction(text=>document.querySelector('.claude-elapsed')?.innerText!==text,before);
+  await page.waitForFunction(text=>document.querySelector('.turn-elapsed')?.innerText!==text,before);
   await page.evaluate(()=>{applyActivity([{id:'mac',running:[],requests:[],executors:[]}]);updateChatStopControl(chatView);});
   assert.equal(await clock.isVisible(),true,'a gap between requests does not settle a fresh transcript');
-  await line.tap();
   assert.equal(await reply.locator('.chat-tool:visible').count(),38);
   await reply.locator('.chat-tool > summary').first().click();
   await page.evaluate(()=>{
@@ -1355,9 +1361,12 @@ test('Claude: a live tool-only transcript keeps the elapsed clock and latest com
   assert.equal(await reply.locator('.chat-tool-trace[open]').count(),1);
   assert.equal(await reply.locator('.chat-tool[open][data-tool-id=b0]').count(),1);
   await line.scrollIntoViewIfNeeded();
-  assert.match(await visibleText(page,'.assistant .claude-tool-line'),/已启动 39 条命令.*新命令/s);
+  assert.equal(await reply.locator('.chat-tool:visible').count(),39);
+  assert.match(await visibleText(page,'[data-tool-id=next] > summary'),/新命令/);
+  assert.equal(await reply.locator('[data-tool-id=next]').getAttribute('data-state'),'running');
   assert.match(await reply.locator('.chat-activity').textContent(),/正在执行工具/);
-  await reply.locator('.chat-tool-trace > summary').press('Enter');
+  await line.press('Enter');
+  assert.equal(await reply.locator('[data-tool-id=b37]').evaluate(el=>el.open),true);
   for (const theme of ['orca','paper','light']) {
     await page.setViewportSize({width:320,height:780});
     await page.evaluate(theme=>{applyTheme(theme);applyFontScale(150);},theme);
@@ -1367,13 +1376,13 @@ test('Claude: a live tool-only transcript keeps the elapsed clock and latest com
   await page.emulateMedia({reducedMotion:'reduce'});
   assert.equal(await reply.locator('.chat-activity-dots').evaluate(e=>getComputedStyle(e,'::before').animationName),'none');
   await page.evaluate(user=>showClaude([user],true),user);
-  assert.equal(await page.locator('.claude-elapsed:visible').count(),1);
+  assert.equal(await page.locator('.turn-elapsed:visible').count(),1);
   await page.evaluate(({user,last})=>showClaude([user,{...last,text:'已完成',claudeActivity:{phase:'finished'}}],true),{user,last});
-  assert.equal(await page.locator('.claude-elapsed').count(),0);
+  assert.equal(await page.locator('.turn-elapsed').count(),0);
   assert.equal(await page.locator('.chat-activity:visible').count(),0);
   assert.match(await reply.innerText(),/已完成/);
   await page.evaluate(({user,last})=>showClaude([user,{...last,claudeActivity:{phase:'tools',at:'2025-01-01T00:00:00Z'}}],false),{user,last});
-  assert.equal(await page.locator('.claude-elapsed').count(),0);
+  assert.equal(await page.locator('.turn-elapsed').count(),0);
   assert.deepEqual(errors,[]);
 });
 
@@ -1381,10 +1390,11 @@ test('Claude: managed tool progress shows the latest safe description, then rest
   const {page,errors,send}=await openLiveTurn(t,'claude');
   await send('tool',{id:'one',name:'Bash',input:{command:'secret args',description:'检查分支'}});
   await send('tool',{id:'two',name:'Bash',input:{command:'private args',description:'运行测试'}});
-  const reply=page.locator('.assistant'), line=reply.locator('.claude-tool-line');
-  assert.equal(await reply.locator('.claude-elapsed').count(),1);
-  assert.match(await line.innerText(),/2 条命令.*运行测试/s);
-  assert.match(await reply.locator('.chat-activity').innerText(),/2 个并行/);
+  const reply=page.locator('.assistant'), line=reply.locator('.turn-log');
+  assert.equal(await reply.locator('.turn-elapsed').count(),1);
+  await line.locator('.chat-tool').nth(1).waitFor();
+  assert.match(await line.innerText(),/检查分支.*运行测试/s);
+  assert.match(await reply.locator('.chat-activity').getAttribute('title'),/2 个并行/);
   await send('tool_result',{id:'two',output:'secret result'});
   assert.match(await line.innerText(),/检查分支/);
   await send('tool_result',{id:'one',output:'ok'});
@@ -1394,8 +1404,9 @@ test('Claude: managed tool progress shows the latest safe description, then rest
   assert.match(await reply.locator('.chat-activity').innerText(),/等待授权/);
   await send('permission_resolved',{id:'allow'});
   await send('done',{durationMs:82000,finalText:'最后的回答'});
-  assert.equal(await reply.locator('.claude-elapsed,.claude-tool-line,.chat-activity').count(),0);
-  assert.match(await reply.innerText(),/工具调用（2）/);
+  assert.equal(await reply.locator('.turn-elapsed,.chat-activity').count(),0);
+  assert.match(await reply.innerText(),/工作了 1 分 22 秒/);
+  assert.equal(await reply.locator('.chat-tool').count(),2);
   assert.equal(await reply.locator('.chat-message-body').innerText(),'最后的回答');
   assert.deepEqual(errors,[]);
 });
@@ -1460,19 +1471,19 @@ test('Codex payload notice survives a history repaint without becoming assistant
 
 test('Claude: progress prose and grouped tools stay in order live and fold above the multi-paragraph answer', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
   const {page,errors,send}=await openLiveTurn(t,'claude');
-  const row=page.locator('article.assistant'), work=row.locator('.claude-work'),body=row.locator('.chat-message-body');
+  const row=page.locator('article.assistant'), work=row.locator('.turn-work'),body=row.locator('.chat-message-body');
   await send('text',{text:'先核对 **版本**。'});
   await send('tool',{name:'WebSearch',id:'search',input:{query:'private query'}});
   await send('tool_result',{id:'search',output:'private result'});
   await send('text',{text:'继续查阅资料。'});
   await send('tool',{name:'WebFetch',id:'read',input:{url:'https://example.org/docs?private=1'}});
-  await work.locator('.claude-step').nth(1).waitFor();
-  assert.deepEqual(await work.locator('.claude-step,.claude-batch').evaluateAll(nodes=>nodes.map(n=>n.className)),
-    ['claude-step','claude-batch','claude-step','claude-batch']);
+  await work.locator('.turn-step').nth(1).waitFor();
+  assert.deepEqual(await work.locator('.turn-step,.tool-batch').evaluateAll(nodes=>nodes.map(n=>n.className)),
+    ['turn-step','tool-batch','turn-step','tool-batch']);
   const live=await visibleText(page,'article.assistant');
   assert.match(live,/已工作.*先核对.*版本.*已搜索网页.*继续查阅资料.*正在.*example.org/s);
   assert.doesNotMatch(live,/private|执行过程/);
-  await work.locator('.claude-batch > summary').first().tap();
+  await work.locator('.tool-batch > summary').first().tap();
   await work.locator('[data-tool-id=search] summary').tap();
   await work.locator('[data-tool-id=search] .chat-tool-output').waitFor();
   assert.match(await work.innerText(),/private result/);
@@ -1513,9 +1524,9 @@ test('Claude: history follows activity inline, folds only when settled and searc
     };
     loadSteps('tools');
   });
-  const row=page.locator('article.assistant'),work=row.locator('.claude-work');
-  await row.locator('.claude-elapsed').waitFor();
-  assert.match(await visibleText(page,'article.assistant'),/先检查上下文.*已搜索网页 2 次.*再验证.*已启动 1 条命令.*检查用例/s);
+  const row=page.locator('article.assistant'),work=row.locator('.turn-work');
+  await row.locator('.turn-elapsed').waitFor();
+  assert.match(await visibleText(page,'article.assistant'),/先检查上下文.*已搜索网页 2 次.*再验证.*检查用例.*正在执行工具/s);
   await page.evaluate(()=>loadSteps('finished'));
   await row.locator('.chat-message-body h2').waitFor();
   assert.equal(await work.evaluate(n=>n.open),false);
@@ -1601,5 +1612,89 @@ test('live Markdown reuses stable paragraphs and matches full rendering across e
   assert.ok(result.reused);
   assert.equal(result.fence,'const v=1;\n\nmore');
   assert.ok(result.final);
+  assert.deepEqual(errors,[]);
+});
+
+for (const engine of ['claude','codex','deepseek','antigravity']) {
+  test(engine+' keeps the live work log visible until the entire answer settles', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+    const {page,send,errors}=await openLiveTurn(t,engine);
+    const row=page.locator('article.assistant'), body=row.locator('.chat-message-body');
+    const work=row.locator('.chat-tool-trace');
+    await send('text',{text:'第一步，检查配置。',...(engine==='codex'&&{codexPhase:'commentary'})});
+    await send('tool',{id:'first-tool',name:'Read',input:{description:'读取配置',path:'private-file'}});
+    await send('tool_result',{id:'first-tool',output:'private-output'});
+    await send('text',{text:'\n\n第二步，对照结果。',...(engine==='codex'&&{codexPhase:'commentary'})});
+    await send('tool',{id:'second-tool',name:'WebSearch',input:{query:'private-query'}});
+    await page.waitForFunction(()=>document.querySelectorAll('.chat-tool').length===2);
+    await page.waitForFunction(()=>document.querySelector('.chat-tool-trace[open]')?.innerText.includes('第二步'));
+    assert.equal(await work.evaluate(w=>w.open),true);
+    assert.match(await row.innerText(),/已工作.*第一步.*Read|已工作.*第一步.*读取配置/s);
+    assert.doesNotMatch(await row.innerText(),/private-/);
+    await send('permission',{id:'permit',tool:'WebSearch',input:{}});
+    assert.match(await row.innerText(),/等待授权/);
+    await send('permission_resolved',{id:'permit',behavior:'allow'});
+    await send('tool_result',{id:'second-tool',output:'private-output'});
+    await send('text',{text:'\n\n最终答复。',...(engine==='codex'&&{codexPhase:'final_answer'})});
+    await send('text',{text:'\n\n保留第二段。'});
+    await body.locator('p').nth(1).waitFor();
+    assert.match(await row.innerText(),/第一步.*第二步.*最终答复.*保留第二段/s);
+    assert.equal(await work.evaluate(w=>w.open),true);
+    await send('done',{durationMs:104000});
+    await row.locator('.chat-activity').waitFor({state:'detached'});
+    assert.equal(await work.evaluate(w=>w.open),false);
+    assert.doesNotMatch(await row.innerText(),/第一步|第二步|private-/);
+    assert.match(await row.innerText(),/工作了 1 分 44 秒.*最终答复.*保留第二段/s);
+    await work.locator(':scope > summary').press('Enter');
+    assert.match(await row.innerText(),/第一步.*第二步.*最终答复/s);
+    assert.deepEqual(errors,[]);
+  });
+}
+
+test('Claude lists every distinct command without prose or a duplicate background row', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,send,errors}=await openLiveTurn(t,'claude');
+  const row=page.locator('article.assistant');
+  for(const id of ['A','B','C','D']) {
+    await send('tool',{id,name:'Bash',input:{},partial:true});
+    await send('tool',{id,name:'Bash',input:{command:'secret command '+id,description:'检查项目 '+id}});
+    if (id==='C') await send('status',{kind:'background_task',id:'worker',toolId:id,state:'running'});
+  }
+  await send('status',{kind:'output_usage',responseId:'m1',outputTokens:2125});
+  await page.waitForFunction(()=>document.querySelectorAll('.chat-tool').length===4);
+  await row.locator('.turn-log .chat-tool').nth(3).waitFor();
+  const visible=await visibleText(page,'article.assistant');
+  assert.match(visible,/检查项目 A.*检查项目 B.*检查项目 C.*检查项目 D/s);
+  assert.doesNotMatch(visible,/已启动 4|4 个并行|2125 tokens|后台命令|secret/);
+  assert.equal(await row.locator('.chat-activity-dots:visible').count(),1);
+  await send('tool_result',{id:'A',output:'secret result'});
+  assert.match(await row.innerText(),/检查项目 A.*检查项目 D/s);
+  await send('status',{kind:'background_task',id:'worker',toolId:'C',state:'completed'});
+  for(const id of ['B','C','D'])await send('tool_result',{id,output:'ok'});
+  await send('text',{text:'全部完成'});
+  await send('done',{durationMs:60000});
+  await row.locator('.chat-activity').waitFor({state:'detached'});
+  assert.match(await row.innerText(),/工作了 1 分 0 秒.*全部完成/s);
+  assert.doesNotMatch(await row.innerText(),/后台命令|检查项目/);
+  assert.deepEqual(errors,[]);
+});
+
+test('A history refresh keeps unfinished work readable until the whole turn ends', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  await page.evaluate(()=>{
+    stopRoutePoll();
+    const box=document.querySelector('#chat-messages').firstElementChild;
+    for (const engine of ['codex','claude','deepseek','antigravity']) {
+      for (const pending of [true,false]) {
+        const text='earlier\n\nanswer';
+        const parts=[{start:0,toolsBefore:0,phase:'commentary'},{start:9,toolsBefore:1,phase:'final_answer'}];
+        const msg={role:'assistant',text,tools:[{id:'one',name:'Read',state:'done'}],durationMs:1800,
+          ...(engine==='codex'?{codexMessages:parts}:{workMessages:parts}),
+          ...(engine==='claude'?{claudeActivity:{phase:pending?'thinking':'finished'}}:{workPending:pending})};
+        appendChatMessage(box,'assistant',text,msg,engine,true);
+      }
+    }
+  });
+  const opened=await page.locator('.chat-tool-trace').evaluateAll(rows=>rows.map(r=>r.open));
+  assert.deepEqual(opened,[true,false,true,false,true,false,true,false]);
+  assert.equal(await page.locator('article.assistant[aria-busy=true]').count(),0,'pending history alone cannot claim a live connection');
   assert.deepEqual(errors,[]);
 });

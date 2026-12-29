@@ -86,6 +86,7 @@ function createAntigravityEngine({ dir, env = process.env } = {}) {
         if (conversationId) args.push('--conversation-id', conversationId);
         if (model) args.push('--model', model);
 
+        let lastTextStep;
         let finalResult = null, failure = '', stderr = '', sawText = false, readyResolved = false;
         const proc = child = host.spawn(cli.path, args, { cwd, env: childEnv });
         emit('turn', { id, messageId: id });
@@ -124,7 +125,9 @@ function createAntigravityEngine({ dir, env = process.env } = {}) {
               emit('reasoning', { messageId: id, id: `r-${ev.step_index || 0}`, text: ev.text });
             } else if (ev.text) {
               sawText = true;
-              emit('text', { messageId: id, text: ev.text });
+              const boundary = ev.step_index != null && lastTextStep != null && ev.step_index !== lastTextStep;
+              lastTextStep = ev.step_index;
+              emit('text', { messageId: id, text: ev.text, ...(boundary && {workMessageStart:true}) });
             }
             return;
           }

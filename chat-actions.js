@@ -155,7 +155,7 @@ const ChatActions = (() => {
     article.actionMessage = message;
     const actions = el('span', '', 'ca-actions'), copy = names(rt);
     const native = message.role === 'assistant' && ['claude','codex'].includes(engine);
-    const footer = native && article.querySelector('.ca-reply-actions');
+    const footer = message.role === 'assistant' && article.querySelector('.ca-reply-actions');
     const keys = native ? ['quote','fork','ask'] : ['quote'];
     if (footer) keys.unshift('copy');
     for (const key of keys) {

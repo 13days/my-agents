@@ -39,3 +39,7 @@ node --test --test-concurrency=1 tests/chat*.test.js tests/{reply-tasks,codex,co
 长列表附加用例还复现了点击命令后只露出标题、命令内容仍在滚动区外的问题。等待复制和放大按钮布局完成后，在过程区内对齐选中项。用户已转移焦点或收起条目时跳过定位。运行中停在底部时，工具与说明都会跟随更新，向上阅读时保持原位置。
 
 使用 Playwright 和 Chromium 串行运行 `node --test --test-concurrency=1 tests/chat*.test.js tests/{reply-tasks,panel-theme,panel-language,split-workspace,frontend-engines}.test.js`，223 项通过。补充手机触控、带目录参数、实时跟随和长列表定位后，再运行 `node --test --test-concurrency=1 tests/{chat-progress,chat-actions,chat-insights,chat-window}.test.js`，46 项通过，两次均无跳过。`npm run test:package` 和 `git diff --check` 通过。服务尚待前一版本完成空闲切换。
+
+### 2026-12-29 · 运行中展开
+
+另见[各引擎运行中的进度展示](2026-12-29-live-turn-display.md)。原有回归覆盖了有过程文字的消息分段和完成后的收起，本次补充无正文的并行命令、工具结束后仍在输出、等待授权及重连期间的展示。
