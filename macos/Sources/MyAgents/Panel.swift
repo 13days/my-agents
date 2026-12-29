@@ -136,3 +136,34 @@ final class Panel {
         throw PanelError(message: "事件连接中断")
     }
 }
+
+// Decode transcripts, tool inputs and images away from Workspace's main actor.
+// A request can include many tool calls even if the UI only shows one summary.
+struct ChatPage {
+    let start: Int
+    let messages: [ChatMessage]
+    let model: String
+    let effort: String
+    let revision: String
+}
+
+extension Panel {
+    func chatPage(session: String, query: [String:String]) async throws -> ChatPage? {
+        let page = try await json("sessions/\(session)/messages", query)
+        try Task.checkCancellation()
+        if page.flag("unchanged"), query["since"] != nil { return nil }
+        let provisional = page.flag("checkpoint") || page.flag("liveReplay")
+        guard page.string("id") == session, let start = page.fields["historyBefore"] as? Int,
+              start >= 0, !provisional || query["before"] == nil else {
+            throw PanelError(message:"原生会话记录尚未同步")
+        }
+        let messages = try page.list("messages").enumerated().map { i, row in
+            try Task.checkCancellation()
+            var item = ChatMessage(row, index:start+i)
+            if provisional { item.assistantIndex = nil }
+            return item
+        }
+        return ChatPage(start:start, messages:messages, model:page.string("modelChoice"),
+                        effort:page.string("effort"), revision:provisional ? "" : page.string("revision"))
+    }
+}

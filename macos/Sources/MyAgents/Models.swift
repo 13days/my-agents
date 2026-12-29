@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import Observation
 
 extension String {
@@ -65,6 +66,7 @@ struct Picture: Identifiable {
     let id = UUID()
     var mime: String
     var data: Data
+    var thumbnail: CGImage? = nil
     var object: [String:String] { ["mimeType":mime, "data":data.base64EncodedString()] }
 }
 
@@ -253,11 +255,20 @@ final class ThreadState {
     var jumpToReply: String?
     var findSignal = false
     var focusInput = 0
+    var importingPictures = false
     var pictures: [Picture] = []
+    var draftPictures: [Picture] {
+        get { sideDraft?.pictures ?? pictures }
+        set {
+            if sideDraft != nil { sideDraft?.pictures = newValue }
+            else { pictures = newValue }
+        }
+    }
     var account: String? // nil means inherit the server's session binding
     var model = ""
     var effort = ""
     var worktree = false
+    @ObservationIgnored weak var refreshGate: HistoryRefreshGate?
     var history: [ChatMessage] = []
     var before = 0
     var revision = ""

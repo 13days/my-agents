@@ -6,7 +6,6 @@ struct Transcript: View {
     let column: ChatColumn
     @Environment(\.chatStyle) private var style
     @State private var recent: [Question] = []
-    @State private var older = false
     @State private var outline: [Question] = []
     @State private var reading: ThreadState?
     @State private var highlighted: Int?
@@ -24,13 +23,14 @@ struct Transcript: View {
     }
 
     private var indexKey: String {
-        [chat.row.id, chat.history.last(where: { $0.user })?.id ?? "", String(chat.sending), String(chat.before), String(chat.history.count), String(retry)].joined(separator: ":")
+        [chat.row.id, chat.history.last(where: { $0.user })?.id ?? "", String(chat.sending), String(chat.history.isEmpty), String(retry)].joined(separator: ":")
     }
 
     var body: some View {
         let entries = questions
         GeometryReader { area in
-            TranscriptScrollView(viewport: scroll, column: column, style: style, rows: rows())
+            TranscriptScrollView(viewport: scroll, column: column, style: style, rows: rows(),
+                                 earlier: earlierPage)
             .overlay(alignment: .trailing) {
                 if !entries.isEmpty {
                     ViewportRail(viewport: scroll, questions: entries,
@@ -56,10 +56,13 @@ struct Transcript: View {
                         .buttonStyle(.bordered).padding(.top, 6)
                 }
             }
-            .onAppear { scroll.scrollTo("last",anchor:.bottom) }
+            .onAppear {
+                chat.refreshGate = scroll
+                scroll.scrollTo("last",anchor:.bottom)
+            }
             .onChange(of: chat.history.last?.id) { old, _ in
                 if chat.sending && !chat.finished { latest(scroll) }
-                else if old == nil && !older && reading == nil { scroll.scrollTo("last",anchor:.bottom) }
+                else if old == nil && reading == nil { scroll.scrollTo("last",anchor:.bottom) }
             }
             .onChange(of: chat.jumpToReply) { _, id in
                 guard let id else { return }
@@ -70,6 +73,9 @@ struct Transcript: View {
                     chat.error = "引用的消息未在当前页面中，请加载对应的历史记录"
                 }
             }
+        }
+        .onChange(of: chat.before) {
+            if outline.isEmpty { recent = Question.loaded(in: chat) }
         }
         .task(id: indexKey) {
             recent = Question.loaded(in: chat)
@@ -86,7 +92,10 @@ struct Transcript: View {
                 if !Task.isCancelled { indexError = "提问索引暂未同步" }
             }
         }
-        .onDisappear { navigation?.cancel() }
+        .onDisappear {
+            navigation?.cancel()
+            if chat.refreshGate === scroll { chat.refreshGate = nil }
+        }
     }
 
     // Reading progress changes independently of transcript content.
@@ -123,25 +132,21 @@ struct Transcript: View {
         }
     }
 
+    private var earlierPage: EarlierPage? {
+        let source = displayed
+        guard source.before > 0, !source.history.isEmpty else { return nil }
+        return EarlierPage(source: source, loading: source.loading, before: source.before) {
+            guard displayed === source, store.isOpen(chat) else { return }
+            await store.load(source, earlier: true)
+            if source !== chat && !source.error.isEmpty { chat.error = source.error }
+        }
+    }
+
     private func rows() -> [TranscriptRow] {
         let source = displayed
         let lastAnswer = source.history.last(where: { !$0.user })?.id
         let liveID = reading == nil && chat.active ? chat.history.last?.id : nil
         var rows: [TranscriptRow] = []
-        if source.before > 0 {
-            rows.append(TranscriptRow(id: "earlier", estimate: 22) {
-                Button(source.loading ? "加载中…" : "加载更早的消息") {
-                    let anchor = source.history.first?.id
-                    older = true
-                    Task {
-                        await store.load(source, earlier: true)
-                        await Task.yield()
-                        if let anchor, displayed === source { scroll.scrollTo(anchor,anchor:.top) }
-                        older = false
-                    }
-                }.buttonStyle(.plain).font(.callout).foregroundStyle(style.muted).disabled(source.loading)
-            })
-        }
         for item in source.history {
             let current = item.id == liveID && !item.user
             let position = item.id.hasPrefix("history-") ? Int(item.id.dropFirst(8)) ?? Int.max : Int.max

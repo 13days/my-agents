@@ -41,7 +41,9 @@ struct WindowHeader: View {
             .help(chat.isNew ? "新对话" : chat.row.title)
             .layoutPriority(1)
             Spacer(minLength: 12)
-            if !chat.isNew {
+            if store.side === chat {
+                SideButtons(store:store)
+            } else if !chat.isNew {
                 Button { Task { await store.update(chat.row, action: "favorite", value: !chat.row.favorite) } } label: {
                     Image(systemName: chat.row.favorite ? "star.fill" : "star")
                         .foregroundStyle(chat.row.favorite ? Color.orange : style.muted)
@@ -249,16 +251,73 @@ struct RunningRing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { tick in
-            let phase = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
-            ZStack {
-                Circle().stroke(style.accent.opacity(0.23), lineWidth: 1.6)
-                Circle().trim(from: 0, to: 0.67)
-                    .stroke(style.accent, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                    .rotationEffect(.degrees(reduceMotion ? -90 : phase * 360))
-            }
-        }
-        .frame(width: 12, height: 12).padding(1)
-        .accessibilityElement().accessibilityLabel("运行中").help("运行中")
+        RingLayer(color: NSColor(style.accent), animate: !reduceMotion)
+            .frame(width:14,height:14)
+            .accessibilityElement().accessibilityLabel("运行中").help("运行中")
     }
+}
+
+/// Only the foreground arc moves. The compositor keeps its phase through
+/// window updates and scrolling, without invalidating the SwiftUI hierarchy.
+private struct RingLayer: NSViewRepresentable {
+    let color: NSColor
+    let animate: Bool
+
+    final class Ring: NSView {
+        private let track = CAShapeLayer()
+        private let arc = CAShapeLayer()
+        private var spinning = false
+
+        override init(frame:NSRect) {
+            super.init(frame:frame)
+            wantsLayer = true
+            for stroke in [track,arc] {
+                stroke.frame = CGRect(x:0,y:0,width:14,height:14)
+                stroke.path = CGPath(ellipseIn:CGRect(x:1,y:1,width:12,height:12),transform:nil)
+                stroke.lineWidth = 1.6
+                stroke.lineCap = .round
+                stroke.fillColor = nil
+                layer?.addSublayer(stroke)
+            }
+            track.opacity = 0.23
+            arc.strokeEnd = 0.67
+        }
+
+        required init?(coder: NSCoder) { nil }
+        override func hitTest(_ point:NSPoint) -> NSView? { nil }
+
+        func configure(_ color:NSColor, animate:Bool) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            track.strokeColor = color.cgColor
+            arc.strokeColor = color.cgColor
+            CATransaction.commit()
+            spinning = animate
+            sync()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            sync()
+        }
+
+        private func sync() {
+            guard spinning, window != nil else {
+                arc.removeAnimation(forKey:"spin")
+                return
+            }
+            guard arc.animation(forKey:"spin") == nil else { return }
+            let animation = CABasicAnimation(keyPath:"transform.rotation.z")
+            animation.fromValue = 0
+            animation.toValue = -2 * Double.pi
+            animation.duration = 1
+            animation.repeatCount = .infinity
+            animation.timingFunction = CAMediaTimingFunction(name:.linear)
+            animation.preferredFrameRateRange = CAFrameRateRange(minimum:60, maximum:120, preferred:120)
+            arc.add(animation,forKey:"spin")
+        }
+    }
+
+    func makeNSView(context:Context) -> Ring { Ring(frame:NSRect(x:0,y:0,width:14,height:14)) }
+    func updateNSView(_ view:Ring, context:Context) { view.configure(color,animate:animate) }
 }

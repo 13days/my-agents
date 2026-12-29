@@ -2,6 +2,12 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-29 · Mac 1.4 会话导航、粘贴图片与运行状态
+
+[客户端](../macos/README.md)统一从左侧列表选会话，移除顶部横向会话栏。普通分叉直接切到新会话，宽窗保留旁支分屏，窄窗从侧栏切换。滚动接近顶部时自动按原游标向前读取，借助原消息标识和窗口内偏移保持阅读位置。普通轮询刷新可等待滚动停稳，输入事件、流式回复和历史翻页各自独立。
+
+[输入框](../macos/Sources/MyAgents/ComposerEditor.swift)按焦点接收图片和纯文本，图片在后台转换并生成缩略图，保留主对话和旁支的独立草稿。表格内代码沿用单元格底色，保留等宽字体、表头和列线。侧栏和输入区的运行环交由 Core Animation 匀速旋转，避免反复触发 SwiftUI 布局。验证范围见[交互记录](fixes/ui/2026-12-29-macos-native-composer.md)和[性能记录](fixes/ui/2026-12-29-macos-trackpad.md)。
+
 ## 2026-12-29 · Mac 1.3.2 连续滚动与惯性
 
 参考 Orca 1.4.324 的[阅读输入](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/viewport/scroll/native-chat-reader-scroll-input.ts)及[可见消息和锚点](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/viewport/virtualization/use-native-chat-transcript-window.ts)。[原生聊天区](../macos/Sources/MyAgents/TranscriptScrollView.swift)沿用系统手势和惯性，每个窗格独立管理阅读位置。滑动时保护当前可见行，松手后等惯性结束再校正远处的估计高度。对话区提前准备附近的消息，保留已测高度和工具展开状态。导航与返回按钮独立于消息列刷新，鼠标悬停工具栏等滚动停稳后再出现，键盘焦点和辅助功能入口保留。验证范围和未测项见[连续滚动记录](fixes/ui/2026-12-29-macos-trackpad.md)。

@@ -17,7 +17,6 @@ final class Workspace {
     var search = ""
     var filter = "全部"
     var focusSearch = false
-    var tabs: [String] = []
     var origins: [String:ForkOrigin] = [:]
     var side: ThreadState?
     var sideFocused = false
@@ -123,10 +122,10 @@ final class Workspace {
             for i in list.indices {
                 if let thread = chats[list[i].id] {
                     if thread.sending { list[i].running = true }
-                    thread.row = list[i]
+                    if thread.row != list[i] { thread.row = list[i] }
                 }
             }
-            rows = list
+            if rows != list { rows = list }
             lastDirectory = .now
             connected = true
             failure = ""
@@ -203,7 +202,7 @@ final class Workspace {
             old.requestGeneration += 1
             old.loading = false
             old.history = []
-            if old.draft.isEmpty && old.pictures.isEmpty && old.error.isEmpty && old.account == nil &&
+            if !old.importingPictures && old.draft.isEmpty && old.pictures.isEmpty && old.error.isEmpty && old.account == nil &&
                 old.model.isEmpty && old.effort.isEmpty && old.reply == nil && old.sideDraft == nil && old.pendingFork == nil {
                 chats.removeValue(forKey: old.row.id)
             }
@@ -231,18 +230,7 @@ final class Workspace {
         release(selected)
         selected = thread
         chats[thread.row.id] = thread
-        if !tabs.contains(thread.row.id) { tabs.append(thread.row.id) }
         focus(thread)
-    }
-
-    func closeTab(_ id: String) {
-        guard let index = tabs.firstIndex(of:id) else { return }
-        tabs.remove(at:index)
-        guard selected.row.id == id else { return }
-        if !tabs.isEmpty, let row = rows.first(where: { $0.id == tabs[min(index,tabs.count-1)] }) {
-            select(row)
-        } else if side != nil { promoteSide() }
-        else { compose() }
     }
 
     func closeSide() {
@@ -260,41 +248,43 @@ final class Workspace {
     }
 
     func load(_ thread: ThreadState, earlier: Bool = false) async {
-        guard !thread.isNew, !thread.sending, !thread.loading else { return }
+        guard !thread.isNew, !thread.loading, (earlier ? thread.before > 0 : !thread.sending) else { return }
         let generation = thread.requestGeneration
+        // Keep a poll from re-projecting every tool result during momentum.
+        // Pagination, opening an empty thread and incoming SSE stay independent.
+        if !earlier, !thread.history.isEmpty,
+           thread.refreshGate?.deferRefresh({ [weak self, weak thread] in
+               guard let self, let thread, self.isOpen(thread), thread.requestGeneration == generation else { return }
+               Task { await self.load(thread) }
+           }) == true { return }
         thread.loading = true
         defer { if generation == thread.requestGeneration { thread.loading = false } }
         var query = ["source":"transcript","view":"chat","limit":String(earlier ? 12 : max(6,thread.history.count))]
         if earlier { query["before"] = String(thread.before) }
         else if !thread.revision.isEmpty && !thread.history.isEmpty { query["since"] = thread.revision }
         do {
-            let page = try await panel.json("sessions/\(thread.row.id)/messages", query)
-            guard generation == thread.requestGeneration else { return }
-            if page.flag("unchanged"), query["since"] != nil { return }
-            guard page.string("id") == thread.row.id else {
-                throw PanelError(message:"原生会话记录尚未同步")
-            }
-            let start = page.integer("historyBefore")
-            let messages = page.list("messages").enumerated().map { i, row in
-                var item = ChatMessage(row, index: start + i)
-                if page.flag("checkpoint") || page.flag("liveReplay") { item.assistantIndex = nil }
-                return item
-            }
+            let id = thread.row.id
+            guard let page = try await panel.chatPage(session:id, query:query),
+                  !Task.isCancelled, generation == thread.requestGeneration, thread.row.id == id else { return }
+            let start = page.start
+            let messages = page.messages
             if earlier {
-                guard start + messages.count == thread.before else { throw PanelError(message:"历史位置已变化，请刷新后重试") }
+                guard !messages.isEmpty, start < thread.before, messages.count == thread.before - start else {
+                    throw PanelError(message:"历史位置已变化，请刷新后重试")
+                }
                 thread.history.insert(contentsOf: messages, at: 0)
             } else {
                 if thread.lastLoaded == .distantPast {
-                    thread.model = page.string("modelChoice")
-                    thread.effort = page.string("effort")
+                    thread.model = page.model
+                    thread.effort = page.effort
                 }
-                thread.revision = page.flag("liveReplay") || page.flag("checkpoint") ? "" : page.string("revision")
+                thread.revision = page.revision
                 if !messages.isEmpty || thread.history.isEmpty { thread.history = messages }
             }
             thread.before = start
             thread.lastLoaded = .now
         } catch {
-            if generation == thread.requestGeneration { thread.error = "读取会话失败 · " + error.localizedDescription }
+            if !Task.isCancelled, generation == thread.requestGeneration { thread.error = "读取会话失败 · " + error.localizedDescription }
         }
     }
 
@@ -342,7 +332,7 @@ final class Workspace {
 
 extension Workspace {
     func send(_ chat: ThreadState) {
-        guard ready, connected, !chat.sending, !chat.awaitingReceipt, !chat.draft.trimmed.isEmpty || !chat.pictures.isEmpty else { return }
+        guard ready, connected, !chat.importingPictures, !chat.sending, !chat.awaitingReceipt, !chat.draft.trimmed.isEmpty || !chat.pictures.isEmpty else { return }
         if chat.isNew && !FileManager.default.fileExists(atPath: chat.row.cwd) {
             chat.error = "请先选择可用的工作目录"
             return
@@ -382,7 +372,6 @@ extension Workspace {
         if event.name == "meta" {
             try chat.bind(event.data)
             chats[chat.row.id] = chat
-            if chat === selected && !tabs.contains(chat.row.id) { tabs.append(chat.row.id) }
             if let index = rows.firstIndex(where: { $0.id == chat.row.id }) { rows[index] = chat.row }
             else { rows.insert(chat.row, at: 0) }
             return false
@@ -461,19 +450,7 @@ extension Workspace {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.png,.jpeg,.gif,.webP]
         picker.allowsMultipleSelection = true
-        if picker.runModal() == .OK {
-            for url in picker.urls {
-                guard let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType,
-                      let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 5 * 1024 * 1024,
-                      let bytes = try? Data(contentsOf: url), !bytes.isEmpty else {
-                    chat.error = "请使用不超过 5 MB 的 PNG、JPEG、GIF 或 WebP 图片"; break
-                }
-                guard chat.pictures.count < 20, chat.pictures.reduce(0, { $0 + $1.data.count }) + bytes.count <= 20 * 1024 * 1024 else {
-                    chat.error = "每条消息最多 20 张图片，合计不超过 20 MB"; break
-                }
-                chat.pictures.append(Picture(mime: type, data: bytes))
-            }
-        }
+        if picker.runModal() == .OK { importPictures(picker.urls.map(ImageInput.file),into:chat) }
     }
 }
 
@@ -485,8 +462,8 @@ extension Workspace {
     }
 
     func askBeside(_ chat: ThreadState, at point: ForkPoint, preview: String) {
-        guard chat.pendingFork == nil else { return }
-        if let draft = chat.sideDraft, draft.point.index != point.index && !draft.text.trimmed.isEmpty {
+        guard chat.pendingFork == nil, !chat.importingPictures else { return }
+        if let draft = chat.sideDraft, draft.point.index != point.index && (!draft.text.trimmed.isEmpty || !draft.pictures.isEmpty) {
             chat.error = "请先发送或取消已填写的旁支问题"
         } else if chat.sideDraft?.point.index != point.index {
             chat.sideDraft = SideDraft(point:point, preview:preview)
@@ -495,8 +472,8 @@ extension Workspace {
     }
 
     func canSubmit(_ chat: ThreadState) -> Bool {
-        guard ready, connected, chat.pendingFork == nil else { return false }
-        if let draft = chat.sideDraft { return !draft.text.trimmed.isEmpty }
+        guard ready, connected, chat.pendingFork == nil, !chat.importingPictures else { return false }
+        if let draft = chat.sideDraft { return !draft.text.trimmed.isEmpty || !draft.pictures.isEmpty }
         if chat.supportsFork && ForkCommand.parse(chat.draft) != nil { return true }
         return !chat.sending && !chat.awaitingReceipt && (!chat.draft.trimmed.isEmpty || !chat.pictures.isEmpty)
             && (!chat.row.running || chat.row.target != nil)
@@ -505,8 +482,7 @@ extension Workspace {
     func submit(_ chat: ThreadState) {
         guard isOpen(chat), canSubmit(chat) else { return }
         if let draft = chat.sideDraft {
-            guard !draft.text.trimmed.isEmpty else { return }
-            startFork(chat, at:draft.point, side:true, question:draft.text.trimmed)
+            startFork(chat, at:draft.point, side:true, question:draft.text.trimmed, pictures:draft.pictures)
             return
         }
         guard ["claude","codex"].contains(chat.row.engine), let command = ForkCommand.parse(chat.draft) else {
@@ -528,7 +504,7 @@ extension Workspace {
     }
 
     func startFork(_ source: ThreadState, at point: ForkPoint, side beside: Bool = false,
-                   question: String = "", command: String? = nil) {
+                   question: String = "", pictures: [Picture] = [], command: String? = nil) {
         guard isOpen(source), source.supportsFork, source.pendingFork == nil else { return }
         guard ready && connected else { source.error = "请先连接面板"; return }
         let parent = source.row
@@ -568,10 +544,8 @@ extension Workspace {
                     source.error = "分支已创建，原窗口或草稿已变化，未发送消息"
                     return
                 }
-                if !tabs.contains(parent.id), selected === source { tabs.append(parent.id) }
                 if beside {
                     if let old = side {
-                        if !tabs.contains(old.row.id) { tabs.append(old.row.id) }
                         release(old)
                     }
                     navigation += 1
@@ -579,12 +553,11 @@ extension Workspace {
                     chats[row.id] = branch
                     focus(branch)
                 } else {
-                    let index = tabs.firstIndex(of:parent.id).map { $0 + 1 } ?? tabs.count
-                    tabs.insert(row.id,at:index)
                     present(branch)
                 }
-                if !question.isEmpty {
+                if !question.isEmpty || !pictures.isEmpty {
                     branch.draft = question
+                    branch.pictures = pictures
                     guard ready, connected else {
                         branch.error = "分支已创建，连接中断，问题保留在分支草稿中"
                         return

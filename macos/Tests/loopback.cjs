@@ -7,6 +7,7 @@ const { once } = require('node:events');
 
 async function run() {
   const writes = [];
+  let earlier = 0, refreshed = 0;
   let forks = 0, sideSends = 0, branchReads = 0;
   const timestamp='2026-01-02T03:04:05.100Z', text='过程\n\n结论';
   let receipts = 0, reads = 0;
@@ -59,6 +60,21 @@ async function run() {
     }
     assert.equal(req.method,'GET');
     switch (url.pathname) {
+    case '/api/sessions/auto-history/messages':
+      if (url.searchParams.get('view') === 'inputs') return json({historyBefore:0,inputs:[]});
+      if (!url.searchParams.has('before')) {
+        refreshed++;
+        assert.equal(url.searchParams.get('limit'),'18');
+        return json({id:'auto-history',historyBefore:0,messages:Array.from({length:18},(_,i)=>({
+          role:i%2?'assistant':'user',text:'updated '+i
+        }))});
+      }
+      assert.equal(url.searchParams.get('before'),'12');
+      assert.equal(url.searchParams.get('limit'),'12');
+      earlier++;
+      return setTimeout(()=>json({id:'auto-history',historyBefore:0,messages:Array.from({length:12},(_,i)=>({
+        role:i%2?'assistant':'user',text:'earlier '+i
+      }))}),120);
     case '/api/sessions/sample-session/messages': return json({id:'sample-session',messages:[],historyBefore:0});
     case '/api/sessions/repeated-cursor/messages':
       return json({historyBefore:20,inputs:[]});
@@ -96,6 +112,14 @@ async function run() {
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   try {
+    if (process.argv.includes('--window')) {
+      const child = spawn('.build/window-checks',[String(server.address().port)],{stdio:'inherit',timeout:40000});
+      const [status] = await once(child,'exit');
+      assert.equal(status,0);
+      assert.equal(earlier,1);
+      assert.equal(refreshed,1);
+      return;
+    }
     const child = spawn('.build/client-checks',[String(server.address().port)],{stdio:'inherit',timeout:20000});
     const [status] = await once(child,'exit');
     assert.equal(status,0);

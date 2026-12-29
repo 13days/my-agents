@@ -65,7 +65,7 @@ struct Composer: View {
     @Bindable var chat: ThreadState
     var stop: (StopTarget) -> Void
     @State private var options = false
-    @FocusState private var focused: Bool
+    @State private var focused = false
     @Environment(\.chatStyle) private var style
 
     @State private var permissionInfo = false
@@ -123,8 +123,9 @@ struct Composer: View {
                                 .buttonStyle(QuietButton(compact:true)).help("取消引用")
                         }.font(.system(size:12)).padding(.horizontal,8)
                     }
-                    if !chat.pictures.isEmpty { attachments }
                 }
+                if !chat.draftPictures.isEmpty { attachments }
+                if chat.importingPictures { ProgressView("正在处理图片…").controlSize(.small).padding(.horizontal,8) }
                 editor
                 controls
             }
@@ -142,45 +143,42 @@ struct Composer: View {
     }
 
     private var editor: some View {
-        TextField("",text:field,prompt:Text(placeholder).foregroundColor(style.faint),axis:.vertical)
-            .textFieldStyle(.plain).lineLimit(2...10).font(style.prose).focused($focused)
+        ComposerEditor(text:field, focused:$focused, style:style, editable:chat.pendingFork == nil,
+                       pasteImages:{ store.importPictures($0,into:chat) }, handleKey:handleKey)
             .accessibilityLabel(beside ? "旁支问题" : "消息输入框")
             .frame(minHeight:chat.isNew ? 62 : 48,alignment:.topLeading)
-            .padding(.horizontal,8).padding(.top,4)
-            .disabled(chat.pendingFork != nil)
-            .onChange(of:field.wrappedValue) { cursor = 0; dismissed = "" }
-            .onKeyPress(keys:[.downArrow,.upArrow,.escape,.tab,.return]) { key in
-                if (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return .ignored }
-                let entries = choices
-                if key.key == .escape {
-                    if !entries.isEmpty { dismissed = field.wrappedValue }
-                    else if beside { chat.sideDraft = nil }
-                    else if chat.reply != nil { chat.reply = nil }
-                    else { return .ignored }
-                    return .handled
+            .overlay(alignment:.topLeading) {
+                if field.wrappedValue.isEmpty {
+                    Text(placeholder).font(style.prose).foregroundStyle(style.faint)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
-                if !entries.isEmpty {
-                    if key.key == .downArrow || key.key == .upArrow {
-                        cursor = (cursor + (key.key == .downArrow ? 1 : entries.count-1)) % entries.count
-                        return .handled
-                    }
-                    if key.key == .tab || key.key == .return && key.modifiers.isEmpty {
-                        pick(entries[min(entries.count-1,cursor)].0)
-                        return .handled
-                    }
-                }
-                if key.key == .return && key.modifiers == .shift {
-                    if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
-                        editor.insertText("\n",replacementRange:editor.selectedRange())
-                    } else { field.wrappedValue += "\n" }
-                    return .handled
-                }
-                if key.key == .return && key.modifiers.isEmpty {
-                    store.submit(chat)
-                    return .handled
-                }
-                return .ignored
             }
+            .padding(.horizontal,8).padding(.top,4)
+            .onChange(of:field.wrappedValue) { cursor = 0; dismissed = "" }
+    }
+
+    private func handleKey(_ key: KeyEquivalent, _ modifiers: NSEvent.ModifierFlags) -> Bool {
+        let entries = choices
+        if key == .escape {
+            if !entries.isEmpty { dismissed = field.wrappedValue }
+            else if beside { chat.sideDraft = nil }
+            else if chat.reply != nil { chat.reply = nil }
+            else { return false }
+            return true
+        }
+        if !entries.isEmpty && modifiers.isEmpty {
+            if key == .downArrow || key == .upArrow {
+                cursor = (cursor + (key == .downArrow ? 1 : entries.count-1)) % entries.count
+                return true
+            }
+            if key == .tab || key == .return {
+                pick(entries[min(entries.count-1,cursor)].0)
+                return true
+            }
+        }
+        guard key == .return, modifiers.isEmpty || modifiers == .command else { return false }
+        store.submit(chat)
+        return true
     }
 
     private var choices: [(String,String)] {
@@ -334,12 +332,12 @@ struct Composer: View {
     private var attachments: some View {
         ScrollView(.horizontal) {
             HStack {
-                ForEach(chat.pictures) { image in
-                    if let ns = NSImage(data: image.data) {
-                        Image(nsImage: ns).resizable().aspectRatio(contentMode: .fill)
+                ForEach(chat.draftPictures) { image in
+                    if let thumb = image.thumbnail {
+                        Image(decorative:thumb,scale:2).resizable().aspectRatio(contentMode: .fill)
                             .frame(width: 58, height: 48).clipShape(RoundedRectangle(cornerRadius: 7))
                             .overlay(alignment: .topTrailing) {
-                                Button { chat.pictures.removeAll { $0.id == image.id } } label: {
+                                Button { chat.draftPictures.removeAll { $0.id == image.id } } label: {
                                     Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
                                         .foregroundStyle(.white, .black.opacity(0.6))
                                 }.buttonStyle(.plain).help("移除图片")
@@ -347,7 +345,7 @@ struct Composer: View {
                     }
                 }
             }
-        }.scrollIndicators(.hidden)
+        }.frame(height:48).scrollIndicators(.hidden)
     }
 }
 

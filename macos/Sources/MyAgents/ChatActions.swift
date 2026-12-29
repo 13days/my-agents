@@ -89,6 +89,8 @@ struct ForkPoint {
 }
 
 struct SideDraft {
+    let id = UUID()
+    var pictures: [Picture] = []
     let point: ForkPoint
     let preview: String
     var text = ""

@@ -192,7 +192,7 @@ import Foundation
         ws.startFork(source, at:point)
         for _ in 0..<100 where source.pendingFork != nil { try? await Task.sleep(for:.milliseconds(30)) }
         assert(ws.selected.row.id == "branch-01" && !ws.selected.sending && ws.selected.draft.isEmpty)
-        assert(ws.selected.history.last?.text == "过程\n\n结论" && ws.tabs.contains("source-01"))
+        assert(ws.selected.history.last?.text == "过程\n\n结论" && ws.filtered.contains(where: { $0.id == "source-01" }) && ws.filtered.contains(where: { $0.id == "branch-01" }))
         ws.select(row)
         assert(ws.selected === source && source.draft == "原草稿")
         ws.startFork(source, at:point, side:true, question:"只发给旁支")

@@ -83,7 +83,6 @@ struct NativeMarkdownTable: NSViewRepresentable, Equatable {
             var face = font(bold: strong || header, code: code)
             if intent.contains(.emphasized) { face = NSFontManager.shared.convert(face, toHaveTrait: .italicFontMask) }
             attributes[.font] = face
-            if code { attributes[.backgroundColor] = NSColor(style.chip) }
             if strong { attributes[.foregroundColor] = NSColor(style.strong) }
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let url = run.link, Reader.allowed(url) { attributes[.link] = url }

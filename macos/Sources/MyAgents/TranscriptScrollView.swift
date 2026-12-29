@@ -38,11 +38,19 @@ struct TranscriptRow {
     }
 }
 
+struct EarlierPage {
+    let source: ThreadState
+    let loading: Bool
+    let before: Int
+    let load: @MainActor () async -> Void
+}
+
 struct TranscriptScrollView: NSViewRepresentable {
     let viewport: TranscriptViewport
     let column: ChatColumn
     let style: ChatStyle
     let rows: [TranscriptRow]
+    var earlier: EarlierPage? = nil
 
     func makeCoordinator() -> TranscriptViewport { viewport }
 
@@ -70,7 +78,7 @@ struct TranscriptScrollView: NSViewRepresentable {
                 view.backgroundColor = canvas
             }
         }
-        viewport.update(rows, column: column, style: style)
+        viewport.update(rows, column: column, style: style, earlier: earlier)
     }
 
     static func dismantleNSView(_ view: NSScrollView, coordinator: TranscriptViewport) {
@@ -78,7 +86,7 @@ struct TranscriptScrollView: NSViewRepresentable {
     }
 }
 
-@MainActor final class TranscriptViewport: NSObject, ObservableObject {
+@MainActor final class TranscriptViewport: NSObject, ObservableObject, HistoryRefreshGate {
     @Published var index = Int.max
     private weak var clip: NSClipView?
     @Published private(set) var showJump = false
@@ -86,6 +94,8 @@ struct TranscriptScrollView: NSViewRepresentable {
     private var moving = false
     private var lastMotion: TimeInterval = 0
     private var settleTask: Task<Void, Never>?
+    private var deferredRefresh = false
+    private var pendingRead: (@MainActor () -> Void)?
     private var inset: CGFloat = 0
 
     var scrolling: Bool { moving || ProcessInfo.processInfo.systemUptime - lastMotion < 0.12 }
@@ -115,6 +125,10 @@ struct TranscriptScrollView: NSViewRepresentable {
     private var dirty = false
     private var remeasure = Set<String>()
     private var lastViewport = CGSize.zero
+    private var earlier: EarlierPage?
+    private var requestedBefore: Int?
+    private var pageTask: Task<Void, Never>?
+    private var prepended: (id: String, y: CGFloat)?
 
     func attach(_ view: NSScrollView) {
         clip = view.contentView
@@ -131,7 +145,14 @@ struct TranscriptScrollView: NSViewRepresentable {
         warmTask = nil
         settleTask?.cancel()
         settleTask = nil
+        pendingRead = nil
+        deferredRefresh = false
         inset = 0
+        pageTask?.cancel()
+        pageTask = nil
+        earlier = nil
+        prepended = nil
+        requestedBefore = nil
         clip = nil
         views.removeAll()
         rendered.removeAll()
@@ -144,13 +165,25 @@ struct TranscriptScrollView: NSViewRepresentable {
         moving = false
     }
 
-    func update(_ rows: [TranscriptRow], column: ChatColumn, style: ChatStyle) {
+    func update(_ rows: [TranscriptRow], column: ChatColumn, style: ChatStyle, earlier: EarlierPage?) {
         if self.style != style || column.transcriptWidth != self.column.transcriptWidth {
             heights.removeAll()
             rendered.removeAll()
         }
         self.column = column
         self.style = style
+        // A page can arrive while the finger is moving. Keep the row now
+        // on screen and the offset within it, not the one at request time.
+        if let first = self.rows.first, rows.first?.id != first.id, jump == nil,
+           !intent.following, let clip, offsets.count == self.rows.count + 1,
+           rows.contains(where: { $0.id == first.id }) {
+            let old = rowAt(clip.bounds.minY)
+            prepended = (self.rows[old].id, offsets[old])
+        }
+        if self.earlier?.source !== earlier?.source || self.earlier?.before != earlier?.before {
+            requestedBefore = nil
+        }
+        self.earlier = earlier
         self.rows = rows
         dirty = true
         schedule()
@@ -183,6 +216,13 @@ struct TranscriptScrollView: NSViewRepresentable {
         schedule()
     }
 
+    func deferRefresh(_ resume: @escaping @MainActor () -> Void) -> Bool {
+        guard scrolling else { return false }
+        pendingRead = resume
+        settleAfterMotion()
+        return true
+    }
+
     // The end of the finger phase may be followed by inertial wheel events.
     // Wait for both phases to finish before settling deferred geometry.
     private func settleAfterMotion() {
@@ -192,7 +232,14 @@ struct TranscriptScrollView: NSViewRepresentable {
                 do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
             } while self?.scrolling == true
             self?.settleTask = nil
+            if self?.deferredRefresh == true {
+                self?.dirty = true
+                self?.deferredRefresh = false
+            }
             self?.schedule()
+            let read = self?.pendingRead
+            self?.pendingRead = nil
+            read?()
         }
     }
 
@@ -223,6 +270,16 @@ struct TranscriptScrollView: NSViewRepresentable {
         let host: NSHostingView<AnyView>
         if let view = views[row.id] {
             let refresh = dirty && (row.snapshot == nil || rendered[row.id] != row.snapshot)
+            // A background poll gives historical rows new generations. Keep
+            // already visible text steady through the gesture. New pages,
+            // selected rows, and live deltas remain immediately renderable.
+            if refresh, scrolling, jump == nil, let old = rendered[row.id], let new = row.snapshot,
+               old.generation != new.generation, old.text == new.text,
+               old.highlighted == new.highlighted, old.latest == new.latest {
+                deferredRefresh = true
+                settleAfterMotion()
+                return false
+            }
             guard refresh || remeasure.contains(row.id) else { return false }
             host = view
             if refresh { host.rootView = content(row) }
@@ -270,6 +327,24 @@ struct TranscriptScrollView: NSViewRepresentable {
         }
     }
 
+    private func loadNearTop(_ clip: NSClipView, height: CGFloat) {
+        guard let request = earlier, !rows.isEmpty, jump == nil else { return }
+        let threshold = max(480, clip.bounds.height * 1.25)
+        if clip.bounds.minY > threshold {
+            requestedBefore = nil
+            return
+        }
+        guard !intent.following || height <= clip.bounds.height + 1,
+              pageTask == nil, requestedBefore != request.before, !request.loading, !request.source.loading else { return }
+        requestedBefore = request.before
+        pageTask = Task { @MainActor [weak self] in
+            defer { self?.pageTask = nil; self?.schedule() }
+            guard !Task.isCancelled, request.source.before == request.before,
+                  self?.earlier?.source === request.source else { return }
+            await request.load()
+        }
+    }
+
     private func layout() {
         queued = false
         guard let clip, let doc = clip.documentView, clip.bounds.height > 0, column.transcriptWidth > 0 else { return }
@@ -277,12 +352,14 @@ struct TranscriptScrollView: NSViewRepresentable {
         defer { layingOut = false }
         let bounds = clip.bounds
         if dirty || offsets.isEmpty { calculateOffsets() }
-        let anchor = rowAt(bounds.minY)
-        let distance = bounds.minY - offsets[anchor]
+        let retained = prepended.flatMap { point in rows.firstIndex(where: { $0.id == point.id }) }
+        let anchor = retained ?? rowAt(bounds.minY)
+        let oldTop = retained == nil ? offsets[anchor] : (prepended?.y ?? offsets[anchor])
+        let distance = bounds.minY - oldTop
+        prepended = nil
         let target = jump.flatMap { request in rows.firstIndex(where: { $0.id == request.id }) }
         if let jump { intent.following = jump.id == "last" }
         let stick = intent.following && (!moving || jump != nil)
-        let oldTop = offsets[anchor]
         func top() -> CGFloat {
             if let target, let jump {
                 return offsets[target] + (offsets[target + 1] - offsets[target] - 16 - bounds.height) * jump.anchor.y
@@ -307,7 +384,7 @@ struct TranscriptScrollView: NSViewRepresentable {
             prepareNext()
         }
         warmNext = false
-        let canDefer = jump == nil && scrolling && !stick && lo > 0 && lastViewport == bounds.size
+        let canDefer = retained == nil && jump == nil && scrolling && !stick && lo > 0 && lastViewport == bounds.size
             && bounds.minY > buffer
         var changed = dirty || lastViewport != bounds.size || !remeasure.isEmpty || (inset != 0 && !canDefer)
         for row in rows[lo..<hi] {
@@ -361,6 +438,7 @@ struct TranscriptScrollView: NSViewRepresentable {
             intent.observe(top: clip.bounds.minY, height: doc.frame.height, viewport: bounds.height)
             if target != nil || jump?.id == "last" { jump = nil }
         }
+        loadNearTop(clip, height: doc.frame.height)
         if showJump != intent.showJump { showJump = intent.showJump }
         // Only the two overlays observe these changes.
         guard !rows.isEmpty else { return }

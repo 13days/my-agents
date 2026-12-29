@@ -168,8 +168,6 @@ private struct ChatPane: View {
                     SideHeader(store:store,chat:chat)
                 } else {
                     WindowHeader(store:store,chat:chat,sidebar:$sidebar,edit:edit)
-                    if compact { PaneSwitch(store:store) }
-                    else if store.tabs.count > 1 || (chat.isNew && !store.tabs.isEmpty) { ConversationTabs(store:store) }
                 }
                 if !store.failure.isEmpty {
                     Notice(text: store.failure, button: "重连") { Task { await store.reload() } }

@@ -1,14 +1,16 @@
 import SwiftUI
 
 /// Run under a logged-in macOS WindowServer. The views stay offscreen and
-/// talk only to an unused loopback port. No panel, account or model is used.
+/// talk only to the loopback fixture. No panel, account or model is used.
 @main struct WindowChecks {
     @MainActor static func main() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
+        if let arg = CommandLine.arguments.dropFirst().first, let port = Int(arg) { checkHistory(port:port) }
+        checkTableText()
+        checkImagePaste()
         checkRing(running: false)
         checkRing(running: true)
-        checkTableText()
         checkWideViewport()
         checkScroll()
         checkExpansion()
@@ -27,21 +29,124 @@ import SwiftUI
         RunLoop.main.run(until:Date().addingTimeInterval(seconds))
     }
 
+    @MainActor static func checkImagePaste() {
+        let ws = Workspace(panel: Panel(endpoint: Endpoint(port: 1)))
+        let chat = ws.selected
+        chat.draft = "保留草稿"
+        let window = mount(Composer(store: ws, chat: chat, stop: { _ in }),width:720,height:280)
+        defer { window.orderOut(nil) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let image = NSImage(size: NSSize(width: 160, height: 96), flipped:false) { rect in
+            NSColor.blue.setFill()
+            rect.fill()
+            return true
+        }
+        board.setData(image.tiffRepresentation!, forType:.tiff)
+        guard let input = window.firstResponder as? NSTextView else { fatalError("No composer editor") }
+        _ = input.readSelection(from: board)
+        settle(0.5)
+        precondition(chat.pictures.count == 1 && chat.draft == "保留草稿", "Pasting a screenshot did not attach it to the draft")
+        precondition(chat.pictures[0].mime == "image/png" && NSImage(data:chat.pictures[0].data) != nil)
+        precondition((chat.payload(message:"images")["images"] as? [[String:String]])?.count == 1)
+        board.clearContents()
+        board.setString(" text",forType:.string)
+        input.setSelectedRange(NSRange(location:(input.string as NSString).length,length:0))
+        _ = input.readSelection(from: board)
+        settle(0.1)
+        precondition(chat.draft == "保留草稿 text" && chat.pictures.count == 1)
+        // Multiple representations of one image and a second clipboard item.
+        let png = chat.pictures[0].data
+        let first = NSPasteboardItem(), second = NSPasteboardItem()
+        first.setData(png, forType:.png)
+        first.setData(image.tiffRepresentation!,forType:.tiff)
+        second.setData(png,forType:.png)
+        board.clearContents()
+        board.writeObjects([first,second])
+        _ = input.readSelection(from:board)
+        settle(0.3)
+        precondition(chat.pictures.count == 3 && chat.draft == "保留草稿 text")
+        chat.pictures = Array(repeating:chat.pictures[0],count:19).map { Picture(mime:$0.mime,data:$0.data) }
+        _ = input.readSelection(from:board)
+        precondition(chat.pictures.count == 19 && !chat.error.isEmpty)
+        chat.error = ""
+        chat.pictures.removeAll()
+        let point = ForkPoint(index:1,timestamp:"",text:"test")
+        chat.sideDraft = SideDraft(point:point,preview:"test")
+        settle(0.1)
+        _ = input.readSelection(from:board)
+        settle(0.3)
+        precondition(chat.pictures.isEmpty && chat.sideDraft?.pictures.count == 2)
+        chat.sideDraft = nil
+        settle(0.1)
+        precondition(input.string == "保留草稿 text")
+        let shift = NSEvent.keyEvent(with:.keyDown, location:.zero, modifierFlags:.shift,
+            timestamp:ProcessInfo.processInfo.systemUptime, windowNumber:window.windowNumber,
+            context:nil, characters:"\r", charactersIgnoringModifiers:"\r", isARepeat:false, keyCode:36)!
+        input.keyDown(with:shift)
+        settle(0.1)
+        precondition(chat.draft.hasSuffix("\n"), "Shift-Return must insert a line break")
+        print("Verified screenshot, text, multiple formats, attachment limits, draft isolation and Shift-Return")
+    }
+
+    @MainActor static func checkHistory(port: Int) {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:port)))
+        let chat = ThreadState(SessionRow(Record(["key":"auto-history"])))
+        store.selected = chat
+        chat.before = 12
+        chat.history = (12..<18).map { i in
+            ChatMessage(Record(["role": i.isMultiple(of:2) ? "user":"assistant",
+                                "text": String(repeating:"示例记录 \(i)\n",count:18)]),index:i)
+        }
+        let view = Transcript(store:store,chat:chat,column:ChatColumn(viewport:780,limit:960))
+        let window = mount(view,width:780,height:520)
+        defer { window.orderOut(nil) }
+        func find(_ v:NSView) -> NSScrollView? {
+            if let scroll = v as? NSScrollView, scroll.bounds.height > 450 { return scroll }
+            return v.subviews.lazy.compactMap { find($0) }.first
+        }
+        let scroll = find(window.contentView!)!
+        let clip = scroll.contentView
+        precondition(chat.before == 12)
+        clip.scroll(to:NSPoint(x:0,y:80))
+        scroll.reflectScrolledClipView(clip)
+        settle(0.03)
+        let doc = scroll.documentView!
+        clip.scroll(to:NSPoint(x:0,y:50))
+        scroll.reflectScrolledClipView(clip)
+        let first = doc.subviews.first { $0.frame.contains(NSPoint(x:300,y:120)) }!
+        let y = first.frame.minY - clip.bounds.minY
+        settle(0.65)
+        precondition(chat.before == 0 && chat.history.count == 18, "Scrolling up must automatically prepend history")
+        precondition(abs(first.frame.minY - clip.bounds.minY - y) < 1, "Prepending displaced the visible message")
+        let center = NotificationCenter.default
+        center.post(name:NSScrollView.willStartLiveScrollNotification,object:scroll)
+        Task { await store.load(chat); await store.load(chat) }
+        settle(0.2)
+        precondition(chat.history[0].text == "earlier 0")
+        center.post(name:NSScrollView.didEndLiveScrollNotification,object:scroll)
+        settle(0.5)
+        precondition(chat.history[0].text == "updated 0")
+        print("Verified automatic paging, stable reading position and one deferred refresh")
+    }
+
     @MainActor static func checkRing(running: Bool) {
         let row = SessionRow(Record(["key":"test-row","name":"示例任务","running":running]))
         let view = LibraryRow(row:row,engine:.claude,selected:false) {}
         let window = mount(view,width:272,height:54)
         defer { window.orderOut(nil) }
-        let host = window.contentView!
-        func snapshot() -> Data {
-            let rect = CGRect(x:238,y:0,width:34,height:30)
-            let rep = host.bitmapImageRepForCachingDisplay(in:rect)!
-            host.cacheDisplay(in:rect,to:rep)
-            return rep.representation(using:.png,properties:[:])!
+        func animation(_ layer: CALayer) -> CABasicAnimation? {
+            for key in layer.animationKeys() ?? [] {
+                if let a = layer.animation(forKey:key) as? CABasicAnimation, a.keyPath == "transform.rotation.z" { return a }
+            }
+            return layer.sublayers?.lazy.compactMap { animation($0) }.first
         }
-        let before = snapshot()
-        settle(0.29)
-        precondition((before != snapshot()) == (running && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), "Only a running task should animate")
+        let spin = animation(window.contentView!.layer!)
+        if running && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            precondition(spin != nil && spin!.repeatCount > 100 && spin!.duration > 0,
+                         "A busy row must use a continuous compositor animation")
+            precondition(spin!.preferredFrameRateRange.maximum >= 60)
+        } else { precondition(spin == nil) }
     }
 
     @MainActor static func reader(_ view: NSView) -> NativeMarkdownTable.Reader? {
@@ -50,7 +155,7 @@ import SwiftUI
     }
 
     @MainActor static func checkTableText() {
-        let source = "| 名称 | 说明 | 值 |\n|---|:---:|---:|\n| 链接 | [文档](https://example.com) | 8 |\n| 换行 | 文字<br>第二行 | |"
+        let source = "| 名称 | 说明 | 值 |\n|---|:---:|---:|\n| 链接 | [文档](https://example.com) | 8 |\n| 换行 | 文字<br>第二行 `path/file.swift:42` | |"
         guard case let .table(table) = MarkdownBlock.parse(source).first else { fatalError("Missing table") }
         let grid = NativeMarkdownTable(table: table, widths: [100,220,100], style: ChatStyle(dark: true))
         let window = mount(grid.frame(width:420),width:420,height:220)
@@ -62,6 +167,9 @@ import SwiftUI
         precondition(data.attribute(.link, at:link.location, effectiveRange:nil) as? URL == URL(string:"https://example.com"))
         precondition(!NativeMarkdownTable.Reader.allowed(URL(string:"file:///tmp")!))
         precondition(data.string.contains("文字\u{2028}第二行"))
+        let code = (data.string as NSString).range(of: "path/file.swift:42")
+        precondition(code.location != NSNotFound && data.attribute(.backgroundColor,at:code.location,effectiveRange:nil) == nil,
+                     "Table code must not paint a gray rectangle behind wrapped paths")
         let last = data.attribute(.paragraphStyle, at:data.length-1, effectiveRange:nil) as! NSParagraphStyle
         let cell = last.textBlocks.first as! NSTextTableBlock
         precondition(last.alignment == .right && cell.startingColumn == 2 && cell.startingRow == 2)
@@ -122,6 +230,22 @@ import SwiftUI
         reader(window.contentView!)!.scrollWheel(with:event)
         clip.nextResponder = previous
         precondition(target.received === event, "The table swallowed a vertical wheel event")
+        // A poll may add a long block of tool metadata while the user
+        // moves through the same history. Publish it once momentum settles.
+        do {
+            let center = NotificationCenter.default
+            center.post(name:NSScrollView.willStartLiveScrollNotification, object:scroll)
+            let extent = scroll.documentView!.frame.height
+            let before = clip.bounds.minY
+            chat.history[3] = ChatMessage(Record(["role":"assistant","text":chat.history[3].text,
+                                                "tools":[["id":"t1","name":"Bash","state":"done"]]]),index:3)
+            settle(0.15)
+            precondition(scroll.documentView!.frame.height == extent && clip.bounds.minY == before,
+                         "Refresh displaced the active reader")
+            center.post(name:NSScrollView.didEndLiveScrollNotification, object:scroll)
+            settle(0.45)
+            precondition(scroll.documentView!.frame.height > extent, "Refresh never became visible")
+        }
         let wide = "| " + Array(repeating:"列",count:14).joined(separator:" | ") + " |\n| " +
             Array(repeating:"---",count:14).joined(separator:" | ") + " |\n| 1 |"
         chat.history[3].text = wide

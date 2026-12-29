@@ -19,3 +19,8 @@ struct ScrollIntent {
         if top > last.top && distance <= 4 && distance <= previousDistance { following = true }
     }
 }
+
+/// One coalesced, read-only refresh may wait for a gesture to finish.
+@MainActor protocol HistoryRefreshGate: AnyObject {
+    func deferRefresh(_ resume: @escaping @MainActor () -> Void) -> Bool
+}
