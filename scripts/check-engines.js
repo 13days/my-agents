@@ -20,7 +20,7 @@ const engines = {
   deepseek: (env, dir) => createDeepseekEngine({env, dir}),
 };
 const model = 'claude-sonnet-4-5';
-function reply(res, responses, text, invokeSkill = false) {
+function reply(res, responses, text, invokeSkill = false, progress = '') {
   res.writeHead(200, {'content-type':'text/event-stream'});
   const send = (type, data = {}) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({type, ...data}) + '\n\n');
   const usage = {input_tokens:10, output_tokens:2};
@@ -34,14 +34,17 @@ function reply(res, responses, text, invokeSkill = false) {
     send('response.completed',{response:{...response,status:'completed',output:[item],usage:{...usage,total_tokens:12}}});
   } else {
     send('message_start',{message:{id:'msg_'+randomUUID(),type:'message',role:'assistant',model,content:[],stop_reason:null,usage}});
-    if (invokeSkill) {
-      send('content_block_start',{index:0,content_block:{type:'tool_use',id:'toolu_'+randomUUID(),name:'Skill',input:{}}});
-      send('content_block_delta',{index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify({skill:'profile-check'})}});
-    } else {
+    if (!invokeSkill || progress) {
       send('content_block_start',{index:0,content_block:{type:'text',text:''}});
-      send('content_block_delta',{index:0,delta:{type:'text_delta',text}});
+      send('content_block_delta',{index:0,delta:{type:'text_delta',text:progress || text}});
+      send('content_block_stop',{index:0});
     }
-    send('content_block_stop',{index:0});
+    if (invokeSkill) {
+      const index = progress ? 1 : 0;
+      send('content_block_start',{index,content_block:{type:'tool_use',id:'toolu_'+randomUUID(),name:'Skill',input:{}}});
+      send('content_block_delta',{index,delta:{type:'input_json_delta',partial_json:JSON.stringify({skill:'profile-check'})}});
+      send('content_block_stop',{index});
+    }
     send('message_delta',{delta:{stop_reason:invokeSkill?'tool_use':'end_turn',stop_sequence:null},usage});
     send('message_stop');
   }
@@ -51,6 +54,7 @@ function reply(res, responses, text, invokeSkill = false) {
 async function check(name) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'ma-engine-')));
   let turn = 0, received = false, history = false;
+  const progressOnWire = [];
   const server = http.createServer((req,res) => {
     const endpoint = req.url.split('?')[0];
     if (req.method !== 'POST' || !/\/(messages|responses)$/.test(endpoint)) return res.writeHead(404).end();
@@ -62,10 +66,15 @@ async function check(name) {
     });
     req.on('end', () => {
       if (!body.includes('check-turn-' + turn)) return res.writeHead(400).end();
+      if (name === 'claude') {
+        const system = JSON.stringify(JSON.parse(body).system || '');
+        progressOnWire.push(system.includes('第一组工具'));
+      }
       const invokeSkill = name === 'claude' && !received;
       received = true;
       history = body.includes('sample-reply-1');
-      reply(res, endpoint.endsWith('/responses'), 'sample-reply-' + turn, invokeSkill);
+      reply(res, endpoint.endsWith('/responses'), 'sample-reply-' + turn, invokeSkill,
+        invokeSkill && turn === 2 ? 'sample-progress' : '');
     });
   });
   try {
@@ -102,11 +111,13 @@ async function check(name) {
     let sessionId = name === 'codex' ? undefined : randomUUID();
     for (turn = 1; turn <= 2; turn++) {
       received = history = false;
+      progressOnWire.length = 0;
       let finish, timer;
       const idle = new Promise(resolve => { finish = resolve; });
       const events = [];
       const session = await engine.open({
         host:createLocalHost(),cwd:dir,sessionId,resume:turn===2,routeEnv,model:name==='codex'?'gpt-5':model,
+        progressUpdates:name==='claude' && turn===2,
         emit:(event,data)=>events.push({event,data}), onIdle:finish, onClosed:finish,
       });
       try {
@@ -120,12 +131,23 @@ async function check(name) {
         assert.ok(id && received, 'missing session or loopback request');
         if (turn === 2) assert.ok(history, 'resumed request omitted the first answer');
         if (name === 'claude') {
+          console.log('Claude turn',turn,'progress instruction present per request:',progressOnWire);
+          assert.ok(progressOnWire.length && progressOnWire.every(value => value === (turn===2)),
+            'progress preference missing from the actual model request');
           assert.ok(events.some(e => e.event === 'tool_result' && !e.data.isError && String(e.data.output).includes('profile-check')),
             'CLI could not invoke the native profile skill');
         }
         assert.equal(events.filter(e=>e.event==='done' && !e.data.isError && !e.data.interrupted).length,1);
         assert.ok(!events.some(e=>e.event==='error'));
-        assert.equal(events.filter(e=>e.event==='text').map(e=>e.data.text).join(''),'sample-reply-'+turn);
+        const visible = events.filter(e=>e.event==='text').map(e=>e.data.text).join('');
+        if (name === 'claude' && turn === 2) {
+          const firstTool = events.findIndex(e=>e.event==='tool');
+          const result = events.findIndex(e=>e.event==='tool_result');
+          assert.ok(firstTool > 0 && result > firstTool);
+          assert.equal(events.slice(0,firstTool).filter(e=>e.event==='text').map(e=>e.data.text).join(''),'sample-progress');
+          assert.equal(events.slice(result+1).filter(e=>e.event==='text').map(e=>e.data.text).join(''),'sample-reply-2');
+          assert.equal(visible,'sample-progresssample-reply-2');
+        } else assert.equal(visible,'sample-reply-'+turn);
       } finally {
         clearTimeout(timer);
         session.close();

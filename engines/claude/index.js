@@ -1,7 +1,7 @@
 const path = require('node:path');
 const { validModelId, isClaudeModel } = require('../../core/model-id');
 const { toolboxCapabilities } = require('../../core/toolbox');
-const { resolveClaude, claudeEnvironment } = require('./cli');
+const { resolveClaude, claudeEnvironment, supportsPromptSnapshot } = require('./cli');
 const { openClaudeSession } = require('./session');
 
 const PROVIDER_SWITCHES = ['CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_FOUNDRY'];
@@ -66,6 +66,7 @@ function createClaudeEngine({ toolbox = null, accounts = null, transcripts, nati
     }
     const session = openClaudeSession({
       host, cli: info.path, env: childEnv, cwd, sessionId, resume, model, effort, progressUpdates, settingsEnv,
+      refreshSystemPrompt: resume && progressUpdates === true && await supportsPromptSnapshot(info, env),
       emit, onIdle, onClosed, timeoutMs, policyHooks,
       transcript: () => transcripts.messages(sessionId),
       transcriptPath: () => transcripts.path?.(sessionId) || '',

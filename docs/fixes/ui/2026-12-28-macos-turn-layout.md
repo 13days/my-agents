@@ -96,3 +96,5 @@ node --test --test-concurrency=2 tests/{chat-stream,session-manager,claude-cli,c
 node --test --test-concurrency=2 tests/{chat-stream,session-manager,claude-cli,claude-native-session,chat-job,remote-cli,history-worker,execution-read,direct-agent-jobs,chat-history-follow,conversation-state,chat-progress,codex-history-incremental,chat-actions,chat-insights,standard-events,cluster-server}.test.js
 node --test tests/claude-cli.test.js
 ```
+
+**2026-12-29 续聊排查**　若启动参数正确但上游仍只返回工具调用，还需核对实际请求是否沿用了旧系统提示。见[续聊时阶段要求未送达](../execution/2026-12-29-claude-resume-progress.md)。
