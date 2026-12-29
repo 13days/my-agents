@@ -460,7 +460,7 @@ final class Workspace {
 }
 
 extension Workspace {
-    func send(_ chat: ThreadState) {
+    func send(_ chat: ThreadState, steer:Bool = false) {
         guard ready, connected, !chat.importingPictures, !chat.sending, !chat.awaitingReceipt, !chat.draft.trimmed.isEmpty || !chat.pictures.isEmpty else { return }
         recentPages.removeAll { $0.key.session == chat.row.id }
         if chat.isNew && !FileManager.default.fileExists(atPath: chat.row.cwd) {
@@ -472,7 +472,7 @@ extension Workspace {
             return
         }
         let id = UUID().uuidString.lowercased()
-        let content = chat.payload(message: id)
+        let content = chat.payload(message: id,steer:steer)
         let draft = chat.draft
         let reply = chat.reply
         chat.begin(id)
@@ -510,6 +510,10 @@ extension Workspace {
     }
 
     private func complete(_ chat: ThreadState) async {
+        if !chat.followups.isEmpty && !chat.awaitingReceipt {
+            chat.error = "追加消息尚未确认完成，请核对会话记录。未自动重发。"
+            chat.followups.removeAll()
+        }
         chat.sending = false
         chat.permission = nil
         chat.stage = ""
@@ -605,18 +609,20 @@ extension Workspace {
         guard ready, connected, chat.pendingFork == nil, !chat.importingPictures else { return false }
         if let draft = chat.sideDraft { return !draft.text.trimmed.isEmpty || !draft.pictures.isEmpty }
         if chat.supportsFork && ForkCommand.parse(chat.draft) != nil { return true }
-        return !chat.sending && !chat.awaitingReceipt && (!chat.draft.trimmed.isEmpty || !chat.pictures.isEmpty)
-            && (!chat.row.running || chat.row.target != nil)
+        guard !chat.awaitingReceipt, !chat.submittingFollowup, !chat.draft.trimmed.isEmpty || !chat.pictures.isEmpty else { return false }
+        if chat.sending { return !chat.isNew && chat.stop != nil && chat.followups.count < 20 }
+        return !chat.row.running || chat.stop != nil
     }
 
-    func submit(_ chat: ThreadState) {
+    func submit(_ chat: ThreadState, steer:Bool = false) {
         guard isOpen(chat), canSubmit(chat) else { return }
         if let draft = chat.sideDraft {
             startFork(chat, at:draft.point, side:true, question:draft.text.trimmed, pictures:draft.pictures)
             return
         }
         guard ["claude","codex"].contains(chat.row.engine), let command = ForkCommand.parse(chat.draft) else {
-            send(chat)
+            if chat.sending { appendInput(chat,steer:steer) }
+            else { send(chat,steer:steer) }
             return
         }
         guard chat.pictures.isEmpty else {

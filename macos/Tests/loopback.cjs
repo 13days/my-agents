@@ -11,6 +11,7 @@ async function run() {
   let visits = 0;
   let imageReads = 0, staleList = false, warmList = false;
   const warmReads = [];
+  const followups = new Map();
   let forks = 0, sideSends = 0, branchReads = 0;
   const timestamp='2026-01-02T03:04:05.100Z', text='过程\n\n结论';
   let receipts = 0, reads = 0;
@@ -18,6 +19,20 @@ async function run() {
   const server = http.createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost');
     const json = data => res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(data));
+    if (/^\/api\/chat\/stream-(claude|codex)\/input$/.test(url.pathname)) {
+      const engine = url.pathname.split('/')[3].slice(7);
+      let raw = '';
+      for await (const part of req) raw += part;
+      const input = JSON.parse(raw);
+      assert.equal(req.method,'POST');
+      assert.equal(input.jobId,'job');
+      assert.equal(input.prompt,'follow');
+      assert.equal(input.mode,engine === 'claude' ? 'insert':'queue');
+      assert.equal(followups.has(engine),false);
+      followups.set(engine,input.messageId);
+      return json({ok:true,messageId:input.messageId});
+    }
+    if (url.pathname.startsWith('/api/next-')) return json({id:followups.get(url.pathname.slice(10))});
     if (url.pathname === '/api/test-warm') {
       warmList = true;
       return json({});

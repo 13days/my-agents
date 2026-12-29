@@ -30,6 +30,7 @@ import Foundation
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
+            try await checkFollowups(workspace.panel)
             let entries = try await workspace.panel.questions(session: "outline")
             assert(entries.map(\.id) == [0,2,160,164])
             assert(entries[1].text == entries[3].text && entries[2].text == "图片消息")
@@ -59,6 +60,39 @@ import Foundation
             await checkRecentSessions(workspace.panel)
             try await checkWarmSessions(workspace.panel)
         }
+    }
+    @MainActor static func checkFollowups(_ panel:Panel) async throws {
+        for engine in ["claude","codex"] {
+            let ws = Workspace(panel:panel)
+            ws.ready = true; ws.connected = true
+            let chat = ws.selected
+            chat.row.engine = engine
+            chat.draft = "first"
+            chat.begin("initial")
+            chat.draft = "follow"
+            assert(!ws.canSubmit(chat))
+            try chat.bind(Record(["sessionId":"stream-"+engine,"jobId":"job"]))
+            assert(ws.canSubmit(chat), "a managed turn must accept follow-ups while streaming")
+            ws.submit(chat)
+            assert(chat.draft.isEmpty && chat.messageID == "initial")
+            chat.draft = "separate draft"
+            for _ in 0..<100 where !ws.canSubmit(chat) { try await Task.sleep(for:.milliseconds(15)) }
+            let data = try await panel.json("next-"+engine)
+            let id = data.string("id")
+            assert(!id.isEmpty && chat.draft == "separate draft")
+            func emit(_ name:String,_ mid:String,_ seq:Int) -> Bool {
+                chat.consume(Event(name:name,data:Record(["messageId":mid,"id":mid,"text":mid]),cursor:"job:\(seq)"))
+            }
+            assert(!emit("text","initial",1))
+            if engine == "codex" { assert(!emit("done","initial",2)) }
+            assert(!emit("turn",id,3))
+            assert(!emit("done","initial",4))
+            assert(!emit("text",id,5))
+            assert(chat.stop == StopTarget("job",id))
+            assert(emit("done",id,6))
+            assert(chat.history.map(\.text) == ["first","initial","follow",id])
+        }
+        print("Verified Claude insertion and Codex queuing without replacing the first reply")
     }
     @MainActor static func checkWarmSessions(_ panel:Panel) async throws {
         let ws = Workspace(panel:panel)

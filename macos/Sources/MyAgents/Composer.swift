@@ -79,11 +79,28 @@ struct Composer: View {
     }
     private var placeholder: String {
         if beside { return "输入旁支问题…" }
-        return chat.row.running ? "补充消息…" : "随心输入，@ 引用文件，/ 使用命令"
+        if chat.canSteer { return "补充消息…  回车排队，⌃↩ 打断并发送" }
+        return chat.active ? "补充消息…" : "随心输入，@ 引用文件，/ 使用命令"
     }
 
     var body: some View {
         VStack(alignment:.leading,spacing:4) {
+            if !chat.followups.isEmpty {
+                ScrollView(.vertical) {
+                    VStack(spacing:4) {
+                        ForEach(chat.followups) { item in
+                            HStack {
+                                Text(item.label).foregroundStyle(item.unknown ? style.danger : style.accent)
+                                Text(verbatim:item.prompt.or("图片消息")).lineLimit(1).foregroundStyle(style.muted)
+                                Spacer()
+                                if item.unknown {
+                                    Button("核对回执") { Task { await store.verifyFollowup(chat,id:item.id,job:chat.job) } }
+                                }
+                            }.frame(height:22)
+                        }
+                    }
+                }.frame(height:CGFloat(min(3,chat.followups.count) * 26)).padding(.horizontal,8).font(.callout)
+            }
             if chat.pendingFork != nil || (chat.active && chat.history.last?.user != false) {
                 ProcessingLine(text: chat.pendingFork != nil ? "正在创建分支…" : chat.progressText)
                     .padding(.horizontal,5).padding(.bottom,4)
@@ -165,6 +182,10 @@ struct Composer: View {
                 pick(entries[min(entries.count-1,cursor)].0)
                 return true
             }
+        }
+        if key == .return, modifiers == .control, chat.active {
+            store.submit(chat,steer:chat.canSteer)
+            return true
         }
         guard key == .return, modifiers.isEmpty || modifiers == .command else { return false }
         store.submit(chat)
@@ -293,13 +314,19 @@ struct Composer: View {
                 }.buttonStyle(.plain).help("停止当前任务").accessibilityLabel("停止当前任务")
             }
             if chat.stop == nil || !disabled || beside {
+                if chat.canSteer && !disabled {
+                    Button { store.submit(chat,steer:true) } label: {
+                        Image(systemName:"arrow.turn.up.right")
+                    }.help("打断当前回复并发送 ⌃↩").accessibilityLabel("打断并发送")
+                }
                 Button { store.submit(chat) } label: {
                     Image(systemName: !beside && chat.row.running && chat.row.engine == "codex" ? "text.badge.plus" : "arrow.up")
                         .font(.system(size:15,weight:.semibold)).frame(width:32,height:32)
                         .foregroundStyle(disabled ? style.faint : style.accentInk)
                         .background(disabled ? style.outline : style.accent,in:Circle())
-                }.buttonStyle(.plain).disabled(disabled).help(beside ? "创建分支并发送" : "发送 ↩ · 换行 ⇧↩")
-                    .accessibilityLabel(beside ? "创建分支并发送" : "发送")
+                }.buttonStyle(.plain).disabled(disabled)
+                    .help(beside ? "创建分支并发送" : chat.canSteer ? "排队发送 ↩" : chat.active ? "追加消息 ↩" : "发送 ↩ · 换行 ⇧↩")
+                    .accessibilityLabel(beside ? "创建分支并发送" : chat.canSteer ? "排队发送" : chat.active ? "追加消息" : "发送")
             }
         }.buttonStyle(QuietButton())
     }

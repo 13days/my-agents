@@ -105,7 +105,9 @@ final class Panel {
             let info = try? Record.read(data)
             let error = info?.string("error") ?? ""
             throw PanelError(message: error.isEmpty ? "面板请求失败（HTTP \(status)）" : String(error.prefix(500)),
-                             rejected: info?.string("delivery") == "not_sent")
+                             rejected: info?.string("delivery") == "not_sent" ||
+                                (response.url?.lastPathComponent == "input" && (400..<500).contains(status) &&
+                                 status != 408 && info?.string("delivery") != "unknown"))
         }
     }
 

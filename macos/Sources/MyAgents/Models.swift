@@ -306,6 +306,8 @@ final class ThreadState {
     var error = ""
     var sending = false
     var awaitingReceipt = false
+    var followups: [Followup] = []
+    var submittingFollowup = false
     var job = ""
     var messageID = ""
     var cursor = ""
@@ -331,7 +333,7 @@ final class ThreadState {
         return row.running ? row.target : nil
     }
 
-    func payload(message: String) -> [String:Any] {
+    func payload(message: String, steer: Bool = false) -> [String:Any] {
         var data: [String:Any] = ["prompt":prompt, "messageId":message,
                                  "engine":row.engine, "machineId":row.machine]
         if isNew {
@@ -342,7 +344,7 @@ final class ThreadState {
             if row.running, let target = row.target {
                 data["joinRunning"] = true
                 data["jobId"] = target.job
-                data["mode"] = row.engine == "codex" ? "queue" : "insert"
+                data["mode"] = followupMode(steer:steer)
             }
         }
         if !row.running {
@@ -400,6 +402,8 @@ final class ThreadState {
             cursor = event.cursor
         }
         if event.name == "end" || event.name == "idle" { return true }
+        if event.name == "input" { acceptFollowup(data.string("id")); return false }
+        if event.name == "turn" { startFollowup(data.string("messageId").or(data.string("id"))) }
         if !data.string("messageId").isEmpty && data.string("messageId") != messageID { return false }
         guard !history.isEmpty else { return false }
         let last = history.count - 1
@@ -451,6 +455,6 @@ final class ThreadState {
             finished = true
         default: break
         }
-        return finished
+        return finished && followups.isEmpty
     }
 }
