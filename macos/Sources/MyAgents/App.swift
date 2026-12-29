@@ -53,9 +53,10 @@ struct MyAgentsApp: App {
                     LabeledContent("智能体打开方式") { Label("聊天", systemImage: "bubble.left") }
                     ReadingSettings()
                 }
-                Section("本机服务") {
+                Section("客户端与本机服务") {
+                    LabeledContent("客户端版本", value: ClientVersion.current.details).textSelection(.enabled)
                     LabeledContent("本机面板", value: store.panel.endpoint.base.absoluteString)
-                    LabeledContent("服务版本", value: store.build.or("未连接"))
+                    LabeledContent("服务提交", value: store.build.or("未连接"))
                     LabeledContent("连接状态", value: store.connected ? "已连接" : "未连接")
                     HStack {
                         Button("重新连接") { Task { await store.reload() } }
@@ -64,7 +65,7 @@ struct MyAgentsApp: App {
                     Text("客户端与网页共用本机服务。退出客户端后，运行中的任务仍会继续。")
                         .foregroundStyle(.secondary).font(.callout)
                 }
-            }.formStyle(.grouped).frame(width: 460, height: 522)
+            }.formStyle(.grouped).frame(width: 460, height: 560)
                 .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
         }
     }

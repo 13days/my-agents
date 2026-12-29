@@ -6,6 +6,7 @@ import SwiftUI
     @MainActor static func main() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
+        checkClientVersion()
         if let arg = CommandLine.arguments.dropFirst().first, let port = Int(arg) {
             checkHistory(port:port)
             checkSwitching(port:port)
@@ -32,6 +33,20 @@ import SwiftUI
 
     static func settle(_ seconds: Double) {
         RunLoop.main.run(until:Date().addingTimeInterval(seconds))
+    }
+
+    @MainActor static func checkClientVersion() {
+        let version = ClientVersion(info:["CFBundleShortVersionString":"2.3.4","CFBundleVersion":"75"])
+        precondition(version.label == "v2.3.4" && version.details == "2.3.4（构建 75）")
+        precondition(ClientVersion(info:[:]).label == "开发版")
+        for width:CGFloat in [232,264,286] {
+            let view = LibraryTitle(version:version)
+                .frame(width:width-88-10-27-16,alignment:.leading)
+                .fixedSize(horizontal:false,vertical:true)
+            let height = NSHostingView(rootView:view).fittingSize.height
+            precondition(height > 0 && height <= 48, "Client version must fit the sidebar title bar")
+        }
+        print("Verified client version, build and compact title layout")
     }
 
     @MainActor static func checkImagePaste() {

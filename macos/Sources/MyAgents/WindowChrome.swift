@@ -83,6 +83,36 @@ struct WindowHeader: View {
     }
 }
 
+struct ClientVersion {
+    static let current = ClientVersion(info: Bundle.main.infoDictionary ?? [:])
+    let label: String
+    let details: String
+
+    init(info: [String:Any]) {
+        let version = (info["CFBundleShortVersionString"] as? String)?.trimmed ?? ""
+        let build = (info["CFBundleVersion"] as? String)?.trimmed ?? ""
+        label = version.isEmpty ? "开发版" : "v\(version)"
+        details = version.or("开发版") + (build.isEmpty ? "" : "（构建 \(build)）")
+    }
+}
+
+struct LibraryTitle: View {
+    @Environment(\.chatStyle) private var style
+    var version: ClientVersion = .current
+
+    var body: some View {
+        let title = Text("My Agents").font(.system(size:14,weight:.semibold)).foregroundStyle(style.ink)
+        let number = Text(verbatim:version.label).font(.system(size:11)).monospacedDigit().foregroundStyle(style.muted)
+        ViewThatFits(in:.horizontal) {
+            HStack(alignment:.firstTextBaseline,spacing:6) { title; number }.fixedSize()
+            VStack(alignment:.leading,spacing:1) { title; number }.fixedSize()
+        }
+        .help("客户端版本 \(version.details)")
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("My Agents，客户端版本 \(version.details)")
+    }
+}
+
 struct Library: View {
     @Bindable var store: Workspace
     var rename: (SessionRow) -> Void
@@ -94,7 +124,7 @@ struct Library: View {
         let running = store.rows.filter(\.running).count
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Text("My Agents").font(.system(size: 14, weight: .semibold)).foregroundStyle(style.ink)
+                LibraryTitle()
                 Spacer(minLength: 4)
                 Button { store.compose() } label: { Image(systemName: "square.and.pencil").font(.system(size: 15)) }
                     .buttonStyle(QuietButton()).help("新建对话 ⌘N").accessibilityLabel("新建对话")
