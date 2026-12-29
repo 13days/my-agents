@@ -7,6 +7,7 @@ import SwiftUI
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
         checkClientVersion()
+        checkSingleSelection()
         if let arg = CommandLine.arguments.dropFirst().first, let port = Int(arg) {
             checkHistory(port:port)
             checkSwitching(port:port)
@@ -207,9 +208,66 @@ import SwiftUI
         print("Verified independent positions, tail following, recent rows and a bounded older window")
     }
 
+    @MainActor static func checkSingleSelection() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let pinned = SessionRow(Record(["key":"pin","name":"置顶示例","pinnedAt":1]))
+        let recent = SessionRow(Record(["key":"recent","name":"最近示例"]))
+        let style = ChatStyle(dark:true)
+        store.rows = [pinned,recent]
+        func materialize(_ row:SessionRow) -> NSWindow {
+            let view = LibraryRow(store:store,row:row)
+                .environment(\.chatStyle,style).frame(width:264,height:52).background(style.sidebar)
+            return mount(view,width:264,height:52)
+        }
+        func highlighted(_ window:NSWindow) -> Bool {
+            let view = window.contentView!
+            let rep = view.bitmapImageRepForCachingDisplay(in:view.bounds)!
+            view.cacheDisplay(in:view.bounds,to:rep)
+            // Compare samples in the same bitmap to avoid display-profile differences.
+            func blue(_ x:Int,_ y:Int) -> CGFloat {
+                rep.colorAt(x:x*rep.pixelsWide/264,y:y*rep.pixelsHigh/52)!.usingColorSpace(.sRGB)!.blueComponent
+            }
+            let fill = blue(6,26)
+            let selected = fill - blue(6,0) > 0.10
+            precondition((blue(1,26) - fill > 0.25) == selected,"Selection stripe and fill disagree")
+            return selected
+        }
+        // Keep the previous lazy row mounted while materializing the next group.
+        store.select(pinned)
+        let a = materialize(pinned)
+        defer { a.orderOut(nil) }
+        precondition(highlighted(a))
+        store.select(recent)
+        let b = materialize(recent)
+        defer { b.orderOut(nil) }
+        precondition(!highlighted(a) && highlighted(b),"The previous pinned row stayed selected")
+        store.cycle(.previous)
+        settle(0.1)
+        precondition(highlighted(a) && !highlighted(b))
+        for window in [b,a] {
+            for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                let event = NSEvent.mouseEvent(with:type,location:CGPoint(x:120,y:26),modifierFlags:[],
+                                               timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,
+                                               context:nil,eventNumber:1,clickCount:1,pressure:1)!
+                window.sendEvent(event)
+            }
+            settle(0.1)
+            precondition(highlighted(a) == (window === a) && highlighted(b) == (window === b))
+        }
+        let side = ThreadState(recent)
+        store.side = side
+        store.focus(side)
+        settle(0.1)
+        precondition(!highlighted(a) && highlighted(b))
+        store.compose()
+        settle(0.1)
+        precondition(!highlighted(a) && !highlighted(b))
+        print("Verified a single sidebar highlight across pinned, recent, keyboard, split focus and new chat")
+    }
+
     @MainActor static func checkRing(running: Bool) {
         let row = SessionRow(Record(["key":"test-row","name":"示例任务","running":running]))
-        let view = LibraryRow(row:row,engine:.claude,selected:false) {}
+        let view = LibraryRow(store:Workspace(panel:Panel(endpoint:Endpoint(port:1))),row:row)
         let window = mount(view,width:272,height:54)
         defer { window.orderOut(nil) }
         func animation(_ layer: CALayer) -> CABasicAnimation? {

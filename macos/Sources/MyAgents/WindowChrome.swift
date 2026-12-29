@@ -223,9 +223,8 @@ struct Library: View {
             }.buttonStyle(.plain).padding(.top, 7)
             if !closed {
                 ForEach(rows) { row in
-                    LibraryRow(row: row, engine: store.engine(row.engine), selected: row.id == store.activeChat.row.id) {
-                        store.select(row)
-                    }.contextMenu { rowActions(row, store, rename) }.id(row.id)
+                    LibraryRow(store:store, row:row)
+                        .contextMenu { rowActions(row, store, rename) }.id(row.id)
                 }
             }
         }
@@ -233,15 +232,17 @@ struct Library: View {
 }
 
 struct LibraryRow: View {
+    let store: Workspace
     let row: SessionRow
-    let engine: Engine
-    let selected: Bool
-    let action: () -> Void
     @State private var hover = false
     @Environment(\.chatStyle) private var style
 
     var body: some View {
-        Button(action: action) {
+        // Lazy sections can retain their rows across focus changes. Observe
+        // the active session here so the old and new rows update together.
+        let selected = row.id == store.activeChat.row.id
+        let engine = store.engine(row.engine)
+        Button { store.select(row) } label: {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: engine.symbol).font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(style.engineColor(row.engine)).frame(width: 16, height: 17)
