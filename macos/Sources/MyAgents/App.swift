@@ -51,6 +51,8 @@ struct MyAgentsApp: App {
                 Button("搜索会话") { store.focusSearch.toggle() }.keyboardShortcut("k")
                 Button("查找本次对话中的提问") { store.activeChat.findSignal.toggle() }
                     .keyboardShortcut("f").disabled(store.activeChat.isNew)
+                Button("搜索提问和回复…") { store.activeChat.searchingMessages = true }
+                    .keyboardShortcut("f",modifiers:[.command,.shift]).disabled(store.activeChat.isNew)
                 Button("发送消息") { store.submit(store.activeChat) }.keyboardShortcut(.return,modifiers:.command)
                     .disabled(!store.canSubmit(store.activeChat))
                 Button("刷新") { Task { await store.reload() } }.keyboardShortcut("r")

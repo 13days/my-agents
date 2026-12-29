@@ -285,6 +285,7 @@ final class ThreadState {
     var sideDraft: SideDraft?
     var jumpToReply: String?
     var findSignal = false
+    var searchingMessages = false
     var focusInput = 0
     var importingPictures = false
     var pictures: [Picture] = []

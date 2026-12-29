@@ -32,6 +32,13 @@ import Foundation
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
+            var found: [Question] = []
+            let newer = ChatMessage(user:false,text:"BUILD 成功")
+            try await workspace.panel.findMessages(session:"find",recent:[newer],before:2,
+                terms:["build","成功"],scope:.assistant) { found += $0 }
+            assert(found.map(\.id) == [2,1] && found[0].matches(newer))
+            assert(!found[1].matches(ChatMessage(user:true,text:"build 成功")))
+            assert(!found[1].matches(ChatMessage(user:false,text:"内容已变化")))
             try await checkFollowups(workspace.panel)
             try await checkQueueControls(workspace.panel)
             let entries = try await workspace.panel.questions(session: "outline")

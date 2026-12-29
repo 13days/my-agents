@@ -6,11 +6,15 @@ struct Question: Identifiable, Equatable {
     let id: Int
     let text: String
     let sent: Date?
+    let user: Bool
+    let terms: [String]
 
-    init(index: Int, text: String, sent: Date?) {
+    init(index: Int, text: String, sent: Date?, user:Bool = true, terms:[String] = []) {
         id = index
         self.text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ").or("图片消息")
         self.sent = sent
+        self.user = user
+        self.terms = terms
     }
 
     @MainActor static func loaded(in chat: ThreadState) -> [Question] {
@@ -21,7 +25,11 @@ struct Question: Identifiable, Equatable {
     }
 
     func matches(_ item: ChatMessage) -> Bool {
-        guard item.user else { return false }
+        guard item.user == user else { return false }
+        if !terms.isEmpty {
+            guard sent == item.timestamp else { return false }
+            return terms.allSatisfy { item.displayText.localizedCaseInsensitiveContains($0) }
+        }
         if let sent, let date = item.timestamp { return abs(date.timeIntervalSince(sent)) < 0.001 }
         return text == Self(index: id, text: item.text, sent: nil).text
     }
@@ -39,6 +47,37 @@ struct Question: Identifiable, Equatable {
 }
 
 extension Panel {
+    /// Search only message text. Do not expand tools or fetch image details.
+    func findMessages(session:String, recent:[ChatMessage], before:Int, terms:[String],
+                      scope:MessageScope, batch:@MainActor ([Question])->Void) async throws {
+        guard !terms.isEmpty else { return }
+        var start = before, messages = recent
+        while true {
+            var matches: [Question] = []
+            for i in messages.indices.reversed() {
+                try Task.checkCancellation()
+                let message = messages[i]
+                guard scope == .all || message.user == (scope == .user) else { continue }
+                let text = message.user ? message.displayText : ReplyTurn.visibleCodexText(message.text)
+                guard let hit = text.range(of:terms[0],options:[.caseInsensitive,.diacriticInsensitive]),
+                      terms.dropFirst().allSatisfy({ text.localizedCaseInsensitiveContains($0) }) else { continue }
+                let from = text.index(hit.lowerBound,offsetBy:-36,limitedBy:text.startIndex) ?? text.startIndex
+                let excerpt = (from == text.startIndex ? "" : "…") + String(text[from...].prefix(190))
+                matches.append(Question(index:start+i,text:excerpt,sent:message.timestamp,user:message.user,terms:terms))
+            }
+            if !matches.isEmpty { await batch(matches) }
+            guard start > 0 else { return }
+            try Task.checkCancellation()
+            guard let page = try await chatPage(session:session,query:[
+                "view":"chat","source":"transcript","before":String(start),"limit":"36"
+            ]), page.start < start, page.start + page.messages.count == start else {
+                throw PanelError(message:"较早的消息已变化，请刷新后再查找")
+            }
+            start = page.start
+            messages = page.messages
+        }
+    }
+
     func questions(session: String) async throws -> [Question] {
         var before: Int?
         var entries: [Question] = []
@@ -84,4 +123,8 @@ extension Panel {
         }
         return (offset, messages)
     }
+}
+
+enum MessageScope: String, CaseIterable {
+    case all = "全部", user = "提问", assistant = "回复"
 }

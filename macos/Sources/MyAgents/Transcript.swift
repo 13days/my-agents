@@ -88,6 +88,9 @@ struct Transcript: View {
                 }
             }
         }
+        .sheet(isPresented:Binding(get:{chat.searchingMessages},set:{chat.searchingMessages = $0})) {
+            MessageFinder(panel:store.panel,chat:chat) { hit in jump(to:hit,scroll:scroll) }
+        }
         .onChange(of: chat.before) { old, start in
             if outline.isEmpty { recent = Question.loaded(in: chat) }
             // Revalidation can move the whole tail past the cached reading
@@ -182,7 +185,7 @@ struct Transcript: View {
             let current = item.id == liveID && !item.user
             let position = item.id.hasPrefix("history-") ? Int(item.id.dropFirst(8)) ?? Int.max : Int.max
             let latest = item.id == lastAnswer
-            let selected = highlighted == position && item.user
+            let selected = highlighted == source.before + index
             let snapshot = current || position == Int.max ? nil : TranscriptRow.Snapshot(
                 generation: item.generation, text: item.text, latest: latest, highlighted: selected)
             let message = ReadingPosition.Message(index:source.before+index, user:item.user,
@@ -286,7 +289,8 @@ struct Transcript: View {
                     reading = snapshot
                     anchor = "history-\(question.id)"
                 }
-                scroll.index = question.id
+                if question.user { scroll.index = question.id }
+                else { scroll.disclosure(for:anchor).expanded = true }
                 highlighted = question.id
                 await Task.yield()
                 try Task.checkCancellation()

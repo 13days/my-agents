@@ -66,6 +66,7 @@ struct WindowHeader: View {
                 if !chat.isNew {
                     rowActions(chat.row, store, edit)
                     Button("查找本次对话中的提问") { chat.findSignal.toggle() }
+                    Button("搜索提问和回复…") { chat.searchingMessages = true }
                     Divider()
                 }
                 Button("在浏览器中打开") {

@@ -170,6 +170,10 @@ async function run() {
     }
     assert.equal(req.method,'GET');
     switch (url.pathname) {
+    case '/api/sessions/find/messages':
+      assert.equal(url.searchParams.get('view'),'chat');
+      assert.equal(url.searchParams.get('before'),'2');
+      return json({id:'find',historyBefore:0,messages:[{role:'user',text:'build 成功'},{role:'assistant',text:'旧 build 已成功'}]});
     case '/api/sessions/reader-two/messages':
     case '/api/sessions/reader/messages': {
       if (url.searchParams.get('view') === 'inputs') return json({historyBefore:0,inputs:[]});
