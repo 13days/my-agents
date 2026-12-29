@@ -316,5 +316,5 @@
       if (token) console.warn('Unable to recover the previous temporary draft backup');
     }
   }
-  root.ChatDrafts = { imageReferences, imagePrompt, ready:recover(), backup, bind: (...args) => bind(cache, ...args), remove: cache.remove, checkpoint:cache.checkpoint };
+  root.ChatDrafts = { hasContent:id=>!!content(cache.read(id)), imageReferences, imagePrompt, ready:recover(), backup, bind: (...args) => bind(cache, ...args), remove: cache.remove, checkpoint:cache.checkpoint };
 })(globalThis);
