@@ -369,3 +369,21 @@ test('input-only pages preserve absolute positions and attachment presence witho
   assert.deepEqual(page.messages[1].images,[null]);
   assert.equal(sessions.messages(id).messages[2].images[0].data,payload);
 });
+
+test('Codex projects only the requested visible rows before cloning and retains immutable raw history', t=>{
+  const {file,id,sessions}=fixture(t);
+  const encoded = 'A'.repeat(100000);
+  const image = record('response_item',{type:'message',role:'user',content:[{type:'input_image',image_url:'data:image/png;base64,'+encoded}]});
+  fs.writeFileSync(file,[image,record('response_item',{type:'message',role:'assistant',content:[{type:'output_text',text:'ok'}]}),image].join('\n')+'\n');
+  const {chatHistoryPage}=require('../http/chat-history');
+  const compact = sessions.messages(id,{limit:2,projectRows:(messages,historyBefore)=>{
+    assert.equal(historyBefore,1);
+    return chatHistoryPage({id,historyBefore,messages,revision:'r'},'chat').messages;
+  }});
+  assert.equal(compact.messages[1].images[0].deferred,true);
+  assert.equal(compact.messages[1].detailRef.before,3);
+  compact.messages[0].text='edit';
+  const raw=sessions.messages(id);
+  assert.equal(raw.messages[1].text,'ok');
+  assert.equal(raw.messages[2].images[0].data,encoded);
+});

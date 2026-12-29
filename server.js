@@ -1000,7 +1000,10 @@ function sessionHistoryPage(id, options = {}) {
   // A local pricing rule can change estimates even for unchanged transcripts.
   const revision = stat ? `${stat.mtimeMs}:${stat.size}:${priceRevision}` : '';
   if (options.before === undefined && revision && options.since === revision) return {unchanged:true, revision};
-  const result = sessionMessages(id, options);
+  const result = sessionMessages(id, revision && options.chatView === 'chat' && !options.inputsOnly
+    ? { ...options, projectRows:(messages,historyBefore) =>
+        chatHistoryPage({id,revision,historyBefore,messages},'chat').messages }
+    : options);
   // Preserve offsets and interrupted-input IDs without copying attachment bytes,
   // tool output or assistant bodies across the worker and cluster boundaries.
   if (options.inputsOnly && result?.messages) {

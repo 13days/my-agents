@@ -254,8 +254,12 @@ function createCodexSessions({ home } = {}) {
       const end = options.before === undefined ? total : Math.max(0, Math.min(total, Number(options.before) || 0));
       const limit = options.limit ?? 80;
       const start = Math.max(0, end - limit);
-      const contextStart = Math.max(0, start - 1);
-      const cloned = annotate(state.out.slice(contextStart,end),end).slice(start-contextStart);
+      let rows = state.out.slice(start,end);
+      if (typeof options.projectRows === 'function') rows = options.projectRows(rows,start);
+      // Timing needs only the preceding user's timestamp, not its attachments.
+      const prior = start > 0 && state.out[start-1];
+      if (prior) rows.unshift({role:prior.role,timestamp:prior.timestamp});
+      const cloned = annotate(rows,end).slice(prior ? 1 : 0);
       return { id, engine: 'codex', project: state.project, ...(state.transcriptModel && { transcriptModel: state.transcriptModel }), messages: cloned, truncated: start > 0, historyBefore: start, messageCount: total };
     }
     return { id, engine: 'codex', project: state.project, ...(state.transcriptModel && { transcriptModel: state.transcriptModel }), messages: annotate(state.out,state.out.length) };
