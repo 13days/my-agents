@@ -57,3 +57,15 @@
 ```sh
 node --test --test-concurrency=2 tests/{chat-stream,chat-insights,chat-job,chat-actions,chat-history-follow,conversation-state,conversations,codex-history-incremental,history-worker,chat-progress}.test.js
 ```
+
+## 2026-12-29 · 1.5.1 中途思考摘要没有进入 Mac 聊天过程
+
+**复现与根因**　检索 reasoning、thinking、chat-reasoning、工具分组。上一版保留助手正文和命令描述，但未接入网页已有的思考摘要事件。单独核对一轮只有工具和末尾正文的记录，期间实际没有摘要事件，后台状态重复工具标题。两种情况在旧客户端看起来相同。另见[代理和模型](2026-12-29-macos-model-display.md)。
+
+**处理**　[消息分段](../../../macos/Sources/MyAgents/ReplyTurn.swift)按面板提供的摘要标识原位更新，记住首次出现时的工具数量和 UTF-16 位置。与正文分离，保留最终答复的复制、引用和分叉边界。运行时可折叠，长摘要先预览 160 字符。打开其他入口启动的运行任务时，[只读观察](../../../macos/Sources/MyAgents/RunDisplay.swift)复用已有任务事件端点，按会话、任务和消息过滤，摘要之外的事件只用于定位，不执行投递、停止或审批。离开视图后结束观察。没有事件流时保留正常历史读取。缺少位置的旧摘要集中在执行过程开头，原记录未提供的内容无法补出。不读取模型内部状态，不改变模型请求、采集或历史存储策略。回退至 1.5.0 恢复此前的工具展示。
+
+**回归**　修前新增检查无法识别摘要分段。修后运行 `./macos/test.sh --window`，覆盖重复快照、交错命令、历史更新、无位置摘要、跨轮隔离、断线续读、模型详情、窄窗和滚动。通过[回环流](../../../macos/Tests/loopback.cjs)检查只读回放和增量更新，没有对真实会话重发提问。24 组客户端检查、原生窗口测试、以下 186 项面板回归、发布构建、ZIP 解压内容比对和本地签名检查通过。未额外调用付费模型，未实测跨机重新连接。
+
+```sh
+node --test --test-concurrency=2 tests/{chat-model-picker,chat-stream,chat-insights,chat-job,chat-history-follow,conversation-state,codex-history-incremental,history-worker,chat-progress,standard-events,chat-actions}.test.js
+```

@@ -64,7 +64,6 @@ struct Composer: View {
     let store: Workspace
     @Bindable var chat: ThreadState
     var stop: (StopTarget) -> Void
-    @State private var options = false
     @State private var focused = false
     @Environment(\.chatStyle) private var style
 
@@ -273,18 +272,7 @@ struct Composer: View {
             }
             Spacer(minLength:0)
             if !beside {
-                Button { options.toggle() } label: {
-                    HStack(spacing:5) {
-                        Image(systemName:store.engine(chat.row.engine).symbol)
-                        Text(chat.model.or(store.accountLabel(chat))).foregroundStyle(style.ink).lineLimit(1).truncationMode(.middle)
-                        if !chat.effort.isEmpty {
-                            Text(["low":"低","medium":"中","high":"高","xhigh":"极高"][chat.effort] ?? chat.effort)
-                                .lineLimit(1).foregroundStyle(style.faint)
-                        }
-                        Image(systemName:"chevron.down").font(.system(size:9))
-                    }
-                }.popover(isPresented:$options) { ModelOptions(store:store,chat:chat).buttonStyle(.automatic) }
-                    .help("账号、模型与推理强度").disabled(chat.active)
+                ComposerModel(store:store,chat:chat)
                 if !chat.isNew && chat.row.engine == "codex" { ContextMeter(panel:store.panel,chat:chat) }
                 Button {
                     focused = true
@@ -346,6 +334,77 @@ struct Composer: View {
                 }
             }
         }.frame(height:48).scrollIndicators(.hidden)
+    }
+}
+
+struct ComposerModel: View {
+    let store: Workspace
+    let chat: ThreadState
+    @Environment(\.chatStyle) private var style
+    @State private var open = false
+    @State private var observation: (key:ModelLookup, request:Record)?
+
+    var body: some View {
+        let key = ModelLookup(chat)
+        let request = observation?.key == key ? observation?.request : nil
+        let info = store.modelDisplay(chat,request:request)
+        Button { open.toggle() } label: {
+            HStack(spacing:5) {
+                Image(systemName:store.engine(chat.row.engine).symbol)
+                ViewThatFits(in:.horizontal) {
+                    Text(verbatim:info.title).fixedSize()
+                    VStack(alignment:.trailing,spacing:1) {
+                        Text(verbatim:info.account).font(.caption).foregroundStyle(style.muted)
+                        Text(verbatim:info.model + info.suffix)
+                    }.lineLimit(1).truncationMode(.middle)
+                }.foregroundStyle(style.ink)
+                if !chat.effort.isEmpty {
+                    Text(["low":"低","medium":"中","high":"高","xhigh":"极高"][chat.effort] ?? chat.effort)
+                        .lineLimit(1).foregroundStyle(style.faint)
+                }
+                Image(systemName:"chevron.down").font(.system(size:9))
+            }
+        }
+        .help(chat.active ? info.help : "账号、模型与推理强度")
+        .accessibilityLabel(info.title)
+        .accessibilityHint(chat.active ? "查看本轮代理和模型详情" : "设置下一轮使用的代理和模型")
+        .popover(isPresented:$open) {
+            if chat.active {
+                VStack(alignment:.leading,spacing:10) {
+                    Text("本轮模型").font(.headline)
+                    Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:8) {
+                        GridRow { Text("代理").foregroundStyle(.secondary); Text(verbatim:info.account) }
+                        GridRow { Text("模型").foregroundStyle(.secondary); Text(verbatim:info.model) }
+                        GridRow { Text("来源").foregroundStyle(.secondary); Text(verbatim:info.source) }
+                        if let mapped = request?.string("model"), !mapped.isEmpty, mapped != info.model {
+                            GridRow { Text("代理转发").foregroundStyle(.secondary); Text(verbatim:mapped) }
+                        }
+                        let requested = (request?.string("requestedModel") ?? "").or(chat.sending ? chat.launchModel : "")
+                        if !requested.isEmpty && requested != info.model && requested != request?.string("model") {
+                            GridRow { Text("请求模型").foregroundStyle(.secondary); Text(verbatim:requested) }
+                        }
+                    }.textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                    Text("本轮结束后可更改模型设置。").font(.caption).foregroundStyle(.secondary)
+                }.padding(16).frame(width:330,alignment:.leading)
+            } else {
+                ModelOptions(store:store,chat:chat).buttonStyle(.automatic)
+            }
+        }
+        .onChange(of:chat.active) { open = false }
+        .task(id:key) {
+            observation = nil
+            guard let key else { return }
+            // Query only the visible running turn. No catalog discovery and
+            // no writes. The regular stream updates the label between reads.
+            while !Task.isCancelled {
+                if NSApp.isActive, let result = try? await store.panel.json("sessions/\(key.session)/model-state",["view":"request"]),
+                   !Task.isCancelled, key == ModelLookup(chat), let record = key.request(result) {
+                    observation = (key,record)
+                }
+                do { try await Task.sleep(for:.seconds(observation == nil ? 4 : 12)) }
+                catch { return }
+            }
+        }
     }
 }
 

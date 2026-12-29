@@ -319,7 +319,7 @@ final class Workspace {
                     thread.effort = page.effort
                 }
                 thread.revision = page.revision
-                if !messages.isEmpty || thread.history.isEmpty { thread.history = messages }
+                if !messages.isEmpty || thread.history.isEmpty { thread.replaceHistory(messages) }
             }
             thread.before = start
             thread.lastLoaded = .now

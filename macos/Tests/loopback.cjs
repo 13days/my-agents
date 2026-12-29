@@ -60,6 +60,21 @@ async function run() {
     }
     assert.equal(req.method,'GET');
     switch (url.pathname) {
+    case '/api/chat/observe/events':
+      assert.equal(url.searchParams.get('jobId'),meta.jobId);
+      assert.equal(url.searchParams.get('machineId'),'local');
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      send('meta',{...meta,sessionId:'observe'});
+      send('reasoning',{messageId:'other',id:'stale',text:'旧任务'},1);
+      send('reasoning',{messageId:'watch',id:'s1',text:'第一步'},2);
+      send('tool',{messageId:'watch',id:'tool',partial:true},3);
+      send('tool',{messageId:'watch',id:'tool'},4);
+      send('reasoning',{messageId:'watch',id:'s2',text:'第二'},5);
+      send('replay_end',{});
+      send('reasoning',{messageId:'watch',id:'s2',text:'第二步'},6);
+      send('permission',{messageId:'watch',id:'ignored'},7);
+      send('done',{messageId:'watch'},8);
+      return res.end();
     case '/api/sessions/auto-history/messages':
       if (url.searchParams.get('view') === 'inputs') return json({historyBefore:0,inputs:[]});
       if (!url.searchParams.has('before')) {

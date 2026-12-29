@@ -90,6 +90,9 @@ struct Transcript: View {
         .onChange(of: chat.before) {
             if outline.isEmpty { recent = Question.loaded(in: chat) }
         }
+        .task(id:chat.summaryTarget) {
+            if let target = chat.summaryTarget { await chat.watchSummaries(target,panel:store.panel) }
+        }
         .task(id: indexKey) {
             recent = Question.loaded(in: chat)
             guard !chat.isNew, !chat.history.isEmpty, !chat.sending, chat.before > 0 else {

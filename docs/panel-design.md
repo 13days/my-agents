@@ -2,6 +2,12 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-29 · Mac 1.5.1 代理与模型、思考摘要
+
+[输入框](../macos/Sources/MyAgents/Composer.swift)将「代理 - 模型」放在同一个入口。窄窗可分行，运行中点击能查看完整名称和来源，空闲时仍用于设置下一轮。配置、请求、转发和尚未确认的模型都有明确提示。读取本轮信息不会改写下次发送的模型选项。
+
+[运行过程](../macos/Sources/MyAgents/ReplyViews.swift)把智能体公开提供的思考摘要和工具组按顺序排列。摘要用次级文字和独立折叠按钮，长内容按需展开，结束后归入执行过程。无摘要时不把脚本、后台任务标题当成助手说过的话。见[模型显示记录](fixes/ui/2026-12-29-macos-model-display.md)及[运行过程记录](fixes/ui/2026-12-28-macos-turn-layout.md)。
+
 ## 2026-12-29 · Mac 1.5 运行中的聊天
 
 对照 Orca 1.4.324 的[计时](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/conversation/turns/NativeChatWorkingStatus.tsx)、[工具摘要](https://github.com/stablyai/orca/blob/v1.4.324/src/shared/native-chat/tools/native-chat-tool-run-header.ts)和[新消息位置](https://github.com/stablyai/orca/blob/v1.4.324/src/renderer/src/components/native-chat/viewport/new-rows/native-chat-new-rows-marker.ts)。[聊天区](../macos/Sources/MyAgents/ReplyViews.swift)从本轮问题开始，按顺序展示用时、工具组和助手原话。运行中的末组按首次出现顺序汇总类别，保留失败数与最新操作，窄窗把说明移到下一行。只有命令时最多多留两条不同的操作说明。正常完成后收起过程，保留答复和底栏。

@@ -156,6 +156,7 @@ struct ChatMessage: Identifiable {
     var hasDeferredImage = false
     var interrupted = false
     var starts: [MessageStart] = []
+    var summaries: [ProgressSummary] = []
     var durationMs = 0
     var usageDetail = ""
 
@@ -188,6 +189,13 @@ struct ChatMessage: Identifiable {
             MessageStart(offset: $0.fields["start"] as? Int ?? -1,
                          toolsBefore: $0.fields["toolsBefore"] as? Int ?? -1, phase: $0.string("phase"))
         }
+        // Unpositioned legacy summaries stay together ahead of the tools.
+        for summary in data.list("reasoning") {
+            ProgressSummary.record(summary, in:&summaries, before:summary.integer("toolsBefore"), offset:summary.integer("start"))
+        }
+        if let call = data.list("tools").last(where: { $0.string("modelSource") == "response" }) {
+            reportModel(call)
+        }
         detail = data.object("detailRef")
         hasDeferredImage = data.list("images").contains { $0.flag("deferred") }
         images = data.list("images").compactMap {
@@ -195,6 +203,13 @@ struct ChatMessage: Identifiable {
             return Picture(mime: $0.string("mimeType"), data: bytes)
         }
         applyUsage(data)
+    }
+
+    mutating func reportModel(_ data: Record) {
+        let value = data.string("model").trimmed
+        guard !value.isEmpty, !value.hasPrefix("<") else { return }
+        model = value
+        configuredModel = false
     }
 
     mutating func applyUsage(_ data: Record) {
@@ -265,6 +280,7 @@ final class ThreadState {
     }
     var account: String? // nil means inherit the server's session binding
     var model = ""
+    var launchModel = ""
     var effort = ""
     var worktree = false
     @ObservationIgnored weak var refreshGate: HistoryRefreshGate?
@@ -347,6 +363,7 @@ final class ThreadState {
 
     func begin(_ id: String) {
         dismissNew()
+        launchModel = ""
         revision = ""
         requestGeneration += 1
         loading = false
@@ -375,6 +392,7 @@ final class ThreadState {
         row.machine = data.string("machineId").or(row.machine)
         row.cwd = data.string("cwd").or(row.cwd)
         job = run
+        launchModel = data.string("model").trimmed.or(launchModel)
         row.last = Date().timeIntervalSince1970 * 1000
         if data.fields["nativeAttached"] != nil { nativeAttached = data.flag("nativeAttached") }
         row.running = true
@@ -399,9 +417,13 @@ final class ThreadState {
             history[last].startedAt = ChatMessage.date(data.string("timestamp")) ?? .now
         case "text":
             history[last].appendText(data)
+        case "reasoning":
+            let item = history[last]
+            ProgressSummary.record(data, in:&history[last].summaries, before:item.tools.count, offset:item.text.utf16.count)
         case "status":
-            if data.string("kind") == "response_model" { history[last].model = data.string("model") }
+            if data.string("kind") == "response_model" { history[last].reportModel(data) }
         case "tool":
+            if data.string("modelSource") == "response" { history[last].reportModel(data) }
             let tool = Invocation(data)
             if let index = history[last].tools.firstIndex(where: { $0.id == tool.id }) {
                 history[last].tools[index] = tool

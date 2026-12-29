@@ -12,6 +12,7 @@ import SwiftUI
         checkRing(running: false)
         checkRing(running: true)
         checkLiveProgress()
+        checkModelDetails()
         checkWideViewport()
         checkScroll()
         checkExpansion()
@@ -197,6 +198,29 @@ import SwiftUI
             if let scroll = view as? NSScrollView, scroll.bounds.height > 250 { return scroll }
             return view.subviews.lazy.compactMap { findTranscript($0) }.first
         }
+    }
+
+    @MainActor static func checkModelDetails() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let chat = ThreadState(SessionRow(Record(["key":"details","running":true])))
+        chat.model = "requested"
+        chat.history = [ChatMessage(user:true,text:"检查"),ChatMessage(user:false,text:"")]
+        chat.history[1].reportModel(Record(["model":"actual"]))
+        let view = ComposerModel(store:store,chat:chat).buttonStyle(QuietButton())
+        let window = mount(view,width:260,height:52)
+        defer { window.orderOut(nil) }
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+            let event = NSEvent.mouseEvent(with:type,location:CGPoint(x:130,y:26),modifierFlags:[],
+                                           timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,
+                                           context:nil,eventNumber:1,clickCount:1,pressure:1)!
+            window.sendEvent(event)
+        }
+        settle(0.35)
+        precondition(NSApp.windows.contains { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width >= 330 },
+                     "A running turn must allow read-only inspection of the model")
+        precondition(chat.model == "requested" && chat.account == nil)
+        print("Verified running model popover without changing the next request")
     }
 
     @MainActor static func reader(_ view: NSView) -> NativeMarkdownTable.Reader? {

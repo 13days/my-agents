@@ -5,6 +5,7 @@ import SwiftUI
     var expanded: Bool?
     var openRuns: Set<String> = []
     var openCalls: Set<String> = []
+    var summaryVisibility: [String:Bool] = [:]
 }
 
 struct TurnProcess: View {
@@ -71,6 +72,22 @@ struct TurnProcess: View {
                 switch turn.steps[i] {
                 case .note(let text):
                     MarkdownText(text: text, width: width.map { live ? $0 : max(0, $0-15) }).equatable()
+                case .summary(let id,let text):
+                    let visible = disclosure.summaryVisibility[id] ?? live
+                    VStack(alignment:.leading,spacing:6) {
+                        Button {
+                            disclosure.summaryVisibility[id] = !visible
+                        } label: {
+                            HStack(spacing:6) {
+                                Image(systemName:"brain").frame(width:14)
+                                Text("思考摘要")
+                                Image(systemName:visible ? "chevron.down":"chevron.right").font(.caption2)
+                            }.font(style.font(12)).foregroundStyle(style.faint)
+                        }.buttonStyle(.plain).accessibilityValue(visible ? "已展开" : "已收起")
+                        if visible {
+                            SummaryText(text:text,preview:live).padding(.leading,20)
+                        }
+                    }
                 case .tools(let range):
                     let tools = item.tools[range]
                     let first = item.tools[range.lowerBound].id
@@ -101,6 +118,24 @@ struct TurnProcess: View {
                     }.id(first)
                 }
             }
+        }
+    }
+}
+
+private struct SummaryText: View {
+    let text: String
+    let preview: Bool
+    @Environment(\.chatStyle) private var style
+    @State private var full = false
+
+    var body: some View {
+        let excerpt = String(text.prefix(160))
+        let clipped = preview && !full && excerpt != text
+        Text(verbatim:clipped ? excerpt + "…" : text)
+            .font(style.prose).foregroundStyle(style.muted).lineSpacing(style.lineSpacing)
+            .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+        if clipped {
+            Button("展开全文") { full = true }.buttonStyle(.plain).font(.caption).foregroundStyle(style.accent)
         }
     }
 }

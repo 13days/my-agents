@@ -16,6 +16,8 @@ import Foundation
         testLiveCommandSequence()
         testWorkingTranscript()
         testReturnToLiveTurn()
+        try testRunningModel()
+        testProgressSummaries()
         testCompactRuns()
         testAppearance()
         testChatColumn()
@@ -24,9 +26,10 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("22 client checks passed")
+        print("24 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
+            await checkObservedProgress(workspace.panel)
             let entries = try await workspace.panel.questions(session: "outline")
             assert(entries.map(\.id) == [0,2,160,164])
             assert(entries[1].text == entries[3].text && entries[2].text == "图片消息")
@@ -126,6 +129,78 @@ import Foundation
         assert(t.cursor == "one:8")
         assert(!t.consume(Event(name: "text", data: Record(["text":"duplicate"]), cursor: "one:2")))
         assert(t.history.last?.text == "first\n\nsecond")
+    }
+
+    @MainActor static func testRunningModel() throws {
+        let ws = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        ws.routes = Record(["accounts":[["id":"a","name":"demo","engine":"claude","enabled":true]],
+                            "mode":"manual","selected":"a"])
+        let chat = ThreadState(SessionRow(Record(["key":"sample"])))
+        chat.model = "chosen"
+        chat.history = [ChatMessage(Record(["role":"assistant","claudeUsage":["model":"old","reported":true]]),index:0)]
+        chat.begin("turn")
+        try chat.bind(Record(["sessionId":"sample","jobId":"j","model":"launch"]))
+        assert(ws.modelDisplay(chat).title == "demo - launch（请求）")
+        let key = ModelLookup(chat)!
+        let current = Record(["sessionId":"sample","engine":"claude","request":[
+            "state":"success","at":Date.now.addingTimeInterval(5).ISO8601Format(),
+            "proxyName":"fallback","requestedModel":"chosen","model":"mapped","responseModel":"upstream"]])
+        assert(ws.modelDisplay(chat, request:key.request(current)).title == "fallback - upstream")
+        var previous = current
+        previous.fields["sessionId"] = "other"
+        assert(key.request(previous) == nil)
+        previous = current
+        previous.fields["request"] = ["state":"success","at":"2001-01-01T00:00:00Z","model":"yesterday"]
+        assert(key.request(previous) == nil)
+        _ = chat.consume(Event(name:"tool",data:Record(["id":"call","name":"Bash","model":"served","modelSource":"response"]),cursor:"j:1"))
+        assert(ws.modelDisplay(chat).title == "demo - served")
+        _ = chat.consume(Event(name:"status",data:Record(["kind":"response_model","model":"latest"]),cursor:"j:2"))
+        assert(ws.modelDisplay(chat).title == "demo - latest")
+        assert(chat.model == "chosen" && chat.account == nil)
+        chat.sending = false
+        chat.row.running = false
+        assert(ws.modelDisplay(chat).title == "demo - chosen")
+    }
+    @MainActor static func testProgressSummaries() {
+        let chat = ThreadState(SessionRow(Record()))
+        chat.begin("turn")
+        func push(_ name:String, _ fields:[String:Any]) {
+            _ = chat.consume(Event(name:name,data:Record(fields),cursor:""))
+        }
+        push("reasoning",["id":"a","text":"检查"])
+        push("reasoning",["id":"a","text":"检查输入"])
+        push("tool",["id":"one","name":"Bash"])
+        push("reasoning",["id":"b","text":"核对输出"])
+        push("tool",["id":"two","name":"Bash"])
+        push("reasoning",["id":"ignored","text":"other","messageId":"elsewhere"])
+        push("text",["text":"完成。"])
+        let item = chat.history.last!
+        let live = item.presentation(engine:"claude",live:true)
+        assert(live.steps == [.summary("a","检查输入"),.tools(0..<1),.summary("b","核对输出"),.tools(1..<2),.note("完成。")])
+        let final = item.presentation(engine:"claude",live:false)
+        assert(final.answer == "完成。" && item.text == final.answer && final.steps == Array(live.steps.dropLast()))
+        var same = item
+        same.summaries = []
+        chat.replaceHistory([chat.history[0],same])
+        assert(chat.history.last?.summaries == item.summaries)
+        chat.replaceHistory([ChatMessage(user:true,text:"新问题"),same])
+        assert(chat.history.last?.summaries.isEmpty == true)
+        let old = ChatMessage(Record(["role":"assistant","text":"结论","reasoning":[["id":"summary","text":"摘要"]]]),index:1)
+        assert(old.presentation(engine:"codex",live:false).steps == [.summary("summary","摘要")])
+    }
+
+    @MainActor static func checkObservedProgress(_ panel: Panel) async {
+        let chat = ThreadState(SessionRow(Record(["key":"observe","running":true,
+            "stopTarget":["jobId":"sample-job","messageId":"watch"]])))
+        let input = ChatMessage(user:true,text:"test")
+        let output = ChatMessage(Record(["role":"assistant","text":"","tools":[["id":"tool","name":"Bash"]]]),index:1)
+        chat.history = [input,output]
+        await chat.watchSummaries(chat.summaryTarget!,panel:panel)
+        assert(chat.history[1].presentation(engine:"claude",live:true).steps == [
+            .summary("s1","第一步"),.tools(0..<1),.summary("s2","第二步")])
+        assert(!chat.sending && chat.job.isEmpty && chat.cursor.isEmpty && chat.permission == nil)
+        assert(chat.history[1].text.isEmpty && chat.history[1].tools.count == 1)
+        print("Verified read-only summary replay, turn isolation and incremental updates")
     }
 
     @MainActor static func testFilteringAndDrafts() async {

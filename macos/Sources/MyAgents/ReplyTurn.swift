@@ -6,14 +6,35 @@ struct MessageStart {
     let phase: String
 }
 
+// The public reasoning event is a snapshot, not a text delta. It is never
+// part of the answer text, its UTF-16 positions, or the native fork digest.
+struct ProgressSummary: Identifiable, Equatable {
+    let id: String
+    var text: String
+    let toolsBefore: Int
+    let offset: Int
+
+    static func record(_ data: Record, in summaries: inout [Self], before: Int, offset: Int) {
+        let value = data.string("text").trimmed
+        guard !value.isEmpty else { return }
+        let id = data.string("id").or("summary-\(summaries.count)")
+        if let i = summaries.firstIndex(where: { $0.id == id }) {
+            summaries[i].text = value
+        } else {
+            summaries.append(Self(id:id, text:value, toolsBefore:before, offset:offset))
+        }
+    }
+}
+
 struct ReplyTurn {
     enum Step: Equatable {
         case note(String)
+        case summary(String, String)
         case tools(Range<Int>)
 
         var length: Int {
             switch self {
-            case .note(let text): return text.utf16.count
+            case .note(let text), .summary(_,let text): return text.utf16.count
             case .tools(let range): return range.count
             }
         }
@@ -116,7 +137,7 @@ extension ChatMessage {
             delta = "\n\n" + delta
         }
         if starts.isEmpty || data.flag("claudeMessageStart") || data.flag("workMessageStart") ||
-            !phase.isEmpty || starts.last?.toolsBefore != tools.count {
+            !phase.isEmpty || starts.last?.toolsBefore != tools.count || summaries.last?.offset == text.utf16.count {
             let prefix = !text.isEmpty && delta.hasPrefix("\n\n") ? 2 : 0
             starts.append(MessageStart(offset: text.utf16.count + prefix, toolsBefore: tools.count, phase: phase))
         }
@@ -127,11 +148,34 @@ extension ChatMessage {
         func visible(_ value: String) -> String {
             engine == "codex" ? ReplyTurn.visibleCodexText(value) : value
         }
+        func assemble(_ parts: [(MessageStart,String)], answer: String) -> ReplyTurn {
+            var turn = ReplyTurn(answer:answer)
+            var tool = 0, next = 0
+            func insertSummaries(before start: MessageStart?) {
+                while next < summaries.count {
+                    let entry = summaries[next]
+                    let index = min(tools.count,max(tool,entry.toolsBefore))
+                    if let start, (index,entry.offset) > (start.toolsBefore,start.offset) { break }
+                    turn.addTools(tool..<index, from:tools)
+                    turn.steps.append(.summary(entry.id,entry.text))
+                    tool = index
+                    next += 1
+                }
+            }
+            for (start,note) in parts {
+                insertSummaries(before:start)
+                turn.addTools(tool..<start.toolsBefore, from:tools)
+                turn.steps.append(.note(note))
+                tool = start.toolsBefore
+            }
+            insertSummaries(before:nil)
+            turn.addTools(tool..<tools.count, from:tools)
+            return turn
+        }
         // Live text has no privileged "answer" position. Even an explicitly
         // marked answer can be followed by another tool before the turn ends.
         func unsegmented() -> ReplyTurn {
-            var turn = ReplyTurn()
-            turn.addTools(tools.indices, from: tools)
+            var turn = assemble([],answer:"")
             let body = visible(text)
             if live {
                 if !body.isEmpty { turn.steps.append(.note(body)) }
@@ -152,23 +196,16 @@ extension ChatMessage {
             let value = visible(String(text[range])).trimmed
             if !value.isEmpty { parts.append((start, value)) }
         }
-        var turn = ReplyTurn()
+        var answer = ""
         // There are no reliable paragraph heuristics: a single answer can
         // contain headings, multiple tables and fenced code.
         if !live, let finalIndex = parts.lastIndex(where: { $0.0.phase == "final_answer" }) {
-            turn.answer = parts.remove(at: finalIndex).1
+            answer = parts.remove(at: finalIndex).1
         } else if !live, let (last, value) = parts.last, last.phase != "commentary" {
-            turn.answer = value
+            answer = value
             parts.removeLast()
         }
-        var tool = 0
-        for (start, note) in parts {
-            turn.addTools(tool..<start.toolsBefore, from: tools)
-            turn.steps.append(.note(note))
-            tool = start.toolsBefore
-        }
-        turn.addTools(tool..<tools.count, from: tools)
-        return turn
+        return assemble(parts,answer:answer)
     }
 }
 
