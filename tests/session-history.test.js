@@ -27,6 +27,13 @@ test('history pages preserve all long text, cover every message, and reuse uncha
     transcriptUserText: text => text, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage, CLAUDE_DIR: dir,
   });
   vm.runInContext(source.slice(source.indexOf('const sessionMessageCache ='), source.indexOf('function listSessions()')), context);
+  assert.equal(typeof context.skipHistoryBlob,'function');
+  const head = row => Buffer.from(JSON.stringify(row)).subarray(0,256);
+  const blob = {type:'api-request-blob',data:'x'.repeat(1000)};
+  assert.ok(context.skipHistoryBlob(head(blob)));
+  assert.ok(!context.skipHistoryBlob(head({type:'user',message:blob})));
+  assert.ok(!context.skipHistoryBlob(head({type:'api-request',data:blob})));
+  assert.ok(!context.skipHistoryBlob(head({type:'attachment',attachment:blob})));
   assert.equal(context.sessionMessages('session-id', {limit:0}).messages[41].text, 'answer-20');
   const latest = context.sessionMessages('session-id');
   assert.equal(latest.messages.length, 80);

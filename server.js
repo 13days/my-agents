@@ -813,6 +813,11 @@ function pageSessionMessages(value, { before, limit = 80 } = {}) {
   const start = limit === 0 ? 0 : Math.max(0, end - limit);
   return { ...value, messages: value.messages.slice(start, end), truncated: start > 0, historyBefore: start, messageCount: total };
 }
+// Large native API snapshots contain neither chat turns nor tool receipts.
+// Only recognize a leading top-level type. Unknown layouts take the normal path.
+function skipHistoryBlob(head) {
+  return head.length >= 128 && /^\{"type":"api-request-(?:blob|shape)",/.test(head.toString('latin1',0,40));
+}
 // 会话对话内容，供面板里接续聊天时展示上文
 function sessionMessages(id, options = {}) {
   if (isCodexSession(id)) {
@@ -835,7 +840,7 @@ function sessionMessages(id, options = {}) {
   // A failed append must not leave a partially advanced accumulator reusable.
   sessionMessageCache.delete(fp);
   const cursor = updateJsonLines(fp, cached?.cursor, () => ({ reader:createClaudeHistory(id) }),
-    (state,row) => state.reader.consume(row, cached?.value.messages));
+    (state,row) => state.reader.consume(row, cached?.value.messages), { skip:skipHistoryBlob });
   if (!cursor) return null;
   const value = cursor.reader.snapshot(project);
   sessionMessageCache.set(fp, { revision, value, cursor });
