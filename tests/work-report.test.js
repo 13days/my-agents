@@ -87,6 +87,26 @@ test('work reports keep the recorded name and prefer its manual rate over an eva
   assert.equal(report(new Map([[name,{inputUsd:1,cachedUsd:0,outputUsd:0}]])).totals.costUsd,1);
 });
 
+test('DeepSeek V4.1 Flash 1214 names use the same official rates across clients and time boundaries',()=>{
+  const {publicRate}=require('../core/model-pricing');
+  const models=['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp',
+    'deepseek-v4-1-flash-1214','deepseek-v4-1-flash-261214','DeepSeek-V4.1-Flash-261214',
+    'deepseek-v4.1-flash-1214-eval-tag','group/auto-deepseek-v4.1-flash-1214','claude-deepseek-v4-1-flash-max[1m]'];
+  for(const model of models) {
+    for(const [time,peak] of [['00:59',false],['01:00',true],['04:00',false],['06:00',true],['10:00',false]]) {
+      const at='2026-12-29T'+time+':00Z';
+      const expected={model:'deepseek-flash',band:peak?'peak':'off-peak',
+        inputUsd:peak ? .30 : .15,cachedUsd:peak ? .006 : .003,outputUsd:peak ? 1.20 : .60};
+      for(const tier of ['standard','fast','priority']) assert.deepEqual(publicRate(model,{at,tier}),expected,model);
+    }
+    assert.equal(publicRate(model,{at:'2026-10-01T02:00:00Z'}).band,'off-peak');
+    assert.equal(publicRate(model,{at:'2026-12-26T02:00:00Z'}).band,'off-peak');
+    assert.equal(publicRate(model),null);
+  }
+  assert.equal(publicRate('private-deepseek-v4.1-flash-1214',{at:'2026-12-29T01:00:00Z'}),null);
+  assert.equal(publicRate('deepseek-v4-pro',{tier:'fast',at:'2026-12-29T01:00:00Z'}),null);
+});
+
 test('manual work prices override all bands; usage remains visible when a model is unpriced',()=>{
   const {addUsage}=require('../core/work-report');
   const rows=[{id:'a',engine:'codex',last:Date.now()},{id:'b',engine:'claude',last:Date.now()-1}];
@@ -120,6 +140,7 @@ test('work report shows price bands and per-session totals, custom rates and unk
     {id:'two',title:'未知模型',engine:'claude',last:Date.now()-1000,project:'/demo'}];
   const rates=new Map();
   const model='gpt-6.3-astra';
+  let flash=false;
   await page.route('**/*',async route=>{
     const u=new URL(route.request().url()),p=u.pathname;
     if (p==='/stats') return route.fulfill({contentType:'text/html',body:html});
@@ -133,6 +154,14 @@ test('work report shows price bands and per-session totals, custom rates and unk
       const report=buildWorkReport(rows,{sort:u.searchParams.get('sort'),engine:u.searchParams.get('engine')},(r,start,add)=>{
         const day=new Date().toISOString().slice(0,10);
         if (r.id==='two') return addUsage(add,rates,day,'unknown-model',{input:300,cached:600,output:0});
+        if (flash) {
+          const usage={input:1e6,cached:1e6,output:1e6};
+          for (const alias of ['deepseek-v4-1-flash-261214','deepseek-v4.1-flash-1214-eval-tag']) {
+            addUsage(add,rates,day,alias,usage,{at:'2026-12-29T02:00:00Z'});
+          }
+          addUsage(add,rates,day,'deepseek-v4-1-flash-261214',usage,{at:'2026-12-29T05:00:00Z'});
+          return;
+        }
         addUsage(add,rates,day,model,{input:100000,cached:100000,output:10000},{tier:'priority'});
         addUsage(add,rates,day,model,{input:200000,cached:100000,output:10000},{tier:'priority'});
       });
@@ -162,6 +191,24 @@ test('work report shows price bands and per-session totals, custom rates and unk
   await form.locator('[name=model]').fill(model);
   await form.locator('[data-action="remove-rate"]').click();
   await page.waitForFunction(()=>document.querySelectorAll('.work-overview dd')[2]?.innerText==='$10.24');
+  flash=true;
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('.work-prices summary').press('Enter');
+  await fee.click();
+  for(const panel of ['.work-prices','.work-fee:visible']) {
+    const sections=page.locator(panel+' .fee-group').filter({hasText:'DeepSeek V4.1 Flash 1214'});
+    assert.equal(await sections.count(),2);
+    const peak=sections.filter({hasText:'$3.01'});
+    assert.match(await peak.innerText(),/2,000,000/);
+    assert.match(await peak.innerText(),/deepseek-v4-1-flash-261214/);
+    assert.match(await peak.innerText(),/deepseek-v4\.1-flash-1214-eval-tag/);
+    assert.match(await sections.last().innerText(),/0\.753/);
+  }
+  assert.match(await page.locator('.work-prices summary small').getAttribute('title'),/所选的电脑/);
+  assert.match(await page.locator('.work-prices').innerText(),/北京时间.*高峰/);
+  assert.equal(await total.innerText(),'$3.77');
+  await page.locator('.work-prices summary').press('Enter');
+  await fee.click();
   await page.setViewportSize({width:375,height:820});
   await page.locator('.work-prices summary').tap();
   await fee.tap();

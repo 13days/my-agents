@@ -51,9 +51,12 @@ const standard = new Map([
 const aliases = new Map([
   ['claude-deepseek-v4-1-flash-max','deepseek-flash'],
   ['deepseek-v4-flash','deepseek-flash'],
+  ['deepseek-v4-flash-vision-exp','deepseek-flash'],
   ['deepseek-v4.1-flash','deepseek-flash'],
   ['deepseek-v4.1-flash-1214','deepseek-flash'],
+  ['deepseek-v4.1-flash-261214','deepseek-flash'],
   ['deepseek-v4-1-flash','deepseek-flash'],
+  ['deepseek-v4-1-flash-1214','deepseek-flash'],
   ['deepseek-v4-1-flash-261214','deepseek-flash'],
   ['claude-gpt-6-1-sol-max','gpt-6.1-sol'],
   ['gpt-6-2-sol','gpt-6.2-sol'],
@@ -98,7 +101,8 @@ function publicRate(name,{input=0,tier,at}={}) {
     return {model,band:fast?'fast':'standard',inputUsd:i*speed,cachedUsd:c*speed,outputUsd:o*speed,
       write5mUsd:i*speed*1.25,write1hUsd:i*speed*2};
   }
-  if (fast) return null;
+  // Flash 1214 uses DeepSeek's time bands even if the client reports Fast.
+  if (fast && model!=='deepseek-flash') return null;
   if (standard.has(model)) {
     const [inputUsd,cachedUsd,outputUsd,write5mUsd,write1hUsd]=standard.get(model);
     return {model,band:'standard',inputUsd,cachedUsd,outputUsd,

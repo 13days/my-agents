@@ -334,6 +334,10 @@ my-agents remote diagnostics get REQUEST_ID --machine-id ID
 
 工作报告以对话为单位。用 `--project`、`--engine` 和 `--days`（7、30 或 0 表示全部）限定范围，`--sort` 支持 `cost`、`tokens` 和 `recent`。用 `--offset` 翻页，`totals` 始终对应全部匹配工作。时间按 UTC 日期计算。`costUsd` 为可估部分，`pricing` 区分完整估价、部分估价、无价格和无用量（`priced/partial/unpriced/unmetered`）。内置 API 单价按请求模型、服务档位和上下文长度计算，订阅费用以实际账单为准。管理授权可用 `my-agents remote reports rate --query machineId=ID --data '{"model":"my-model","inputUsd":1,"cachedUsd":0.1,"outputUsd":3}'` 设置每百万 Token 的估价，或提交 `{"model":"my-model","remove":true}` 恢复默认。旧的只读 `reports activity` 保留，支持 `--since`（Unix 毫秒）。`archived` 表示只剩历史索引。请求可能包含完整的输入和输出，诊断需要管理授权。按处理请求的代理所在电脑排查，同一个请求编号可能出现在不同电脑上。纯执行节点提供会话和用量，由面板代理保留诊断记录。Claude Code 每日费用提醒可通过 `reports live` 读取、用 `reports budget` 在指定面板设置。
 
+内置单价位于仓库的 [core/model-pricing.js](../core/model-pricing.js)，随代码发布。手动单价由所选电脑保存在其面板数据目录的 `panel-work-rates/` 下，按模型写入，默认不参与 Git 同步。选择远端电脑时，由该电脑处理查询和改价。
+
+DeepSeek V4.1 Flash 1214 的已知别名共用 [DeepSeek 官方 API 价格](https://api-docs.deepseek.com/quick_start/pricing/)，按请求时间选择高峰或非高峰费率。网页在同一档位合并展示单价相同的记录，`reports work` 仍按原模型名和档位返回明细，便于追溯。
+
 带 `-eval-tag` 后缀的模型按去掉后缀后的原模型公开标准价估算。只在计价时匹配，消息与工作报告保留原始名称。手动覆盖仍需使用完整记录名。公开价来源与范围见[计价记录](fixes/data/2026-12-24-work-report-pricing.md)。
 
 `reports work` 的 `priceDate` 是本地价目表日期。费用按当前价目表估算历史请求，非历史账单。顶层 `breakdown` 覆盖当前筛选的全部条目，`items[].breakdown` 给出每条会话的模型与档位明细。`model` 为记录名，`rate.model` 为匹配到的模型，`rate.band` 区分标准、快速、长上下文、峰谷和手动覆盖。单价按每百万 Token 的美元金额计算。`input`、`cached`、`output`、`write5m`、`write1h` 互不重叠，输出含推理。无单价时 `rate` 和 `costUsd` 为 null。手动价仅适用对应记录名，覆盖其全部档位，写入按输入价计算。恢复默认会删除该项覆盖。Codex 分叉只统计本会话的请求，原生线程累计值可能包含父会话用量。

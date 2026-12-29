@@ -64,3 +64,11 @@ node --test --test-name-pattern='Codex reply footer|Codex detail context usage|C
 npm run test:package
 git diff --check
 ```
+
+## 2026-12-29 · DeepSeek V4.1 Flash 1214 同一单价按别名重复列出
+
+**问题与原因**　检索 deepseek-flash、publicRate、priceDate、feeDetails 和 panel-work-rates。前次修复已能按公开费率计算常用别名，工作报告仍按记录名逐项展示，同一时段会出现同名单价的多行。部分版本拼法未匹配，客户端带快速标记时还会被通用档位判断排除。
+
+**处理范围**　[价目表](../../../core/model-pricing.js)补齐 1214 版本拼法和官方仍接受的旧接口名。Flash 的快速标记不改变[官方美元费率](https://api-docs.deepseek.com/quick_start/pricing/)，按[北京时间规则](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)区分高峰与空闲。缺少时间时不猜。保留手动覆盖、其他模型规则和原始账单字段。[页面](../../../reports-ui.js)只合并相同官方模型、时段及单价，合计后显示舍入值，保留来源名称。价目表日期的提示说明内置费率随代码发布。手动价格由[所选电脑](../../../core/machine-reports.js)写入[本地数据目录](../../../core/work-rates.js)，无需修改手动配置或原始使用记录。回退本次提交可恢复此前的别名识别与逐行显示。
+
+**回归**　修前新增的费率检查及浏览器合并检查均失败。修后运行上一节列出的两组测试和打包检查，174 项、4 项全部通过，打包通过。覆盖单次请求时间边界、周末和节假日、未知名称、手动覆盖、报告总览与单项费用、375 像素窄屏、键盘触控和三种主题。使用服务返回的计量数据核对，不向供应商发送请求或核实实际扣款。

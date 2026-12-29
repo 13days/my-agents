@@ -125,7 +125,30 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
     offset = 0;
     load();
   }
-  // Both the overview and each conversation use the same server-side price bins.
+  // Keep the original per-name bins for API clients and manual rate editing.
+  // Only combine official Flash estimates with the same band and unit prices.
+  function displayBins(bins) {
+    const rows=[], flash=new Map();
+    for (const bin of bins) {
+      const r=bin.rate;
+      if (r?.model!=='deepseek-flash' || !['peak','off-peak'].includes(r.band) || bin.costUsd==null) {
+        rows.push(bin);
+        continue;
+      }
+      const key=JSON.stringify([r.band,r.inputUsd,r.cachedUsd,r.outputUsd,r.write5mUsd,r.write1hUsd]);
+      const group=flash.get(key);
+      if (!group) {
+        const row={...bin, aliases:[bin.model]};
+        flash.set(key,row);
+        rows.push(row);
+      } else {
+        group.aliases.push(bin.model);
+        for (const field of ['input','cached','output','write5m','write1h','costUsd']) group[field]+=bin[field];
+      }
+    }
+    return rows.sort((a,b)=>(b.costUsd ?? -1)-(a.costUsd ?? -1));
+  }
+
   function feeDetails(bins) {
     const labels = {
       standard:ui('标准','Standard','標準'), fast:'Fast',
@@ -134,10 +157,10 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
       manual:ui('手动单价','Custom rate','手動単価'),
       peak:ui('高峰','Peak','ピーク'), 'off-peak':ui('非高峰','Off-peak','オフピーク'),
     };
-    const groups=bins.map(b=>{
+    const groups=displayBins(bins).map(b=>{
       const rate=b.rate;
-      const name=rate?.model || b.model;
-      const alias=name!==b.model ? '<small class="fee-alias">'+esc(b.model)+'</small>' : '';
+      const name=b.aliases ? 'DeepSeek V4.1 Flash 1214' : rate?.model || b.model;
+      const alias=name!==b.model ? '<small class="fee-alias">'+esc(b.aliases?.join(' · ') || b.model)+'</small>' : '';
       const band=labels[rate?.band] || ui('计价信息不足','Unpriced','料金情報なし');
       const cells=[];
       function field(key,label,unit) {
@@ -157,13 +180,19 @@ function createReportsUI({ root, api, ui, esc, engineLabel, capturePurposeLabel,
     const intro=ui('每项依次为 Token 数、每百万 Token 单价和小计。GPT 单次输入超过 272,000 Token 时按长上下文价计算。各项独立舍入，合计按原值计算。',
       'Each group shows tokens, USD per million and the subtotal. Long GPT rates apply above 272,000 input tokens per request. Totals use unrounded amounts.',
       '各項目はトークン数、100 万トークン単価、小計の順です。GPT は入力が 272,000 トークンを超えると長文単価を適用します。合計は丸め前の金額で計算します。');
-    return '<div class="fee-content"><small>'+esc(intro)+'</small>'+groups.join('')+'</div>';
+    const flashNote=bins.some(b=>b.rate?.model==='deepseek-flash' && ['peak','off-peak'].includes(b.rate.band))
+      ? ui('DeepSeek Flash 按官方 API 时段计价。北京时间周一至周五 09:00–12:00、14:00–18:00 为高峰，中国法定节假日和其他时段半价。',
+        'DeepSeek Flash uses official API rates. Peak hours are weekdays 09:00–12:00 and 14:00–18:00 Beijing time. Chinese public holidays and other hours are half price.',
+        'DeepSeek Flash は公式 API 料金を適用します。北京時間の平日 09:00–12:00、14:00–18:00 がピークで、中国の祝日とその他の時間帯は半額です。')
+      : '';
+    return '<div class="fee-content"><small>'+esc(intro)+'</small>'+(flashNote?'<small>'+esc(flashNote)+'</small>':'')+groups.join('')+'</div>';
   }
   function priceOverview() {
     if (!data.breakdown?.length) return '';
     const label=ui('计价明细','Cost breakdown','料金内訳');
     const note=ui('内置 API 价目表','API price list','API 料金表')+' · '+(data.priceDate || '');
-    return '<details class="work-prices"><summary>'+esc(label)+'<small>'+esc(note)+'</small></summary>'+
+    const source=ui('内置单价随代码发布，手动单价保存在报告所选的电脑上。','Built-in rates ship with the code. Custom rates are saved on the selected computer.','内蔵料金はコードと一緒に配布され、手動料金は選択したマシンに保存されます。');
+    return '<details class="work-prices"><summary>'+esc(label)+'<small title="'+esc(source)+'">'+esc(note)+'</small></summary>'+
       feeDetails(data.breakdown)+'</details>';
   }
   function workRow(row,index) {
