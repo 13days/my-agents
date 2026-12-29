@@ -36,7 +36,7 @@ test('foreground and matching tags rank first without discarding older semantic 
 });
 
 test('a slow model does not gate lexical, related and recent destinations',()=>{
-  const {createIndex}=require('../panel/superagent-search');
+  const {createIndex}=require('../panel/superagent');
   const index=createIndex([
     {id:'seed',title:'构建并发调优',tags:['编译工具链'],last:1},
     {id:'related',title:'工具进程限额',tags:['编译工具链'],last:2},

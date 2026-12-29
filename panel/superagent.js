@@ -1,3 +1,125 @@
+// Local relevance feedback uses co-occurring terms in the user's own titles, tags and prompts.
+(function(root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports=factory();
+  else root.SuperagentSearch=factory();
+})(globalThis, function() {
+  const normalize=s=>String(s||'').normalize('NFKC').toLowerCase().trim();
+  function words(s) {
+    const terms=new Set();
+    for (const [word] of normalize(s).matchAll(/[\p{Script=Han}]+|[\p{L}\p{N}]+/gu)) {
+      if (!/^\p{Script=Han}/u.test(word) || word.length===1) terms.add(word);
+      else for (let i=0;i<word.length-1;i++) terms.add(word.slice(i,i+2));
+    }
+    return terms;
+  }
+  function createIndex(rows) {
+    const frequency=new Map();
+    const docs=rows.map(row=>{
+      const terms=new Map();
+      for (const [value,weight] of [[row.title,4],[(row.tags||[]).join(' '),3],[row.project,2],[row.latest,1]]) {
+        for (const t of words(value)) terms.set(t,(terms.get(t)||0)+weight);
+      }
+      for (const t of terms.keys()) frequency.set(t,(frequency.get(t)||0)+1);
+      return {row,terms,title:normalize(row.title)};
+    });
+    const postings=new Map(), n=docs.length;
+    for (const doc of docs) {
+      let norm=0;
+      for (const [t,tf] of doc.terms) {
+        const w=Math.log1p(tf)*Math.log1p(n/frequency.get(t));
+        doc.terms.set(t,w); norm+=w*w;
+      }
+      for (const [t,w] of doc.terms) {
+        const unit=w/Math.sqrt(norm);
+        doc.terms.set(t,unit);
+        if (!postings.has(t)) postings.set(t,[]);
+        postings.get(t).push([doc,unit]);
+      }
+    }
+    return {search(text,foreground='') {
+      const q=normalize(text).slice(0,1200), direct=new Map(), related=new Map(), expansion=new Map();
+      for (const t of words(q)) for (const [doc,w] of postings.get(t)||[]) direct.set(doc,(direct.get(doc)||0)+w);
+      for (const doc of docs) if (doc.title.length>=2 && q.includes(doc.title)) direct.set(doc,(direct.get(doc)||0)+4);
+      const seeds=[...direct].sort((a,b)=>b[1]-a[1]).slice(0,3);
+      for (const [doc,score] of seeds) for (const [term,w] of doc.terms) {
+        if (frequency.get(term)>1) expansion.set(term,(expansion.get(term)||0)+w*score/seeds[0][1]);
+      }
+      for (const [t,weight] of [...expansion].sort((a,b)=>b[1]-a[1]).slice(0,24))
+        for (const [doc,w] of postings.get(t)) related.set(doc,(related.get(doc)||0)+weight*w);
+      const sorted=docs.map(doc=>{
+        const match=direct.get(doc)||0, similarity=related.get(doc)||0;
+        const source=match?'keyword':similarity>0.03?'related':doc.row.id===foreground?'current':'recent';
+        return {...doc.row,source,score:match+(source==='related'||match?Math.min(0.75,similarity):0),confident:false};
+      }).sort((a,b)=>b.score-a.score || Number(b.id===foreground)-Number(a.id===foreground) || b.last-a.last);
+      const top=sorted[0];
+      if (top && top.source==='keyword' && normalize(top.title).length>=2 && q.includes(normalize(top.title)) &&
+          top.score-(sorted[1]?.score||0)>1) top.confident=true;
+      return sorted;
+    }};
+  }
+  // Paint recent and literal matches synchronously. Build the larger term vectors
+  // in a worker so the first keystroke never pays the cost of indexing the library.
+  function createLiveSearch(changed) {
+    let worker, rows=[], version=0, serial=0, lastQuery, ready, localIndex;
+    function request(text,foreground) {
+      const key=JSON.stringify([text,foreground]);
+      if (lastQuery!==key) {
+        lastQuery=key;ready=null;serial++;
+        worker?.postMessage({type:'search',version,serial,text,foreground});
+      }
+      if (ready) return ready;
+      if (localIndex) return localIndex.search(text,foreground);
+      const q=normalize(text), terms=[...words(q.slice(0,1200))].slice(0,64);
+      return rows.map(row=>{
+        const exact=row.normalTitle.length>=2 && q.includes(row.normalTitle);
+        let score=exact?8:0;
+        for(const t of terms) if(row.haystack.includes(t))score++;
+        return {id:row.id,title:row.title,project:row.project,last:row.last,score,
+          source:score?'keyword':row.id===foreground?'current':'recent',confident:exact};
+      }).sort((a,b)=>b.score-a.score||Number(b.id===foreground)-Number(a.id===foreground)||b.last-a.last)
+        .map((r,i,all)=>({...r,confident:i===0&&r.confident&&r.score-(all[1]?.score||0)>1}));
+    }
+    function fallback() {
+      worker?.terminate();worker=null;
+      const revision=version;
+      setTimeout(()=>{if(version===revision){localIndex=createIndex(rows);changed();}},30);
+    }
+    function update(next) {
+      version++;lastQuery=null;ready=null;localIndex=null;
+      rows=next.map(row=>({...row,normalTitle:normalize(row.title),
+        haystack:normalize([row.title,row.project,row.latest,...(row.tags||[])].join(' '))}));
+      try {
+        if(!worker){
+          worker=new Worker('/panel/superagent.js');
+          worker.onerror=fallback;
+          worker.onmessage=({data})=>{
+            if(data.version!==version||data.serial!==serial)return;
+            ready=data.hits;changed();
+          };
+        }
+        worker.postMessage({type:'index',version,rows:next});
+      } catch {fallback();}
+    }
+    return {update,search:request};
+  }
+  if(typeof WorkerGlobalScope!=='undefined' && globalThis instanceof WorkerGlobalScope){
+    let index,revision;
+    globalThis.onmessage=({data})=>{
+      if(data.type==='index'){index=createIndex(data.rows);revision=data.version;}
+      else if(data.type==='search'&&index&&data.version===revision){
+        const hits=index.search(data.text,data.foreground);
+        const pool=new Set(hits.slice(0,24));
+        for(const source of ['recent','related']){
+          const extra=hits.find(row=>row.source===source);
+          if(extra)pool.add(extra);
+        }
+        globalThis.postMessage({version:revision,serial:data.serial,hits:[...pool]});
+      }
+    };
+  }
+  return {createIndex,createLiveSearch};
+});
+
 function createSuperagentDock({api,rt,finder,current,foreground,search,title,submit}) {
   const dock=document.querySelector('#superagent-dock'), trigger=document.querySelector('#superagent-open');
   const get=selector=>dock.querySelector(selector);
