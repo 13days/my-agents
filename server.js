@@ -1045,21 +1045,23 @@ function listSessions() {
   const executing = new Set(executionRuntime?.running({ sessionIds: true }));
   return collectSessionRows(id => executing.has(id) || manager.busy(id), proxyRuns);
 }
-function collectSessionRows(isBusy, proxyRuns) {
-  const checkpoints = conversations.read();
-  const sessionMetadata = { ...checkpoints, ...sessionStore.read() };
-  // 只列磁盘上仍有 transcript 的会话——这些才能查看详情/回放/关联抓包。
-  // Claude Code 约 30 天清理 transcript，但 history.jsonl 会长期保留，
-  // 若按 history 列会出现大量点开就 404 的“幽灵会话”。
-  const idToFile = new Map();
-  for (const fp of transcriptFiles(1).sessionFiles) idToFile.set(path.basename(fp, '.jsonl'), fp);
-  const map = new Map();
-  for (const e of readHistory()) {
-    if (!e.sessionId || !idToFile.has(e.sessionId)) continue;
-    let s = map.get(e.sessionId);
+// The prompt reader appends to one array and replaces it on file rotation.
+// Keep the derived labels with that array; live transcript metadata is merged
+// into fresh row objects so it never changes the indexed prompt boundaries.
+const summaryByHistory = new WeakMap();
+function promptSummaries(history, files) {
+  let index = summaryByHistory.get(history);
+  if (!index || history.length < index.offset) {
+    index = { offset:0, rows:new Map() };
+    summaryByHistory.set(history,index);
+  }
+  for (; index.offset < history.length; index.offset++) {
+    const e = history[index.offset];
+    if (!e.sessionId) continue;
+    let s = index.rows.get(e.sessionId);
     if (!s) {
       s = { id: e.sessionId, title: e.display || '', firstTitle: e.display || '', project: e.project || '', count: 0, first: e.timestamp || 0, last: e.timestamp || 0, promptAt: e.timestamp || 0 };
-      map.set(e.sessionId, s);
+      index.rows.set(e.sessionId, s);
     }
     s.count++;
     const ts = e.timestamp || 0;
@@ -1070,6 +1072,23 @@ function collectSessionRows(isBusy, proxyRuns) {
       if (title) { s.firstTitle = title; s.taskAt = ts; }
     }
   }
+  const visible = new Map();
+  for (const id of files.keys()) {
+    const row = index.rows.get(id);
+    if (row) visible.set(id,{...row});
+  }
+  return visible;
+}
+
+function collectSessionRows(isBusy, proxyRuns) {
+  const checkpoints = conversations.read();
+  const sessionMetadata = { ...checkpoints, ...sessionStore.read() };
+  // 只列磁盘上仍有 transcript 的会话——这些才能查看详情/回放/关联抓包。
+  // Claude Code 约 30 天清理 transcript，但 history.jsonl 会长期保留，
+  // 若按 history 列会出现大量点开就 404 的“幽灵会话”。
+  const idToFile = new Map();
+  for (const fp of transcriptFiles(1).sessionFiles) idToFile.set(path.basename(fp, '.jsonl'), fp);
+  const map = promptSummaries(readHistory(), idToFile);
   // transcript 存在但 history 没记标题的，用文件时间兜底
   for (const [id, fp] of idToFile) {
     let mt = 0;

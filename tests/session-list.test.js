@@ -67,3 +67,23 @@ test('only upstream inference failures reach the active turn, model discovery st
   assert.equal(warnings[0][2], 'upstream_retry');
   assert.equal(warnings[0][3], 502);
 });
+
+test('directory titles consume only new prompts, keep chronological boundaries and never mutate a previous result',()=>{
+  const source=fs.readFileSync(path.join(__dirname,'../server.js'),'utf8');
+  const context=vm.createContext({taskTitle:text=>text,accountRouter:{},registry:{}});
+  vm.runInContext(source.slice(source.indexOf('function listSessions() {'),source.indexOf('function collectSessionRows(')),context);
+  let visited=0;
+  const history=[{sessionId:'a',get display(){visited++;return 'first'},timestamp:5}];
+  const files=new Map([['a','file']]);
+  const first=context.promptSummaries(history,files).get('a');
+  const initial=visited;
+  first.last=10000;
+  history.push({sessionId:'a',display:'earlier',timestamp:3},{sessionId:'b',display:'other',timestamp:7});
+  const next=context.promptSummaries(history,files);
+  assert.equal(visited,initial);
+  assert.equal(next.get('a').last,5);
+  assert.equal(next.get('a').firstTitle,'earlier');
+  assert.equal(next.get('a').count,2);
+  assert.equal(next.has('b'),false);
+  assert.equal(context.promptSummaries([],files).size,0);
+});
