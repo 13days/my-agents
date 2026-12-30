@@ -52,6 +52,7 @@ test('SKIP_CLAUDE_SEARCH skips noisy records while preserving user, assistant, a
     { type: 'api-request-blob', message: { content: 'secret blob keyword' } },
     { type: 'attachment', attachment: { type: 'hook_success', content: 'hook keyword' } },
     { type: 'attachment', timestamp: '2026-12-03T08:00:00Z', attachment: { type: 'queued_command', prompt: '[来自my-agents · my-agents-im:msg-1]\n\n\n运行中插入的关键词' } },
+    { type:'attachment', attachment:{type:'queued_command',commandMode:'prompt',origin:{kind:'peer'},isMeta:true,prompt:'<agent-message from="worker">worker note</agent-message>'} },
     { type: 'user', timestamp: '2026-12-03T08:01:00Z', cwd: '/proj', message: { content: '中文单字检索测试' } },
     { type: 'assistant', timestamp: '2026-12-03T08:02:00Z', message: { content: [{ type: 'text', text: 'Reply with MixedCase Token' }] } },
   ];
@@ -68,6 +69,7 @@ test('SKIP_CLAUDE_SEARCH skips noisy records while preserving user, assistant, a
   });
   assert.equal((await search({ q: 'secret blob' })).length, 0);
   assert.equal((await search({ q: 'hook keyword' })).length, 0);
+  assert.equal((await search({q:'worker note'})).length,0);
   assert.equal((await search({ q: '运行中插入的关键词' })).length, 1);
   assert.equal((await search({ q: '检' })).length, 1);
   assert.equal((await search({ q: 'mixedcase token' })).length, 1);

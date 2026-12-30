@@ -15,6 +15,7 @@ test('native history retains IM user boundaries and does not glue answers across
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'relay-history-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));const file=path.join(dir,'session.jsonl');
  const assistant=text=>({type:'assistant',message:{content:[{type:'text',text}]}});
  const rows=[{type:'user',message:{content:'首次提问'}},assistant('第一轮'),{type:'user',isMeta:true,message:{content:'Skill instructions'}},relay('接下来呢'),assistant('第二轮'),relay('查到关键问题了吗'),assistant('第三轮'),{type:'user',isCompactSummary:true,message:{content:'internal summary'}}];
+ rows.push({type:'attachment',attachment:{type:'queued_command',commandMode:'prompt',isMeta:true,origin:{kind:'peer'},prompt:'<agent-message from="worker">update</agent-message>'}});
  fs.writeFileSync(file,rows.map(JSON.stringify).join('\n'));
  const source=fs.readFileSync(path.join(__dirname,'../server.js'),'utf8');
  const c=vm.createContext({ ChatTasks:require('../conversation-state').replyTasks, ...require('../core/tool-model'), ...require('../core/claude-monitors'), ...require('../engines/claude/result'), ...require('../engines/claude/turn-usage'), ...require('../message-timing'),...require('../core/incremental-jsonl'),visiblePromptText:require('../conversation-state').visiblePromptText,claudeRelayMessage,fs,path,Buffer,normalizeTitle:x=>x,isCodexSession:()=>false,readHistory:()=>[],transcriptPathFor:()=>file,transcriptHead:()=>({cwd:dir}),CLAUDE_DIR:dir});
@@ -47,4 +48,15 @@ test('mid-turn native prompts support text blocks without exposing job notificat
   assert.equal(claudeRelayMessage(queued('<task-notification>internal</task-notification>')),null);
   assert.equal(claudeRelayMessage({...queued('internal'),isMeta:true}),null);
   assert.equal(claudeRelayMessage(queued([{type:'tool_result',content:'internal'}])),null);
+});
+
+test('peer reports are internal attachments, including when they quote a bridge marker',()=>{
+  const queued=(prompt,extra={})=>({type:'attachment',renderedRole:'system',attachment:{type:'queued_command',commandMode:'prompt',prompt,...extra}});
+  const report='<agent-message from="worker">\nprogress\n</agent-message>';
+  assert.equal(claudeRelayMessage(queued(report,{isMeta:true,origin:{kind:'peer'}})),null);
+  assert.equal(claudeRelayMessage(queued('internal',{isMeta:true})),null);
+  assert.equal(claudeRelayMessage(queued('[来自飞书 · my-agents-im:test]\nquoted',{origin:{kind:'peer'}})),null);
+  assert.equal(claudeRelayMessage(queued('human follow-up')).text,'human follow-up');
+  assert.equal(claudeRelayMessage(queued('explain '+report)).text,'explain '+report);
+  assert.equal(claudeRelayMessage(queued('[来自飞书 · my-agents-im:test]\n'+report)).text,report);
 });

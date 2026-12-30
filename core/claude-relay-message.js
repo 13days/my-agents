@@ -10,13 +10,16 @@ function queuedPromptText(row) {
 function claudeRelayMessage(row) {
   if (!row || row.isSidechain) return null;
   if (row.type === 'attachment') {
+    // Claude queues peer reports in prompt mode too. Their provenance lives on
+    // the attachment, and a quoted bridge marker must not override it.
+    if (row.attachment?.origin?.kind === 'peer') return null;
     const prompt = queuedPromptText(row);
     if (!prompt) return null;
     const match = /^\[来自(飞书|my-agents) · my-agents-im:([\w-]+)\]\r?\n/.exec(prompt);
     if (!match) {
       // Native mid-turn prompts are delivered as attachments, without a user row.
       // Background jobs use the same record type for their internal notifications.
-      if (row.isMeta || row.isCompactSummary || row.attachment.commandMode !== 'prompt') return null;
+      if (row.isMeta || row.attachment.isMeta || row.isCompactSummary || row.attachment.commandMode !== 'prompt') return null;
       const text = visibleRelayText(prompt);
       if (!text || /^(?:<(?:task-notification|system-reminder|command-|local-command|bash-|teammate-message)|Caveat:|\[Request interrupted by user)/i.test(text)) return null;
       return { text, source:'cli', relayMessageId:row.attachment.delivery_id || row.uuid };
