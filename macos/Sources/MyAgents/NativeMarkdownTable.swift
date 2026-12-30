@@ -45,7 +45,11 @@ struct NativeMarkdownTable: NSViewRepresentable, Equatable {
     func updateNSView(_ view: Reader, context: Context) {
         guard self != view.rendered, let container = view.textContainer, let layout = view.layoutManager else { return }
         view.rendered = self
-        view.linkTextAttributes = [.foregroundColor: NSColor(style.accent), .underlineStyle: NSUnderlineStyle.single.rawValue]
+        view.linkTextAttributes = [
+            .foregroundColor: NSColor(style.accent),
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand
+        ]
         container.containerSize = NSSize(width: widths.reduce(0, +), height: CGFloat.greatestFiniteMagnitude)
         view.textStorage?.setAttributedString(document())
         layout.ensureLayout(for: container)

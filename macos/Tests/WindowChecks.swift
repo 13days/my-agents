@@ -528,6 +528,24 @@ import SwiftUI
         let link = (data.string as NSString).range(of:"文档")
         precondition(text.isSelectable && !text.isEditable && link.location != NSNotFound)
         precondition(data.attribute(.link, at:link.location, effectiveRange:nil) as? URL == URL(string:"https://example.com"))
+        // Exercise AppKit's cursor hit testing without moving the user's mouse.
+        let previous = NSCursor.current
+        defer { previous.set() }
+        func hover(_ index: Int) -> NSCursor {
+            let layout = text.layoutManager!
+            let glyph = layout.glyphIndexForCharacter(at: index)
+            let rect = layout.boundingRect(forGlyphRange: NSRange(location:glyph, length:1), in:text.textContainer!)
+            let origin = text.textContainerOrigin
+            let point = text.convert(NSPoint(x:rect.midX + origin.x, y:rect.midY + origin.y), to:nil)
+            let event = NSEvent.enterExitEvent(with:.cursorUpdate, location:point, modifierFlags:[],
+                timestamp:ProcessInfo.processInfo.systemUptime, windowNumber:window.windowNumber,
+                context:nil, eventNumber:0, trackingNumber:0, userData:nil)!
+            text.cursorUpdate(with:event)
+            return NSCursor.current
+        }
+        precondition(hover(link.location) == .pointingHand, "Table links must show the hand cursor")
+        precondition(hover((data.string as NSString).range(of:"链接").location) == .iBeam,
+                     "Moving off the link must restore the text cursor")
         precondition(!NativeMarkdownTable.Reader.allowed(URL(string:"file:///tmp")!))
         precondition(data.string.contains("文字\u{2028}第二行"))
         let code = (data.string as NSString).range(of: "path/file.swift:42")
