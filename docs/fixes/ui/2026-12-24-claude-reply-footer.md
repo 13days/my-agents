@@ -33,3 +33,11 @@ git diff --check
 ## 后续处置
 
 - 2026-12-24 · 全量回归发现 `createClaudeTurnUsage is not defined`。原生历史有两套独立的 VM 测试，之前只给分页测试提供了单轮统计依赖。[IM 历史测试](../../../tests/claude-relay-message.test.js)现在也加载同一模块。重跑 `node --test tests/{claude-relay-message,session-history}.test.js`，5 项通过，未改生产逻辑或断言。
+
+## 2026-12-30 · 完成回复的移动端底栏偶发读到空串
+
+[macOS 运行器](https://github.com/13days/my-agents/actions/runs/52754288449/job/163278774100)已确认底栏数量、位置和时间，随后读取 `innerText` 却返回空串。检索移动端绘制、`content-visibility` 和 `visibleText` 找到[同类延迟结束回归](2026-12-20-chat-observer-resume.md)。上一次只覆盖正文，本用例直接读取底栏。旧用例本机普通执行 12 次均通过。用同版 Chromium 和真实页面，在动画帧内重绘对话，10 次都能复现 DOM 文字已经写入、首帧可见文字为空、下一帧文字完整。
+
+[底栏回归](../../../tests/chat-progress.test.js)先直接核对 `textContent` 中的时间、模型和费用，再用已有 `visibleText` 检查实际显示的相同内容。底栏数量、操作顺序、Token 详情、语言切换、窄屏和引用继续独立验证。没有延长等待时限，也没有更改应用代码或用户设置。
+
+本机 Node 22 和 24 各自执行了十次重绘和完整的单项交互，均通过。用 Playwright 与 CHAT_WINDOW_CHROME 运行 `node --test tests/chat-progress.test.js` 可复核整组用例。撤销测试调整仅会恢复原来的检查时序。

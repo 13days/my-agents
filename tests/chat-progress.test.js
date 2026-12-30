@@ -1418,7 +1418,8 @@ test('Claude: managed tool progress shows the latest safe description, then rest
 
 test('Claude: completed replies show a single footer with usage, timing and actions below the answer', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
   const {page,errors,send}=await openLiveTurn(t,'claude');
-  const reply=page.locator('article.assistant'), footer=reply.locator('.chat-message-body ~ .ca-reply-actions');
+  const selector='article.assistant .chat-message-body ~ .ca-reply-actions';
+  const reply=page.locator('article.assistant'), footer=page.locator(selector);
   await send('text',{text:'最终答复'});
   assert.equal(await footer.isVisible(),false);
   const timestamp='2026-12-24T08:00:00.000Z';
@@ -1426,7 +1427,9 @@ test('Claude: completed replies show a single footer with usage, timing and acti
   assert.equal(await footer.count(),1);
   assert.equal(await reply.locator(':scope > .chat-message-label').count(),0);
   assert.equal(await footer.locator('time').getAttribute('datetime'),timestamp);
-  assert.match(await footer.innerText(),/^claude.*耗时 4.9秒.*claude-sonnet-4-6.*1,112 tokens.*API 估算 \$0.0015/s);
+  const summary=/^claude.*耗时 4\.9秒.*claude-sonnet-4-6.*1,112 tokens.*API 估算 \$0\.0015/s;
+  assert.match(await footer.textContent(),summary);
+  assert.match(await visibleText(page,selector),summary);
   assert.deepEqual(await footer.locator('[data-chat-action]').evaluateAll(nodes=>nodes.map(b=>b.dataset.chatAction)),['copy','quote','fork','ask']);
   await footer.locator('summary').tap();
   assert.match(await footer.innerText(),/输入 1,100.*缓存命中 800.*缓存写入 200.*输出 12/s);
