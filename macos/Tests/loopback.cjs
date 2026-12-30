@@ -223,6 +223,17 @@ async function run() {
       assert.equal(url.searchParams.get('view'),'chat');
       assert.equal(url.searchParams.get('before'),'2');
       return json({id:'find',historyBefore:0,messages:[{role:'user',text:'build 成功'},{role:'assistant',text:'旧 build 已成功'}]});
+    case '/api/sessions/earlier-question/messages': {
+      if (url.searchParams.get('view') === 'inputs') return json({historyBefore:0,inputs:[{index:1,text:''}]});
+      const before = url.searchParams.get('before');
+      const messages = Array.from({length:6},(_,i)=>({role:'assistant',text:'step '+i+'\n'+'more\n'.repeat(9)}));
+      if (before) {
+        assert.equal(url.searchParams.get('limit'),'14');
+        messages.unshift({role:'assistant',text:'previous reply'}, {role:'user',text:'',
+          images:[{mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='}]});
+      }
+      return json({id:'earlier-question',historyBefore:before ? 0 : 2,revision:'multi',messages});
+    }
     case '/api/sessions/short-reply/messages':
       return json({id:'short-reply',historyBefore:0,revision:'short',messages:[
         {role:'user',text:'a long question\n'.repeat(42)}, {role:'assistant',text:'short answer'}]});

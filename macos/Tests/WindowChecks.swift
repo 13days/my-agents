@@ -16,6 +16,7 @@ import SwiftUI
             checkInlineImage(port:port)
         }
         checkTableText()
+        checkBodyLinks()
         checkImagePaste()
         checkRing(running: false)
         checkRing(running: true)
@@ -331,7 +332,12 @@ import SwiftUI
             let answer = view.documentView!.subviews.first { $0.frame.height > 950 }!
             return view.contentView.bounds.minY - answer.frame.minY
         }
-        precondition(abs(answerOffset()) <= 1, "Open the unread answer at its first line, not its end")
+        func showsQuestion() -> Bool {
+            guard let position = store.selected.refreshGate?.readingPosition() else { return false }
+            return position.message.user && position.message.index == 2 && (-16...0).contains(position.offset)
+        }
+        precondition(showsQuestion(), "An unread reply must start with its own question")
+        let landing = answerOffset()
         let view = find(window.contentView!)!
         view.contentView.scroll(to:CGPoint(x:0,y:view.contentView.bounds.minY + 180))
         view.reflectScrolledClipView(view.contentView)
@@ -341,21 +347,21 @@ import SwiftUI
         store.noteReplies([receipt],foreground:true)
         store.select(completed)
         settle(0.5)
-        precondition(abs(answerOffset()-180) <= 1, "A repeated receipt must not reset the reading position")
+        precondition(abs(answerOffset()-landing-180) <= 1, "A repeated receipt must not reset the reading position")
         func delivered(_ id:String, age:Int = 0, foreground:Bool = true, now:Date = .now) {
             store.noteReplies([Record(["replies":[["id":id,"sessionId":"completed",
                 "engine":"claude","ageMs":age]]])],foreground:foreground,now:now)
         }
         delivered("watching")
         settle(0.1)
-        precondition(abs(answerOffset()-180) <= 1, "Never reposition the foreground reader")
+        precondition(abs(answerOffset()-landing-180) <= 1, "Never reposition the foreground reader")
         store.leaveConversation()
         settle(0.2)
         let current = store.selected
         store.viewConversation(current)
         delivered("late",age:100)
         settle(0.4)
-        precondition(abs(answerOffset()) <= 1, "Handle a completion sampled after app activation")
+        precondition(showsQuestion(), "Handle a completion sampled after app activation")
         store.leaveConversation()
         let completedAt = Date()
         settle(0.05)
@@ -366,20 +372,31 @@ import SwiftUI
         settle(0.25)
         delivered("after-scroll",now:completedAt)
         settle(0.4)
-        precondition(abs(answerOffset()-150) <= 1, "Late completion stole the user's scroll")
+        precondition(abs(answerOffset()-landing-150) <= 1, "Late completion stole the user's scroll")
         store.leaveConversation()
         delivered("background",foreground:false)
         store.viewConversation(current)
         settle(0.4)
-        precondition(abs(answerOffset()) <= 1 && store.unread.isEmpty, "Return to a completed background reply")
+        precondition(showsQuestion() && store.unread.isEmpty, "Return to a completed background reply")
         let short = SessionRow(Record(["key":"short-reply"]))
         store.rows.append(short)
         store.noteReplies([Record(["replies":[["id":"short","sessionId":short.id,
             "engine":"claude","ageMs":0]]])],foreground:true)
         store.select(short)
         settle(0.4)
-        precondition(atEnd(find(window.contentView!)!), "Short replies should retain the question above them")
-        print("Verified background completion, fresh answer over cached history and one-time jump")
+        guard let position = store.selected.refreshGate?.readingPosition() else { preconditionFailure() }
+        precondition(position.message.user && position.offset <= 0,
+                     "Even a long question should start at its first line")
+        let earlier = SessionRow(Record(["key":"earlier-question","engine":"codex"]))
+        store.rows.append(earlier)
+        store.noteReplies([Record(["replies":[["id":"picture","sessionId":earlier.id,
+            "engine":"codex","ageMs":0]]])],foreground:true)
+        store.select(earlier)
+        settle(0.6)
+        let picture = store.selected.refreshGate?.readingPosition()?.message
+        precondition(picture?.user == true && picture?.index == 1,
+                     "Find an image-only question preceding the six most recent assistant rows")
+        print("Verified one-time unread navigation to the question and manual scroll priority")
     }
 
     @MainActor static func checkSingleSelection() {
@@ -582,6 +599,83 @@ import SwiftUI
         return view.subviews.lazy.compactMap { reader($0) }.first
     }
 
+    @MainActor static func checkCursor(_ text:NSTextView, link:NSRange, plain:String?) {
+        let window = text.window!
+        let data = text.attributedString()
+        // Exercise AppKit's cursor hit testing without moving the user's mouse.
+        let previous = NSCursor.current
+        defer { previous.set() }
+        func hover(_ index: Int) -> NSCursor {
+            let layout = text.layoutManager!
+            let glyph = layout.glyphIndexForCharacter(at: index)
+            let rect = layout.boundingRect(forGlyphRange: NSRange(location:glyph, length:1), in:text.textContainer!)
+            let origin = text.textContainerOrigin
+            let point = text.convert(NSPoint(x:rect.midX + origin.x, y:rect.midY + origin.y), to:nil)
+            let root = window.contentView!
+            precondition(root.hitTest(root.superview!.convert(point, from:nil)) === text,
+                         "The visible text view must receive pointer events")
+            let event = NSEvent.enterExitEvent(with:.cursorUpdate, location:point, modifierFlags:[],
+                timestamp:ProcessInfo.processInfo.systemUptime, windowNumber:window.windowNumber,
+                context:nil, eventNumber:0, trackingNumber:0, userData:nil)!
+            text.cursorUpdate(with:event)
+            return NSCursor.current
+        }
+        precondition(hover(link.location) == .pointingHand && hover(NSMaxRange(link)-1) == .pointingHand,
+                     "Both ends of a link should show the hand cursor")
+        if let plain {
+            precondition(hover((data.string as NSString).range(of:plain).location) == .iBeam,
+                         "Moving off the link must restore the text cursor")
+        }
+    }
+
+    @MainActor static func checkBodyLinks() {
+        let source = """
+        [参考资料](https://example.com/guide)
+
+        旁边 `code` 和 [跨行的参考资料链接，包含较长的说明和第二行结尾](https://example.com/wrap) [本地](file:///tmp)
+
+        ## [标题](https://example.com/title)
+
+        - [列表](http://example.com/list)
+
+        > [引用](https://example.com/quote)
+        """
+        func labels(_ view:NSView) -> [NSTextView] {
+            if let text = view as? NSTextView { return [text] }
+            return view.subviews.flatMap(labels)
+        }
+        for dark in [true,false] {
+            var opened: [URL] = []
+            let content = MarkdownText(text:source).environment(\.chatStyle, ChatStyle(dark:dark,mono:dark))
+                .environment(\.openURL, OpenURLAction { url in opened.append(url); return .handled })
+            let window = mount(content,width:300,height:490)
+            defer { window.orderOut(nil) }
+            let texts = labels(window.contentView!)
+            for title in ["参考资料","跨行的参考资料链接，包含较长的说明和第二行结尾","标题","列表","引用"] {
+                guard let text = texts.first(where:{ $0.string == title || (title.hasPrefix("跨行") && $0.string.contains(title)) }) else {
+                    preconditionFailure("Missing selectable link in Markdown body")
+                }
+                let range = (text.string as NSString).range(of:title)
+                let data = text.attributedString()
+                precondition(text.isSelectable && !text.isEditable)
+                guard let url = data.attribute(.link,at:range.location,effectiveRange:nil) as? URL,
+                      url.host == "example.com" else { preconditionFailure("Missing link target") }
+                checkCursor(text,link:range,plain:title.hasPrefix("跨行") ? "旁边" : nil)
+                text.clicked(onLink:url,at:range.location)
+                precondition(opened == [url], "Click must open the original URL once")
+                opened.removeAll()
+                if title.hasPrefix("跨行") {
+                    let local = (text.string as NSString).range(of:"本地")
+                    precondition(data.attribute(.link,at:local.location,effectiveRange:nil) == nil)
+                    text.clicked(onLink:URL(string:"file:///tmp")!,at:local.location)
+                    precondition(opened.isEmpty)
+                    precondition(text.bounds.height > 30 && text.bounds.width <= 300)
+                }
+            }
+        }
+        print("Verified standalone, wrapped, inline, heading, list and quote link cursors")
+    }
+
     @MainActor static func checkTableText() {
         let source = "| 名称 | 说明 | 值 |\n|---|:---:|---:|\n| 链接 | [文档](https://example.com) | 8 |\n| 换行 | 文字<br>第二行 `path/file.swift:42` | |"
         guard case let .table(table) = MarkdownBlock.parse(source).first else { fatalError("Missing table") }
@@ -593,24 +687,7 @@ import SwiftUI
         let link = (data.string as NSString).range(of:"文档")
         precondition(text.isSelectable && !text.isEditable && link.location != NSNotFound)
         precondition(data.attribute(.link, at:link.location, effectiveRange:nil) as? URL == URL(string:"https://example.com"))
-        // Exercise AppKit's cursor hit testing without moving the user's mouse.
-        let previous = NSCursor.current
-        defer { previous.set() }
-        func hover(_ index: Int) -> NSCursor {
-            let layout = text.layoutManager!
-            let glyph = layout.glyphIndexForCharacter(at: index)
-            let rect = layout.boundingRect(forGlyphRange: NSRange(location:glyph, length:1), in:text.textContainer!)
-            let origin = text.textContainerOrigin
-            let point = text.convert(NSPoint(x:rect.midX + origin.x, y:rect.midY + origin.y), to:nil)
-            let event = NSEvent.enterExitEvent(with:.cursorUpdate, location:point, modifierFlags:[],
-                timestamp:ProcessInfo.processInfo.systemUptime, windowNumber:window.windowNumber,
-                context:nil, eventNumber:0, trackingNumber:0, userData:nil)!
-            text.cursorUpdate(with:event)
-            return NSCursor.current
-        }
-        precondition(hover(link.location) == .pointingHand, "Table links must show the hand cursor")
-        precondition(hover((data.string as NSString).range(of:"链接").location) == .iBeam,
-                     "Moving off the link must restore the text cursor")
+        checkCursor(text,link:link,plain:"链接")
         precondition(!NativeMarkdownTable.Reader.allowed(URL(string:"file:///tmp")!))
         precondition(data.string.contains("文字\u{2028}第二行"))
         let code = (data.string as NSString).range(of: "path/file.swift:42")

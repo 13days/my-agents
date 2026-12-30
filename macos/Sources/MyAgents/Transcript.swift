@@ -7,6 +7,7 @@ struct Transcript: View {
     @Environment(\.chatStyle) private var style
     @State private var recent: [Question] = []
     @State private var outline: [Question] = []
+    @State private var indexed: String?
     @State private var reading: ThreadState?
     @State private var highlighted: Int?
     @State private var scroll = TranscriptViewport()
@@ -22,7 +23,9 @@ struct Transcript: View {
 
     private var unreadReady: Bool {
         guard let since = chat.openReplySince else { return false }
-        return !chat.active && chat.lastLoaded >= since && !chat.history.isEmpty
+        guard !chat.active, chat.lastLoaded >= since, !chat.history.isEmpty else { return false }
+        // A tail containing only assistant rows needs the rail's prompt index.
+        return chat.before == 0 || chat.history.contains(where: \.user) || indexed == indexKey
     }
 
     private var questions: [Question] {
@@ -117,6 +120,7 @@ struct Transcript: View {
             if let target = chat.summaryTarget { await chat.watchSummaries(target,panel:store.panel) }
         }
         .task(id: indexKey) {
+            let key = indexKey
             recent = Question.loaded(in: chat)
             guard !chat.isNew, !chat.history.isEmpty, !chat.sending, chat.before > 0 else {
                 if chat.before == 0 { outline = [] }
@@ -128,8 +132,11 @@ struct Transcript: View {
                 try Task.checkCancellation()
                 outline = result
             } catch {
-                if !Task.isCancelled { indexError = "提问索引暂未同步" }
+                guard !Task.isCancelled else { return }
+                outline = []
+                indexError = "提问索引暂未同步"
             }
+            indexed = key
         }
         .onDisappear {
             navigation?.cancel()
@@ -279,7 +286,13 @@ struct Transcript: View {
         reading = nil
         jumping = false
         highlighted = nil
-        scroll.scrollTo(item.id, anchor:.top)
+        if let question = chat.history.last(where: \.user) {
+            scroll.scrollTo(question.id, anchor:.top, topInset:16)
+        } else if let question = outline.last, question.id < chat.before {
+            jump(to:question, scroll:scroll, unreadSince:since)
+        } else {
+            scroll.scrollTo(item.id, anchor:.top)
+        }
     }
 
     private func latest(_ scroll: TranscriptViewport) {
@@ -293,7 +306,7 @@ struct Transcript: View {
         scroll.scrollTo("last", anchor: .bottom)
     }
 
-    private func jump(to question: Question, scroll: TranscriptViewport) {
+    private func jump(to question: Question, scroll: TranscriptViewport, unreadSince: Date? = nil) {
         chat.openReplySince = nil
         navigation?.cancel()
         restoringPage = false
@@ -312,6 +325,7 @@ struct Transcript: View {
                                                                      limit: 14, target: question)
                     try Task.checkCancellation()
                     guard chat.row.id == session, store.isOpen(chat) else { return }
+                    if let since = unreadSince, scroll.movedSince(since) { return }
                     let snapshot = ThreadState(chat.row)
                     snapshot.before = page.offset
                     snapshot.history = page.messages
@@ -320,15 +334,16 @@ struct Transcript: View {
                 }
                 if question.user { scroll.index = question.id }
                 else { scroll.disclosure(for:anchor).expanded = true }
-                highlighted = question.id
+                if unreadSince == nil { highlighted = question.id }
                 await Task.yield()
                 try Task.checkCancellation()
-                scroll.scrollTo(anchor, anchor: .top)
+                scroll.scrollTo(anchor, anchor: .top, topInset: unreadSince == nil ? 0 : 16)
                 jumping = false
+                if unreadSince != nil { return }
                 try await Task.sleep(for: .milliseconds(1200))
                 highlighted = nil
             } catch {
-                if !Task.isCancelled { chat.error = error.localizedDescription; retry += 1 }
+                if !Task.isCancelled, unreadSince == nil { chat.error = error.localizedDescription; retry += 1 }
             }
         }
     }
@@ -665,29 +680,37 @@ struct MarkdownText: View, Equatable {
             ForEach(blocks.indices, id: \.self) { index in
                 MarkdownBlockView(block: blocks[index], width:width).equatable()
             }
-        }.environment(\.openURL, OpenURLAction { url in
-            ["https", "http"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
-        })
+        }
     }
 }
 
-private func inlineText(_ text: String, _ style: ChatStyle) -> Text {
-    guard text.contains(where: { "*_~`[]<>!\\&".contains($0) }) else { return Text(verbatim:text) }
-    guard var formatted = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-    else { return Text(verbatim: text) }
-    for run in formatted.runs {
+@ViewBuilder private func inlineText(_ text: String, _ style: ChatStyle, heading: Int? = nil, quote: Bool = false) -> some View {
+    if let parsed = MarkdownFormat.parse(text) {
+        if parsed.runs.contains(where: { $0.link != nil }) {
+            let size = style.size + (heading.map { $0 == 1 ? 4 : 2 } ?? 0)
+            let format = MarkdownFormat(style:style, pointSize:size, header:heading != nil, quote:quote)
+            LinkedParagraph(parsed:parsed, format:format)
+                .alignmentGuide(.firstTextBaseline) { _ in ceil(format.font().ascender) }
+        } else {
+            Text(styledText(parsed,style))
+        }
+    } else {
+        Text(verbatim:text)
+    }
+}
+
+private func styledText(_ parsed: AttributedString, _ style: ChatStyle) -> AttributedString {
+    var formatted = parsed
+    for run in parsed.runs {
         if run.inlinePresentationIntent?.contains(.code) == true {
             formatted[run.range].font = .system(size: style.size - 1, design: .monospaced)
             formatted[run.range].backgroundColor = style.chip
         }
-        if run.link != nil {
-            formatted[run.range].foregroundColor = style.accent
-            formatted[run.range].underlineStyle = .single
-        } else if run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
+        if run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
             formatted[run.range].foregroundColor = style.strong
         }
     }
-    return Text(formatted)
+    return formatted
 }
 
 private struct MarkdownBlockView: View, Equatable {
@@ -713,12 +736,12 @@ private struct MarkdownBlockView: View, Equatable {
                 }
             }.font(style.prose).textSelection(.enabled)
         case .heading(let level, let text):
-            inlineText(text,style).font(style.font(style.size + (level == 1 ? 4 : level == 2 ? 2 : 1), weight: .semibold))
+            inlineText(text,style,heading:level).font(style.font(style.size + (level == 1 ? 4 : level == 2 ? 2 : 1), weight: .semibold))
                 .foregroundStyle(style.strong).padding(.top, 4)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
         case .quote(let text):
-            inlineText(text,style).font(style.prose).lineSpacing(style.lineSpacing).foregroundStyle(style.muted)
+            inlineText(text,style,quote:true).font(style.prose).lineSpacing(style.lineSpacing).foregroundStyle(style.muted)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Capsule().fill(style.accent.opacity(0.6)).frame(width: 3) }

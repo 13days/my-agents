@@ -1,5 +1,7 @@
 # Mac 表格链接悬停时显示文本光标
 
+2026-12-30 追加。1.7.2 将表格的链接行为复用到其他 Markdown 段落，见[正文链接回归](2026-12-30-macos-body-link-cursor.md)。
+
 - 2026-12-30 · Mac 1.7.1 本机验证通过。
 - 范围包括 `NativeMarkdownTable.Reader`、`NSTextView`、`linkTextAttributes` 和 `cursorUpdate`。
 - [原生表格和滚动](2026-12-29-macos-fullscreen-scrolling.md)检查了链接地址、选区与滚动，未覆盖鼠标悬停。

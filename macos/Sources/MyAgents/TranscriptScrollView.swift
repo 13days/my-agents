@@ -112,7 +112,7 @@ struct TranscriptScrollView: NSViewRepresentable {
 
     private var queued = false
     private var layingOut = false
-    private var jump: (id: String, anchor: UnitPoint, saved: ReadingPosition?)?
+    private var jump: (id: String, anchor: UnitPoint, saved: ReadingPosition?, topInset: CGFloat)?
     private var rows: [TranscriptRow] = []
     private var offsets: [CGFloat] = []
     private var views: [String: NSHostingView<AnyView>] = [:]
@@ -212,9 +212,9 @@ struct TranscriptScrollView: NSViewRepresentable {
                                height:heights[row.id] ?? row.estimate, disclosure:disclosures[row.id])
     }
 
-    func scrollTo(_ id: String, anchor: UnitPoint, saved: ReadingPosition? = nil) {
+    func scrollTo(_ id: String, anchor: UnitPoint, saved: ReadingPosition? = nil, topInset: CGFloat = 0) {
         if let disclosure = saved?.disclosure { disclosures[id] = disclosure }
-        jump = (id, anchor, saved)
+        jump = (id, anchor, saved, topInset)
         schedule()
     }
 
@@ -392,7 +392,7 @@ struct TranscriptScrollView: NSViewRepresentable {
                     let y = rescale ? position.offset * height / max(1,position.height) : position.offset
                     return offsets[target] + min(y,max(0,height-1))
                 }
-                return offsets[target] + (offsets[target + 1] - offsets[target] - 16 - bounds.height) * jump.anchor.y
+                return offsets[target] - jump.topInset + (offsets[target + 1] - offsets[target] - 16 - bounds.height) * jump.anchor.y
             }
             if stick { return max(0, offsets.last! + 16 - bounds.height) }
             return offsets[anchor] + distance
