@@ -1918,7 +1918,7 @@ body[data-section="sessions"] #toolbar { container:session-tools / inline-size; 
 .wallpaper-range input:disabled { cursor:default; }
 .wallpaper-range output { min-width:4ch; text-align:end; font-variant-numeric:tabular-nums; }
 
-/* Keep the same alpha in browsers with and without color-mix. Only the wallpaper is tinted. */
+/* Keep the same alpha in browsers with and without color-mix. The host alone paints the wallpaper. */
 body {
   --wallpaper-transparency:var(--user-wallpaper-transparency, var(--default-wallpaper-transparency, 0%));
   --wallpaper-rgb:12,13,15;
@@ -3570,4 +3570,63 @@ body.superagent-active .chat-launch-heading { margin-block:auto; }
 @media(pointer:fine){
   #chat-form .sa-next { pointer-events:none; }
   #chat-form .sa-next kbd { pointer-events:auto; }
+}
+
+/* The host draws the image once. Tint surfaces rather than fading their content.
+   Inner layers need less pigment because the parent already shades the image. */
+@supports (background:color-mix(in srgb,black,transparent)) {
+  @media not (prefers-reduced-transparency:reduce) {
+    :root:is([data-wallpaper],[data-wallpaper-pane]) body {
+      --wallpaper-shell:calc(48% + var(--wallpaper-transparency) * .52);
+      --wallpaper-card:calc(54% + var(--wallpaper-transparency) * .46);
+      --wallpaper-inset:calc(12% + var(--wallpaper-transparency) * .35);
+      --wallpaper-control:calc(24% + var(--wallpaper-transparency) * .52);
+      --wallpaper-selection:calc(48% + var(--wallpaper-transparency) * .52);
+    }
+    :root[data-wallpaper-pane] body { --default-wallpaper-transparency:var(--wallpaper-tint,68%); }
+    /* Base and glass surfaces can contain gradients. Mix only color tokens. */
+    :root:where(:not([data-palette])[data-theme=dark]):is([data-wallpaper],[data-wallpaper-pane]) body {
+      --wallpaper-nav:var(--panel); --wallpaper-toolbar:var(--bg); --wallpaper-question:var(--panel2);
+    }
+    :root:where([data-theme=light]:not([data-palette])):is([data-wallpaper],[data-wallpaper-pane]) body {
+      --wallpaper-question:var(--panel2);
+    }
+    :root[data-wallpaper] #navrail {
+      background:color-mix(in srgb,var(--wallpaper-nav,var(--surface-nav)) var(--wallpaper-shell),transparent);
+    }
+    :root[data-wallpaper] #sidebar {
+      background:color-mix(in srgb,var(--wallpaper-library,var(--surface-library)) var(--wallpaper-shell),transparent);
+    }
+    :root[data-wallpaper] #sidebar :is(#search,#superagent-open,#projSel,.panel-select-trigger,.engine-filter) {
+      background:color-mix(in srgb,var(--wallpaper-composer,var(--surface-composer,var(--panel))) var(--wallpaper-control),transparent);
+    }
+    :root[data-wallpaper] :is(#navrail,#sidebar) :is(.tab,.item,#superagent-open):hover {
+      background:color-mix(in srgb,var(--accent) 14%,transparent);
+    }
+    :root[data-wallpaper] :is(#navrail,#sidebar) :is(.tab.active,.item.active,.engine-filter button[aria-pressed=true],#superagent-open[aria-expanded=true]) {
+      background:color-mix(in srgb,var(--selected) var(--wallpaper-selection),transparent);
+      box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 24%,transparent);
+    }
+    :root:is([data-wallpaper],[data-wallpaper-pane]) :is(#toolbar,#chat-form.chat-dock) {
+      background:color-mix(in srgb,var(--wallpaper-toolbar,var(--surface-toolbar,var(--panel))) var(--wallpaper-shell),transparent);
+    }
+    :root:is([data-wallpaper],[data-wallpaper-pane]) #chat-form .composer-line {
+      background:color-mix(in srgb,var(--wallpaper-composer,var(--surface-composer,var(--panel))) var(--wallpaper-control),transparent);
+    }
+    :root:is([data-wallpaper],[data-wallpaper-pane]) #render .chat-message.assistant {
+      background:color-mix(in srgb,var(--wallpaper-reply,var(--surface-reply,var(--panel))) var(--wallpaper-card),transparent);
+    }
+    :root:is([data-wallpaper],[data-wallpaper-pane]) #render .chat-message.user {
+      background:color-mix(in srgb,var(--wallpaper-question,var(--surface-question,var(--panel2))) var(--wallpaper-card),transparent);
+    }
+    :root:is([data-wallpaper],[data-wallpaper-pane]) #render .chat-tool:not([data-shell]:not([open])) {
+      background:color-mix(in srgb,var(--panel) var(--wallpaper-inset),transparent);
+    }
+    :root:is([data-wallpaper],[data-wallpaper-pane]) #render .chat-tool pre {
+      background:color-mix(in srgb,var(--code-bg,var(--bg)) var(--wallpaper-inset),transparent);
+    }
+    @media (max-width:900px) {
+      :root[data-wallpaper] body[data-library-open=true] #sidebar { --wallpaper-shell:calc(90% + var(--wallpaper-transparency) * .1); }
+    }
+  }
 }

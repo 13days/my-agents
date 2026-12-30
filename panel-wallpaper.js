@@ -28,7 +28,25 @@ async function inspectWallpaper(blob) {
 // Wallpaper is a browser preference. Keep the image out of panel requests and session data.
 function createPanelWallpaper(ui) {
   const root = document.documentElement;
-  if (root.hasAttribute('data-split-pane')) return null;
+  if (root.hasAttribute('data-split-pane')) {
+    // Mirror the host's tint only. Neither its Blob URL nor its image belongs in this frame.
+    if (typeof window !== 'undefined' && window.parent !== window) {
+      const host = window.parent.document.documentElement;
+      const sync = () => {
+        root.toggleAttribute('data-wallpaper-pane', host.hasAttribute('data-wallpaper'));
+        root.style.setProperty('--user-wallpaper-transparency', host.style.getPropertyValue('--user-wallpaper-transparency'));
+      };
+      const observer = new MutationObserver(sync);
+      const start = () => {
+        sync();
+        observer.observe(host, { attributes:true, attributeFilter:['style','data-wallpaper'] });
+      };
+      start();
+      window.addEventListener('pagehide', () => observer.disconnect());
+      window.addEventListener('pageshow', start);
+    }
+    return null;
+  }
   const input = document.getElementById('wallpaperFile');
   const choose = document.getElementById('wallpaperChoose');
   const reset = document.getElementById('wallpaperReset');
