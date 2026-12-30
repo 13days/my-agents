@@ -300,6 +300,36 @@ test('a written supplement acknowledged after a result starts the next turn with
   assert.deepEqual(h.events().filter(e => e.type === 'text').map(e => e.data.messageId), ['first','second']);
 });
 
+test('only a settled foreground with outstanding Claude tasks is background-only', async () => {
+  const h = streamHarness();
+  h.session.submit('first-message', { prompt:'work' });
+  h.send({type:'system',subtype:'task_started',task_id:'watch'});
+  h.send({type:'system',subtype:'task_started',task_id:'shell'});
+  assert.equal(h.session.backgroundOnly,false);
+  h.session.submit('second-message',{prompt:'next'});
+  h.send({type:'result',subtype:'success',result:'ready'});
+  assert.equal(h.session.backgroundOnly,false, 'queued input takes precedence between turns');
+  await Promise.resolve();
+  assert.equal(h.session.currentId,'second-message');
+  assert.equal(h.session.backgroundOnly,false);
+  h.send({type:'result',subtype:'success',result:'done'});
+  await Promise.resolve();
+  assert.equal(h.session.busy,true);
+  assert.equal(h.session.backgroundOnly,true);
+  h.send({type:'system',subtype:'task_notification',status:'completed',task_id:'shell'});
+  h.partial({type:'message_start'});
+  assert.equal(h.session.backgroundOnly,true, 'autonomous work on a monitor is not a new user turn');
+  h.send({type:'result',subtype:'success',result:'update'});
+  h.session.submit('third-message',{prompt:'follow up'});
+  assert.equal(h.session.backgroundOnly,false);
+  h.send({type:'result',subtype:'success',result:'done'});
+  assert.equal(h.session.backgroundOnly,true);
+  h.send({type:'system',subtype:'task_notification',status:'stopped',task_id:'watch'});
+  assert.equal(h.session.backgroundOnly,false);
+  assert.equal(h.session.busy,false);
+  h.child.emit('close',0);
+});
+
 test('Claude background output after a completed input keeps the CLI busy until its own top-level result', async () => {
   const h = streamHarness();
   h.session.submit('first-message', { prompt: 'work' });
@@ -308,6 +338,7 @@ test('Claude background output after a completed input keeps the CLI busy until 
   assert.equal(h.session.busy, false);
   h.partial({ type: 'message_start' });
   h.send({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'late-tool', name: 'Read' }] } });
+  assert.equal(h.session.backgroundOnly,false, 'busy without a current input is insufficient');
   h.send({ type: 'result', parent_tool_use_id: 'late-tool', subtype: 'success' });
   assert.equal(h.session.busy, true);
   assert.equal(h.events().filter(event => event.type === 'done').length, 1);

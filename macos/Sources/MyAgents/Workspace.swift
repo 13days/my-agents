@@ -123,6 +123,30 @@ final class Workspace {
         if let row = rows.first(where:{unread.contains($0.id)}) { select(row) }
     }
     private var activeIDs = Set<String>()
+    private var backgroundByMachine: [String:Set<String>] = [:]
+
+    // Only the execution node can distinguish a handle kept alive by a
+    // monitor from a user turn. A missing stop target says nothing about it.
+    @discardableResult
+    func noteBackground(_ sources:[Record], running:Set<String>) -> Bool {
+        var next: [String:Set<String>] = [:]
+        for source in sources where !source.flag("unavailable") {
+            let machine = source.string("id")
+            guard !machine.isEmpty, let background = source.fields["backgroundOnly"] as? [String],
+                  let active = source.fields["running"] as? [String] else { continue }
+            let ids = Set(background).intersection(active).intersection(running)
+            if !ids.isEmpty { next[machine] = ids }
+        }
+        guard next != backgroundByMachine else { return false }
+        backgroundByMachine = next
+        return true
+    }
+
+    func isBackgroundOnly(_ row:SessionRow) -> Bool {
+        row.running && row.target == nil && backgroundByMachine[row.machine]?.contains(row.id) == true &&
+            chats[row.id]?.sending != true
+    }
+
     private var chats: [String:ThreadState] = [:]
     @ObservationIgnored private(set) var positions: [String:ReadingPosition] = [:]
     private var newChat: ThreadState
@@ -241,6 +265,7 @@ final class Workspace {
         polling = true
         defer { polling = false }
         await reload()
+        if !activeIDs.isEmpty { await activity() }
         while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(NSApp.isActive ? 5 : 16)) } catch { return }
             if !connected || Date().timeIntervalSince(lastDirectory) > 60 {
@@ -317,6 +342,7 @@ final class Workspace {
         } catch {
             if !Task.isCancelled {
                 failure = "无法同步本机面板 · " + error.localizedDescription
+                backgroundByMachine = [:]
                 connected = false
             }
         }
@@ -328,9 +354,13 @@ final class Workspace {
         defer { refreshing = false }
         do {
             let status = try await panel.json("chat/status", ["cluster":"1"])
-            noteReplies(status.list("sources"),foreground:NSApp.isActive)
+            let sources = status.list("sources")
+            noteReplies(sources,foreground:NSApp.isActive)
             let ids = Set(status.fields["running"] as? [String] ?? [])
-            let change = activeIDs != ids
+            // The ID can stay running while the foreground turn and its
+            // stop target change. Refresh the directory at that boundary.
+            let phaseChanged = noteBackground(sources,running:ids)
+            let change = activeIDs != ids || phaseChanged
             activeIDs = ids
             if change { await reload(discover: false) }
             else {
@@ -339,7 +369,11 @@ final class Workspace {
                 }
             }
         } catch {
-            if !Task.isCancelled { connected = false; failure = "与本机面板的连接已断开" }
+            if !Task.isCancelled {
+                backgroundByMachine = [:]
+                connected = false
+                failure = "与本机面板的连接已断开"
+            }
         }
     }
 

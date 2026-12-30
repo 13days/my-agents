@@ -332,6 +332,9 @@ import SwiftUI
         store.select(other)
         settle(0.3)
         let receipt = Record(["replies":[["id":"done","sessionId":"completed","engine":"claude","ageMs":0]]])
+        store.rows[1].running = true
+        store.noteBackground([Record(["id":"local","running":["completed"],
+            "backgroundOnly":["completed"]])],running:["completed"])
         store.noteReplies([receipt],foreground:true)
         store.showUnread()
         settle(0.5)
@@ -345,6 +348,11 @@ import SwiftUI
             return position.message.user && position.message.index == 2 && (-16...0).contains(position.offset)
         }
         precondition(showsQuestion(), "An unread reply must start with its own question")
+        precondition(store.selected.active && store.isBackgroundOnly(store.selected.row))
+        store.rows[1].running = false
+        store.selected.row.running = false
+        store.noteBackground([],running:[])
+        settle(0.2)
         let landing = answerOffset()
         let view = find(window.contentView!)!
         view.contentView.scroll(to:CGPoint(x:0,y:view.contentView.bounds.minY + 180))
@@ -516,13 +524,35 @@ import SwiftUI
         settle(0.15)
         precondition(store.unread.contains(row.id))
         precondition(ringCenter(root) == center && !filledCenter(), "Unread dot must not compete with the running ring")
+        func hasBolt() -> Bool {
+            let rect = NSRect(x:center.x-21,y:center.y-7,width:13,height:14)
+            let image = root.bitmapImageRepForCachingDisplay(in:rect)!
+            root.cacheDisplay(in:rect,to:image)
+            for y in 0..<image.pixelsHigh {
+                for x in 0..<image.pixelsWide {
+                    if let c = image.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),
+                       c.alphaComponent > 0.8 && c.redComponent - c.blueComponent > 0.35 { return true }
+                }
+            }
+            return false
+        }
+        precondition(!hasBolt())
+        let background = Record(["id":"local","running":[row.id],"backgroundOnly":[row.id]])
+        store.noteBackground([background],running:[row.id])
+        settle(0.15)
+        precondition(hasBolt() && ringCenter(root) == center && !filledCenter() && store.unread.contains(row.id),
+                     "Background work adds a bolt left of the ring, never an unread dot")
+        store.noteBackground([],running:[row.id])
+        settle(0.15)
+        precondition(!hasBolt() && ringCenter(root) == center, "A new foreground turn must remove the bolt")
+        store.noteBackground([background],running:[row.id])
         store.rows[0].running = false
         settle(0.15)
         precondition(ringCenter(root) == nil && filledCenter(), "Unread dot must replace the ring in the same slot")
         store.markAllRead()
         settle(0.15)
         precondition(!filledCenter() && ringCenter(root) == nil)
-        print("Verified one sidebar indicator across running, unread and read states")
+        print("Verified foreground ring, background bolt, unread dot and read state")
     }
 
     @MainActor static func checkLiveProgress() {

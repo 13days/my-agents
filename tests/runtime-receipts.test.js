@@ -10,6 +10,24 @@ function fixture(t) {
   return dir;
 }
 
+test('an execution peer reports background-only work by native ID without bypassing pending input', t => {
+  const runtime = createExecutionRuntime();
+  t.after(() => runtime.shutdown());
+  const entry = runtime.bind('controller', { on() {}, onClose() {}, notify() {} });
+  const record = runtime.claim('controller','connection',{sessionId:'native',engine:'claude'});
+  const session = { busy:true, stop() {} };
+  entry.sessions.set(record.sid,session);
+  assert.equal(runtime.activity()[0].backgroundOnly,undefined);
+  session.backgroundOnly = true;
+  assert.equal(runtime.activity()[0].backgroundOnly,true);
+  assert.equal(runtime.activity()[0].sessionId,'native');
+  runtime.emit('controller',record.sid,'session.accepted',{turnId:'next'});
+  assert.equal(runtime.activity()[0].backgroundOnly,undefined);
+  assert.deepEqual(runtime.running({sessionIds:true}),['native']);
+  session.busy = false;
+  assert.deepEqual(runtime.activity(),[]);
+});
+
 test('executor journals retain live claims and drop only unprotected closed or orphaned claims', t => {
   const dir = fixture(t), old = createRunStore({ dir });
   old.begin({ sid:'orphan', owner:'previous' }, { messageId:'previous:orphan' });

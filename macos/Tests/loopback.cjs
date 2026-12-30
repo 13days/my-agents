@@ -12,6 +12,7 @@ async function run() {
   let earlier = 0, refreshed = 0;
   let visits = 0;
   let replyVisits = 0;
+  let activityStep = 0;
   let imageReads = 0, staleList = false, warmList = false;
   const warmReads = [];
   const followups = new Map();
@@ -108,6 +109,16 @@ async function run() {
     if (url.pathname === '/api/test-warm') {
       warmList = true;
       return json({});
+    }
+    if (url.pathname === '/api/chat/status') {
+      assert.equal(url.searchParams.get('cluster'),'1');
+      const running = ++activityStep < 4 ? ['watch'] : [];
+      return json({running,sources:[{id:'executor',running,...(activityStep===2 && {backgroundOnly:['watch']})}]});
+    }
+    if (activityStep && url.pathname === '/api/sessions') {
+      const foreground = activityStep === 1 || activityStep === 3;
+      return json({items:[{key:'watch',machineId:'executor',running:activityStep<4,
+        ...(foreground && {stopTarget:{jobId:'current',messageId:'input-'+activityStep}})}]});
     }
     if (url.pathname === '/api/sessions' && warmList) {
       warmList = false;

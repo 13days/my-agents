@@ -144,9 +144,11 @@ test('an interim answer and idle registry do not complete an async investigation
  await until(() => f.events.some(e => e.data.kind === 'native_background'));
  await sleep(30);
  assert.equal(f.session.busy, true); assert.equal(f.events.filter(e => e.event === 'done').length, 0);
+ assert.equal(f.session.backgroundOnly,true);
  assert.equal(f.events.filter(e => e.event === 'tool_result').length, 0);
  f.notification('owned-agent');
  await until(() => f.events.some(e => e.data.kind === 'native_summary'));
+ assert.equal(f.session.backgroundOnly,false);
  await sleep(20); assert.equal(f.events.filter(e => e.event === 'done').length, 0, 'child completion is not the final parent reply');
  f.status('working'); f.ended('Verified final findings.');
  await until(() => f.events.some(e => e.data.text?.includes('Verified final findings.')));

@@ -408,6 +408,11 @@ function openClaudeSession({ host, cli, env, cwd, sessionId, resume, model, effo
     get currentId() { return outputId(); },
     get compaction() { return compaction; },
     get pendingCount() { return queue.pendingCount; },
+    // A monitor can keep emitting after the user's turn. Only a real task
+    // start is evidence of background work, never a gap between model calls.
+    get backgroundOnly() {
+      return !stopped && !ended && backgroundTasks.size > 0 && !outputId() && !queue.pendingCount && !permissions.size;
+    },
     get busy() { return processing || !!queue.currentId || permissions.size > 0 || backgroundTasks.size > 0; },
   };
 }

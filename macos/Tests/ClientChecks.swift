@@ -12,6 +12,7 @@ import Foundation
         testVisitTrail()
         testShortcuts()
         testUnread()
+        testBackgroundActivity()
         testMarkdownBlocks()
         testTableBoundaries()
         testProseBlocks()
@@ -30,7 +31,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("28 client checks passed")
+        print("29 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
@@ -416,6 +417,36 @@ import Foundation
         assert(ShortcutMap(defaults:defaults)[.rename] == ChatCommand.rename.defaults)
         defaults.set(try! JSONEncoder().encode(["newChat":[rename]]),forKey:ShortcutMap.storageKey)
         assert(!ShortcutMap(defaults:defaults).hasChanges)
+    }
+
+    @MainActor static func testBackgroundActivity() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let row = SessionRow(Record(["key":"job","machineId":"remote","running":true]))
+        store.rows = [row]
+        let running: Set<String> = [row.id]
+        let source = Record(["id":"remote","running":["job"],"backgroundOnly":["job"]])
+        let old = Record(["id":"remote","running":["job"]])
+        assert(!store.isBackgroundOnly(row))
+        assert(store.noteBackground([source],running:running))
+        assert(store.isBackgroundOnly(row) && store.unread.isEmpty)
+        assert(!store.noteBackground([source],running:running))
+        var other = row
+        other.machine = "local"
+        assert(!store.isBackgroundOnly(other))
+        other = row
+        other.target = StopTarget("new-run","next-turn")
+        assert(!store.isBackgroundOnly(other))
+        other = row
+        other.running = false
+        assert(!store.isBackgroundOnly(other))
+        assert(store.noteBackground([old],running:running) && !store.isBackgroundOnly(row))
+        for bad in [Record(["id":"remote","unavailable":true,"running":["job"],"backgroundOnly":["job"]]),
+                    Record(["id":"remote","running":[],"backgroundOnly":["job"]])] {
+            store.noteBackground([bad],running:running)
+            assert(!store.isBackgroundOnly(row))
+        }
+        store.noteBackground([source],running:[])
+        assert(!store.isBackgroundOnly(row))
     }
 
     @MainActor static func testUnread() {

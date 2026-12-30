@@ -125,6 +125,7 @@ import SwiftUI
         print("Verified rename keys, double-click, title selection, right-pane save and draft isolation")
         await checkRecording(map)
         await checkInput(store)
+        await checkActivitySampling(store.panel)
     }
 
     private static func checkRecording(_ map:ShortcutMap) async {
@@ -198,5 +199,17 @@ import SwiftUI
         precondition(chat.followups.count == 1 && chat.followups.first?.mode == "steer" &&
                      chat.followups.first?.accepted == true && chat.draft.isEmpty)
         print("Verified remapped Return and steer, including disabled old keys")
+    }
+
+    private static func checkActivitySampling(_ panel:Panel) async {
+        let store = Workspace(panel:panel)
+        for step in 1...4 {
+            await store.activity()
+            guard let row = store.rows.first(where: { $0.id == "watch" }) else { fatalError("Missing activity row") }
+            precondition(row.running == (step < 4))
+            precondition(store.isBackgroundOnly(row) == (step == 2))
+            precondition((row.target != nil) == (step == 1 || step == 3))
+        }
+        print("Verified activity polling through foreground, background, next turn and idle")
     }
 }

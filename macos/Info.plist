@@ -8,8 +8,8 @@
     <key>CFBundleExecutable</key><string>MyAgents</string>
     <key>CFBundleIconFile</key><string>MyAgents.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.8.1</string>
-    <key>CFBundleVersion</key><string>25</string>
+    <key>CFBundleShortVersionString</key><string>1.8.2</string>
+    <key>CFBundleVersion</key><string>26</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>

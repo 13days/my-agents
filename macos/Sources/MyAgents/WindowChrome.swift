@@ -296,7 +296,7 @@ struct LibraryRow: View {
                             .conversationTitle(row,store:store)
                         Spacer(minLength: 0)
                         if row.running {
-                            RunningRing(label:unread ? "运行中，有未读回复" : "运行中")
+                            SessionRunningIndicator(backgroundOnly:store.isBackgroundOnly(row),unread:unread)
                         } else if unread {
                             Circle().fill(style.accent).frame(width:7,height:7)
                                 .frame(width:14,height:14)
@@ -329,6 +329,27 @@ struct LibraryRow: View {
             rowActions(row, store)
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct SessionRunningIndicator: View {
+    @Environment(\.chatStyle) private var style
+    let backgroundOnly: Bool
+    let unread: Bool
+
+    var body: some View {
+        let label = (backgroundOnly ? "主流程已结束，后台任务运行中" : "运行中") + (unread ? "，有未读回复" : "")
+        HStack(spacing:3) {
+            if backgroundOnly {
+                Image(systemName:"bolt.fill")
+                    .font(.system(size:12,weight:.medium))
+                    .foregroundStyle(style.color(0xF0BD58,0x995900))
+                    .frame(width:11,height:14)
+            }
+            RunningRing(label:label)
+        }
+        .fixedSize()
+        .accessibilityElement(children:.ignore).accessibilityLabel(label).help(label)
     }
 }
 

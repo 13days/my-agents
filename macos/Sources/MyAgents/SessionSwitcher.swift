@@ -39,7 +39,10 @@ struct SessionSwitcher: View {
                                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                         }
                                         Spacer()
-                                        if row.running { RunningRing() }
+                                        if row.running {
+                                            SessionRunningIndicator(backgroundOnly:store.isBackgroundOnly(row),
+                                                                    unread:store.unread.contains(row.id))
+                                        }
                                     }.contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                 if store.selected.row.id != row.id {

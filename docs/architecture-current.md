@@ -75,6 +75,8 @@
 
 ## 状态和恢复
 
+执行机在原有 `panel.activity` 和仅面板主人可读的 `GET /api/chat/status?cluster=1` 中，用可选的 `sources[].backgroundOnly` 标识已结束前台处理、仍有后台任务的会话。它是该来源 `running` 的子集，只用于呈现。数据来自执行机适配器的实时状态，沿用原生会话 ID。旧节点或缺少明确证据时不推断。调度、执行归属、写入、停止、连接回收和服务重启仍服从原有运行判定。具体边界见[后台标记](fixes/ui/2026-12-30-macos-session-indicator.md)。
+
 对话历史中的 `workMessages` 只记录文字偏移和此前工具数。Antigravity 的 `workMessageStart` 只标记步骤间的首个文本增量。Codex 继续使用模型阶段和原生轮次事件。历史快照的 `workPending` 表示尚未取得该轮结束记录，供展示保持展开，不代表持有执行连接，不能用它判定可停止、已投递或应重试。检查点截断后丢弃不再可靠的偏移，不为进度展示额外复制工具输入或输出。
 
 Claude Code 的主会话文本事件在新响应或新的文本块起始处可带 `claudeMessageStart`。日志合并保留边界，按游标拆分增量时只在原起点带标记。原生历史用 `claudeMessages` 附带正文位置和工具计数。两者只影响展示，不修改消息原文、执行归属、投递确认或结束判定。

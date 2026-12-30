@@ -2061,8 +2061,15 @@ function localActivity() {
   const requests = [...new Set(rows.filter(row => row.running).map(row => row.id || row.sessionId).filter(Boolean))];
   const preparing = manager.preparing().map(item => item.requestedId).filter(Boolean);
   const replies = manager.recentReplies();
-  return { running: runningSessionIds(), ...(preparing.length && { preparing }), requests,
-    ...(replies.length && { replies }), executors: executionRuntime.activity() };
+  const running = runningSessionIds(), executors = executionRuntime.activity();
+  const background = new Set(executors.filter(row => row.backgroundOnly).map(row => row.sessionId));
+  const backgroundOnly = running.filter(id => {
+    const run = manager.current(id);
+    if (!run || run.id !== id || run.job.closed) return background.has(id);
+    return !run.stopped && !run.stopping && !run.closing && run.session?.backgroundOnly === true;
+  });
+  return { running, ...(backgroundOnly.length && { backgroundOnly }), ...(preparing.length && { preparing }), requests,
+    ...(replies.length && { replies }), executors };
 }
 async function stopDetachedTurn(sessionId, input) {
   if (await executionRuntime.stopDetached(sessionId, input)) return true;
@@ -2083,6 +2090,7 @@ async function clusterActivity() {
       if (clusterNetwork?.peer(id)) {
         const data = await clusterNetwork.call(id, 'panel.activity', {}, { timeout: 1500 });
         if (Array.isArray(data?.running) && Array.isArray(data.requests)) return { id, running:data.running, requests:data.requests,
+          ...(Array.isArray(data.backgroundOnly) && { backgroundOnly:data.backgroundOnly.filter(key => typeof key === 'string' && data.running.includes(key)) }),
           ...(Array.isArray(data.preparing) && { preparing:data.preparing }),
           ...(Array.isArray(data.replies) && { replies:data.replies }), ...(Array.isArray(data.executors) && { executors:data.executors }) };
       }

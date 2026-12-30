@@ -20,10 +20,11 @@ struct Transcript: View {
     @State private var retry = 0
 
     private var displayed: ThreadState { reading ?? chat }
+    private var foregroundActive: Bool { chat.active && !store.isBackgroundOnly(chat.row) }
 
     private var unreadReady: Bool {
         guard let since = chat.openReplySince else { return false }
-        guard !chat.active, chat.lastLoaded >= since, !chat.history.isEmpty else { return false }
+        guard !foregroundActive, chat.lastLoaded >= since, !chat.history.isEmpty else { return false }
         // A tail containing only assistant rows needs the rail's prompt index.
         return chat.before == 0 || chat.history.contains(where: \.user) || indexed == indexKey
     }
@@ -196,7 +197,7 @@ struct Transcript: View {
     private func rows() -> [TranscriptRow] {
         let source = displayed
         let lastAnswer = source.history.last(where: { !$0.user })?.id
-        let liveID = reading == nil && chat.active ? chat.history.last?.id : nil
+        let liveID = reading == nil && foregroundActive ? chat.history.last?.id : nil
         var rows: [TranscriptRow] = []
         for (index,item) in source.history.enumerated() {
             let current = item.id == liveID && !item.user

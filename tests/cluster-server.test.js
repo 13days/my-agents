@@ -36,6 +36,10 @@ test('three real isolated server processes expose build identity and connect the
 if (process.argv.includes('--version')) { console.log('test-cli'); process.exit(); }
 require('node:readline').createInterface({input:process.stdin}).on('line', line => {
   const msg = JSON.parse(line);
+  if (msg.type === 'user' && msg.uuid === 'background-demo') {
+    console.log(JSON.stringify({type:'system',subtype:'task_started',task_id:'fixture-monitor'}));
+    console.log(JSON.stringify({type:'result',subtype:'success',result:'ready'}));
+  }
   if (msg.type === 'user') require('node:fs').appendFileSync(process.env.MY_AGENTS_HOME + '/fixture-inputs', process.pid + ':' + msg.uuid + '\\n');
 });
 `, {mode:0o755});
@@ -438,5 +442,22 @@ if (prompt!=='active') output({type:'turn.completed'});
  assert.equal((await (await post(2,'proxy/sessions')).json()).routes[sid],undefined);
  await post(2,'chat/'+sid+'/stop',{jobId:continued.meta.jobId});
  await continued.reader.cancel();
+
+ // C reads B's live activity directly, even after A went offline.
+ const bg = await open(await post(2,'chat',{engine:'claude',cwd:project,machineId:ids[1],prompt:'demo',messageId:'background-demo'}));
+ const bgId = bg.meta.sessionId;
+ let source;
+ for (let i=0;i<30;i++) {
+   const status=await (await post(2,'chat/status?cluster=1')).json();
+   source=status.sources.find(s=>s.id===ids[1]);
+   if (source?.replies?.some(reply=>reply.sessionId===bgId)) break;
+   await sleep(60);
+ }
+ assert.ok(source.running.includes(bgId));
+ assert.ok(source.backgroundOnly?.includes(bgId),'executor must report the surviving background monitor');
+ assert.ok(source.backgroundOnly.every(id=>source.running.includes(id)));
+ assert.deepEqual(Object.keys(await (await post(1,'chat/status')).json()),['running']);
+ await post(2,'chat/'+bgId+'/stop',{jobId:bg.meta.jobId});
+ await bg.reader.cancel();
 
 });

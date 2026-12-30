@@ -146,6 +146,8 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
         const record = entry.records.get(sid);
         if (!record || record.closed || !session.busy) continue;
         rows.push({ controller, connected: !!entry.peer && !entry.peer.closed, sessionId: record.sessionId,
+          ...(session.backgroundOnly === true && !record.pending.size && !record.uncertain && !record.closing &&
+            !entry.stopping?.has(session) && { backgroundOnly:true }),
           ...(!entry.peer || entry.peer.closed ? { stopTarget: this.detachedTarget(record.sessionId) } : {}),
           engine: record.engine, model: record.model, proxyMode: session.proxyMode || 'native' });
       }
