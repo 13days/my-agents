@@ -732,7 +732,23 @@ import SwiftUI
         let layouts = host.layouts
         settle(0.12)
         precondition(host.layouts - layouts <= 2, "The idle historical toolbar must not oscillate with keyboard focus")
-        print("Verified durable answer, independent background panels, stable focus and process disclosure")
+        // Some transcripts end in a command. The last update still needs to
+        // be visible, both on its own and with a previously delivered answer.
+        var trailing = payload
+        trailing["claudeMessages"] = [["start":0,"toolsBefore":0,"phase":"final_answer"],
+                                      ["start":original.utf16.count+2,"toolsBefore":1]]
+        trailing["tools"] = (payload["tools"] as! [[String:Any]]) + [["id":"tail","name":"Bash","state":"done"]]
+        let update = ChatMessage(Record(trailing),index:3)
+        chat.history = [update]
+        let updateDisclosure = viewport.disclosure(for:update.id)
+        host.rootView = AnyView(MessageView(store:store,chat:chat,item:update,live:false,viewport:viewport,
+                                            contentWidth:390,scrollToStart:{}).frame(width:390))
+        verifyReports()
+        updateDisclosure.expanded = true
+        verifyReports()
+        updateDisclosure.collapse()
+        verifyReports()
+        print("Verified durable answer, last report before tools, independent background panels, stable focus and process disclosure")
     }
 
     @MainActor static func checkModelDetails() {

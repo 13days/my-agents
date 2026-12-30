@@ -35,11 +35,15 @@ struct ReplyTurn {
 
     var steps: [Step] = []
     var answer = ""
+    // The last report can precede a tool with no further prose. Keep it
+    // readable and copyable without exporting it as a completed answer.
+    var foldedBody: String?
+    var visibleText: String { foldedBody ?? answer }
     // Earlier answers already occur in the expanded timeline. Draw only
-    // the trailing answer beneath it, but copy/export the entire visible reply.
+    // the trailing answer beneath it so expanding never duplicates prose.
     var expandedTail: String?
 
-    func bodyText(expanded:Bool) -> String { expanded ? expandedTail ?? answer : answer }
+    func bodyText(expanded:Bool) -> String { expanded ? expandedTail ?? visibleText : visibleText }
 
     // A run ends at the next prose block. Questions, subagents and explicit
     // background launches have independent lifetimes and keep their own row.
@@ -171,18 +175,22 @@ extension ChatMessage {
             if !value.isEmpty { parts.append((start, value)) }
         }
         if engine == "claude" && !live {
-            var visible: [String] = []
+            var answers: [String] = [], visible: [String] = []
             for i in parts.indices {
                 let (start,value) = parts[i]
                 let following = i+1 < parts.count ? parts[i+1].0.toolsBefore : tools.count
-                let question = start.toolsBefore < following &&
-                    ["askuserquestion","request_user_input"].contains(tools[start.toolsBefore].name.lowercased())
-                if start.phase == "final_answer" || start.toolsBefore == following || question {
+                let run = tools[start.toolsBefore..<following]
+                let isAnswer = start.phase == "final_answer" || run.isEmpty || run.first?.asksUser == true
+                if isAnswer { answers.append(value) }
+                // Independent task rows can outlive a response. They do not
+                // turn the words on either side into disposable progress.
+                if isAnswer || i == parts.count - 1 || run.allSatisfy(\.standalone) {
                     visible.append(value)
                 }
             }
             let tail = parts.last?.0.toolsBefore == tools.count ? parts.removeLast().1 : ""
-            var turn = assemble(parts,answer:visible.joined(separator:"\n\n"))
+            var turn = assemble(parts,answer:answers.joined(separator:"\n\n"))
+            if visible.count != answers.count { turn.foldedBody = visible.joined(separator:"\n\n") }
             if turn.steps.allSatisfy({ if case .note = $0 { return true }; return false }) {
                 turn.steps.removeAll()
             } else {

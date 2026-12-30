@@ -4,13 +4,7 @@
 
 ## 2026-12-30 · Mac 1.8.3 后台工作与回复折叠
 
-对照 [Orca 1.4.327 的答复保留规则](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-turn-fold.ts)和[工作分组](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-work-run.ts)，Mac 按 Claude 原生结束标志保留已经交付的答复、连续回复和提问前的说明。后续监控回报保留在下方。点用时展开按原顺序查看说明和命令，展开和收起都只显示一份正文。
-
-沿用网页回复下方的监控、后台命令、子 Agent 分组，允许各自展开。输入框上方显示当前后台工作及最近回报，原执行机确认可接续时允许普通发送。状态点和侧栏闪电只提示运行状态。旧回复的操作栏保留同一个键盘焦点位置，避免显示和隐藏之间反复重排。见[后台工作验收](fixes/ui/2026-12-30-macos-background-work.md)。
-
-## 2026-12-30 · Mac 1.8.3 后台工作与回复折叠
-
-对照 [Orca 1.4.327 的答复保留规则](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-turn-fold.ts)和[工作分组](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-work-run.ts)，Mac 按 Claude 原生结束标志保留已交付的答复、连续回复和提问前的说明。后续监控回报保留在下方。点用时按原顺序查看说明和命令，展开和收起都只显示一份正文。
+对照 [Orca 1.4.327 的答复保留规则](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-turn-fold.ts)和[工作分组](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-work-run.ts)，Mac 按 Claude 原生结束标志保留已交付的答复、连续回复和提问前的说明。后续监控回报保留在下方。如果最后一段后面只有工具调用，仍保留这段原话。单击工作时长，可按原顺序查看说明和命令。展开和收起时，每段只出现一次。复制和引用包括可见的进度，导出仍只收录提问和答复。
 
 沿用网页回复下方的监控、后台命令和子 Agent 分组，可以分别展开。输入框上方显示当前后台工作及最近回报，原执行机确认可接续时允许普通发送。状态点和侧栏闪电只提示运行状态。旧回复的操作栏保留同一个键盘焦点位置，避免反复重排。见[后台工作验收](fixes/ui/2026-12-30-macos-background-work.md)。
 

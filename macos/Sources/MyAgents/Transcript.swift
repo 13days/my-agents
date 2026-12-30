@@ -516,12 +516,12 @@ struct MessageView: View {
                 if !body.isEmpty {
                     MarkdownText(text:body, width:contentWidth).equatable()
                         .contextMenu {
-                            Button("复制答复") { copyMessage(turn.answer) }
-                            Button("引用") { store.quote(turn.answer,item:item,in:chat) }
+                            Button("复制答复") { copyMessage(turn.visibleText) }
+                            Button("引用") { store.quote(turn.visibleText,item:item,in:chat) }
                             if let point = chat.forkPoint(item), !live {
                                 Divider()
                                 Button("从此分叉") { store.startFork(chat,at:point) }
-                                Button("旁支提问") { store.askBeside(chat,at:point,preview:turn.answer) }
+                                Button("旁支提问") { store.askBeside(chat,at:point,preview:turn.visibleText) }
                             }
                         }
                 }
@@ -533,7 +533,7 @@ struct MessageView: View {
                 if item.interrupted { Label("已中断", systemImage: "stop.circle").font(.callout).foregroundStyle(style.muted) }
                 if !live {
                     let busy = chat.pendingFork != nil && chat.pendingFork == item.assistantIndex
-                    let actions = ReplyActions(store:store,chat:chat,engine:engine,item:item,answer:turn.answer,
+                    let actions = ReplyActions(store:store,chat:chat,engine:engine,item:item,answer:turn.visibleText,
                                                compact:!latest,scrollToStart:scrollToStart)
                     if latest { actions }
                     else { MessageControls(visible:reveal || busy,alignment:.leading) { actions } }

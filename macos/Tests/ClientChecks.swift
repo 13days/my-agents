@@ -19,6 +19,7 @@ import Foundation
         testProseBlocks()
         testAssistantTurns()
         testClaudeReports()
+        testClaudeLastWords()
         testStreamingParts()
         testLiveCommandSequence()
         testWorkingTranscript()
@@ -34,7 +35,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("32 client checks passed")
+        print("33 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
@@ -824,6 +825,34 @@ import Foundation
         let question = ChatMessage(Record(["text":report,"role":"assistant","tools":[["id":"ask","name":"AskUserQuestion"]],
                                            "claudeMessages":[["start":0,"toolsBefore":0]]]),index:4)
         assert(question.presentation(engine:"claude",live:false).answer == report)
+    }
+
+    static func testClaudeLastWords() {
+        let first = "开始比对。", reply = "## 清单\n\n- A\n- B", latest = "前两项已通过，另有一项在排队。"
+        let raw = [first,reply,latest].joined(separator:"\n\n")
+        let labels:[[String:Any]] = [["start":0,"toolsBefore":0],
+            ["start":first.utf16.count+2,"toolsBefore":1,"phase":"final_answer"],
+            ["start":first.utf16.count+reply.utf16.count+4,"toolsBefore":2]]
+        let tools = [["name":"Read"],["name":"Bash"],["name":"Bash"]]
+        let item = ChatMessage(Record(["role":"assistant","text":raw,"claudeMessages":labels,"tools":tools]),index:1)
+        let turn = item.presentation(engine:"claude",live:false)
+        assert(turn.bodyText(expanded:false) == reply+"\n\n"+latest, "Keep the last words even when tools come after them")
+        assert(turn.answer == reply, "A progress update must not enter the final-answer export")
+        assert(turn.bodyText(expanded:true).isEmpty && turn.steps == [
+            .note(first),.tools(0..<1),.note(reply),.tools(1..<2),.note(latest),.tools(2..<3)])
+        let progressOnly = ChatMessage(Record(["role":"assistant","text":latest,
+            "claudeMessages":[["start":0,"toolsBefore":0]],"tools":tools]),index:3)
+        let report = progressOnly.presentation(engine:"claude",live:false)
+        assert(report.answer.isEmpty && report.bodyText(expanded:false) == latest)
+        assert(progressOnly.presentation(engine:"codex",live:false).bodyText(expanded:false).isEmpty)
+        let two = [["start":0,"toolsBefore":0],["start":reply.utf16.count+2,"toolsBefore":1]]
+        for name in ["Monitor","Agent","request_user_input_async"] {
+            let message = ChatMessage(Record(["role":"assistant","text":reply+"\n\n"+latest,
+                "claudeMessages":two,"tools":[["name":name]]]),index:4)
+            let parts = message.presentation(engine:"claude",live:false)
+            assert(parts.bodyText(expanded:false) == message.text, "Independent task rows and questions preserve adjacent words")
+            assert(parts.bodyText(expanded:true) == latest)
+        }
     }
 
     static func testAssistantTurns() {

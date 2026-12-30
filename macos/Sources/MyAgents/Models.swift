@@ -85,6 +85,7 @@ struct Invocation: Identifiable {
     var script = ""
     var path = ""
     var standalone: Bool
+    let asksUser: Bool
 
     init(_ data: Record) {
         id = data.string("id").or(UUID().uuidString)
@@ -99,8 +100,10 @@ struct Invocation: Identifiable {
            !candidate.contains("\"") { path = candidate }
         let operation = name.lowercased().split(separator: ".").last
         let description = args.string("description").or(args.string("title"))
-        standalone = ["agent","task","collab_tool_call","askuserquestion","request_user_input","request_user_input_async"]
-            .contains(String(operation ?? "")) || args.flag("run_in_background")
+        let key = String(operation ?? "")
+        asksUser = ["askuserquestion","request_user_input","request_user_input_async"].contains(key)
+        standalone = asksUser || ["agent","task","collab_tool_call","monitor"].contains(key)
+            || args.flag("run_in_background")
         switch ToolKind(name) {
         case .shell:
             // Codex's custom exec input can be JavaScript. Never reinterpret
