@@ -150,6 +150,7 @@ struct ChatMessage: Identifiable {
     var images: [Picture] = []
     var model = ""
     var configuredModel = false
+    private var replyProxy = ""
     var usage = ""
     var apiEstimate = ""
     var detail = Record()
@@ -229,7 +230,16 @@ struct ChatMessage: Identifiable {
         configuredModel = false
     }
 
+    func footerModel(engine:String) -> String {
+        guard !model.isEmpty else { return "" }
+        let label = configuredModel ? "配置模型 " + model : model
+        guard engine == "claude" else { return label }
+        return replyProxy.or("代理未知") + ":" + label
+    }
+
     mutating func applyUsage(_ data: Record) {
+        let proxy = data.string("proxyName").trimmed
+        if !proxy.isEmpty { replyProxy = proxy }
         // Generic CLI usage can include the entire thread. Only use turn snapshots.
         let claude = data.object("claudeUsage")
         let stats = claude.fields.isEmpty ? data.object("codexUsage") : claude

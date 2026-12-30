@@ -335,8 +335,9 @@ async function run() {
       }
       assert.equal(url.searchParams.get('view'),'chat');
       assert.equal(url.searchParams.get('before'),'12');
+      assert.equal(url.searchParams.get('replyProxies'),'1');
       return json({id:'outline',historyBefore:0,messages:[{role:'user',text:'开始'},
-        {role:'assistant',text:'回复'},{role:'user',text:'继续'}]});
+        {role:'assistant',text:'回复',proxyName:'Demo Two',claudeUsage:{model:'sample',reported:true}},{role:'user',text:'继续'}]});
     case '/api/health': return json({ready:true});
     case '/api/chat/receipt':
       assert.equal(url.searchParams.get('messageId'),writes[0]);

@@ -260,9 +260,10 @@ struct ReplyActions: View {
                 meter
             }.fixedSize()
             if compact {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     actions
-                    if !item.usageDetail.isEmpty { ReplyMeter(item:item,iconOnly:true) }
+                    attribution
+                    if !item.usageDetail.isEmpty { ReplyMeter(item:item,engine:engine.id,iconOnly:true) }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 2) {
@@ -293,7 +294,7 @@ struct ReplyActions: View {
             Image(systemName: engine.symbol).foregroundStyle(style.engineColor(engine.id))
             Text(engine.label).fontWeight(.medium).fixedSize()
             if !item.model.isEmpty {
-                let name = item.configuredModel ? "配置模型 " + item.model : item.model
+                let name = item.footerModel(engine:engine.id)
                 Text(verbatim: name).lineLimit(1).truncationMode(.middle).help(name)
                     .textSelection(.enabled)
             }
@@ -337,13 +338,14 @@ struct ReplyActions: View {
 
     @ViewBuilder private var meter: some View {
         if !item.usageDetail.isEmpty {
-            ReplyMeter(item: item)
+            ReplyMeter(item:item,engine:engine.id)
         }
     }
 }
 
 private struct ReplyMeter: View {
     let item: ChatMessage
+    let engine: String
     var iconOnly = false
     @State private var expanded = false
 
@@ -364,7 +366,7 @@ private struct ReplyMeter: View {
         .popover(isPresented: $expanded, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("本轮用量").font(.headline)
-                if !item.model.isEmpty { Text(item.model) }
+                if !item.model.isEmpty { Text(verbatim:item.footerModel(engine:engine)).textSelection(.enabled) }
                 Text(item.usageDetail).monospacedDigit().textSelection(.enabled)
                 Text(item.apiEstimate.isEmpty ? "本轮缺少完整的计价信息，暂无法估算费用。" : "按每次请求的公开 API 单价估算，实际费用以账单为准。")
                     .font(.callout).foregroundStyle(.secondary)

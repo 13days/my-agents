@@ -634,7 +634,7 @@ final class Workspace {
         guard !key.isEmpty else { return }
         do {
             let data = try await panel.json("sessions/\(chat.row.id)/messages", [
-                "source":"transcript", "view":"chat-detail", "before":String(message.detail.integer("before")), "limit":"1"])
+                "source":"transcript", "view":"chat-detail", "replyProxies":"1", "before":String(message.detail.integer("before")), "limit":"1"])
             guard let result = data.list("messages").first, result.object("detailRef").string("key") == key,
                   let index = chat.history.firstIndex(where: { $0.id == message.id && $0.detail.string("key") == key }) else {
                 throw PanelError(message: "消息已更新，请刷新后再试")

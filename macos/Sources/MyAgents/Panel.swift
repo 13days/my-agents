@@ -153,6 +153,8 @@ struct ChatPage {
 
 extension Panel {
     func chatPage(session: String, query: [String:String]) async throws -> ChatPage? {
+        var query = query
+        query["replyProxies"] = "1"
         let (data, response) = try await self.session.data(for: request("sessions/\(session)/messages", query: query))
         try check(response, data)
         try Task.checkCancellation()

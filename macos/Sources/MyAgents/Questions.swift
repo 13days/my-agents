@@ -108,7 +108,7 @@ extension Panel {
     func transcriptWindow(session: String, before: Int, limit: Int, target: Question? = nil) async throws
         -> (offset: Int, messages: [ChatMessage]) {
         let data = try await json("sessions/\(session)/messages", [
-            "source":"transcript", "view":"chat", "before":String(before), "limit":String(limit)])
+            "source":"transcript", "view":"chat", "replyProxies":"1", "before":String(before), "limit":String(limit)])
         let offset = data.integer("historyBefore")
         let messages = data.list("messages").enumerated().map { ChatMessage($0.element, index: offset + $0.offset) }
         guard data.string("id") == session, !data.flag("checkpoint"), !messages.isEmpty,

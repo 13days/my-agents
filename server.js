@@ -751,6 +751,9 @@ function latestTranscriptPrompt(fp, known) {
 }
 
 const sessionMessageCache = new Map();
+// Private to the history worker. Symbol properties survive the tail snapshot
+// and are omitted by structured clone, JSON, and ordinary history reads.
+const claudeResponseId = Symbol('Claude response');
 const MAX_TOOL_OUTPUT_CHARS = 12000;
 const MAX_TOOL_INPUT_CHARS = 4000;
 function clipString(text, max) {
@@ -949,6 +952,10 @@ function createClaudeHistory(id) {
       if (add && !d.parent_tool_use_id && !d.isApiErrorMessage && typeof model === 'string' && model && model !== '<synthetic>') {
         transcriptModel = { model, at: timestamp, source: 'reply' };
       }
+      if (!d.parent_tool_use_id && !d.isApiErrorMessage && model !== '<synthetic>') {
+        // Never carry an earlier response across an unidentifiable answer.
+        reply[claudeResponseId] = typeof d.message.id === 'string' ? d.message.id : '';
+      }
       if (prev !== reply) messages.push(reply);
       reply.tools.push(...tools);
       if (timestamp) reply.timestamp = timestamp;
@@ -978,7 +985,8 @@ function sessionHistoryPage(id, options = {}) {
   const fp = transcriptPathFor(id) || codexSessions.pathFor(id);
   const stat = fp && fs.statSync(fp, {throwIfNoEntry:false});
   // A local pricing rule can change estimates even for unchanged transcripts.
-  const revision = stat ? `${stat.mtimeMs}:${stat.size}:${priceRevision}` : '';
+  const suffix = options.replyProxies ? ':proxy-' + options.proxyRevision : '';
+  const revision = stat ? `${stat.mtimeMs}:${stat.size}:${priceRevision}${suffix}` : '';
   if (options.before === undefined && revision && options.since === revision) return {unchanged:true, revision};
   const result = sessionMessages(id, revision && options.chatView === 'chat' && !options.inputsOnly
     ? { ...options, projectRows:(messages,historyBefore) =>
@@ -991,6 +999,9 @@ function sessionHistoryPage(id, options = {}) {
       ? {role:m.role, text:m.text, timestamp:m.timestamp, id:m.id, interrupted:m.interrupted, images:m.images?.length ? [null] : []}
       : {role:m.role});
     return {historyBefore:result.historyBefore, messages, revision};
+  }
+  if (options.replyProxies && result?.messages) {
+    result.replyIds = result.messages.map(m => m[claudeResponseId] || '');
   }
   if (result?.monitors?.length) {
     const now = Date.now();
@@ -1586,6 +1597,7 @@ function readBody(req, limit = 5 * 1024 * 1024) {
 const proxyProcess = HISTORY_WORKER ? undefined : require('./core/proxy-process').createProxyProcess();
 const CAPTURES_FILE = path.join(DATA_DIR, 'panel-captures.jsonl');
 const captureStore = createCaptureStore(CAPTURES_FILE);
+const replyProxies = HISTORY_WORKER ? null : require('./core/reply-proxies').createReplyProxies(DATA_DIR);
 const proxyObservation = createProxyObservation({ lastCapture: (id, window) => captureStore.latestProxyRoute(id, window) });
 function loadCaptures() { captureStore.load(); }
 // Recover legacy captures only through exact response IDs; copied history stays ambiguous.
@@ -1646,7 +1658,12 @@ async function requestDetail({ id, lang }, navigationOnly) {
   if (!record) throw Object.assign(new Error(T(lang, 'errNotFound')), { status: 404 });
   return { ...record, ...captureStore.metadata(id), navigation };
 }
-function persistCapture(rec) { captureStore.append(rec); proxyObservation.complete(captureStore.metadata(rec.id)); }
+function persistCapture(rec) {
+  const written = captureStore.append(rec);
+  const meta = captureStore.metadata(rec.id);
+  proxyObservation.complete(meta);
+  if (written) replyProxies?.record(meta);
+}
 
 function sseExtract(raw) {
   // 从流式响应里抽取：输出文本、thinking、usage、响应消息 id（用于和 transcript 关联）
@@ -2042,7 +2059,7 @@ const reportHandlers = { ...transcriptReports,
   },
   requests: requestReport, request: input => requestDetail(input, false),
   navigation: input => requestDetail(input, true), clearArchive: () => { captureStore.clearLegacy(); return { ok: true }; },
-  clearRequests: () => { captureStore.clear(); return { ok: true }; } };
+  clearRequests: () => { captureStore.clear(); replyProxies.clear(); return { ok: true }; } };
 const machineReports = createMachineReports({ registry, machines: executionMachines, selfId: machineId, handlers: reportHandlers });
 const queryToolbox = createToolbox({ registry, machines: executionMachines, selfId: machineId,
   projects: () => workspaceStore.read().projects, readLocal: input => historyWorker.read('toolbox', input) });
@@ -2341,7 +2358,24 @@ async function machineHistoryPage(id, page) {
   if (native) return native.unchanged ? native : attachToolModels(id, pageSessionMessages(native, page));
   const saved = conversations.get(id);
   if (saved?.engine !== 'deepseek' || !saved.messages?.length) {
+    if (page.replyProxies) {
+      // Revalidate this session when its response arrives or indexing finishes.
+      const route = captureStore.latestProxyRoute(id)?.outer;
+      page = { ...page, proxyRevision: captureStore.status().loading ? 'loading' : route?.requestOrder || 0 };
+    }
     const history = attachToolModels(id, await historyWorker.read('messages', { id, page }, { cache: false }));
+    if (history?.replyIds) {
+      const ids = history.replyIds;
+      delete history.replyIds;
+      if (page.replyProxies && ids.some(Boolean)) {
+        const accounts = accountRouter.sessions().accounts;
+        ids.forEach((response, i) => {
+          if (!response) return;
+          const name = replyProxies.lookup(id, response, accounts, captureStore.metadataForMessage(response));
+          if (name) history.messages[i].proxyName = name;
+        });
+      }
+    }
     if (!history?.messages || page.inputsOnly || saved?.engine !== 'codex') return history;
     const {withInputFailures} = require('./core/conversations');
     const inputs = await conversations.recoverInputFailures(id,saved.messages || [],runStore);
@@ -4685,7 +4719,9 @@ const server = http.createServer(async (req, res) => {
         // daemon. Peers keep their existing RPC and grants are filtered first.
         const view = url.searchParams.get('view');
         const projectLocal = !grant && (owner === machineId() || owner === 'local') && (view === 'chat' || view === 'chat-detail');
-        const page = { ...(projectLocal && {chatView:view}), ...(inputsOnly && { inputsOnly:true }), since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
+        const includeProxies = !grant && following && (view === 'chat' || view === 'chat-detail') &&
+          url.searchParams.get('replyProxies') === '1';
+        const page = { ...(projectLocal && {chatView:view}), ...(includeProxies && {replyProxies:true}), ...(inputsOnly && { inputsOnly:true }), since: url.searchParams.get('since'), before: url.searchParams.get('before') ?? undefined, limit: Math.max(1, Number(url.searchParams.get('limit')) || 80) };
         // A queued prompt belongs to the controller until the executor starts the turn.
         // It can change without changing the native transcript's revision.
         const includePending = !inputsOnly && page.before === undefined && url.searchParams.get('pending') === '1';

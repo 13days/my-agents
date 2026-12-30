@@ -313,6 +313,7 @@ function createCaptureStore(file, options) {
       const index = items.findIndex(item => String(item.id) === String(id));
       return { sessionId: current.sessionId, position: index + 1, total: items.length, previousId: index > 0 ? String(items[index - 1].id) : null, nextId: index < items.length - 1 ? String(items[index + 1].id) : null };
     },
+    metadataForMessage: id => records.get(messages.get(id))?.meta,
     getByMessageId: id => get(messages.get(id)),
     clearLegacy() { segments.clearLegacy(forget); },
     clear() { generation++; segments.clear(forget); needsNewline=false; revision++; },

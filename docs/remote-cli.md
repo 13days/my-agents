@@ -384,6 +384,8 @@ Codex 选择「跟随全局」并使用「故障切换」时，已启用且在 `
 
 Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮用量记录（`reported=true`），缺少时取配置模型。不同请求的模型不同时标为 `multiple`。`input` 包含 `cached`，`output` 包含 `reasoning`，总量只加输入和输出。`estimateUsd` 表示按请求长度和 `tier` 估算的美元 API 费用，缺少用量、可用单价或计费信息时可以省略。工作报告默认使用同一套内置价，用户为工作报告单独设置的参考价优先。
 
+面板主人请求 `sessions.messages` 时同时指定 `source=transcript`、`view=chat` 或 `view=chat-detail`、`replyProxies=1`，可得到 `messages[].proxyName`。只在 Claude 主回复能按会话和响应标识匹配实际代理时返回。普通历史、外部授权和提问索引省略该字段。历史缺失不代表使用直连。
+
 Claude Code 回复及完成事件可带 `claudeUsage`。按主会话响应去重，同一轮的多次请求分别估价再合计。`model` 是实际返回的模型，混用时为 `multiple`。`input` 已含缓存命中 `cached` 和缓存写入 `cacheWrite`，总量为 `input + output`。计数缺失时可能只有模型，任一请求缺少可用单价时省略 `estimateUsd`。运行中的记录可能还在变化，估算金额不代表账单。
 
 网页对话中，Claude Code、Codex、DeepSeek Harness 和 Antigravity 在运行时展示已收到的进度和工具，确认整轮结束后收起过程。Codex 沿用 `codexMessages` 和消息阶段，Antigravity 文本事件在新步骤起点可带 `workMessageStart: true`。DeepSeek Harness 与 Antigravity 历史回复的 `workMessages` 可包含 `start` 和 `toolsBefore`，含义与下文 Claude Code 相同。缺少可靠边界或历史经过截断时保留可读原文。可选的 `workPending` 只用于在未得到结束记录时保持展开，不能据此启停任务或判断投递结果。

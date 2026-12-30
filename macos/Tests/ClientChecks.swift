@@ -27,11 +27,12 @@ import Foundation
         testAppearance()
         testChatColumn()
         testReplyUsage()
+        testReplyProxy()
         testQuestionNavigation()
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("29 client checks passed")
+        print("30 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
@@ -55,6 +56,7 @@ import Foundation
             assert(entries.map(\.id) == [0,2,160,164])
             assert(entries[1].text == entries[3].text && entries[2].text == "图片消息")
             let page = try await workspace.panel.transcriptWindow(session:"outline",before:12,limit:14,target:entries[1])
+            assert(page.messages[1].footerModel(engine:"claude") == "Demo Two:sample")
             assert(page.messages[2].id == "history-2" && page.messages[2].user)
             do {
                 let changed = Question(index:2, text:"其他内容",sent:nil)
@@ -912,6 +914,23 @@ import Foundation
                 assert(2 * welcome.leading + welcome.width == pane)
             }
         }
+    }
+
+    @MainActor static func testReplyProxy() {
+        let recorded = Record(["role":"assistant","proxyName":"  Demo One ",
+                               "claudeUsage":["model":"sample","reported":true,"input":12,"output":3]])
+        let item = ChatMessage(recorded,index:1)
+        assert(item.model == "sample" && item.footerModel(engine:"claude") == "Demo One:sample")
+        assert(item.footerModel(engine:"codex") == "sample")
+        let old = ChatMessage(Record(["role":"assistant","claudeUsage":["model":"legacy","reported":true]]),index:3)
+        assert(old.footerModel(engine:"claude") == "代理未知:legacy")
+        let chat = ThreadState(SessionRow(Record(["engine":"claude"])))
+        chat.begin("first")
+        _ = chat.consume(Event(name:"done",data:recorded,cursor:""))
+        assert(chat.history.last?.footerModel(engine:"claude") == "Demo One:sample")
+        chat.account = "demo-b"
+        chat.model = "next"
+        assert(chat.history.last?.footerModel(engine:"claude") == "Demo One:sample")
     }
 
     @MainActor static func testReplyUsage() {
