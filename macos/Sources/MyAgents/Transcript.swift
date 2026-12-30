@@ -47,7 +47,8 @@ struct Transcript: View {
                 if !entries.isEmpty {
                     ViewportRail(viewport: scroll, questions: entries,
                                  override: highlighted,
-                                 available: area.size, searchSignal: chat.findSignal) { entry in
+                                 available: area.size, searchSignal: chat.findSignal,
+                                 searchHint: store.shortcuts.hint("查找本次对话中的提问",.questions)) { entry in
                         jump(to: entry, scroll: scroll)
                     }
                 }
@@ -173,11 +174,12 @@ struct Transcript: View {
         let override: Int?
         let available: CGSize
         let searchSignal: Bool
+        let searchHint: String
         let select: (Question) -> Void
 
         var body: some View {
             QuestionRail(questions: questions, active: override ?? viewport.index,
-                         available: available, searchSignal: searchSignal, select: select)
+                         available: available, searchSignal: searchSignal, searchHint: searchHint, select: select)
         }
     }
 

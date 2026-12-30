@@ -29,6 +29,8 @@ private struct PageKey: Hashable {
 @Observable @MainActor
 final class Workspace {
     let panel: Panel
+    let shortcuts: ShortcutMap
+    var renaming: SessionRow?
     var rows: [SessionRow] = []
     var engines = [Engine.claude]
     var routes = Record()
@@ -161,8 +163,9 @@ final class Workspace {
         }
     }
 
-    init(panel: Panel = Panel()) {
+    init(panel: Panel = Panel(), shortcuts: ShortcutMap? = nil) {
         self.panel = panel
+        self.shortcuts = shortcuts ?? ShortcutMap()
         let t = ThreadState(SessionRow(Record()))
         t.row.cwd = UserDefaults.standard.string(forKey: "directory") ?? ""
         newChat = t
@@ -399,6 +402,11 @@ final class Workspace {
         guard isOpen(chat) else { return }
         viewConversation(chat)
         chat.focusInput += 1
+    }
+
+    func rename(_ row: SessionRow) {
+        guard !row.id.isEmpty, renaming == nil else { return }
+        renaming = rows.first(where: { $0.id == row.id }) ?? row
     }
 
     func isOpen(_ chat: ThreadState) -> Bool { selected === chat || side === chat }

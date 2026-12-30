@@ -2,6 +2,12 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-30 · Mac 1.8 快捷键与标题改名
+
+[GoLand 的键位设置](https://www.jetbrains.com/help/go/configuring-keyboard-and-mouse-shortcuts.html)支持按操作和按键反查、提示冲突和恢复单项。[Orca 的快捷键设置](https://orca.dev/docs/model/tabs-panes-splits)在本机保存用户改动。另核对了 Orca 的 ShortcutsPane、ShortcutRecorderButton 和 WorktreeTitleInlineRename 实现。Mac 端沿用原生设置窗口，增加“快捷键”标签页，按会话、导航与分屏、查找、消息输入和应用分组。支持搜索、筛选、添加备用键、移除及恢复。冲突时预览被占用的操作，只有明确确认才转移。功能键遇到系统亮度控制时参考 [Apple 功能键说明](https://support.apple.com/zh-cn/102439)。
+
+保留 ⌘R 刷新。⇧⌘R 和 F2 默认重命名焦点会话。双击主窗格、右窗格或侧栏标题可改名。使用同一张改名表单，进入时全选标题，回车保存，Esc 取消。侧栏单击照常切换，窗口顶部空白区域仍可拖动。客户端只在本机记录改动的绑定，面板权限、存储接口和网页交互保持原样。见[验证记录](fixes/ui/2026-12-30-macos-shortcuts.md)。
+
 ## 2026-12-30 · Mac 1.7.2 阅读上下文和链接
 
 未读回复首次打开从对应提问开始，方便回忆问题。短问答保留上文，手动滚动和再次访问沿用原来的位置规则。链接在正文、列表、标题、引用与表格中统一显示手形光标，只覆盖可点击的文字。见[提问定位](fixes/ui/2026-12-30-macos-unread-position.md)和[正文链接](fixes/ui/2026-12-30-macos-body-link-cursor.md)。

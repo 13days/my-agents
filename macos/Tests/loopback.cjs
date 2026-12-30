@@ -7,6 +7,8 @@ const { once } = require('node:events');
 
 async function run() {
   const writes = [];
+  const renames = [];
+  let shortcutSteers = 0;
   let earlier = 0, refreshed = 0;
   let visits = 0;
   let replyVisits = 0;
@@ -22,6 +24,26 @@ async function run() {
   const server = http.createServer(async (req,res) => {
     const url = new URL(req.url,'http://localhost');
     const json = data => res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(data));
+    if (url.pathname === '/api/chat/keys-left/input') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      assert.equal(body.mode,'steer');
+      assert.equal(body.prompt,'add');
+      assert.equal(++shortcutSteers,1);
+      return json({ok:true,messageId:body.messageId,jobId:body.jobId});
+    }
+    if (url.pathname.startsWith('/api/sessions/keys-')) {
+      const id = url.pathname.split('/')[3];
+      if (req.method === 'PATCH') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        renames.push([id,JSON.parse(body).title]);
+        return json({ok:true,title:JSON.parse(body).title,titleUpdatedAt:400});
+      }
+      assert.equal(req.method,'GET');
+      return json({id,historyBefore:0,messages:[{role:'assistant',text:'Reply'}]});
+    }
     if (url.pathname.startsWith('/api/chat/composer-') && req.method === 'POST') {
       let raw = '';
       for await (const part of req) raw += part;
@@ -326,6 +348,15 @@ async function run() {
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   try {
+    if (process.argv.includes('--shortcuts')) {
+      const child = spawn('.build/window-checks',[String(server.address().port),'--shortcuts'],{stdio:'inherit',timeout:20000});
+      const [status] = await once(child,'exit');
+      assert.equal(status,0);
+      assert.deepEqual(renames,[['keys-right','新的标题']]);
+      assert.equal(shortcutSteers,1);
+      assert.equal(writes.length,0);
+      return;
+    }
     if (process.argv.includes('--window')) {
       const child = spawn('.build/window-checks',[String(server.address().port)],{stdio:'inherit',timeout:40000});
       const [status] = await once(child,'exit');

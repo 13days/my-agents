@@ -15,7 +15,6 @@ struct WindowHeader: View {
     let store: Workspace
     let chat: ThreadState
     @Binding var sidebar: Bool
-    let edit: (SessionRow) -> Void
     @Environment(\.chatStyle) private var style
     @State private var appearance = false
 
@@ -26,7 +25,7 @@ struct WindowHeader: View {
             }.help("切换侧栏").accessibilityLabel("切换侧栏")
             if !sidebar {
                 Button { store.compose() } label: { Image(systemName: "square.and.pencil") }
-                    .help("新建对话 ⌘N")
+                    .help(store.shortcuts.hint("新建会话", .newChat))
             }
             HStack(spacing: 7) {
                 if !chat.isNew {
@@ -36,9 +35,9 @@ struct WindowHeader: View {
                 Text(chat.isNew ? "新对话" : chat.row.title).lineLimit(1)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(style.ink)
+                    .conversationTitle(chat.row, store:store)
             }
             .padding(.leading, 6)
-            .help(chat.isNew ? "新对话" : chat.row.title)
             .layoutPriority(1)
             Spacer(minLength: 12)
             if store.side === chat {
@@ -51,7 +50,7 @@ struct WindowHeader: View {
             }
             Button { Task { await store.reload() } } label: {
                 Image(systemName: "arrow.clockwise")
-            }.disabled(store.loading).help("刷新 ⌘R")
+            }.disabled(store.loading).help(store.shortcuts.hint("刷新",.refresh))
             Button { appearance.toggle() } label: { Image(systemName: "textformat.size") }
                 .help("聊天外观").accessibilityLabel("聊天外观")
                 .popover(isPresented: $appearance, arrowEdge: .bottom) {
@@ -64,7 +63,7 @@ struct WindowHeader: View {
                 Button("前进") { store.travel(.next) }.disabled(!store.canTravel(.next))
                 Divider()
                 if !chat.isNew {
-                    rowActions(chat.row, store, edit)
+                    rowActions(chat.row, store)
                     Button("查找本次对话中的提问") { chat.findSignal.toggle() }
                     Button("搜索提问和回复…") { chat.searchingMessages = true }
                     Button(chat.exporting ? "正在导出…" : "导出对话为 Markdown…") { store.exportMarkdown(chat) }
@@ -122,7 +121,6 @@ struct LibraryTitle: View {
 
 struct Library: View {
     @Bindable var store: Workspace
-    var rename: (SessionRow) -> Void
     @Environment(\.chatStyle) private var style
     @FocusState private var searching: Bool
 
@@ -134,7 +132,7 @@ struct Library: View {
                 LibraryTitle()
                 Spacer(minLength: 4)
                 Button { store.compose() } label: { Image(systemName: "square.and.pencil").font(.system(size: 15)) }
-                    .buttonStyle(QuietButton()).help("新建对话 ⌘N").accessibilityLabel("新建对话")
+                    .buttonStyle(QuietButton()).help(store.shortcuts.hint("新建会话",.newChat)).accessibilityLabel("新建对话")
             }
             .padding(.leading, 88).padding(.trailing, 10).frame(height: 48)
             .background(DragRegion())
@@ -145,7 +143,7 @@ struct Library: View {
                     .textFieldStyle(.plain).focused($searching).accessibilityLabel("搜索会话或项目")
                     .onExitCommand { store.search = ""; searching = false }
                 if store.search.isEmpty {
-                    Text("⌘K").font(.system(size: 11)).foregroundStyle(style.faint)
+                    Text(store.shortcuts[.search].first?.label ?? "").font(.system(size: 11)).foregroundStyle(style.faint)
                 } else {
                     Button { store.search = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(style.muted).help("清除搜索")
@@ -266,7 +264,7 @@ struct Library: View {
             }.buttonStyle(.plain).padding(.top, 7)
             if !closed {
                 ForEach(rows) { row in
-                    LibraryRow(store:store, row:row, rename:rename).id(row.id)
+                    LibraryRow(store:store, row:row).id(row.id)
                 }
             }
         }
@@ -276,7 +274,6 @@ struct Library: View {
 struct LibraryRow: View {
     let store: Workspace
     let row: SessionRow
-    var rename: ((SessionRow) -> Void)? = nil
     @State private var hover = false
     @Environment(\.chatStyle) private var style
 
@@ -295,6 +292,7 @@ struct LibraryRow: View {
                     HStack(spacing: 5) {
                         Text(row.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
                             .foregroundStyle(selected ? style.strong : style.ink).lineLimit(1)
+                            .conversationTitle(row,store:store)
                         Spacer(minLength: 0)
                         if row.running { RunningRing() }
                         if store.unread.contains(row.id) {
@@ -325,7 +323,7 @@ struct LibraryRow: View {
         }
         .buttonStyle(.plain).onHover { hover = $0 }.help(row.title)
         .contextMenu {
-            if let rename { rowActions(row, store, rename) }
+            rowActions(row, store)
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

@@ -8,7 +8,7 @@ struct ComposerEditor: NSViewRepresentable {
     let style: ChatStyle
     let editable: Bool
     let pasteImages: ([ImageInput]) -> Void
-    let handleKey: (KeyEquivalent, NSEvent.ModifierFlags) -> Bool
+    let handleKey: (NSEvent) -> Bool
     let dropFiles: ([URL]) -> Bool
 
     final class Editor: NSTextView {
@@ -46,17 +46,7 @@ struct ComposerEditor: NSViewRepresentable {
         }
 
         override func keyDown(with event: NSEvent) {
-            let key: KeyEquivalent?
-            switch event.keyCode {
-            case 36, 76: key = .return
-            case 125: key = .downArrow
-            case 126: key = .upArrow
-            case 53: key = .escape
-            case 48: key = .tab
-            default: key = nil
-            }
-            let modifiers = event.modifierFlags.intersection([.command,.control,.option,.shift])
-            if let key, !hasMarkedText(), owner?.handleKey(key,modifiers) == true { return }
+            if !hasMarkedText(), owner?.handleKey(event) == true { return }
             super.keyDown(with:event)
         }
 

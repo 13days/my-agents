@@ -6,6 +6,14 @@ import SwiftUI
     @MainActor static func main() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
+        if CommandLine.arguments.contains("--shortcuts") {
+            Task { @MainActor in
+                await ShortcutChecks.run(port:Int(CommandLine.arguments[1])!)
+                exit(0)
+            }
+            NSApp.run()
+            return
+        }
         checkClientVersion()
         checkWindowBackground()
         checkSingleSelection()

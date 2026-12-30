@@ -14,9 +14,10 @@ struct SideHeader: View {
                 Image(systemName:store.engine(chat.row.engine).symbol).foregroundStyle(style.engineColor(chat.row.engine))
             }
             Text(chat.row.title).lineLimit(1).foregroundStyle(style.muted)
+                .conversationTitle(chat.row,store:store)
             Spacer(minLength:0)
             Button { chat.findSignal.toggle() } label: { Image(systemName:"magnifyingglass") }
-                .help("查找当前对话中的提问")
+                .help(store.shortcuts.hint("查找当前对话中的提问",.questions))
             SideButtons(store:store)
         }.font(.system(size:13)).buttonStyle(QuietButton())
             .padding(.horizontal,12).frame(height:48).background(style.header)

@@ -41,7 +41,7 @@ struct QuickFolders: View {
                 Spacer()
                 Button { store.directoryPicker(chat) } label: {
                     Label("打开目录", systemImage: "folder.badge.plus")
-                }.buttonStyle(QuietButton()).help("选择其他项目 ⌘O")
+                }.buttonStyle(QuietButton()).help(store.shortcuts.hint("选择其他项目",.chooseProject))
             }.padding(.leading, 9).foregroundStyle(style.muted)
             ForEach(Array(folders.prefix(3)), id: \.self) { path in
                 Button { store.setDirectory(path, on: chat) } label: {
@@ -81,7 +81,12 @@ struct Composer: View {
     }
     private var placeholder: String {
         if beside { return "输入旁支问题…" }
-        if chat.canSteer { return "补充消息…  回车排队，⌃↩ 打断并发送" }
+        if chat.canSteer {
+            let hints = [(ChatCommand.send,"排队"),(.steer,"打断并发送")].compactMap { action, label in
+                store.shortcuts[action].first.map { $0.label + " " + label }
+            }
+            return "补充消息…  " + hints.joined(separator:"，")
+        }
         return chat.active ? "补充消息…" : "随心输入，@ 引用文件，/ 使用命令"
     }
 
@@ -175,31 +180,31 @@ struct Composer: View {
             .onChange(of:field.wrappedValue) { cursor = 0; dismissed = "" }
     }
 
-    private func handleKey(_ key: KeyEquivalent, _ modifiers: NSEvent.ModifierFlags) -> Bool {
-        let entries = choices
-        if key == .escape {
+    private func handleKey(_ event:NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command,.control,.option,.shift])
+        let key = event.keyCode
+        let isReturn = key == 36 || key == 76
+        if key == 53 {
+            let entries = choices
             if !entries.isEmpty { dismissed = field.wrappedValue }
             else if beside { chat.sideDraft = nil }
             else if chat.reply != nil { chat.reply = nil }
             else { return false }
             return true
         }
-        if !entries.isEmpty && modifiers.isEmpty {
-            if key == .downArrow || key == .upArrow {
-                cursor = (cursor + (key == .downArrow ? 1 : entries.count-1)) % entries.count
-                return true
-            }
-            if key == .tab || key == .return {
-                pick(entries[min(entries.count-1,cursor)].0)
+        if modifiers.isEmpty && (isReturn || key == 48 || key == 125 || key == 126) {
+            let entries = choices
+            if !entries.isEmpty {
+                if isReturn || key == 48 { pick(entries[min(entries.count-1,cursor)].0) }
+                else { cursor = (cursor + (key == 125 ? 1 : entries.count-1)) % entries.count }
                 return true
             }
         }
-        if key == .return, modifiers == .control, chat.active {
-            store.submit(chat,steer:chat.canSteer)
-            return true
-        }
-        guard key == .return, modifiers.isEmpty || modifiers == .command else { return false }
-        store.submit(chat)
+        guard isReturn || KeyChord.isShortcutEvent(event),
+              let chord = KeyChord(event:event) else { return false }
+        let steer = store.shortcuts[.steer].contains(chord)
+        guard steer ? chat.active && !beside : store.shortcuts[.send].contains(chord) else { return false }
+        if !event.isARepeat { store.submit(chat,steer:steer && chat.canSteer) }
         return true
     }
 
@@ -328,7 +333,7 @@ struct Composer: View {
                 if chat.canSteer && !disabled {
                     Button { store.submit(chat,steer:true) } label: {
                         Image(systemName:"arrow.turn.up.right")
-                    }.help("打断当前回复并发送 ⌃↩").accessibilityLabel("打断并发送")
+                    }.help(store.shortcuts.hint("打断当前回复并发送",.steer)).accessibilityLabel("打断并发送")
                 }
                 Button { store.submit(chat) } label: {
                     Image(systemName: !beside && chat.row.running && chat.row.engine == "codex" ? "text.badge.plus" : "arrow.up")
@@ -336,7 +341,7 @@ struct Composer: View {
                         .foregroundStyle(disabled ? style.faint : style.accentInk)
                         .background(disabled ? style.outline : style.accent,in:Circle())
                 }.buttonStyle(.plain).disabled(disabled)
-                    .help(beside ? "创建分支并发送" : chat.canSteer ? "排队发送 ↩" : chat.active ? "追加消息 ↩" : "发送 ↩ · 换行 ⇧↩")
+                    .help(store.shortcuts.hint(beside ? "创建分支并发送" : chat.canSteer ? "排队发送" : chat.active ? "追加消息" : "发送",.send) + " · 换行 ⇧↩")
                     .accessibilityLabel(beside ? "创建分支并发送" : chat.canSteer ? "排队发送" : chat.active ? "追加消息" : "发送")
             }
         }.buttonStyle(QuietButton())

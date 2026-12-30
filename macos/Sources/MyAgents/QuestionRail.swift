@@ -6,6 +6,7 @@ struct QuestionRail: View {
     let active: Int
     let available: CGSize
     let searchSignal: Bool
+    let searchHint: String
     let select: (Question) -> Void
 
     @State private var preview: Int?
@@ -38,7 +39,7 @@ struct QuestionRail: View {
                 Button { startSearch() } label: {
                     Image(systemName: "magnifyingglass").font(.system(size: 12))
                         .frame(width: 26, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("查找本次对话中的提问 ⌘F")
+                }.buttonStyle(.plain).help(searchHint)
                     .accessibilityLabel("查找本次对话中的提问")
                 Text("\(questions.count)").font(.system(size: 10.5)).monospacedDigit()
                 VStack(spacing: 0) {

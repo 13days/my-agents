@@ -10,6 +10,7 @@ import Foundation
         testSessionNavigation()
         testSplit()
         testVisitTrail()
+        testShortcuts()
         testUnread()
         testMarkdownBlocks()
         testTableBoundaries()
@@ -29,7 +30,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("27 client checks passed")
+        print("28 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
@@ -375,6 +376,48 @@ import Foundation
         workspace.compose()
         assert(workspace.selected.draft == "unsent")
     }
+    @MainActor static func testShortcuts() {
+        let suite = "shortcut-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let map = ShortcutMap(defaults:defaults)
+        let all = ChatCommand.allCases.flatMap { map[$0] }
+        assert(all.count == Set(all).count)
+        for command in ChatCommand.allCases {
+            assert(map[command].allSatisfy { $0.problem(for:command) == nil && map.owner(of:$0) == command })
+        }
+        let rename = KeyChord("r",[.shift,.command])
+        assert(map[.rename] == [rename,.function(2)])
+        assert(map[.refresh] == [KeyChord("r")])
+        assert(map.matches(.rename, query:"改名") && map.matches(.rename, query:"cmd+shift+r"))
+        assert(map.matches(.rename, query:"F2") && map.matches(.rename, query:"⇧⌘R"))
+        assert(map.matches(.newChat, query:"新建 对话") && map.matches(.rename,query:"标题"))
+        assert(map.matches(.refresh,query:"⌘R") && !map.matches(.rename,query:"⌘R"))
+        assert(map.menu[.send] == KeyChord("\r") && map.owner(of:KeyChord("\r",[])) == .send)
+        for key in [KeyChord("v"),KeyChord(","),KeyChord("q"),KeyChord("a",[]),
+                    KeyChord("b",[.option]),KeyChord("\r",[.shift]),KeyChord("\r",[])] {
+            assert(!map.set([key],for:.rename) && map[.rename] == [rename,.function(2)])
+        }
+        assert(!map.set([rename,rename],for:.rename))
+        assert(!map.set([rename],for:.quickOpen))
+        assert(map.owner(of:rename) == .rename && map[.quickOpen] == [KeyChord("p")])
+        assert(map.set([rename],for:.quickOpen, reassign:true))
+        assert(map[.rename] == [.function(2)] && map[.quickOpen] == [rename])
+        assert(ShortcutMap(defaults:defaults)[.rename] == [.function(2)])
+        assert(!map.set(ChatCommand.rename.defaults,for:.rename))
+        assert(map.set(ChatCommand.rename.defaults,for:.rename,reassign:true))
+        assert(map[.quickOpen].isEmpty && ShortcutMap(defaults:defaults)[.quickOpen].isEmpty)
+        assert(map.set([KeyChord("\r",[])],for:.send) && map.menu[.send] == nil)
+        assert(map.set([],for:.steer) && map.owner(of:KeyChord("\r",.control)) == nil)
+        map.resetAll()
+        assert(ShortcutMap(defaults:defaults)[.quickOpen] == [KeyChord("p")])
+        assert(defaults.object(forKey:ShortcutMap.storageKey) == nil)
+        defaults.set(Data("broken".utf8),forKey:ShortcutMap.storageKey)
+        assert(ShortcutMap(defaults:defaults)[.rename] == ChatCommand.rename.defaults)
+        defaults.set(try! JSONEncoder().encode(["newChat":[rename]]),forKey:ShortcutMap.storageKey)
+        assert(!ShortcutMap(defaults:defaults).hasChanges)
+    }
+
     @MainActor static func testUnread() {
         let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
         store.rows = ["a","b"].map { SessionRow(Record(["key":$0])) }

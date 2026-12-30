@@ -36,48 +36,19 @@ struct MyAgentsApp: App {
         }
         .defaultSize(width: 1170, height: 800)
         .windowStyle(.hiddenTitleBar)
-        .commands {
-            CommandGroup(replacing:.printItem) {
-                Button("快速打开会话…") { store.showingSwitcher = true }.keyboardShortcut("p")
-            }
-            CommandGroup(replacing: .newItem) {
-                Button("新建会话") { store.compose() }.keyboardShortcut("n")
-                Button("导出对话为 Markdown…") { store.exportMarkdown(store.activeChat) }
-                    .keyboardShortcut("s",modifiers:[.command,.shift])
-                    .disabled(store.activeChat.isNew || store.activeChat.active || store.activeChat.exporting)
-                Button("选择项目…") { store.compose(); store.directoryPicker(store.selected) }.keyboardShortcut("o")
-                Divider()
-                Button("上一个会话") { store.cycle(.previous) }
-                    .keyboardShortcut("[", modifiers: [.command, .shift])
-                Button("下一个会话") { store.cycle(.next) }
-                    .keyboardShortcut("]", modifiers: [.command, .shift])
-            }
-            CommandGroup(after: .toolbar) {
-                Button("打开下一条未读回复") { store.showUnread() }
-                    .keyboardShortcut("u",modifiers:[.option,.command]).disabled(store.unread.isEmpty)
-                Button("全部标为已读") { store.markAllRead() }.disabled(store.unread.isEmpty)
-                Divider()
-                Button("后退到上次浏览的会话") { store.travel(.previous) }
-                    .keyboardShortcut("[",modifiers:.command).disabled(!store.canTravel(.previous))
-                Button("前进到下一次浏览的会话") { store.travel(.next) }
-                    .keyboardShortcut("]",modifiers:.command).disabled(!store.canTravel(.next))
-                Button("切换左右窗格") { store.switchPane() }
-                    .keyboardShortcut("j", modifiers:[.command,.option]).disabled(store.side == nil)
-                Button("关闭右侧窗格") { store.closeSide() }.disabled(store.side == nil)
-                Divider()
-                Button("搜索会话") { store.focusSearch.toggle() }.keyboardShortcut("k")
-                Button("查找本次对话中的提问") { store.activeChat.findSignal.toggle() }
-                    .keyboardShortcut("f").disabled(store.activeChat.isNew)
-                Button("搜索提问和回复…") { store.activeChat.searchingMessages = true }
-                    .keyboardShortcut("f",modifiers:[.command,.shift]).disabled(store.activeChat.isNew)
-                Button("发送消息") { store.submit(store.activeChat) }.keyboardShortcut(.return,modifiers:.command)
-                    .disabled(!store.canSubmit(store.activeChat))
-                Button("刷新") { Task { await store.reload() } }.keyboardShortcut("r")
-                Divider()
-                Button("在浏览器中打开面板") { NSWorkspace.shared.open(store.panel.endpoint.base) }
-            }
-        }
+        .commands { ChatCommands(store:store) }
         Settings {
+            SettingsTabs(store:store)
+                .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
+        }
+    }
+}
+
+struct SettingsTabs: View {
+    let store: Workspace
+    @AppStorage("dockUnread") private var dockUnread = false
+    var body: some View {
+        TabView {
             Form {
                 Section("聊天外观") {
                     LabeledContent("智能体打开方式") { Label("聊天", systemImage: "bubble.left") }
@@ -96,9 +67,12 @@ struct MyAgentsApp: App {
                     Text("客户端与网页共用本机服务。退出客户端后，运行中的任务仍会继续。")
                         .foregroundStyle(.secondary).font(.callout)
                 }
-            }.formStyle(.grouped).frame(width: 460, height: 640)
-                .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
+            }.formStyle(.grouped)
+            .tabItem { Label("通用",systemImage:"gearshape") }
+            ShortcutSettings(map:store.shortcuts)
+                .tabItem { Label("快捷键",systemImage:"keyboard") }
         }
+        .frame(width:590, height:590)
     }
 }
 
@@ -111,8 +85,6 @@ struct MainWindow: View {
     @AppStorage("transparentBackground") private var transparent = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var sidebar = true
-    @State private var rename: SessionRow?
-    @State private var name = ""
 
     var body: some View {
         let style = ChatStyle(dark: scheme == .dark, points: size, mono: mono, width: width,
@@ -120,18 +92,18 @@ struct MainWindow: View {
         let chat = store.selected
         HSplitView {
             if sidebar {
-                Library(store: store, rename: edit)
+                Library(store: store)
                     .frame(minWidth: 232, idealWidth: 264, maxWidth: 286)
                     .ignoresSafeArea(.container, edges: .top)
             }
             GeometryReader { area in
                 if let side = store.side, area.size.width >= 856 {
                     HSplitView {
-                        ChatPane(store:store,chat:chat,sidebar:$sidebar,edit:edit).frame(minWidth:420)
-                        ChatPane(store:store,chat:side,sidebar:$sidebar,edit:edit).frame(minWidth:420)
+                        ChatPane(store:store,chat:chat,sidebar:$sidebar).frame(minWidth:420)
+                        ChatPane(store:store,chat:side,sidebar:$sidebar).frame(minWidth:420)
                     }
                 } else {
-                    ChatPane(store:store,chat:store.activeChat,sidebar:$sidebar,edit:edit, compact:store.side != nil)
+                    ChatPane(store:store,chat:store.activeChat,sidebar:$sidebar, compact:store.side != nil)
                 }
             }
             .frame(minWidth: 450)
@@ -148,30 +120,23 @@ struct MainWindow: View {
         .navigationTitle(chat.isNew ? "My Agents" : chat.row.title)
         .onChange(of: store.focusSearch) { sidebar = true }
         .sheet(isPresented:$store.showingSwitcher) { SessionSwitcher(store:store) }
-        .alert("重命名对话", isPresented: Binding(get: {rename != nil}, set: { if !$0 { rename = nil } }), presenting: rename) { item in
-            TextField("标题", text: $name)
-            Button("取消", role: .cancel) {}
-            Button("保存") {
-                let title = name.trimmed
-                Task { await store.update(item, action: "rename", value: title) }
-            }.disabled(name.trimmed.isEmpty || name.trimmed.utf16.count > 80)
-        } message: { _ in
-            Text("请输入 1–80 个字符")
+        .sheet(item:$store.renaming) { row in
+            RenameSheet(store:store, row:row)
         }
+        .background(CommandScope(store:store))
     }
-
-    func edit(_ row: SessionRow) { name = row.title; rename = row }
 }
 
 @MainActor @ViewBuilder
-func rowActions(_ row: SessionRow, _ store: Workspace, _ edit: @escaping (SessionRow) -> Void) -> some View {
+func rowActions(_ row: SessionRow, _ store: Workspace) -> some View {
     Button(row.pin > 0 ? "取消置顶" : "置顶", systemImage: "pin") {
         Task { await store.update(row, action: "pin", value: row.pin == 0) }
-    }
+    }.keyboardShortcut(store.shortcuts.primary(.pin))
     Button(row.favorite ? "取消收藏" : "收藏", systemImage: "star") {
         Task { await store.update(row, action: "favorite", value: !row.favorite) }
-    }
-    Button("重命名…", systemImage: "pencil") { edit(row) }
+    }.keyboardShortcut(store.shortcuts.primary(.favorite))
+    Button("重命名…", systemImage: "pencil") { store.rename(row) }
+        .keyboardShortcut(store.shortcuts.primary(.rename))
     if !row.projectScope.path.isEmpty {
         Button("只看此项目",systemImage:"line.3.horizontal.decrease.circle") {
             store.search = ""; store.filter = "全部"; store.engineFilter = ""; store.projectFilter = row.projectScope
@@ -206,7 +171,6 @@ private struct ChatPane: View {
     let store: Workspace
     let chat: ThreadState
     @Binding var sidebar: Bool
-    let edit: (SessionRow) -> Void
     var compact = false
     @Environment(\.chatStyle) private var style
     @State private var stopTarget: StopTarget?
@@ -219,7 +183,7 @@ private struct ChatPane: View {
                 if store.side === chat && !compact {
                     SideHeader(store:store,chat:chat)
                 } else {
-                    WindowHeader(store:store,chat:chat,sidebar:$sidebar,edit:edit)
+                    WindowHeader(store:store,chat:chat,sidebar:$sidebar)
                 }
                 if !store.failure.isEmpty {
                     Notice(text: store.failure, button: "重连") { Task { await store.reload() } }
