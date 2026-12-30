@@ -1703,3 +1703,18 @@ test('A history refresh keeps unfinished work readable until the whole turn ends
   assert.equal(await page.locator('article.assistant[aria-busy=true]').count(),0,'pending history alone cannot claim a live connection');
   assert.deepEqual(errors,[]);
 });
+
+test('legacy Claude peer envelopes keep page offsets without rendering user bubbles', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors}=await launch(t);
+  const result=await page.evaluate(()=>{
+    const root=document.createElement('div');
+    document.body.append(root);
+    const text='<agent-message from="a0123456789abcdef">\ninternal note\n</agent-message>';
+    const peer={role:'user',source:'cli',relayMessageId:crypto.randomUUID?.()||'demo',text};
+    for(const row of [peer,{...peer,source:'feishu'},{...peer,source:undefined},{...peer,text:'解释 '+text},{...peer,text:'真实追问'}])
+      appendChatMessage(root,'user',row.text,row,'claude',true);
+    return [root.children.length,root.querySelectorAll('.user').length,root.firstChild.hidden,root.firstChild.textContent,root.lastChild.textContent.includes('真实追问')];
+  });
+  assert.deepEqual(result,[5,4,true,'',true]);
+  assert.deepEqual(errors,[]);
+});

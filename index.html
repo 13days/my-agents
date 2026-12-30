@@ -7666,6 +7666,17 @@ function paintChatTiming(body, message) {
 function appendChatMessage(box, role, text, timing = {}, engine = chatView?.engine, history = false, sourceId) {
   if (!history) box.querySelector('.chat-welcome')?.remove();
   const article = document.createElement('article'); article.className = 'chat-message ' + role;
+  // Older executors flattened peer attachments into CLI input. Keep a slot for
+  // their history cursor and incremental refresh, but no user turn or actions.
+  if (history && engine === 'claude' && role === 'user' && timing.source === 'cli' &&
+      timing.relayMessageId && !timing.images?.length &&
+      /^<agent-message from="[a-f0-9]{17}">[\s\S]*<\/agent-message>\s*$/i.test(text)) {
+    article.hidden = true;
+    article.className = 'chat-message';
+    article.historyRecord = timing;
+    box.append(article);
+    return article;
+  }
   const label = document.createElement('div'); label.className = 'chat-message-label'; label.textContent = role === 'user' ? rt('你', 'You', 'あなた') : engineLabel(engine || LEGACY_ENGINE);
   const body = document.createElement('div'); body.className = 'chat-message-body';
   if (role === 'assistant') body.recordCommand = (tool,report,reveal)=>paintChatTool(body,tool,report,reveal);
