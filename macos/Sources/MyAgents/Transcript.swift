@@ -665,8 +665,8 @@ struct CodeBlock: View {
                 .padding(.horizontal, 12).frame(height: 33)
             style.line.frame(height: 1)
             ScrollView(.horizontal) {
-                Text(verbatim: text).font(.system(size: style.size - 1, design: .monospaced)).lineSpacing(style.lineSpacing)
-                    .textSelection(.enabled).fixedSize(horizontal:true, vertical:true)
+                MarkdownProse(paragraphs:[.init(text:text,literal:true)],style:style)
+                    .fixedSize(horizontal:true, vertical:true)
                     .padding(12)
             }
         }.background(style.code, in: RoundedRectangle(cornerRadius: 9))
@@ -677,83 +677,75 @@ struct CodeBlock: View {
 struct MarkdownText: View, Equatable {
     let text: String
     var width: CGFloat? = nil
-    var body: some View {
-        let blocks = MarkdownBlock.parse(text)
-        VStack(alignment: .leading, spacing: 13) {
-            ForEach(blocks.indices, id: \.self) { index in
-                MarkdownBlockView(block: blocks[index], width:width).equatable()
+    @State private var selection = MarkdownSelection()
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.text == rhs.text && lhs.width == rhs.width }
+
+    private enum Section: Equatable {
+        case prose([MarkdownProse.Paragraph])
+        case code(String,String)
+        case table(MarkdownTable)
+        case quote(String)
+        case rule
+    }
+
+    // Only blocks with their own decoration or horizontal scrolling need a
+    // separate view. Keep headings, paragraphs and lists together.
+    private var sections: [Section] {
+        var result: [Section] = []
+        var prose: [MarkdownProse.Paragraph] = []
+        func flush() {
+            if !prose.isEmpty { result.append(.prose(prose)); prose = [] }
+        }
+        for block in MarkdownBlock.parse(text) {
+            switch block {
+            case .text(let text): prose.append(.init(text:text))
+            case .heading(let level,let title): prose.append(.init(text:title,level:level))
+            case .list(let items):
+                for (index,item) in items.enumerated() {
+                    prose.append(.init(text:item.body,marker:item.marker,indent:item.indent,gap:index == 0 ? 13 : 6))
+                }
+            case .code(let language,let code): flush(); result.append(.code(language,code))
+            case .quote(let text): flush(); result.append(.quote(text))
+            case .table(let table): flush(); result.append(.table(table))
+            case .rule: flush(); result.append(.rule)
             }
         }
+        flush()
+        return result
     }
-}
-
-@ViewBuilder private func inlineText(_ text: String, _ style: ChatStyle, heading: Int? = nil, quote: Bool = false) -> some View {
-    if let parsed = MarkdownFormat.parse(text) {
-        if parsed.runs.contains(where: { $0.link != nil }) {
-            let size = style.size + (heading.map { $0 == 1 ? 4 : 2 } ?? 0)
-            let format = MarkdownFormat(style:style, pointSize:size, header:heading != nil, quote:quote)
-            LinkedParagraph(parsed:parsed, format:format)
-                .alignmentGuide(.firstTextBaseline) { _ in ceil(format.font().ascender) }
-        } else {
-            Text(styledText(parsed,style))
-        }
-    } else {
-        Text(verbatim:text)
-    }
-}
-
-private func styledText(_ parsed: AttributedString, _ style: ChatStyle) -> AttributedString {
-    var formatted = parsed
-    for run in parsed.runs {
-        if run.inlinePresentationIntent?.contains(.code) == true {
-            formatted[run.range].font = .system(size: style.size - 1, design: .monospaced)
-            formatted[run.range].backgroundColor = style.chip
-        }
-        if run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
-            formatted[run.range].foregroundColor = style.strong
-        }
-    }
-    return formatted
-}
-
-private struct MarkdownBlockView: View, Equatable {
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.block == rhs.block && lhs.width == rhs.width }
-    @Environment(\.chatStyle) private var style
-    let block: MarkdownBlock
-    let width: CGFloat?
 
     var body: some View {
-        switch block {
-        case .text(let text):
-            inlineText(text,style).font(style.prose)
-                .lineSpacing(style.lineSpacing).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        case .list(let items):
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(items.indices, id: \.self) { i in
-                    let entry = items[i]
-                    HStack(alignment:.firstTextBaseline, spacing:6) {
-                        Text(entry.marker).frame(minWidth:15, alignment:.trailing)
-                        inlineText(entry.body,style).lineSpacing(style.lineSpacing)
-                            .fixedSize(horizontal:false,vertical:true)
-                    }.padding(.leading, CGFloat(entry.indent) * 18)
-                }
-            }.font(style.prose).textSelection(.enabled)
-        case .heading(let level, let text):
-            inlineText(text,style,heading:level).font(style.font(style.size + (level == 1 ? 4 : level == 2 ? 2 : 1), weight: .semibold))
-                .foregroundStyle(style.strong).padding(.top, 4)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-        case .quote(let text):
-            inlineText(text,style,quote:true).font(style.prose).lineSpacing(style.lineSpacing).foregroundStyle(style.muted)
-                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                .padding(.leading, 12)
-                .overlay(alignment: .leading) { Capsule().fill(style.accent.opacity(0.6)).frame(width: 3) }
-        case .rule:
-            style.line.frame(height: 1)
-        case .code(let language, let text):
-            CodeBlock(text: text, title: language.or("代码"))
-        case .table(let table):
-            MarkdownTableView(table: table, width:width)
+        let parts = sections
+        VStack(alignment:.leading, spacing:13) {
+            ForEach(parts.indices, id:\.self) { index in
+                SectionView(section:parts[index], width:width).equatable()
+            }
+        }.environment(\.markdownSelection,selection)
+    }
+
+    private struct SectionView: View, Equatable {
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.section == rhs.section && lhs.width == rhs.width }
+        @Environment(\.chatStyle) private var style
+        let section: Section
+        let width: CGFloat?
+
+        var body: some View {
+            switch section {
+            case .prose(let paragraphs):
+                MarkdownProse(paragraphs:paragraphs,style:style).fixedSize(horizontal:false,vertical:true)
+            case .quote(let text):
+                MarkdownProse(paragraphs:[.init(text:text,quote:true)],style:style)
+                    .fixedSize(horizontal:false,vertical:true)
+                    .padding(.leading,12)
+                    .overlay(alignment:.leading) { Capsule().fill(style.accent.opacity(0.6)).frame(width:3).allowsHitTesting(false) }
+            case .rule:
+                style.line.frame(height:1)
+            case .code(let language,let text):
+                CodeBlock(text:text,title:language.or("代码"))
+            case .table(let table):
+                MarkdownTableView(table:table,width:width)
+            }
         }
     }
 }

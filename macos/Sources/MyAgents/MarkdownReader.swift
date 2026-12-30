@@ -1,10 +1,219 @@
 import SwiftUI
 
+/// All parts of one reply share a selection. Use window coordinates because
+/// code and wide tables can be inside separate horizontal scroll views.
+@MainActor final class MarkdownSelection {
+    let readers = NSHashTable<MarkdownReader>.weakObjects()
+    private weak var owner: MarkdownReader?
+
+    func clear() {
+        guard let owner else { return }
+        self.owner = nil
+        for view in readers.allObjects where view !== owner && view.selectedRange().length > 0 {
+            view.setSelectedRange(NSRange(location:0,length:0))
+        }
+    }
+
+    func extend(from source:MarkdownReader, to point:NSPoint) {
+        guard readers.count > 1, let window = source.window else { return }
+        let frame = source.convert(source.bounds,to:nil)
+        if point.y >= frame.minY && point.y <= frame.maxY {
+            clear()
+            return
+        }
+        owner = source
+        for view in readers.allObjects where view !== source && view.window === window {
+            let location = view.convert(point,from:nil)
+            let length = view.textStorage?.length ?? 0
+            let index: Int
+            if location.y <= view.bounds.minY { index = 0 }
+            else if location.y >= view.bounds.maxY { index = length }
+            else { index = min(length,view.characterIndexForInsertion(at:location)) }
+            let below = view.convert(view.bounds,to:nil).midY < frame.midY
+            let range = below ? NSRange(location:0,length:index) : NSRange(location:index,length:length-index)
+            if range != view.selectedRange() { view.setSelectedRange(range) }
+        }
+    }
+
+    func selectAll(from source:MarkdownReader) {
+        owner = source
+        for view in readers.allObjects where view.window === source.window {
+            view.setSelectedRange(NSRange(location:0,length:view.textStorage?.length ?? 0))
+        }
+    }
+
+    func spans(_ source:MarkdownReader) -> Bool {
+        owner === source && readers.allObjects.contains {
+            $0 !== source && $0.window === source.window && $0.selectedRange().length > 0
+        }
+    }
+
+    func text(from source:MarkdownReader) -> NSAttributedString? {
+        guard owner === source else { return nil }
+        let views = readers.allObjects.filter { $0.window === source.window && $0.selectedRange().length > 0 }
+            .sorted { $0.convert($0.bounds,to:nil).midY > $1.convert($1.bounds,to:nil).midY }
+        guard views.contains(where: { $0 !== source }) else { return nil }
+        let result = NSMutableAttributedString()
+        for view in views {
+            if result.length > 0 && !result.string.hasSuffix("\n") {
+                result.append(NSAttributedString(string:"\n"))
+            }
+            result.append(view.attributedString().attributedSubstring(from:view.selectedRange()))
+        }
+        return result
+    }
+}
+
+private struct MarkdownSelectionKey: EnvironmentKey {
+    static let defaultValue: MarkdownSelection? = nil
+}
+
+extension EnvironmentValues {
+    var markdownSelection: MarkdownSelection? {
+        get { self[MarkdownSelectionKey.self] }
+        set { self[MarkdownSelectionKey.self] = newValue }
+    }
+}
+
+// AppKit dims text in every view except the first responder. Keep the
+// system highlight for all pieces of a single active selection.
+private final class MarkdownLayout: NSLayoutManager {
+    override func fillBackgroundRectArray(_ rects:UnsafePointer<NSRect>, count:Int,
+                                          forCharacterRange range:NSRange, color:NSColor) {
+        guard color == .unemphasizedSelectedContentBackgroundColor || color == .unemphasizedSelectedTextBackgroundColor,
+              let reader = firstTextView as? MarkdownReader, let group = reader.group,
+              let window = reader.window, window.isKeyWindow,
+              let source = window.firstResponder as? MarkdownReader, source.group === group else {
+            return super.fillBackgroundRectArray(rects,count:count,forCharacterRange:range,color:color)
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSColor.selectedTextBackgroundColor.setFill()
+        super.fillBackgroundRectArray(rects,count:count,forCharacterRange:range,color:.selectedTextBackgroundColor)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
 /// Keep the cursor, selection and click target on the same TextKit glyphs.
 class MarkdownReader: NSTextView {
     var openLink: OpenURLAction?
 
+    weak var group: MarkdownSelection? {
+        didSet {
+            guard oldValue !== group else { return }
+            oldValue?.readers.remove(self)
+            group?.readers.add(self)
+        }
+    }
+
+    // A single TextKit view handles its own selection. With several views,
+    // NSTextView may start a private tracking loop constrained to one block.
+    // Track only ordinary left drags here. Word/paragraph clicks, keyboard
+    // selection and modifier clicks keep their AppKit behavior.
+    private var drag: (start:NSPoint, anchor:Int, moved:Bool)?
+    private var edgeScroll: Task<Void,Never>?
+
+    override func mouseDown(with event:NSEvent) {
+        group?.clear()
+        edgeScroll?.cancel()
+        drag = nil
+        guard let group, group.readers.count > 1, event.clickCount == 1,
+              event.modifierFlags.intersection([.shift,.command,.option,.control]).isEmpty,
+              window?.makeFirstResponder(self) == true else { return super.mouseDown(with:event) }
+        let point = event.locationInWindow
+        let anchor = characterIndexForInsertion(at:convert(point,from:nil))
+        drag = (point,anchor,false)
+        setSelectedRange(NSRange(location:anchor,length:0))
+    }
+
+    override func mouseDragged(with event:NSEvent) {
+        guard let drag else { return super.mouseDragged(with:event) }
+        let p = event.locationInWindow
+        guard drag.moved || hypot(p.x-drag.start.x,p.y-drag.start.y) >= 2 else { return }
+        self.drag?.moved = true
+        edgeScroll?.cancel()
+        guard updateDrag(event) else { return }
+        // A stationary pointer outside the clip view sends no further events.
+        edgeScroll = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.milliseconds(32)) } catch { return }
+                guard self?.updateDrag(event) == true else { return }
+            }
+        }
+    }
+
+    private func updateDrag(_ event:NSEvent) -> Bool {
+        guard let drag, window != nil else { return false }
+        var scrolled = autoscroll(with:event)
+        // Horizontal code/table scrollers don't handle the vertical edge.
+        if let inner = enclosingScrollView, !inner.hasVerticalScroller,
+           let document = inner.superview?.enclosingScrollView?.documentView {
+            scrolled = document.autoscroll(with:event) || scrolled
+        }
+        extend(to:event.locationInWindow,anchor:drag.anchor)
+        return scrolled
+    }
+
+    private func extend(to point:NSPoint, anchor:Int) {
+        let p = convert(point,from:nil)
+        let length = textStorage?.length ?? 0
+        let start = min(anchor,length)
+        let end = p.y < 0 ? 0 : p.y >= bounds.height ? length : min(length,characterIndexForInsertion(at:p))
+        let range = NSRange(location:min(start,end),length:abs(start-end))
+        if range != selectedRange() { setSelectedRange(range) }
+        group?.extend(from:self,to:point)
+    }
+
+    override func mouseUp(with event:NSEvent) {
+        guard let drag else { return super.mouseUp(with:event) }
+        edgeScroll?.cancel()
+        self.drag = nil
+        if drag.moved {
+            extend(to:event.locationInWindow,anchor:drag.anchor)
+        } else if let layout = layoutManager, let container = textContainer, layout.numberOfGlyphs > 0 {
+            let local = convert(drag.start,from:nil)
+            let point = NSPoint(x:local.x-textContainerOrigin.x,y:local.y-textContainerOrigin.y)
+            let glyph = layout.glyphIndex(for:point,in:container)
+            guard glyph < layout.numberOfGlyphs,
+                  layout.boundingRect(forGlyphRange:NSRange(location:glyph,length:1),in:container).contains(point) else { return }
+            let index = layout.characterIndexForGlyph(at:glyph)
+            if let url = textStorage?.attribute(.link,at:index,effectiveRange:nil) as? URL {
+                clicked(onLink:url,at:index)
+            }
+        }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        edgeScroll?.cancel()
+        drag = nil
+        group?.clear()
+        return true
+    }
+
+    override func selectAll(_ sender:Any?) {
+        guard let group, group.readers.count > 1 else { return super.selectAll(sender) }
+        group.selectAll(from:self)
+    }
+
+    override func validateUserInterfaceItem(_ item:NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(copy(_:)), group?.spans(self) == true { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func copy(_ sender:Any?) {
+        guard group?.spans(self) == true else { return super.copy(sender) }
+        _ = writeSelection(to:.general,types:writablePasteboardTypes)
+    }
+
+    override func writeSelection(to pboard:NSPasteboard, types:[NSPasteboard.PasteboardType]) -> Bool {
+        guard let span = group?.text(from:self) else { return super.writeSelection(to:pboard,types:types) }
+        pboard.clearContents()
+        if types == [.string] { return pboard.setString(span.string,forType:.string) }
+        return pboard.writeObjects([span])
+    }
+
     func configure() {
+        textContainer?.replaceLayoutManager(MarkdownLayout())
         isEditable = false
         isSelectable = true
         drawsBackground = false
@@ -81,42 +290,5 @@ struct MarkdownFormat: Equatable {
             result.append(NSAttributedString(string:String(parsed[run.range].characters),attributes:attributes))
         }
         return result
-    }
-}
-
-/// Only paragraphs containing links need a native text view. Other prose stays in SwiftUI.
-struct LinkedParagraph: NSViewRepresentable {
-    let parsed: AttributedString
-    let format: MarkdownFormat
-
-    final class Reader: MarkdownReader {
-        var rendered: LinkedParagraph?
-    }
-
-    func makeNSView(context: Context) -> Reader {
-        let view = Reader(frame:.zero)
-        view.configure()
-        return view
-    }
-
-    func updateNSView(_ view: Reader, context: Context) {
-        view.openLink = context.environment.openURL
-        guard view.rendered?.format != format || view.rendered?.parsed != parsed else { return }
-        view.rendered = self
-        view.applyLinkStyle(format.style)
-        let text = format.render(parsed)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = format.header ? 0 : format.style.lineSpacing
-        text.addAttribute(.paragraphStyle,value:paragraph,range:NSRange(location:0,length:text.length))
-        view.textStorage?.setAttributedString(text)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: Reader, context: Context) -> NSSize? {
-        guard let container = view.textContainer, let layout = view.layoutManager else { return nil }
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ceil(view.attributedString().size().width)
-        guard width > 0 else { return .zero }
-        container.containerSize = NSSize(width:width,height:CGFloat.greatestFiniteMagnitude)
-        layout.ensureLayout(for:container)
-        return NSSize(width:width,height:ceil(layout.usedRect(for:container).height))
     }
 }

@@ -20,6 +20,7 @@ struct NativeMarkdownTable: NSViewRepresentable, Equatable {
 
     func updateNSView(_ view: Reader, context: Context) {
         view.openLink = context.environment.openURL
+        view.group = context.environment.markdownSelection
         guard self != view.rendered, let container = view.textContainer, let layout = view.layoutManager else { return }
         view.rendered = self
         view.applyLinkStyle(style)

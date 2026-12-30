@@ -25,6 +25,9 @@ import SwiftUI
         }
         checkTableText()
         checkBodyLinks()
+        checkReplySelection()
+        checkStreamingSelection()
+        checkEdgeDrag()
         checkImagePaste()
         checkRing(running: false)
         checkRing(running: true)
@@ -721,7 +724,7 @@ import SwiftUI
             defer { window.orderOut(nil) }
             let texts = labels(window.contentView!)
             for title in ["参考资料","跨行的参考资料链接，包含较长的说明和第二行结尾","标题","列表","引用"] {
-                guard let text = texts.first(where:{ $0.string == title || (title.hasPrefix("跨行") && $0.string.contains(title)) }) else {
+                guard let text = texts.first(where:{ $0.string.contains(title) }) else {
                     preconditionFailure("Missing selectable link in Markdown body")
                 }
                 let range = (text.string as NSString).range(of:title)
@@ -743,6 +746,210 @@ import SwiftUI
             }
         }
         print("Verified standalone, wrapped, inline, heading, list and quote link cursors")
+    }
+
+    @MainActor static func checkReplySelection() {
+        let source = """
+        开始阅读 [前言](https://example.com/intro)
+
+        ### 配置方式
+        - **第一项** 连接设备
+        - 第二项 确认授权
+
+        可以撤销授权。 [查看文档](https://example.com/docs) 结束
+
+        > 提示：保持连接。
+
+        ```txt
+        line 1
+          line 2
+        ```
+
+        | 名称 | 说明 |
+        | --- | --- |
+        | 示例 | [表格链接](https://example.com/table) |
+
+        表后内容 到此为止
+        """
+        var opened: [URL] = []
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let answer = ChatMessage(user:false,text:source)
+        let content = VStack {
+            MessageView(store:store,chat:store.selected,item:answer,live:false,viewport:TranscriptViewport(),
+                        contentWidth:360,scrollToStart:{})
+            MarkdownText(text:"另一条回复",width:360)
+        }.environment(\.openURL, OpenURLAction { url in opened.append(url); return .handled })
+        // Give the offscreen window key colors without activating the app.
+        final class ReadingWindow: NSWindow { override var isKeyWindow:Bool { true } }
+        let window = ReadingWindow(contentRect:NSRect(x:-5000,y:-5000,width:360,height:590),
+                                   styleMask:.borderless,backing:.buffered,defer:false)
+        window.contentView = NSHostingView(rootView:content.frame(width:360,height:590))
+        window.orderBack(nil)
+        settle(0.35)
+        defer { window.orderOut(nil) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        func point(_ phrase:String) -> NSPoint {
+            func locate(_ view:NSView) -> NSTextView? {
+                if let text = view as? NSTextView, text.string.contains(phrase) { return text }
+                return view.subviews.lazy.compactMap { locate($0) }.first
+            }
+            guard let text = locate(window.contentView!), let layout = text.layoutManager else {
+                preconditionFailure("Missing selectable text \(phrase)")
+            }
+            let i = (text.string as NSString).range(of:phrase).location
+            let glyph = layout.glyphIndexForCharacter(at:i)
+            let r = layout.boundingRect(forGlyphRange:NSRange(location:glyph,length:1),in:text.textContainer!)
+            let origin = text.textContainerOrigin
+            return text.convert(NSPoint(x:origin.x+r.minX+r.width*0.2,y:origin.y+r.midY),to:nil)
+        }
+        func drag(_ from:String, _ to:String) -> String {
+            let a = point(from), b = point(to)
+            func mouse(_ type:NSEvent.EventType,_ p:NSPoint) -> NSEvent {
+                NSEvent.mouseEvent(with:type,location:p,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                    windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+            }
+            // AppKit's native selection may consume drag and up inside mouseDown.
+            NSApp.postEvent(mouse(.leftMouseUp,b),atStart:true)
+            if a != b { NSApp.postEvent(mouse(.leftMouseDragged,b),atStart:true) }
+            window.sendEvent(mouse(.leftMouseDown,a))
+            while let event = NSApp.nextEvent(matching:[.leftMouseDragged,.leftMouseUp],until:.distantPast,
+                                              inMode:.eventTracking,dequeue:true) {
+                window.sendEvent(event)
+            }
+            guard let text = window.firstResponder as? NSTextView else { return "" }
+            board.clearContents()
+            _ = text.writeSelection(to:board,types:text.writablePasteboardTypes)
+            return board.string(forType:.string) ?? ""
+        }
+        let selected = drag("阅读","结束")
+        precondition(selected.hasPrefix("阅读 前言") && selected.contains("配置方式") &&
+                     selected.contains("第一项 连接设备") && selected.contains("第二项 确认授权") &&
+                     selected.hasSuffix("查看文档 "), "Selection stopped at a Markdown block boundary [\(selected)]")
+        precondition(drag("结束","阅读") == selected)
+        precondition(opened.isEmpty)
+        let more = drag("撤销","到此为止")
+        precondition(more.hasPrefix("撤销授权。 查看文档 结束") && more.contains("提示：保持连接。") &&
+                     more.contains("line 1\n  line 2") && more.contains("表格链接") && more.hasSuffix("表后内容 "),
+                     "Cannot continue through quote, code and table [\(more)]")
+        precondition(drag("到此为止","撤销") == more, "Reverse drag must preserve reading order")
+        // Dragging up from the first character leaves a zero-length range
+        // in the first responder, but the preceding blocks still have text.
+        let fromEdge = drag("表后内容","撤销")
+        let copyItem = NSMenuItem(title:"复制",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+        guard let responder = window.firstResponder as? MarkdownReader else { preconditionFailure() }
+        precondition(fromEdge.hasPrefix("撤销授权") && fromEdge.contains("表格链接"))
+        precondition(responder.validateUserInterfaceItem(copyItem), "Copy should be enabled at a block boundary")
+        precondition(drag("配置方式","第二项").hasSuffix("第一项 连接设备\n•\t"),
+                     "A new selection must not retain the previous one")
+        precondition(drag("line 2","表格链接").hasPrefix("line 2\n名称"))
+        precondition(drag("说明","到此为止").hasPrefix("说明"))
+        precondition(drag("第一项","第二项").hasPrefix("第一项 连接设备"))
+        precondition(drag("查看文档","到此为止").hasSuffix("表后内容 ") && opened.isEmpty,
+                     "Dragging from a link must select text, not open it")
+        _ = drag("查看文档","查看文档")
+        precondition(opened.map(\.absoluteString) == ["https://example.com/docs"])
+        precondition(drag("表后内容","另一条回复") == "表后内容 到此为止",
+                     "Selection must stay within one reply")
+        guard let focused = window.firstResponder as? MarkdownReader else { preconditionFailure() }
+        focused.selectAll(nil)
+        board.clearContents()
+        _ = focused.writeSelection(to:board,types:focused.writablePasteboardTypes)
+        let all = board.string(forType:.string) ?? ""
+        precondition(all.hasPrefix("开始阅读 前言") && all.hasSuffix("表后内容 到此为止") &&
+                     all.contains("line 1\n  line 2") && !all.contains("另一条回复"),
+                     "Select All should select this reply without adjacent messages or code controls")
+        // The system normally dims selections in text views that don't own
+        // the keyboard. A drag through this entire answer has just one owner.
+        func highlight(_ word:String) -> Int {
+            let anchor = point(word)
+            let root = window.contentView!
+            let local = root.convert(anchor,from:nil)
+            let area = NSRect(x:local.x,y:local.y-6,width:18,height:12)
+            let image = root.bitmapImageRepForCachingDisplay(in:area)!
+            root.cacheDisplay(in:area,to:image)
+            var colors: [Int:Int] = [:]
+            for y in 0..<image.pixelsHigh {
+                for x in 0..<image.pixelsWide {
+                    let c = image.colorAt(x:x,y:y)!.usingColorSpace(.sRGB)!
+                    let rgb = [c.redComponent,c.greenComponent,c.blueComponent].reduce(0) { $0*256 + Int(($1*255).rounded()) }
+                    colors[rgb,default:0] += 1
+                }
+            }
+            return colors.max(by:{ $0.value < $1.value })!.key
+        }
+        settle(0.05)
+        precondition(highlight("表后内容") == highlight("示例"), "Cross-table highlight should match the active selection")
+        print("Verified forward and reverse selection across linked text, headings, lists, quotes, code and tables")
+    }
+
+    @MainActor static func checkStreamingSelection() {
+        final class Edits: NSObject, NSTextStorageDelegate {
+            var start = Int.max
+            func textStorage(_ textStorage:NSTextStorage, willProcessEditing mask:NSTextStorageEditActions,
+                             range:NSRange, changeInLength:Int) {
+                if mask.contains(.editedCharacters) { start = min(start,range.location) }
+            }
+        }
+        let initial = "## 示例\n\n第一段 👩🏽‍💻\n\n- 一项\n- 后面还有"
+        let host = NSHostingView(rootView:MarkdownText(text:initial,width:320))
+        host.frame = NSRect(x:0,y:0,width:320,height:260)
+        host.layoutSubtreeIfNeeded()
+        func first(_ view:NSView) -> MarkdownReader? {
+            if let reader = view as? MarkdownReader { return reader }
+            return view.subviews.lazy.compactMap { first($0) }.first
+        }
+        guard let text = first(host), let storage = text.textStorage else { fatalError("Missing reply") }
+        let range = (text.string as NSString).range(of:"第一段 👩🏽‍💻")
+        text.setSelectedRange(range)
+        let edits = Edits()
+        storage.delegate = edits
+        host.rootView = MarkdownText(text:initial + "新内容",width:320)
+        host.layoutSubtreeIfNeeded()
+        precondition(first(host) === text && text.string.hasSuffix("后面还有新内容"))
+        precondition(text.selectedRange() == range, "Streaming must preserve an unchanged selection")
+        precondition(edits.start != Int.max && edits.start > NSMaxRange(range),
+                     "Appending to the last list item must not replace earlier paragraphs")
+        print("Verified selection stability and incremental layout during streaming")
+    }
+
+    @MainActor static func checkEdgeDrag() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let chat = ThreadState(SessionRow(Record(["key":"selection"])))
+        store.selected = chat
+        let text = (1...65).map { "示例段落\($0)，拖选文字需要看到下一行。" }.joined(separator:"\n\n") +
+                   "\n\n| 序号 | 结果 |\n| --- | --- |\n| 1 | 成功 |"
+        chat.history = [ChatMessage(Record(["role":"assistant","text":text]),index:0)]
+        let content = Transcript(store:store,chat:chat,column:ChatColumn(viewport:480,limit:960))
+        let window = mount(content,width:480,height:400)
+        defer { window.orderOut(nil) }
+        func first(_ view:NSView) -> MarkdownReader? {
+            if let reader = view as? MarkdownReader, reader.string.contains("示例段落") {return reader}
+            return view.subviews.lazy.compactMap {first($0)}.first
+        }
+        let reader=first(window.contentView!)!
+        let scroll=reader.enclosingScrollView!
+        let clip=scroll.contentView
+        clip.scroll(to:NSPoint(x:0,y:18));scroll.reflectScrolledClipView(clip)
+        settle(0.1)
+        let p=reader.convert(NSPoint(x:1,y:8),to:nil)
+        let q=NSPoint(x:p.x+45,y:clip.convert(clip.bounds,to:nil).minY-12)
+        func mouse(_ type:NSEvent.EventType,_ pt:NSPoint){
+            window.sendEvent(NSEvent.mouseEvent(with:type,location:pt,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!)
+        }
+        let hit = window.contentView!.hitTest(window.contentView!.superview!.convert(p,from:nil))
+        precondition(hit === reader)
+        mouse(.leftMouseDown,p)
+        mouse(.leftMouseDragged,q)
+        let once=clip.bounds.minY
+        let original=reader.selectedRange().length
+        settle(0.24)
+        let next=clip.bounds.minY
+        mouse(.leftMouseUp,q)
+        settle(0.1)
+        precondition(next > once && reader.selectedRange().length > original, "Holding beyond the edge must extend the selection")
+        precondition(clip.bounds.minY == next, "Auto-scroll must stop on mouse up")
+        print("Verified selection and edge scrolling in a long reply")
     }
 
     @MainActor static func checkTableText() {
