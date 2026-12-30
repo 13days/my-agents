@@ -352,10 +352,20 @@ test('Orca assistant Markdown keeps bright headers, compact rows and scrollable 
   assert.ok(widths[0]<=widths[1]+1 && widths[2]>0 && widths[3]==='auto',widths.join(','));
 });
 
-test('wallpaper slider tints the navigation and nested tool surfaces without fading text', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
-  const browser=await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
+// A macOS runner may inherit Reduce Transparency. Exercise both CSS branches
+// explicitly without changing the machine's accessibility settings.
+async function wallpaperPage(t, viewport, preference = 'no-preference') {
+  const browser = await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:1440,height:840}});
+  const page = await browser.newPage({viewport});
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-transparency',value:preference}]});
+  assert.equal(await page.evaluate(()=>matchMedia('(prefers-reduced-transparency: reduce)').matches), preference==='reduce');
+  return page;
+}
+
+test('wallpaper slider tints the navigation and nested tool surfaces without fading text', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const page=await wallpaperPage(t,{width:1440,height:840});
   await page.setContent('<aside id="navrail"><button class="tab active"></button></aside><aside id="sidebar"><button id="superagent-open"></button><input id="search"><div class="item active"></div></aside><main id="render"><article class="chat-message assistant"><details class="chat-tool" open><summary>Read</summary><pre class="chat-tool-input">input</pre><pre class="chat-tool-output">output</pre></details></article></main>');
   await page.addStyleTag({path:path.join(root,'panel.css')});
   await page.addStyleTag({content:'* {transition:none !important}'});
@@ -388,9 +398,7 @@ test('wallpaper slider tints the navigation and nested tool surfaces without fad
 });
 
 test('split pane mirrors wallpaper tint and reset without copying the host image', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
-  const browser=await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
-  t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:780,height:600}});
+  const page=await wallpaperPage(t,{width:780,height:600});
   await page.setContent('<iframe style="width:375px"></iframe>');
   const frame=page.frames()[1];
   await frame.setContent('<main id="render"><details open class="chat-tool"><summary>Read</summary><pre>content</pre></details></main>');
@@ -407,4 +415,33 @@ test('split pane mirrors wallpaper tint and reset without copying the host image
   assert.equal(await frame.evaluate(()=>getComputedStyle(document.body).backgroundImage),'none');
   await page.evaluate(()=>delete document.documentElement.dataset.wallpaper);
   assert.equal(await read(),initial);
+});
+
+test('reduced transparency keeps the rail and split tool output opaque with a custom wallpaper', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const page=await wallpaperPage(t,{width:1440,height:840},'reduce');
+  await page.setContent('<aside id="navrail"></aside><iframe style="width:375px"></iframe>');
+  await page.addStyleTag({path:path.join(root,'panel.css')});
+  await page.addStyleTag({path:path.join(root,'themes/orca.css')});
+  await page.evaluate(()=>Object.assign(document.documentElement.dataset,{skin:'orca',theme:'dark',palette:''}));
+  const frame=page.frames()[1];
+  await frame.setContent('<main id="render"><details open class="chat-tool"><pre>example</pre></details></main>');
+  await frame.addStyleTag({path:path.join(root,'panel.css')});
+  await frame.addScriptTag({path:path.join(root,'panel-wallpaper.js')});
+  await frame.evaluate(()=>{document.documentElement.dataset.splitPane='true';createPanelWallpaper();});
+  const colors=()=>Promise.all([page.locator('#navrail'),frame.locator('pre')].map(node=>
+    node.evaluate(el=>[getComputedStyle(el).backgroundColor,getComputedStyle(el).opacity])));
+  const initial=await colors();
+  for (const [background,opacity] of initial) {
+    assert.match(background,/^rgb\(/);
+    assert.equal(opacity,'1');
+  }
+  for (const value of ['10%','85%']) {
+    await page.evaluate(value=>{
+      const el=document.documentElement;
+      el.dataset.wallpaper='';
+      el.style.setProperty('--user-wallpaper-transparency',value);
+    },value);
+    assert.equal(await frame.evaluate(()=>document.documentElement.hasAttribute('data-wallpaper-pane')),true);
+    assert.deepEqual(await colors(),initial);
+  }
 });

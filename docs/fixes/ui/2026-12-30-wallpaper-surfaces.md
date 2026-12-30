@@ -13,3 +13,9 @@
 ## 回归与防复发
 
 修前浏览器检查在鲸夜导航失败，滑块两端得到相同背景色。启用 Playwright 和 CHAT_WINDOW_CHROME 运行 node --test tests/panel-theme.test.js，12 项通过。新增测试覆盖五种主题、透明度调整、清除壁纸、375px 分屏及单一背景。npm run test:package 通过。未在手机真机检查。
+
+## 2026-12-30 · macOS CI 的两条壁纸回归
+
+在 d4ce53d 及之前的提交上，macOS 运行器中的 `wallpaper slider tints` 和 `split pane mirrors` 检查出现了不变的底色。原用例没有指定系统透明度偏好。用与 CI 相同的 Playwright 1.66.1 和 Chromium 161.0.8219.4 模拟 `prefers-reduced-transparency: reduce`，两条旧用例均可重现，导航与分屏的颜色值与远端失败记录一致。产品样式在这种设置下本就应该保持实色。
+
+[主题回归](../../../tests/panel-theme.test.js)在独立浏览器页内指定普通偏好后仍逐项比较滑块两端、重置和文字不透明度。额外在降低透明度模式下验证导航和分屏的背景都保持实色。没有改动设备的辅助功能设置或生产样式。使用同版本浏览器分别在 Node 22 和 24 下运行 `node --test tests/panel-theme.test.js`，各通过 13 项，无跳过。回退测试改动会恢复依赖宿主偏好的行为。
