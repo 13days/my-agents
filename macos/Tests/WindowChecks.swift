@@ -315,6 +315,71 @@ import SwiftUI
         precondition(abs(find(window.contentView!)!.contentView.bounds.minY-top) < 1,
                      "Returning to a recent message lost the position")
         print("Verified independent positions, tail following, recent rows and a bounded older window")
+
+        let completed = SessionRow(Record(["key":"completed"]))
+        store.rows = [other,completed]
+        store.select(completed)
+        settle(0.3)
+        store.select(other)
+        settle(0.3)
+        let receipt = Record(["replies":[["id":"done","sessionId":"completed","engine":"claude","ageMs":0]]])
+        store.noteReplies([receipt],foreground:true)
+        store.showUnread()
+        settle(0.5)
+        func answerOffset() -> CGFloat {
+            let view = find(window.contentView!)!
+            let answer = view.documentView!.subviews.first { $0.frame.height > 950 }!
+            return view.contentView.bounds.minY - answer.frame.minY
+        }
+        precondition(abs(answerOffset()) <= 1, "Open the unread answer at its first line, not its end")
+        let view = find(window.contentView!)!
+        view.contentView.scroll(to:CGPoint(x:0,y:view.contentView.bounds.minY + 180))
+        view.reflectScrolledClipView(view.contentView)
+        settle(0.2)
+        store.select(other)
+        settle(0.25)
+        store.noteReplies([receipt],foreground:true)
+        store.select(completed)
+        settle(0.5)
+        precondition(abs(answerOffset()-180) <= 1, "A repeated receipt must not reset the reading position")
+        func delivered(_ id:String, age:Int = 0, foreground:Bool = true, now:Date = .now) {
+            store.noteReplies([Record(["replies":[["id":id,"sessionId":"completed",
+                "engine":"claude","ageMs":age]]])],foreground:foreground,now:now)
+        }
+        delivered("watching")
+        settle(0.1)
+        precondition(abs(answerOffset()-180) <= 1, "Never reposition the foreground reader")
+        store.leaveConversation()
+        settle(0.2)
+        let current = store.selected
+        store.viewConversation(current)
+        delivered("late",age:100)
+        settle(0.4)
+        precondition(abs(answerOffset()) <= 1, "Handle a completion sampled after app activation")
+        store.leaveConversation()
+        let completedAt = Date()
+        settle(0.05)
+        store.viewConversation(current)
+        let clip = find(window.contentView!)!.contentView
+        clip.scroll(to:CGPoint(x:0,y:clip.bounds.minY+150))
+        clip.enclosingScrollView!.reflectScrolledClipView(clip)
+        settle(0.25)
+        delivered("after-scroll",now:completedAt)
+        settle(0.4)
+        precondition(abs(answerOffset()-150) <= 1, "Late completion stole the user's scroll")
+        store.leaveConversation()
+        delivered("background",foreground:false)
+        store.viewConversation(current)
+        settle(0.4)
+        precondition(abs(answerOffset()) <= 1 && store.unread.isEmpty, "Return to a completed background reply")
+        let short = SessionRow(Record(["key":"short-reply"]))
+        store.rows.append(short)
+        store.noteReplies([Record(["replies":[["id":"short","sessionId":short.id,
+            "engine":"claude","ageMs":0]]])],foreground:true)
+        store.select(short)
+        settle(0.4)
+        precondition(atEnd(find(window.contentView!)!), "Short replies should retain the question above them")
+        print("Verified background completion, fresh answer over cached history and one-time jump")
     }
 
     @MainActor static func checkSingleSelection() {

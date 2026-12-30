@@ -156,7 +156,7 @@ struct Composer: View {
         .onAppear { focused = store.activeChat === chat }
         .sheet(item:$preview) { PicturePreview(image:$0) }
         .onChange(of:chat.focusInput) { focused = true }
-        .onChange(of:focused) { if focused { store.sideFocused = store.side === chat } }
+        .onChange(of:focused) { if focused { store.viewConversation(chat) } }
     }
 
     private var editor: some View {

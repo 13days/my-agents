@@ -284,6 +284,8 @@ final class ThreadState {
     var pendingFork: Int?
     var sideDraft: SideDraft?
     var jumpToReply: String?
+    // Only a tail page validated during this visit may satisfy a completion.
+    var openReplySince: Date?
     var findSignal = false
     var searchingMessages = false
     var exporting = false
@@ -365,6 +367,7 @@ final class ThreadState {
     }
 
     func begin(_ id: String) {
+        openReplySince = nil
         launchModel = ""
         revision = ""
         requestGeneration += 1

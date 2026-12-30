@@ -25,8 +25,11 @@ struct MyAgentsApp: App {
                 .onChange(of: dockUnread ? store.unread.count : 0, initial:true) { _, count in
                     NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
                 }
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in
+                    store.leaveConversation()
+                }
                 .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
-                    store.markRead(store.activeChat.row.id)
+                    store.viewConversation(store.activeChat)
                 }
                 .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
                 .task { await store.start() }
@@ -249,7 +252,7 @@ private struct ChatPane: View {
         .id(ObjectIdentifier(chat))
         .background(style.pane)
         .simultaneousGesture(TapGesture().onEnded {
-            if !compact && store.isOpen(chat) { store.sideFocused = store.side === chat }
+            if !compact { store.viewConversation(chat) }
         })
         .alert("停止当前任务？", isPresented: Binding(get: {stopTarget != nil}, set: { if !$0 { stopTarget = nil } })) {
             Button("取消", role: .cancel) {}

@@ -106,6 +106,9 @@ struct TranscriptScrollView: NSViewRepresentable {
     private var inset: CGFloat = 0
 
     var scrolling: Bool { moving || ProcessInfo.processInfo.systemUptime - lastMotion < 0.12 }
+    func movedSince(_ date: Date) -> Bool {
+        moving || ProcessInfo.processInfo.systemUptime - lastMotion < Date().timeIntervalSince(date)
+    }
 
     private var queued = false
     private var layingOut = false

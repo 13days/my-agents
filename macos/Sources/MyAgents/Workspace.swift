@@ -47,7 +47,7 @@ final class Workspace {
     var showingSwitcher = false
     var origins: [String:ForkOrigin] = [:]
     var side: ThreadState?
-    var sideFocused = false
+    private(set) var sideFocused = false
     var activeChat: ThreadState { sideFocused ? side ?? selected : selected }
     private var navigation = 0
     private var visited: [String] = []
@@ -56,6 +56,9 @@ final class Workspace {
     private(set) var unread: Set<String> = []
     @ObservationIgnored private var replySeen: [String:Date] = [:]
     @ObservationIgnored private let openedAt = Date()
+    @ObservationIgnored private weak var viewing: ThreadState?
+    @ObservationIgnored private var viewingSince = Date()
+    @ObservationIgnored private var lastLeft: [String:Date] = [:]
 
     // Use the executor's successful reply receipts, never a spinner transition.
     func noteReplies(_ sources:[Record], foreground:Bool, now:Date = .now) {
@@ -65,16 +68,55 @@ final class Workspace {
                 let id = item.string("id"), session = item.string("sessionId")
                 guard !id.isEmpty, !session.isEmpty, replySeen[id] == nil,
                       let age = (item.fields["ageMs"] as? NSNumber)?.doubleValue,
-                      (0...120000).contains(age), now.addingTimeInterval(-age/1000) >= openedAt,
+                      (0...120000).contains(age),
                       rows.contains(where:{ $0.id == session && $0.engine == item.string("engine") }) else { continue }
                 replySeen[id] = now
-                if !foreground || activeChat.row.id != session { unread.insert(session) }
+                let completed = now.addingTimeInterval(-age/1000)
+                guard completed > (lastLeft[session] ?? openedAt) else { continue }
+                if !foreground || activeChat.row.id != session {
+                    unread.insert(session)
+                } else if viewing === activeChat, completed < viewingSince {
+                    // The reader returned between completion and the next status poll.
+                    requestReplyStart(activeChat)
+                }
             }
         }
     }
 
-    func markRead(_ id:String) { unread.remove(id) }
-    func markAllRead() { unread.removeAll() }
+    func leaveConversation() {
+        guard let chat = viewing else { return }
+        if !chat.isNew {
+            lastLeft[chat.row.id] = .now
+            if chat.openReplySince != nil {
+                unread.insert(chat.row.id)
+                chat.openReplySince = nil
+            }
+        }
+        viewing = nil
+    }
+
+    func viewConversation(_ chat: ThreadState) {
+        guard isOpen(chat) else { return }
+        sideFocused = side === chat
+        if viewing !== chat {
+            leaveConversation()
+            viewing = chat
+            viewingSince = .now
+        }
+        if unread.remove(chat.row.id) != nil { requestReplyStart(chat) }
+    }
+
+    private func requestReplyStart(_ chat: ThreadState) {
+        chat.openReplySince = viewingSince
+        // Newly mounted conversations already fetch the latest page in select().
+        if chat.refreshGate != nil, chat.lastLoaded < viewingSince, !chat.sending {
+            Task { if self.activeChat === chat && chat.openReplySince != nil { await self.load(chat) } }
+        }
+    }
+    func markAllRead() {
+        unread.removeAll()
+        viewing?.openReplySince = nil
+    }
     func showUnread() {
         if let row = rows.first(where:{unread.contains($0.id)}) { select(row) }
     }
@@ -259,6 +301,7 @@ final class Workspace {
             }
             if rows != list { rows = list }
             unread.formIntersection(list.map(\.id))
+            lastLeft = lastLeft.filter { Date().timeIntervalSince($0.value) <= 120 }
             recentPages.removeAll { previousPage in !list.contains { PageKey($0) == previousPage.key } }
             warmRunningSessions()
             lastDirectory = .now
@@ -338,6 +381,7 @@ final class Workspace {
     }
 
     private func release(_ old: ThreadState) {
+        if viewing === old { leaveConversation() }
         rememberReadingPosition(old)
         // In-flight state and drafts are independent of the small read-only page cache.
         if !old.isNew, !old.sending, !old.awaitingReceipt {
@@ -353,8 +397,7 @@ final class Workspace {
 
     func focus(_ chat: ThreadState) {
         guard isOpen(chat) else { return }
-        markRead(chat.row.id)
-        sideFocused = side === chat
+        viewConversation(chat)
         chat.focusInput += 1
     }
 
@@ -417,7 +460,7 @@ final class Workspace {
         if let side, row.id == side.row.id { focus(side); return }
         if selected.row.id == row.id { focus(selected); return }
         let thread = chats[row.id] ?? ThreadState(row)
-        if thread.history.isEmpty, !thread.sending, !thread.awaitingReceipt,
+        if thread.history.isEmpty, !thread.sending, !thread.awaitingReceipt, !unread.contains(row.id),
            let i = recentPages.firstIndex(where: { $0.key == PageKey(row) && Date().timeIntervalSince($0.date) < 300 }) {
             let cached = recentPages.remove(at:i)
             recentPages.insert(cached,at:0)
@@ -485,7 +528,16 @@ final class Workspace {
                Task { await self.load(thread) }
            }) == true { return }
         thread.loading = true
-        defer { if generation == thread.requestGeneration { thread.loading = false } }
+        let requestedAt = Date()
+        defer {
+            if generation == thread.requestGeneration {
+                thread.loading = false
+                // A page already in flight when the reader returned can predate the reply.
+                if let since = thread.openReplySince, since > requestedAt, isOpen(thread) {
+                    Task { if self.isOpen(thread) { await self.load(thread) } }
+                }
+            }
+        }
         var query = ["source":"transcript","view":"chat","limit":String(earlier ? 12 : max(6,thread.history.count))]
         if earlier { query["before"] = String(thread.before) }
         else if !thread.revision.isEmpty && !thread.history.isEmpty { query["since"] = thread.revision }
@@ -493,12 +545,13 @@ final class Workspace {
             let id = thread.row.id
             let key = PageKey(thread.row)
             let result: ChatPage?
-            if !earlier, thread.history.isEmpty, let task = warming[key] {
+            if !earlier, thread.history.isEmpty, thread.openReplySince == nil, let task = warming[key] {
                 result = try await task.value
             } else {
                 result = try await panel.chatPage(session:id, query:query)
             }
             guard !Task.isCancelled, generation == thread.requestGeneration else { return }
+            if let since = thread.openReplySince, since > requestedAt { return }
             guard PageKey(thread.row) == key else {
                 // A task can finish during a slow first read. The directory's
                 // own load was skipped while this request held the loading flag.
@@ -507,7 +560,10 @@ final class Workspace {
                 }
                 return
             }
-            guard let page = result else { return }
+            guard let page = result else {
+                if !earlier { thread.lastLoaded = .now }
+                return
+            }
             let start = page.start
             let messages = page.messages
             if earlier {
@@ -525,7 +581,7 @@ final class Workspace {
                 if !messages.isEmpty || thread.history.isEmpty { thread.replaceHistory(messages) }
             }
             thread.before = start
-            thread.lastLoaded = .now
+            if !earlier { thread.lastLoaded = .now }
         } catch {
             if !Task.isCancelled, generation == thread.requestGeneration { thread.error = "读取会话失败 · " + error.localizedDescription }
         }

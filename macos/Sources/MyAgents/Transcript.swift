@@ -20,6 +20,11 @@ struct Transcript: View {
 
     private var displayed: ThreadState { reading ?? chat }
 
+    private var unreadReady: Bool {
+        guard let since = chat.openReplySince else { return false }
+        return !chat.active && chat.lastLoaded >= since && !chat.history.isEmpty
+    }
+
     private var questions: [Question] {
         guard !outline.isEmpty else { return recent }
         return outline + recent.filter { $0.id > (outline.last?.id ?? -1) }
@@ -74,6 +79,9 @@ struct Transcript: View {
             }
             .onChange(of: chat.history.isEmpty) { _, empty in
                 if !empty { restorePosition() }
+            }
+            .onChange(of: unreadReady) { _, ready in
+                if ready { revealUnreadReply() }
             }
             .onChange(of: chat.messageID) { _, id in
                 if chat.sending && !id.isEmpty { latest(scroll) }
@@ -213,6 +221,10 @@ struct Transcript: View {
 
     private func restorePosition() {
         guard !restored, !chat.history.isEmpty else { return }
+        if chat.openReplySince != nil {
+            if unreadReady { revealUnreadReply() }
+            return
+        }
         restored = true
         let session = chat.row.id
         guard let saved = store.positions[session] else {
@@ -255,7 +267,23 @@ struct Transcript: View {
         }
     }
 
+    private func revealUnreadReply() {
+        guard let since = chat.openReplySince else { return }
+        chat.openReplySince = nil
+        restored = true
+        cachedStart = nil
+        guard !scroll.movedSince(since), let item = chat.history.last,
+              !item.user, !item.interrupted, !item.text.trimmed.isEmpty else { return }
+        navigation?.cancel()
+        restoringPage = false
+        reading = nil
+        jumping = false
+        highlighted = nil
+        scroll.scrollTo(item.id, anchor:.top)
+    }
+
     private func latest(_ scroll: TranscriptViewport) {
+        chat.openReplySince = nil
         navigation?.cancel()
         cachedStart = nil
         restoringPage = false
@@ -266,6 +294,7 @@ struct Transcript: View {
     }
 
     private func jump(to question: Question, scroll: TranscriptViewport) {
+        chat.openReplySince = nil
         navigation?.cancel()
         restoringPage = false
         let session = chat.row.id

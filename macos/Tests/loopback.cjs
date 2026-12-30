@@ -9,6 +9,7 @@ async function run() {
   const writes = [];
   let earlier = 0, refreshed = 0;
   let visits = 0;
+  let replyVisits = 0;
   let imageReads = 0, staleList = false, warmList = false;
   const warmReads = [];
   const followups = new Map();
@@ -222,6 +223,16 @@ async function run() {
       assert.equal(url.searchParams.get('view'),'chat');
       assert.equal(url.searchParams.get('before'),'2');
       return json({id:'find',historyBefore:0,messages:[{role:'user',text:'build 成功'},{role:'assistant',text:'旧 build 已成功'}]});
+    case '/api/sessions/short-reply/messages':
+      return json({id:'short-reply',historyBefore:0,revision:'short',messages:[
+        {role:'user',text:'a long question\n'.repeat(42)}, {role:'assistant',text:'short answer'}]});
+    case '/api/sessions/completed/messages': {
+      if (url.searchParams.get('view') === 'inputs') return json({historyBefore:0,inputs:[]});
+      const n = ++replyVisits;
+      const messages = [{role:'user',text:'earlier'}, {role:'assistant',text:'previous answer'}];
+      if (n > 1) messages.push({role:'user',text:'new question'}, {role:'assistant',text:'new line\n'.repeat(78)});
+      return setTimeout(()=>json({id:'completed',historyBefore:0,revision:'answer-'+messages.length,messages}),50);
+    }
     case '/api/sessions/reader-two/messages':
     case '/api/sessions/reader/messages': {
       if (url.searchParams.get('view') === 'inputs') return json({historyBefore:0,inputs:[]});
