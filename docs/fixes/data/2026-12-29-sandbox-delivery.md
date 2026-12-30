@@ -13,3 +13,5 @@
 ## 验证
 
 修前新增的读取和启动用例均失败。运行 `node --test tests/session-media.test.js tests/chat-stream.test.js` 检查新建、续接、原生记录、临时目录别名、符号链接、未引用文件、跨会话拒绝、远端 RPC、Range 和所有者权限。未通过真实付费模型测试生成内容遵循指令的概率。
+
+另见 [SQL 下载返回 400](2026-12-30-sql-delivery.md)，文件扩展名未登记时请先检查类型表。

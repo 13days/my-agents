@@ -120,7 +120,10 @@ test('relative reply files use the recorded turn directory, including remote rea
   fs.writeFileSync(path.join(dir,'outside.md'),'outside');
   fs.symlinkSync(dir,path.join(cwd,'escape'));
   fs.symlinkSync(path.join(dir,'outside.md'),path.join(cwd,'alias.md'));
+  assert.equal(links.replyFilePath('./artifacts/example/schema.sql'),'./artifacts/example/schema.sql');
+  assert.equal(links.replyFilePath('../private.sql'),'');
   const files = new Map([['./制作 包.zip','PK\x03\x04zip'],['./分镜.html','<script>show()</script>'],
+    ['./schema.sql','CREATE TABLE example (id INT);'],['./Query.SQL','SELECT 1;'],
     ['剧本.md','剧本'],['./脚本.json','{}'],['./逐镜.jsonl','{}\n{}'],['./手册.md','手册']]);
   for (const [name, content] of files) fs.writeFileSync(path.join(cwd,name),content);
   const text = [...files.keys(),'./escape/outside.md','./alias.md',path.join(dir,'outside.md')].map(name=>'[作品](<'+name+'>)').join('\n');
