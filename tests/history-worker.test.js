@@ -238,6 +238,17 @@ test('Claude history keeps ordered assistant prose offsets across tool results a
   const row=(await worker.read('messages',{id,page:{limit:1}},{cache:false})).messages[0];
   assert.equal(row.text,'先查\n\n再查\n\n过渡\n\n答案\n\n附录');
   assert.deepEqual(row.claudeMessages,[{start:0,toolsBefore:0},{start:4,toolsBefore:1},{start:8,toolsBefore:1},{start:12,toolsBefore:1}]);
+  const reply=(key,body)=>fs.appendFileSync(fp,JSON.stringify({sessionId:id,type:'assistant',
+    message:{id:key,model:'sample',content:[word(body)],stop_reason:'end_turn'}})+'\n');
+  add('user','another question');
+  reply('primary','完整清单');
+  add('assistant',[{type:'tool_use',id:'watch',name:'Monitor',input:{}}],'follow');
+  reply('update','后台补充');
+  const page=await worker.read('messages',{id,page:{limit:2}},{cache:false});
+  assert.equal(page.historyBefore,2);
+  assert.deepEqual(page.messages[1].claudeMessages,[{start:0,toolsBefore:0,phase:'final_answer'},
+    {start:6,toolsBefore:1,phase:'final_answer'}]);
+  assert.equal(page.messages[1].text,'完整清单\n\n后台补充');
 });
 
 test('Claude growing history agrees with a fresh file after every tool, acknowledgement, usage and turn boundary', async t=>{

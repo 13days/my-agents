@@ -703,7 +703,7 @@
       if (terminal.has(state)) return state;
       if (['running','in_progress','inProgress','pending_init','pendingInit'].includes(state)) return 'running';
     }
-    function notification(row) {
+    function notification(row, onMonitorReport) {
       const queued = row.type === 'attachment' && row.attachment?.type === 'queued_command' && row.attachment.commandMode === 'task-notification';
       if (!queued && !(row.type === 'user' && (row.origin?.kind === 'task-notification' || row.turnOrigin === 'task_notification'))) return;
       const body = text(queued ? row.attachment.prompt : row.message?.content);
@@ -712,6 +712,12 @@
       const id = header.match(/<task-id>([\w-]+)<\/task-id>/)?.[1];
       const state = outcome(header.match(/<status>([\w-]+)<\/status>/)?.[1]);
       if (id && state) return { id, state, detail:clean(body.match(/<summary>([\s\S]*?)<\/summary>/)?.[1],600) };
+      // A native Monitor poll often has an event and no status. It updates
+      // the display only. Text inside the event cannot signal completion.
+      if (id && onMonitorReport) {
+        const detail = clean(body.match(/<event>([\s\S]*?)<\/event>/)?.[1],600);
+        if (detail) onMonitorReport(id,detail);
+      }
     }
     function create(changed = () => {}) {
       const ids = new Map(), calls = new Map(), shells = new Map();
@@ -788,7 +794,13 @@
       }
       function claude(row) {
         if (row.isSidechain || row.parent_tool_use_id) return;
-        const event = notification(row);
+        const event = notification(row,(id,detail) => {
+          const task = lookup(id);
+          if (task?.kind !== 'monitor' || terminal.has(task.state)) return;
+          task.detail = detail;
+          if (row.timestamp) task.updatedAt = row.timestamp;
+          changed(task);
+        });
         if (event) update(event.id, event.state, event.detail, row.timestamp);
         if (row.type === 'system' && ['task_started','task_notification','task_progress'].includes(row.subtype)) {
           update(row.task_id, row.subtype === 'task_notification' ? row.status : 'running', row.summary || row.description, row.timestamp, row.tool_use_id);

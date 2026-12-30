@@ -5,6 +5,8 @@ import SwiftUI
     var expanded = false
     var openRuns: Set<String> = []
     var openCalls: Set<String> = []
+    var openGroups: Set<ReplyWork.Kind> = []
+    var openWork: Set<String> = []
     var summaryVisibility: [String:Bool] = [:]
 
     func collapse() {

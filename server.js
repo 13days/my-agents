@@ -59,6 +59,7 @@ const { chooseFolder } = require('./folder-picker');
 const { turnOutcome, manualTitleOf, visiblePromptText } = require('./conversation-state');
 const { createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch, originalTask, taskTitle } = require('./session-store');
 const { createCaptureStore } = require('./capture-store');
+const { createReplyProxies } = require('./core/reply-proxies');
 const { TRACE_HEADER, createProxyObservation, findTurnObservation, streamOutcome } = require('./core/proxy-observation');
 const { resolveCodex, codexEnvironment } = require('./engines/codex/cli');
 const { resolveClaude } = require('./engines/claude/cli');
@@ -934,6 +935,10 @@ function createClaudeHistory(id) {
           if (!parts.length || parts.at(-1).toolsBefore !== before || boundary) {
             parts.push({start:reply.text.length, toolsBefore:before});
           }
+          // A later monitor wake-up may append work without a new user
+          // prompt. Preserve the original answer without changing page offsets.
+          if (!d.parent_tool_use_id && !d.isApiErrorMessage && d.message.model !== '<synthetic>' &&
+              ['end_turn','stop_sequence'].includes(d.message.stop_reason)) parts.at(-1).phase = 'final_answer';
           reply.text += b.text;
           delete reply.noResponse;
           add = true;
@@ -1597,7 +1602,7 @@ function readBody(req, limit = 5 * 1024 * 1024) {
 const proxyProcess = HISTORY_WORKER ? undefined : require('./core/proxy-process').createProxyProcess();
 const CAPTURES_FILE = path.join(DATA_DIR, 'panel-captures.jsonl');
 const captureStore = createCaptureStore(CAPTURES_FILE);
-const replyProxies = HISTORY_WORKER ? null : require('./core/reply-proxies').createReplyProxies(DATA_DIR);
+const replyProxies = HISTORY_WORKER ? null : createReplyProxies(DATA_DIR);
 const proxyObservation = createProxyObservation({ lastCapture: (id, window) => captureStore.latestProxyRoute(id, window) });
 function loadCaptures() { captureStore.load(); }
 // Recover legacy captures only through exact response IDs; copied history stays ambiguous.
@@ -2080,13 +2085,41 @@ function localActivity() {
   const replies = manager.recentReplies();
   const running = runningSessionIds(), executors = executionRuntime.activity();
   const background = new Set(executors.filter(row => row.backgroundOnly).map(row => row.sessionId));
-  const backgroundOnly = running.filter(id => {
-    const run = manager.current(id);
-    if (!run || run.id !== id || run.job.closed) return background.has(id);
-    return !run.stopped && !run.stopping && !run.closing && run.session?.backgroundOnly === true;
-  });
-  return { running, ...(backgroundOnly.length && { backgroundOnly }), ...(preparing.length && { preparing }), requests,
+  const backgroundOnly = [], backgroundWork = [];
+  for (const sessionId of running) {
+    const run = manager.current(sessionId);
+    if (!run || run.id !== sessionId || run.job.closed) {
+      if (background.has(sessionId)) backgroundOnly.push(sessionId);
+      continue;
+    }
+    if (run.stopped || run.stopping || run.closing || !run.session) continue;
+    const only = run.session.backgroundOnly === true;
+    if (only) backgroundOnly.push(sessionId);
+    const ids = run.session.backgroundTaskIds;
+    if (!ids?.length) continue;
+    // A managed background handle can receive new input. It cannot be
+    // stopped using the already completed foreground message.
+    const joinJobId = only && run.engine === 'claude' && !run.session.nativeAttached &&
+      !run.job.meta.nativeAttached && run.job.meta.jobId;
+    backgroundWork.push({ sessionId, ids, ...(joinJobId && {joinJobId}) });
+  }
+  return { running, ...(backgroundOnly.length && { backgroundOnly }), ...activityHandles({running,backgroundOnly,backgroundWork}),
+    ...(preparing.length && { preparing }), requests,
     ...(replies.length && { replies }), executors };
+}
+// Only send bounded identifiers here. Task text belongs to the transcript.
+function activityHandles(data) {
+  if (!Array.isArray(data.backgroundWork)) return {};
+  const backgroundWork = [];
+  for (const row of data.backgroundWork) {
+    if (typeof row?.sessionId !== 'string' || !data.running.includes(row.sessionId) || !Array.isArray(row.ids)) continue;
+    const ids = row.ids.filter(id => typeof id === 'string' && /^[\w-]{1,128}$/.test(id)).slice(-128);
+    if (!ids.length) continue;
+    const join = Array.isArray(data.backgroundOnly) && data.backgroundOnly.includes(row.sessionId) &&
+      typeof row.joinJobId === 'string' && /^[\w-]{8,100}$/.test(row.joinJobId);
+    backgroundWork.push({ sessionId:row.sessionId, ids, ...(join && {joinJobId:row.joinJobId}) });
+  }
+  return backgroundWork.length ? {backgroundWork} : {};
 }
 async function stopDetachedTurn(sessionId, input) {
   if (await executionRuntime.stopDetached(sessionId, input)) return true;
@@ -2108,6 +2141,7 @@ async function clusterActivity() {
         const data = await clusterNetwork.call(id, 'panel.activity', {}, { timeout: 1500 });
         if (Array.isArray(data?.running) && Array.isArray(data.requests)) return { id, running:data.running, requests:data.requests,
           ...(Array.isArray(data.backgroundOnly) && { backgroundOnly:data.backgroundOnly.filter(key => typeof key === 'string' && data.running.includes(key)) }),
+          ...activityHandles(data),
           ...(Array.isArray(data.preparing) && { preparing:data.preparing }),
           ...(Array.isArray(data.replies) && { replies:data.replies }), ...(Array.isArray(data.executors) && { executors:data.executors }) };
       }

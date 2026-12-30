@@ -316,7 +316,9 @@ test('only a settled foreground with outstanding Claude tasks is background-only
   await Promise.resolve();
   assert.equal(h.session.busy,true);
   assert.equal(h.session.backgroundOnly,true);
+  assert.deepEqual(h.session.backgroundTaskIds,['watch','shell']);
   h.send({type:'system',subtype:'task_notification',status:'completed',task_id:'shell'});
+  assert.deepEqual(h.session.backgroundTaskIds,['watch']);
   h.partial({type:'message_start'});
   assert.equal(h.session.backgroundOnly,true, 'autonomous work on a monitor is not a new user turn');
   h.send({type:'result',subtype:'success',result:'update'});

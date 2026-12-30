@@ -43,7 +43,9 @@ extension ThreadState {
         var input = ChatMessage(user:true,text:item.prompt)
         input.images = item.pictures
         history.append(input)
-        history.append(ChatMessage(user:false,text:""))
+        var response = ChatMessage(user:false,text:"")
+        response.turnID = id
+        history.append(response)
         messageID = id
         permission = nil
         stage = ""

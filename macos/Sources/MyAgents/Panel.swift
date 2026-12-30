@@ -145,6 +145,7 @@ final class Panel {
 struct ChatPage {
     let start: Int
     let messages: [ChatMessage]
+    let monitors: [String:ReplyWork]
     let model: String
     let effort: String
     let revision: String
@@ -166,13 +167,14 @@ extension Panel {
               start >= 0, !provisional || query["before"] == nil else {
             throw PanelError(message:"原生会话记录尚未同步")
         }
+        let monitors = ReplyWork.index(page,session:session)
         let messages = try page.list("messages").enumerated().map { i, row in
             try Task.checkCancellation()
-            var item = ChatMessage(row, index:start+i)
+            var item = ChatMessage(row,index:start+i,monitors:monitors)
             if provisional { item.assistantIndex = nil }
             return item
         }
-        return ChatPage(start:start, messages:messages, model:page.string("modelChoice"),
+        return ChatPage(start:start, messages:messages, monitors:monitors, model:page.string("modelChoice"),
                         effort:page.string("effort"), revision:provisional ? "" : page.string("revision"),
                         byteCount:data.count)
     }

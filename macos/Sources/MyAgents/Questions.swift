@@ -110,7 +110,8 @@ extension Panel {
         let data = try await json("sessions/\(session)/messages", [
             "source":"transcript", "view":"chat", "replyProxies":"1", "before":String(before), "limit":String(limit)])
         let offset = data.integer("historyBefore")
-        let messages = data.list("messages").enumerated().map { ChatMessage($0.element, index: offset + $0.offset) }
+        let monitors = ReplyWork.index(data,session:session)
+        let messages = data.list("messages").enumerated().map { ChatMessage($0.element,index:offset + $0.offset,monitors:monitors) }
         guard data.string("id") == session, !data.flag("checkpoint"), !messages.isEmpty,
               offset >= 0, offset + messages.count <= before else {
             throw PanelError(message: "暂时无法读取这部分历史")

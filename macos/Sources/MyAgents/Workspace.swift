@@ -124,19 +124,32 @@ final class Workspace {
     }
     private var activeIDs = Set<String>()
     private var backgroundByMachine: [String:Set<String>] = [:]
+    private struct BackgroundWork: Equatable {
+        let ids: Set<String>
+        let job: String
+    }
+    private var backgroundWork: [String:[String:BackgroundWork]] = [:]
 
     // Only the execution node can distinguish a handle kept alive by a
     // monitor from a user turn. A missing stop target says nothing about it.
     @discardableResult
     func noteBackground(_ sources:[Record], running:Set<String>) -> Bool {
         var next: [String:Set<String>] = [:]
+        var work: [String:[String:BackgroundWork]] = [:]
         for source in sources where !source.flag("unavailable") {
             let machine = source.string("id")
-            guard !machine.isEmpty, let background = source.fields["backgroundOnly"] as? [String],
-                  let active = source.fields["running"] as? [String] else { continue }
-            let ids = Set(background).intersection(active).intersection(running)
-            if !ids.isEmpty { next[machine] = ids }
+            guard !machine.isEmpty, let active = source.fields["running"] as? [String] else { continue }
+            let known = Set(active).intersection(running)
+            let only = Set(source.fields["backgroundOnly"] as? [String] ?? []).intersection(known)
+            if !only.isEmpty { next[machine] = only }
+            for entry in source.list("backgroundWork") {
+                let id = entry.string("sessionId")
+                guard known.contains(id), let tasks = entry.fields["ids"] as? [String], !tasks.isEmpty else { continue }
+                let job = only.contains(id) ? entry.string("joinJobId") : ""
+                work[machine,default:[:]][id] = BackgroundWork(ids:Set(tasks),job:job)
+            }
         }
+        if work != backgroundWork { backgroundWork = work }
         guard next != backgroundByMachine else { return false }
         backgroundByMachine = next
         return true
@@ -145,6 +158,20 @@ final class Workspace {
     func isBackgroundOnly(_ row:SessionRow) -> Bool {
         row.running && row.target == nil && backgroundByMachine[row.machine]?.contains(row.id) == true &&
             chats[row.id]?.sending != true
+    }
+
+    func activeTaskIDs(_ row:SessionRow) -> Set<String> {
+        guard row.running, connected else { return [] }
+        return backgroundWork[row.machine]?[row.id]?.ids ?? []
+    }
+
+    func canAskDuringBackground(_ chat:ThreadState) -> Bool { backgroundJob(chat) != nil }
+
+    private func backgroundJob(_ chat:ThreadState) -> String? {
+        let row = chat.row
+        guard connected, row.engine == "claude", !chat.nativeAttached, !chat.sending, isBackgroundOnly(row),
+              let work = backgroundWork[row.machine]?[row.id], !work.job.isEmpty else { return nil }
+        return work.job
     }
 
     private var chats: [String:ThreadState] = [:]
@@ -342,6 +369,7 @@ final class Workspace {
         } catch {
             if !Task.isCancelled {
                 failure = "无法同步本机面板 · " + error.localizedDescription
+                backgroundWork = [:]
                 backgroundByMachine = [:]
                 connected = false
             }
@@ -371,6 +399,7 @@ final class Workspace {
         } catch {
             if !Task.isCancelled {
                 backgroundByMachine = [:]
+                backgroundWork = [:]
                 connected = false
                 failure = "与本机面板的连接已断开"
             }
@@ -508,6 +537,7 @@ final class Workspace {
             recentPages.insert(cached,at:0)
             thread.before = cached.page.start
             thread.history = cached.page.messages
+            thread.monitors = cached.page.monitors
             thread.revision = cached.page.revision
             if thread.lastLoaded == .distantPast {
                 thread.model = cached.page.model
@@ -620,6 +650,7 @@ final class Workspace {
                     thread.effort = page.effort
                 }
                 thread.revision = page.revision
+                thread.monitors = page.monitors
                 if !messages.isEmpty || thread.history.isEmpty { thread.replaceHistory(messages) }
             }
             thread.before = start
@@ -639,7 +670,8 @@ final class Workspace {
                   let index = chat.history.firstIndex(where: { $0.id == message.id && $0.detail.string("key") == key }) else {
                 throw PanelError(message: "消息已更新，请刷新后再试")
             }
-            chat.history[index] = ChatMessage(result, index: message.detail.integer("before") - 1)
+            chat.history[index] = ChatMessage(result,index:message.detail.integer("before") - 1,
+                                                monitors:ReplyWork.index(data,session:chat.row.id))
         } catch { chat.error = error.localizedDescription }
     }
 
@@ -691,12 +723,19 @@ extension Workspace {
             chat.error = "请先选择可用的工作目录"
             return
         }
-        if chat.row.running && chat.row.target == nil {
+        let background = backgroundJob(chat)
+        if chat.row.running && chat.row.target == nil && background == nil {
             chat.error = "当前运行任务无法在这里追加，请打开面板确认"
             return
         }
         let id = UUID().uuidString.lowercased()
-        let content = chat.payload(message: id,steer:steer)
+        var content = chat.payload(message:id,steer:steer)
+        if let background {
+            // Join the original managed CLI. No completed message ID is a stop target.
+            content["joinRunning"] = true
+            content["jobId"] = background
+            content["mode"] = "insert"
+        }
         let draft = chat.draft
         let reply = chat.reply
         chat.begin(id)
@@ -742,7 +781,12 @@ extension Workspace {
         chat.permission = nil
         chat.stage = ""
         if chat.finished { chat.row.running = false }
-        if !chat.awaitingReceipt { await reload(discover: false) }
+        if !chat.awaitingReceipt {
+            await reload(discover:false)
+            if chat.finished && chat.row.running && chat.row.target == nil && chat.row.engine == "claude" {
+                await activity()
+            }
+        }
     }
 
     func checkReceipt(_ chat: ThreadState) async {
@@ -837,7 +881,7 @@ extension Workspace {
         if chat.supportsFork && ForkCommand.parse(chat.draft) != nil { return true }
         guard !chat.awaitingReceipt, !chat.submittingFollowup, !chat.draft.trimmed.isEmpty || !chat.pictures.isEmpty else { return false }
         if chat.sending { return !chat.isNew && chat.stop != nil && chat.followups.count < 20 }
-        return !chat.row.running || chat.stop != nil
+        return !chat.row.running || chat.stop != nil || backgroundJob(chat) != nil
     }
 
     func submit(_ chat: ThreadState, steer:Bool = false) {

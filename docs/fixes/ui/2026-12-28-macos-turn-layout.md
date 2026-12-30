@@ -100,3 +100,11 @@ node --test tests/claude-cli.test.js
 **2026-12-29 续聊排查**　若启动参数正确但上游仍只返回工具调用，还需核对实际请求是否沿用了旧系统提示。见[续聊时阶段要求未送达](../execution/2026-12-29-claude-resume-progress.md)。
 
 **2026-12-29 · 1.6.4**　[撤销额外阶段汇报要求](../execution/2026-12-29-claude-resume-progress.md)。启动参数和 Mac 请求不再控制模型写作，原生正文、工具分组、折叠和最终答复的显示规则保持不变。
+
+## 2026-12-30 · 完整答复被后续监控回报折叠
+
+**现象**　Mac 1.8.2 只保留最后一次工具之后的文字。主会话已经发出一份完整清单，监控回报稍后唤醒同一个会话。两段都有原生结束标记，却共用一个历史消息位置。最后一段短通知把第一份答复挤进了过程折叠区。旧测试只验证单个答复和一组阶段消息。
+
+**处置**　参照 [Orca 1.4.327 的答复保留规则](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-turn-fold.ts)。[历史读取器](../../../server.js)在主回复的 end_turn 或 stop_sequence 处保留结束标志。[Mac 分段](../../../macos/Sources/MyAgents/ReplyTurn.swift)保留这些答复、连续正文和提问前的说明。工具说明与命令保持原顺序。展开时已有正文只出现一次，收起后复制与导出仍保留可见答复。原始偏移、历史位置、分叉校验、提示词和 Codex 阶段规则不变。没有可用边界的旧数据保持整段可读。
+
+**验证**　修前历史测试缺少两个原生答复标记，Mac 测试只得到补充文字。[历史回归](../../../tests/history-worker.test.js)、[客户端回归](../../../macos/Tests/ClientChecks.swift)、[窗口展开及收起](../../../macos/Tests/WindowChecks.swift)修后通过。本机只读回放验证 2,339 字符的原始清单与 174 字符的补充均完整出现。旧客户端仍可能折叠较早答复。监控显示另见[后台工作](2026-12-30-macos-background-work.md)。

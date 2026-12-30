@@ -2,6 +2,18 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-30 · Mac 1.8.3 后台工作与回复折叠
+
+对照 [Orca 1.4.327 的答复保留规则](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-turn-fold.ts)和[工作分组](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-work-run.ts)，Mac 按 Claude 原生结束标志保留已经交付的答复、连续回复和提问前的说明。后续监控回报保留在下方。点用时展开按原顺序查看说明和命令，展开和收起都只显示一份正文。
+
+沿用网页回复下方的监控、后台命令、子 Agent 分组，允许各自展开。输入框上方显示当前后台工作及最近回报，原执行机确认可接续时允许普通发送。状态点和侧栏闪电只提示运行状态。旧回复的操作栏保留同一个键盘焦点位置，避免显示和隐藏之间反复重排。见[后台工作验收](fixes/ui/2026-12-30-macos-background-work.md)。
+
+## 2026-12-30 · Mac 1.8.3 后台工作与回复折叠
+
+对照 [Orca 1.4.327 的答复保留规则](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-turn-fold.ts)和[工作分组](https://github.com/stablyai/orca/blob/v1.4.327/src/shared/native-chat/transcript/folding/native-chat-work-run.ts)，Mac 按 Claude 原生结束标志保留已交付的答复、连续回复和提问前的说明。后续监控回报保留在下方。点用时按原顺序查看说明和命令，展开和收起都只显示一份正文。
+
+沿用网页回复下方的监控、后台命令和子 Agent 分组，可以分别展开。输入框上方显示当前后台工作及最近回报，原执行机确认可接续时允许普通发送。状态点和侧栏闪电只提示运行状态。旧回复的操作栏保留同一个键盘焦点位置，避免反复重排。见[后台工作验收](fixes/ui/2026-12-30-macos-background-work.md)。
+
 ## 2026-12-30 · Mac 1.8.3 Claude 回复归属
 
 完成的 Claude Code 回复在引擎后显示 `代理名:模型名`。底栏和用量弹窗使用同一条消息的归属，保留模型名和原有计费口径。长名称支持悬停查看。仅有当前默认账号时标记代理未知。见[代理归属回归](fixes/ui/2026-12-30-macos-reply-proxy.md)。

@@ -12,7 +12,7 @@ async function run() {
   let earlier = 0, refreshed = 0;
   let visits = 0;
   let replyVisits = 0;
-  let activityStep = 0;
+  let activityStep = 0, backgroundWrites=0;
   let imageReads = 0, staleList = false, warmList = false;
   const warmReads = [];
   const followups = new Map();
@@ -212,6 +212,21 @@ async function run() {
       let body = '';
       for await (const b of req) body += b;
       const {messageId,sessionId,prompt} = JSON.parse(body);
+      if (sessionId === 'watch-only') {
+        const data=JSON.parse(body);
+        assert.equal(++backgroundWrites,1);
+        assert.equal(data.joinRunning,true);
+        assert.equal(data.jobId,meta.jobId);
+        assert.equal(data.machineId,'executor');
+        assert.equal(data.mode,'insert');
+        assert.equal(data.prompt,'another question');
+        for(const field of ['model','accountId','effort','activeMessageId']) assert.equal(data[field],undefined);
+        res.writeHead(200,{'content-type':'text/event-stream'});
+        send('meta',{...meta,sessionId,machineId:'executor'});
+        send('text',{messageId,text:'received'},1);
+        send('done',{messageId},2);
+        return res.end();
+      }
       if (prompt === 'test gap') {
         res.writeHead(200,{'content-type':'text/event-stream'});
         send('meta',{...meta,sessionId:'gap'});
@@ -322,6 +337,7 @@ async function run() {
       return setTimeout(()=>json({id:'auto-history',historyBefore:0,messages:Array.from({length:12},(_,i)=>({
         role:i%2?'assistant':'user',text:'earlier '+i
       }))}),120);
+    case '/api/sessions/watch-only/messages': return json({id:'watch-only',messages:[],historyBefore:0});
     case '/api/sessions/sample-session/messages': return json({id:'sample-session',messages:[],historyBefore:0});
     case '/api/sessions/repeated-cursor/messages':
       return json({historyBefore:20,inputs:[]});
@@ -376,6 +392,7 @@ async function run() {
       assert.equal(earlier,1);
       assert.equal(refreshed,1);
       assert.equal(imageReads,1);
+      assert.equal(backgroundWrites,1);
       return;
     }
     const child = spawn('.build/client-checks',[String(server.address().port)],{stdio:'inherit',timeout:20000});
@@ -388,6 +405,7 @@ async function run() {
     assert.equal(branchReads,2);
     assert.equal(sideSends,1);
     assert.equal(gapWrites,1);
+    assert.equal(backgroundWrites,1);
     assert.equal(gapReads,1);
     assert.deepEqual(warmReads.sort(),['first','next']);
     assert.deepEqual(controls,['promote','steer','reject','lost','verify','stop']);

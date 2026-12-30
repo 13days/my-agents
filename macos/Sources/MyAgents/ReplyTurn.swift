@@ -35,6 +35,11 @@ struct ReplyTurn {
 
     var steps: [Step] = []
     var answer = ""
+    // Earlier answers already occur in the expanded timeline. Draw only
+    // the trailing answer beneath it, but copy/export the entire visible reply.
+    var expandedTail: String?
+
+    func bodyText(expanded:Bool) -> String { expanded ? expandedTail ?? answer : answer }
 
     // A run ends at the next prose block. Questions, subagents and explicit
     // background launches have independent lifetimes and keep their own row.
@@ -164,6 +169,26 @@ extension ChatMessage {
             previous = start.toolsBefore
             let value = visible(String(text[range])).trimmed
             if !value.isEmpty { parts.append((start, value)) }
+        }
+        if engine == "claude" && !live {
+            var visible: [String] = []
+            for i in parts.indices {
+                let (start,value) = parts[i]
+                let following = i+1 < parts.count ? parts[i+1].0.toolsBefore : tools.count
+                let question = start.toolsBefore < following &&
+                    ["askuserquestion","request_user_input"].contains(tools[start.toolsBefore].name.lowercased())
+                if start.phase == "final_answer" || start.toolsBefore == following || question {
+                    visible.append(value)
+                }
+            }
+            let tail = parts.last?.0.toolsBefore == tools.count ? parts.removeLast().1 : ""
+            var turn = assemble(parts,answer:visible.joined(separator:"\n\n"))
+            if turn.steps.allSatisfy({ if case .note = $0 { return true }; return false }) {
+                turn.steps.removeAll()
+            } else {
+                turn.expandedTail = tail
+            }
+            return turn
         }
         var answer = ""
         // There are no reliable paragraph heuristics: a single answer can

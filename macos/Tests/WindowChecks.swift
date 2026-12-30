@@ -19,6 +19,7 @@ import SwiftUI
         checkSingleSelection()
         if let arg = CommandLine.arguments.dropFirst().first, let port = Int(arg) {
             checkRunningComposer(port:port)
+            checkBackgroundComposer(port:port)
             checkHistory(port:port)
             checkSwitching(port:port)
             checkInlineImage(port:port)
@@ -33,6 +34,7 @@ import SwiftUI
         checkRing(running: true)
         checkLiveProgress()
         checkStageDisclosure()
+        checkReplyWork()
         checkModelDetails()
         checkWideViewport()
         checkScroll()
@@ -60,6 +62,32 @@ import SwiftUI
         }
         print("Verified native Return and Control-Return during streaming")
     }
+    @MainActor static func checkBackgroundComposer(port:Int) {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:port)))
+        store.ready = true
+        store.connected = true
+        let chat = store.selected
+        chat.row = SessionRow(Record(["key":"watch-only","engine":"claude","running":true,"machineId":"executor"]))
+        store.rows = [chat.row]
+        chat.draft = "another question"
+        let monitor = ReplyWork(id:"call",taskID:"monitor",kind:.monitor,title:"检查进度",state:.started,detail:"第二次检查")
+        chat.monitors = ["monitor":monitor]
+        let source = Record(["id":"executor","running":[chat.row.id],"backgroundOnly":[chat.row.id],
+                             "backgroundWork":[["sessionId":chat.row.id,"ids":["monitor"],"joinJobId":"sample-job"]]])
+        store.noteBackground([source],running:[chat.row.id])
+        let window = mount(Composer(store:store,chat:chat,stop:{ _ in preconditionFailure() }),width:430,height:275)
+        defer { window.orderOut(nil) }
+        guard let editor = window.firstResponder as? ComposerEditor.Editor else { preconditionFailure() }
+        precondition(chat.stop == nil && store.canSubmit(chat))
+        let key = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],
+            timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,
+            characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36)!
+        editor.keyDown(with:key)
+        for _ in 0..<50 where !chat.finished { settle(0.03) }
+        precondition(chat.finished && chat.error.isEmpty && chat.history.last?.text=="received")
+        print("Verified Return starts a new question during a background monitor")
+    }
+
     @MainActor static func checkWindowBackground() {
         let suite = "window-check-\(UUID().uuidString)"
         let prefs = UserDefaults(suiteName:suite)!
@@ -641,6 +669,70 @@ import SwiftUI
         settle(0.2)
         precondition(host.fittingSize.height > foldedHeight && host.fittingSize.height < liveHeight)
         print("Verified live messages, independent script groups and settled process disclosure")
+    }
+
+    @MainActor static func checkReplyWork() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        store.connected = true
+        let chat = ThreadState(SessionRow(Record(["key":"watch","engine":"claude","running":true])))
+        store.selected = chat
+        let original = "## 验证清单\n\n- 第一项\n- 第二项", result = "收到监控回报。"
+        let payload: [String:Any] = [
+            "role":"assistant", "text":original+"\n\n"+result, "durationMs":9000,
+            "claudeMessages":[["start":0,"toolsBefore":0,"phase":"final_answer"],
+                              ["start":original.utf16.count+2,"toolsBefore":1,"phase":"final_answer"]],
+            "tools":[["id":"launch","name":"Monitor","state":"done","task":[
+                "kind":"monitor","key":"launch","id":"watcher","state":"started",
+                "name":"构建状态","detail":"检查了三个项目"]]],
+            "subtasks":[["key":"bg","kind":"background","id":"shell:3","state":"started",
+                         "name":"do-not-show-in-title","commandTitle":"build"]]]
+        let message = ChatMessage(Record(payload),index:1)
+        chat.history = [message]
+        let viewport = TranscriptViewport(), disclosure = viewport.disclosure(for:message.id)
+        let view = MessageView(store:store,chat:chat,item:message,live:false,viewport:viewport,
+                               contentWidth:390,scrollToStart:{}).frame(width:390)
+        final class MeasuredReply: NSHostingView<AnyView> {
+            var layouts = 0
+            override func layout() {
+                layouts += 1
+                super.layout()
+            }
+        }
+        let host = MeasuredReply(rootView:AnyView(view))
+        let window = NSWindow(contentRect:NSRect(x:-5000,y:-5000,width:390,height:680),
+                              styleMask:.borderless,backing:.buffered,defer:false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        func readers(_ view:NSView) -> [String] {
+            if let text = view as? MarkdownReader { return [text.string] }
+            return view.subviews.flatMap(readers)
+        }
+        func verifyReports() {
+            settle(0.10)
+            let visible = readers(host).joined(separator:"\n")
+            for phrase in ["验证清单","第二项","收到监控回报"] {
+                precondition(visible.components(separatedBy:phrase).count == 2,"Every completed answer must remain visible exactly once")
+            }
+        }
+        verifyReports()
+        let initial = host.fittingSize.height
+        disclosure.openGroups.insert(.monitor)
+        verifyReports()
+        let opened = host.fittingSize.height
+        precondition(opened > initial && !disclosure.expanded)
+        disclosure.openGroups.insert(.background)
+        verifyReports()
+        precondition(host.fittingSize.height > opened)
+        disclosure.expanded = true
+        verifyReports()
+        disclosure.collapse()
+        verifyReports()
+        precondition(disclosure.openGroups.count == 2,"Work panel expansion must be independent of command history")
+        let layouts = host.layouts
+        settle(0.12)
+        precondition(host.layouts - layouts <= 2, "The idle historical toolbar must not oscillate with keyboard focus")
+        print("Verified durable answer, independent background panels, stable focus and process disclosure")
     }
 
     @MainActor static func checkModelDetails() {

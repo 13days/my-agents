@@ -101,7 +101,8 @@ struct TurnProcess: View {
                         if open {
                             LazyVStack(alignment: .leading, spacing: 12) {
                                 ForEach(tools) { tool in
-                                    ToolDetail(tool: tool, fetching: fetching, fetch: fetch,
+                                    ToolDetail(tool: tool, report:item.work.first { $0.id == tool.id && $0.kind == .background && $0.state.terminal },
+                                               fetching: fetching, fetch: fetch,
                                                details: disclosure.openCalls.contains(tool.id)) {
                                         if disclosure.openCalls.contains(tool.id) { disclosure.openCalls.remove(tool.id) }
                                         else { disclosure.openCalls.insert(tool.id) }

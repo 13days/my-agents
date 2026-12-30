@@ -431,6 +431,24 @@ private struct MessagePictures: View {
     }
 }
 
+/// The tab stop must outlive the controls it reveals. Swapping the focused
+/// placeholder for a new toolbar repeatedly transfers focus in AppKit.
+private struct MessageControls<Content:View>: View {
+    let visible:Bool
+    let alignment:Alignment
+    @ViewBuilder let content: () -> Content
+    @FocusState private var focused:Bool
+    @FocusState private var actionFocused:Bool
+
+    var body: some View {
+        Color.clear.frame(height:24).focusable().focused($focused)
+            .accessibilityLabel("消息操作")
+            .overlay(alignment:alignment) {
+                if visible || focused || actionFocused { content().focused($actionFocused) }
+            }
+    }
+}
+
 struct MessageView: View {
     let store: Workspace
     let chat: ThreadState
@@ -446,13 +464,12 @@ struct MessageView: View {
     @State private var preview: Picture?
     @State private var hovering = false
     @State private var hoverTask: Task<Void, Never>?
-    @FocusState private var controlsFocused: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var body: some View {
         let engine = store.engine(chat.row.engine)
         let turn = item.user ? ReplyTurn(answer: item.text) : item.presentation(engine: engine.id, live: live)
-        let reveal = hovering || controlsFocused || voiceOver
+        let reveal = hovering || voiceOver
         VStack(alignment: item.user ? .trailing : .leading, spacing: item.user ? 2 : 8) {
             if !item.user {
                 TurnProcess(item: item, turn: turn, live: live, fetching: fetching, fetch: fetch, disclosure: viewport.disclosure(for: item.id),
@@ -483,7 +500,7 @@ struct MessageView: View {
                         Button("引用") { store.quote(item.displayText,item:item,in:chat) }
                     }
                 }
-                if reveal {
+                MessageControls(visible:reveal,alignment:.trailing) {
                     HStack(spacing: 4) {
                         if !item.text.isEmpty {
                             CopyButton(text: item.text)
@@ -492,13 +509,12 @@ struct MessageView: View {
                         }
                         MessageTime(item: item)
                     }.buttonStyle(QuietButton(compact:true)).font(.system(size:12)).foregroundStyle(style.faint)
-                        .frame(height:24).focused($controlsFocused)
-                } else {
-                    Color.clear.frame(height:24).focusable().focused($controlsFocused)
+                        .frame(height:24)
                 }
             } else {
-                if !turn.answer.isEmpty {
-                    MarkdownText(text: turn.answer, width: contentWidth).equatable()
+                let body = turn.bodyText(expanded:viewport.disclosure(for:item.id).expanded)
+                if !body.isEmpty {
+                    MarkdownText(text:body, width:contentWidth).equatable()
                         .contextMenu {
                             Button("复制答复") { copyMessage(turn.answer) }
                             Button("引用") { store.quote(turn.answer,item:item,in:chat) }
@@ -509,17 +525,18 @@ struct MessageView: View {
                             }
                         }
                 }
+                if !item.work.isEmpty {
+                    ReplyWorkView(items:item.work, active:store.activeTaskIDs(chat.row),
+                                  streaming:live && chat.sending && !chat.awaitingReceipt && store.connected,
+                                  disclosure:viewport.disclosure(for:item.id))
+                }
                 if item.interrupted { Label("已中断", systemImage: "stop.circle").font(.callout).foregroundStyle(style.muted) }
                 if !live {
                     let busy = chat.pendingFork != nil && chat.pendingFork == item.assistantIndex
-                    // Keep one stable row for historical controls, including in split view.
-                    if latest || reveal || busy {
-                        ReplyActions(store:store, chat:chat, engine:engine, item:item, answer:turn.answer,
-                                     compact: !latest, scrollToStart:scrollToStart)
-                            .focused($controlsFocused)
-                    } else {
-                        Color.clear.frame(height:24).focusable().focused($controlsFocused)
-                    }
+                    let actions = ReplyActions(store:store,chat:chat,engine:engine,item:item,answer:turn.answer,
+                                               compact:!latest,scrollToStart:scrollToStart)
+                    if latest { actions }
+                    else { MessageControls(visible:reveal || busy,alignment:.leading) { actions } }
                 }
                 if let origin = store.origins[chat.row.id], item.assistantIndex == origin.through {
                     ForkDivider(store:store, origin:origin).padding(.vertical,8)
@@ -590,6 +607,7 @@ struct PicturePreview: View {
 struct ToolDetail: View {
     @Environment(\.chatStyle) private var style
     let tool: Invocation
+    let report: ReplyWork?
     let fetching: Bool
     let fetch: () -> Void
 
@@ -600,9 +618,11 @@ struct ToolDetail: View {
         VStack(alignment: .leading, spacing: 7) {
             Button(action: toggle) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: tool.state == "error" ? "xmark.circle" : tool.state == "done" ? "checkmark" : "clock")
-                        .foregroundStyle(tool.state == "error" ? style.danger : style.muted)
+                    let failed = tool.state == "error" || report?.state == .failed || report?.state == .timedOut
+                    Image(systemName:failed ? "xmark.circle" : tool.state == "done" ? "checkmark" : "clock")
+                        .foregroundStyle(failed ? style.danger : style.muted)
                     Text(verbatim: tool.name).font(.system(size: 12, weight: .medium, design: .monospaced))
+                    if let report { Text(report.state.label).foregroundStyle(report.state.color(style)) }
                     if !tool.label.isEmpty {
                         Text(verbatim: tool.label).lineLimit(details ? nil : 1)
                             .fixedSize(horizontal: false, vertical: true)
@@ -623,6 +643,7 @@ struct ToolDetail: View {
                 } else if !tool.input.isEmpty {
                     CodeBlock(text: tool.input, title: "输入")
                 }
+                if let report { WorkDetails(item:report,status:report.state,showCommand:false) }
                 if tool.deferred {
                     Button(fetching ? "读取中…" : "加载工具输出", action: fetch).disabled(fetching)
                 } else if !tool.output.isEmpty { CodeBlock(text: tool.output, title: "输出") }

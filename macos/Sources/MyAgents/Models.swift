@@ -147,6 +147,8 @@ struct ChatMessage: Identifiable {
     }
     var startedAt: Date?
     var tools: [Invocation] = []
+    var work: [ReplyWork] = []
+    var turnID = ""
     var images: [Picture] = []
     var model = ""
     var configuredModel = false
@@ -188,14 +190,20 @@ struct ChatMessage: Identifiable {
         (try? Date(raw, strategy: .iso8601))
     }
 
-    init(_ data: Record, index: Int) {
+    init(_ data: Record, index: Int, monitors:[String:ReplyWork] = [:]) {
         self.init(user: data.string("role") == "user", text: data.string("text"), id: "history-\(index)")
         rawTimestamp = data.string("timestamp")
         timestamp = Self.date(rawTimestamp)
         if data.string("role") == "assistant" { assistantIndex = index }
         let progress = data.object("claudeActivity")
         startedAt = Self.date(progress.string("startedAt"))
-        tools = data.list("tools").map(Invocation.init)
+        for tool in data.list("tools") {
+            tools.append(Invocation(tool))
+            if let task = ReplyWork.read(tool.object("task"),tool:tool,monitors:monitors) { addWork(task) }
+        }
+        for task in data.list("subtasks") {
+            if let task = ReplyWork.read(task,monitors:monitors) { addWork(task) }
+        }
         interrupted = data.flag("interrupted")
         durationMs = data.integer("durationMs")
         var markers = data.list("codexMessages")
@@ -321,6 +329,7 @@ final class ThreadState {
     var loading = false
     var error = ""
     var sending = false
+    var monitors: [String:ReplyWork] = [:]
     var awaitingReceipt = false
     var followups: [Followup] = []
     var submittingFollowup = false
@@ -391,7 +400,9 @@ final class ThreadState {
         if carriesReply { reply = nil }
         input.images = pictures
         history.append(input)
-        history.append(ChatMessage(user: false, text: ""))
+        var response = ChatMessage(user:false,text:"")
+        response.turnID = id
+        history.append(response)
         draft = ""; pictures = []
     }
 
@@ -422,6 +433,7 @@ final class ThreadState {
             if let last = cursor.split(separator: ":").last, let previous = Int(last), sequence <= previous { return false }
             cursor = event.cursor
         }
+        if receiveWork(event) { return false }
         if event.name == "end" || event.name == "idle" { return true }
         if event.name == "input" {
             acceptFollowup(data.string("id"),activeID:data.string("activeMessageId"))
@@ -450,11 +462,21 @@ final class ThreadState {
         case "tool":
             if data.string("modelSource") == "response" { history[last].reportModel(data) }
             let tool = Invocation(data)
+            if let task = ReplyWork.read(data.object("task"),tool:data) { history[last].addWork(task) }
             if let index = history[last].tools.firstIndex(where: { $0.id == tool.id }) {
                 history[last].tools[index] = tool
             } else { history[last].tools.append(tool) }
         case "tool_result":
             if let index = history[last].tools.firstIndex(where: { $0.id == data.string("id") }) {
+                let tool = history[last].tools[index]
+                if let i = history[last].work.firstIndex(where:{ $0.id == tool.id }) {
+                    history[last].work[i].receipt(data)
+                } else if !data.object("taskReceipt").string("backgroundTaskId").isEmpty {
+                    var task = ReplyWork(id:tool.id, taskID:"",kind:.background,title:tool.label.or("后台命令"),
+                                         state:.started,command:tool.script,attachedToTool:true)
+                    task.receipt(data)
+                    history[last].addWork(task)
+                }
                 history[last].tools[index].state = data.flag("isError") ? "error" : "done"
                 history[last].tools[index].output = Invocation.describe(data.fields["output"])
             }

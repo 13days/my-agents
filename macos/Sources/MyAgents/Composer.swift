@@ -87,11 +87,13 @@ struct Composer: View {
             }
             return "补充消息…  " + hints.joined(separator:"，")
         }
+        if store.isBackgroundOnly(chat.row) && store.canAskDuringBackground(chat) { return "输入新问题，后台任务会继续运行…" }
         return chat.active ? "补充消息…" : "随心输入，@ 引用文件，/ 使用命令"
     }
 
     var body: some View {
         VStack(alignment:.leading,spacing:4) {
+            if !chat.isNew { BackgroundWorkBar(store:store,chat:chat) }
             if !chat.followups.isEmpty {
                 ScrollView(.vertical) {
                     VStack(spacing:4) {

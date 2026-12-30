@@ -443,7 +443,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     if (input.switchMachine || (input.jobId && input.jobId !== meta.jobId) ||
         (input.engine && input.engine !== run.engine) || (input.machineId && meta.machineId && input.machineId !== meta.machineId) ||
         (input.model && input.model !== meta.requestedModel && input.model !== meta.model)) {
-      throw httpError(409, '执行设置已变化，未向运行中的任务发送消息');
+      throw Object.assign(httpError(409, '执行设置已变化，未向运行中的任务发送消息'), {delivery:'not_sent'});
     }
     validateInput(input);
     if (input.messageId && run.job.events.some(row => row.event === 'input' && row.data.id === input.messageId)) return run;

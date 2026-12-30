@@ -13,10 +13,12 @@ import Foundation
         testShortcuts()
         testUnread()
         testBackgroundActivity()
+        testReplyWork()
         testMarkdownBlocks()
         testTableBoundaries()
         testProseBlocks()
         testAssistantTurns()
+        testClaudeReports()
         testStreamingParts()
         testLiveCommandSequence()
         testWorkingTranscript()
@@ -32,7 +34,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("30 client checks passed")
+        print("32 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
@@ -50,6 +52,7 @@ import Foundation
             assert(!found[1].matches(ChatMessage(user:true,text:"build 成功")))
             assert(!found[1].matches(ChatMessage(user:false,text:"内容已变化")))
             try await checkFollowups(workspace.panel)
+            try await checkBackgroundInput(workspace.panel)
             try await checkQueueControls(workspace.panel)
             try await checkFollowupGap(workspace.panel)
             let entries = try await workspace.panel.questions(session: "outline")
@@ -156,6 +159,33 @@ import Foundation
         }
         print("Verified Claude insertion and Codex queuing without replacing the first reply")
     }
+    @MainActor static func checkBackgroundInput(_ panel:Panel) async throws {
+        let store = Workspace(panel:panel)
+        store.ready = true; store.connected = true
+        let chat = store.selected
+        chat.row = SessionRow(Record(["key":"watch-only","engine":"claude","machineId":"executor","running":true]))
+        store.rows = [chat.row]
+        chat.draft = "another question"
+        let ids = [chat.row.id]
+        var snapshot: [String:Any] = ["id":"executor","running":ids,"backgroundOnly":ids]
+        store.noteBackground([Record(snapshot)],running:Set(ids))
+        assert(!store.canSubmit(chat), "A background badge alone cannot identify a managed writer")
+        snapshot["backgroundWork"] = [["sessionId":chat.row.id,"ids":["watch"],"joinJobId":"sample-job"]]
+        store.noteBackground([Record(snapshot)],running:Set(ids))
+        assert(store.canSubmit(chat) && chat.stop == nil, "A managed monitor should allow another prompt without a stop target")
+        chat.nativeAttached = true
+        assert(!store.canSubmit(chat))
+        chat.nativeAttached = false
+        store.noteBackground([],running:[])
+        assert(!store.canSubmit(chat))
+        store.noteBackground([Record(snapshot)],running:Set(ids))
+        store.submit(chat)
+        for _ in 0..<100 where chat.sending { try await Task.sleep(for:.milliseconds(20)) }
+        assert(chat.error.isEmpty && chat.finished && chat.draft.isEmpty)
+        assert(chat.history.last?.text == "received" && chat.history.count == 2)
+        print("Verified a new query on the managed background job without stopping it")
+    }
+
     @MainActor static func checkWarmSessions(_ panel:Panel) async throws {
         let ws = Workspace(panel:panel)
         try await panel.json("test-warm")
@@ -419,6 +449,73 @@ import Foundation
         assert(ShortcutMap(defaults:defaults)[.rename] == ChatCommand.rename.defaults)
         defaults.set(try! JSONEncoder().encode(["newChat":[rename]]),forKey:ShortcutMap.storageKey)
         assert(!ShortcutMap(defaults:defaults).hasChanges)
+    }
+
+    @MainActor static func testReplyWork() {
+        let expires = 1_800_000_000_000
+        let now = Date(timeIntervalSince1970:Double(expires)/1000 + 1)
+        let monitor = ReplyWork.index(Record(["monitors":[
+            ["id":"m1","state":"started","expiresAt":expires,"description":"Check A"],
+            ["id":"m2","state":"deadline_passed","expiresAt":expires],
+            ["id":"m3","state":"completed","expiresAt":expires],
+            ["id":"foreign","sessionId":"elsewhere","state":"started"]]]),session:"sample")
+        assert(monitor.count == 3)
+        var tools: [[String:Any]] = (1...3).map { n in
+            ["id":"t\(n)","name":"Monitor","state":"done",
+             "task":["key":"t\(n)","kind":"monitor","id":"m\(n)","state":"started","detail":"progress \(n)"]]
+        }
+        for i in 1...9 {
+            tools.append(["id":"cmd\(i)","name":"Bash","input":["command":"export PRIVATE=hidden\nbuild"],
+              "task":["kind":"background","key":"cmd\(i)","id":"b\(i)","state":i>6 ? "completed":"started",
+                      "commandTitle":"build","name":"private argument","exitCode":0]])
+        }
+        let item = ChatMessage(Record(["role":"assistant","tools":tools]),index:1,monitors:monitor)
+        assert(item.work.count == 12)
+        let groups = ReplyWork.groups(item.work)
+        assert(groups.map(\.title) == ["监控 3","后台命令 6"])
+        assert(groups[0].summary(active:[],now:now) == "2 已过预计期限  1 已完成")
+        assert(groups[0].items[0].title == "Check A" && groups[0].items[0].detail == "progress 1")
+        assert(groups[0].items[0].status(active:["m1"],now:now) == .running)
+        assert(groups[0].items[2].status(active:["m3"],now:now) == .completed)
+        assert(groups[1].items.allSatisfy { $0.title == "build" && $0.status(active:[],now:now) == .unconfirmed })
+        let chat = ThreadState(SessionRow(Record(["key":"sample","engine":"claude"])))
+        chat.monitors = monitor
+        assert(chat.activeWork(["m1"]).first?.title == "Check A","An off-page monitor must stay visible")
+        chat.begin("turn-1")
+        func push(_ name:String, _ fields:[String:Any]) {
+            _ = chat.consume(Event(name:name,data:Record(fields),cursor:""))
+        }
+        push("tool",["id":"call","name":"Monitor","input":["description":"Watch progress"]])
+        push("status",["kind":"background_task","toolId":"call","id":"watch","state":"running"])
+        push("tool_result",["id":"call","taskReceipt":["taskId":"watch","timeoutMs":60000],
+                            "timestamp":"2026-01-01T00:00:00Z"])
+        guard let live = chat.history.last?.work.first else { fatalError("Lost monitor") }
+        assert(live.expiresAt == ChatMessage.date("2026-01-01T00:01:00Z"))
+        assert(live.status(active:[],now:now,streaming:true) == .running)
+        chat.begin("turn-2")
+        push("status",["kind":"background_task","toolId":"call","id":"watch","state":"completed","detail":"result"])
+        push("status",["kind":"background_task","id":"watch","state":"running"])
+        assert(chat.history[1].work.first?.state == .completed && chat.history[1].work.first?.detail == "result")
+        assert(chat.history.last?.work.isEmpty == true)
+        for state in ["running","failed"] {
+            push("status",["kind":"codex_task","messageId":"turn-2",
+                          "task":["kind":"background","key":"c","id":"shell:42","state":state,"exitCode":1]])
+        }
+        assert(chat.history.last?.work.count == 1 && chat.history.last?.work.first?.state == .failed)
+        assert(chat.history.last?.work.first?.exitCode == 1)
+        let separate = ChatMessage(Record(["role":"assistant","subtasks":[
+            ["kind":"agent","state":"completed","key":"agent","name":"Review"],
+            ["kind":"background","state":"running","key":"bg","id":"shell:2"]]]),index:0)
+        assert(ReplyWork.groups(separate.work).map(\.title) == ["后台命令 1","子 Agent 1"])
+        assert(separate.work.last?.status(active:[],now:now) == .unconfirmed)
+        assert(ReplyWork.groups(chat.history.last!.work).map(\.title) == ["后台命令 1"],
+               "A command without an inline tool must keep its final report")
+        push("subtask_started",["taskId":"agent-1","messageId":"turn-2","name":"Check"])
+        push("subtask_finished",["taskId":"agent-1","summary":"ok"])
+        assert(chat.history.last?.work.last?.state == .completed)
+        assert(chat.history.last?.work.last?.detail == "ok")
+        push("subtask_finished",["taskId":"agent-1","isError":true])
+        assert(chat.history.last?.work.last?.state == .completed)
     }
 
     @MainActor static func testBackgroundActivity() {
@@ -706,6 +803,27 @@ import Foundation
         let result = MarkdownBlock.parse("## 概览\n\n第一段\n\n第二段\n\n> 引用\n> 第二行\n\n---\n\n结尾")
         assert(result == [.heading(2,"概览"), .text("第一段"), .text("第二段"), .quote("引用\n第二行"), .rule, .text("结尾")])
         assert(MarkdownBlock.parse("#123 不是标题") == [.text("#123 不是标题")])
+    }
+
+    static func testClaudeReports() {
+        let before = "准备检查。", report = "## 验证清单 👋\n\n- 检查第一项\n- 检查第二项", update = "监控已恢复。"
+        let raw = [before,report,update].joined(separator:"\n\n")
+        let start = before.utf16.count + 2, last = start + report.utf16.count + 2
+        let labels: [[String:Any]] = [["start":0,"toolsBefore":0],["start":start,"toolsBefore":1,"phase":"final_answer"],
+                                    ["start":last,"toolsBefore":2,"phase":"final_answer"]]
+        let row = ChatMessage(Record(["role":"assistant","text":raw,"claudeMessages":labels,
+            "tools":[["name":"Read","id":"read"],["name":"Monitor","id":"watch"]]]),index:1)
+        let turn = row.presentation(engine:"claude",live:false)
+        assert(turn.answer == report + "\n\n" + update,"A monitor follow-up must not hide the native answer")
+        assert(turn.steps == [.note(before),.tools(0..<1),.note(report),.tools(1..<2)])
+        assert(row.text == raw && row.presentation(engine:"claude",live:true).answer.isEmpty)
+        let consecutive = ChatMessage(Record(["text":raw,"role":"assistant","claudeMessages":[
+            ["start":0,"toolsBefore":0],["start":start,"toolsBefore":0],["start":last,"toolsBefore":0]]]),index:3)
+        let words = consecutive.presentation(engine:"claude",live:false)
+        assert(words.answer == raw && words.steps.isEmpty)
+        let question = ChatMessage(Record(["text":report,"role":"assistant","tools":[["id":"ask","name":"AskUserQuestion"]],
+                                           "claudeMessages":[["start":0,"toolsBefore":0]]]),index:4)
+        assert(question.presentation(engine:"claude",live:false).answer == report)
     }
 
     static func testAssistantTurns() {

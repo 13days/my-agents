@@ -46,6 +46,25 @@ test('late notifications update only their launcher; unrelated or user-authored 
   assert.equal(replyTasks.fromTool({name:'Bash',state:'done'}),undefined);
 });
 
+test('native monitor event-only reports update the original monitor without declaring it finished', () => {
+  const index=replyTasks.create(), tool={name:'Monitor',id:'start',state:'done',input:{description:'Check build'}};
+  index.result(tool,1000,{taskId:'watch',timeoutMs:90000});
+  const message={content:'<task-notification><task-id>watch</task-id><summary>Progress</summary><event>3/7 passed</event></task-notification>'};
+  index.claude({type:'user',message,timestamp:1500});
+  index.claude({type:'user',turnOrigin:'task_notification',isSidechain:true,message,timestamp:1800});
+  assert.equal(tool.task.detail,undefined);
+  index.claude({type:'user',turnOrigin:'task_notification',message,timestamp:2000});
+  assert.equal(tool.task.detail,'3/7 passed');
+  assert.equal(tool.task.updatedAt,2000);
+  assert.equal(tool.task.state,'started');
+  index.claude({type:'attachment',attachment:{type:'queued_command',commandMode:'task-notification',prompt:message.content.replace('3/7','5/7')},timestamp:3000});
+  assert.equal(tool.task.detail,'5/7 passed');
+  index.update('watch','completed','done',4000);
+  index.claude({type:'user',turnOrigin:'task_notification',message,timestamp:5000});
+  assert.equal(tool.task.detail,'done');
+  assert.equal(tool.task.state,'completed');
+});
+
 test('live tasks and progress remain on the original reply across a follow-up and a replay', () => {
   const a = {answer:{}}, b = {answer:{}};
   const run = {turns:new Map([['a',a],['b',b]]),activeId:'a'};

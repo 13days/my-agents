@@ -184,6 +184,8 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 在同一个集群运行状态响应中，`sources[].backgroundOnly` 可列出该执行机确认仅剩后台工作的会话 ID，所有这些会话仍属于该来源的 `running`。执行器明细可带 `backgroundOnly: true`。只用与会话所在机器匹配且在线的来源。前台仍在处理、有新输入排队、状态未知或节点版本较旧时，按普通运行中展示。不要用该标记判断可以停止任务、重启服务或切换执行节点。
 
+同一来源的 `backgroundWork` 只提供运行会话 `sessionId`、当前后台任务 `ids` 和可选的 `joinJobId`。执行机确认托管 Claude 会话仍可接续后，使用原 `sessionId`、`machineId`、`jobId=joinJobId`、`joinRunning=true` 和新 `messageId` 提问。不得把已结束的消息当作停止目标。不要在投递结果不明时重发。任务详情沿用消息历史的读取权限。
+
 网页「设置 → 回复完成通知」仅保存在当前浏览器的当前站点，默认关闭。选择「仅后台」或「每次完成」后，在浏览器中允许系统通知，可点「发送测试通知」检查。仅后台模式会略过当前正查看的会话。点击正式通知打开 `/sessions/<id>?view=detail`。需保持面板页面打开，后台节流可能导致提醒延迟。系统通知需要支持通知的桌面浏览器和本机地址或 HTTPS，首次授权必须由用户操作。无法使用时回退到页面右上角卡片。CLI 不代替浏览器授权。
 
 网页中，Codex 正在回复时点击「排队」或按 Enter 会排在当前轮之后。托管 Codex 接收消息后可以在对应的「已排队」旁点击「打断并发送」。选中消息会在当前轮退出后优先开始，其他排队项的顺序不变。Ctrl+Enter 可以直接打断并发送草稿。触屏回车、Shift+Enter 换行。Claude Code 默认插入补充，原生 Codex 终端和仅支持排队的引擎保持原策略。
@@ -385,6 +387,8 @@ Codex 选择「跟随全局」并使用「故障切换」时，已启用且在 `
 Codex 回复及完成事件可带 `codexUsage`。其中 `model` 优先取本轮用量记录（`reported=true`），缺少时取配置模型。不同请求的模型不同时标为 `multiple`。`input` 包含 `cached`，`output` 包含 `reasoning`，总量只加输入和输出。`estimateUsd` 表示按请求长度和 `tier` 估算的美元 API 费用，缺少用量、可用单价或计费信息时可以省略。工作报告默认使用同一套内置价，用户为工作报告单独设置的参考价优先。
 
 面板主人请求 `sessions.messages` 时同时指定 `source=transcript`、`view=chat` 或 `view=chat-detail`、`replyProxies=1`，可得到 `messages[].proxyName`。只在 Claude 主回复能按会话和响应标识匹配实际代理时返回。普通历史、外部授权和提问索引省略该字段。历史缺失不代表使用直连。
+
+Claude 历史的 `claudeMessages` 可在原生结束位置标记 `phase=final_answer`。同一用户问题之后可能收到多份已结束的答复。按原来的工具边界与 UTF-16 偏移显示，不能仅保留最后一次后台回报。此标记不代表进程退出。
 
 Claude Code 回复及完成事件可带 `claudeUsage`。按主会话响应去重，同一轮的多次请求分别估价再合计。`model` 是实际返回的模型，混用时为 `multiple`。`input` 已含缓存命中 `cached` 和缓存写入 `cacheWrite`，总量为 `input + output`。计数缺失时可能只有模型，任一请求缺少可用单价时省略 `estimateUsd`。运行中的记录可能还在变化，估算金额不代表账单。
 
