@@ -351,3 +351,60 @@ test('Orca assistant Markdown keeps bright headers, compact rows and scrollable 
   });
   assert.ok(widths[0]<=widths[1]+1 && widths[2]>0 && widths[3]==='auto',widths.join(','));
 });
+
+test('wallpaper slider tints the navigation and nested tool surfaces without fading text', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const browser=await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1440,height:840}});
+  await page.setContent('<aside id="navrail"><button class="tab active"></button></aside><aside id="sidebar"><button id="superagent-open"></button><input id="search"><div class="item active"></div></aside><main id="render"><article class="chat-message assistant"><details class="chat-tool" open><summary>Read</summary><pre class="chat-tool-input">input</pre><pre class="chat-tool-output">output</pre></details></article></main>');
+  await page.addStyleTag({path:path.join(root,'panel.css')});
+  await page.addStyleTag({content:'* {transition:none !important}'});
+  for(const skin of ['orca','dark','paper','glass','light']){
+    const style=skin==='light'?null:await page.addStyleTag({path:path.join(root,'themes',skin+'.css')});
+    const colors=await page.evaluate(skin=>{
+      const root=document.documentElement;
+      root.dataset.skin=skin;root.dataset.theme=['paper','light','glass'].includes(skin)?'light':'dark';
+      root.toggleAttribute('data-palette',['orca','dark'].includes(skin));
+      const read=()=>Object.fromEntries([...document.querySelectorAll('#navrail,#sidebar,#search,#superagent-open,.chat-tool,pre,.item.active,.tab.active')].map(el=>{
+        const css=getComputedStyle(el);
+        return [el.id||el.className,[css.backgroundColor,css.opacity]];
+      }));
+      const original=read();
+      root.setAttribute('data-wallpaper','');
+      root.style.setProperty('--user-wallpaper-transparency','10%');
+      const low=read();
+      root.style.setProperty('--user-wallpaper-transparency','85%');
+      const high=read();
+      root.removeAttribute('data-wallpaper');
+      return {original,low,high,reset:read()};
+    },skin);
+    assert.deepEqual(colors.original,colors.reset);
+    for(const [name,[bg,opacity]] of Object.entries(colors.low)){
+      assert.notEqual(bg,colors.high[name][0],skin+' '+name);
+      assert.equal(opacity,'1');
+    }
+    await style?.evaluate(el=>el.remove());
+  }
+});
+
+test('split pane mirrors wallpaper tint and reset without copying the host image', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const browser=await require('playwright').chromium.launch({executablePath:process.env.CHAT_WINDOW_CHROME});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:780,height:600}});
+  await page.setContent('<iframe style="width:375px"></iframe>');
+  const frame=page.frames()[1];
+  await frame.setContent('<main id="render"><details open class="chat-tool"><summary>Read</summary><pre>content</pre></details></main>');
+  await frame.addStyleTag({path:path.join(root,'panel.css')});
+  await frame.addScriptTag({path:path.join(root,'panel-wallpaper.js')});
+  await frame.evaluate(()=>{document.documentElement.dataset.splitPane='true';createPanelWallpaper();});
+  const read=()=>frame.evaluate(()=>getComputedStyle(document.querySelector('pre')).backgroundColor);
+  const initial=await read();
+  await page.evaluate(()=>{const el=document.documentElement;el.dataset.wallpaper='';el.style.setProperty('--user-wallpaper','url("example")');});
+  const before=await read();
+  assert.notEqual(initial,before);
+  await page.evaluate(()=>document.documentElement.style.setProperty('--user-wallpaper-transparency','20%'));
+  assert.notEqual(await read(),before);
+  assert.equal(await frame.evaluate(()=>getComputedStyle(document.body).backgroundImage),'none');
+  await page.evaluate(()=>delete document.documentElement.dataset.wallpaper);
+  assert.equal(await read(),initial);
+});

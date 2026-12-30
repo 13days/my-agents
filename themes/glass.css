@@ -148,3 +148,15 @@
     -webkit-backdrop-filter:none; backdrop-filter:none;
   }
 }
+
+/* The shared wallpaper tint needs solid inputs below the glass highlights. */
+@media not (prefers-reduced-transparency:reduce) {
+  :root[data-skin="glass"]:is([data-wallpaper],[data-wallpaper-pane]) body {
+    --wallpaper-nav:var(--glass-solid); --wallpaper-library:var(--glass-solid);
+    --wallpaper-toolbar:var(--glass-solid); --wallpaper-reply:var(--glass-solid);
+    --wallpaper-composer:var(--glass-solid); --wallpaper-question:var(--glass-tint);
+  }
+  :root[data-skin="glass"]:is([data-wallpaper],[data-wallpaper-pane]) :is(#navrail,#sidebar,#toolbar,#render .chat-message) {
+    background-image:var(--glass-sheen);
+  }
+}
