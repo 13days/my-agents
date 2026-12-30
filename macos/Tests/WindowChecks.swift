@@ -477,7 +477,9 @@ import SwiftUI
 
     @MainActor static func checkRing(running: Bool) {
         let row = SessionRow(Record(["key":"test-row","name":"示例任务","running":running]))
-        let view = LibraryRow(store:Workspace(panel:Panel(endpoint:Endpoint(port:1))),row:row)
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        store.rows = [row]
+        let view = LibraryRow(store:store,row:row)
         let window = mount(view,width:272,height:54)
         defer { window.orderOut(nil) }
         func animation(_ layer: CALayer) -> CABasicAnimation? {
@@ -492,6 +494,35 @@ import SwiftUI
                          "A busy row must use a continuous compositor animation")
             precondition(spin!.preferredFrameRateRange.maximum >= 60)
         } else { precondition(spin == nil) }
+        guard running else { return }
+        let root = window.contentView!
+        func ringCenter(_ view:NSView) -> NSPoint? {
+            if view.layer?.sublayers?.compactMap({ $0 as? CAShapeLayer }).count == 2 {
+                return view.convert(NSPoint(x:view.bounds.midX,y:view.bounds.midY),to:root)
+            }
+            return view.subviews.lazy.compactMap { ringCenter($0) }.first
+        }
+        guard let center = ringCenter(root) else { preconditionFailure("Missing sidebar ring") }
+        func filledCenter() -> Bool {
+            let rect = NSRect(x:center.x-1,y:center.y-1,width:2,height:2)
+            let image = root.bitmapImageRepForCachingDisplay(in:rect)!
+            root.cacheDisplay(in:rect,to:image)
+            let color = image.colorAt(x:image.pixelsWide/2,y:image.pixelsHigh/2)!.usingColorSpace(.sRGB)!
+            return color.blueComponent - color.redComponent > 0.3 && color.alphaComponent > 0.9
+        }
+        // A foreground answer can arrive while a background task is still running.
+        store.noteReplies([Record(["replies":[["id":"reply","sessionId":row.id,
+            "engine":row.engine,"ageMs":0]]])],foreground:false)
+        settle(0.15)
+        precondition(store.unread.contains(row.id))
+        precondition(ringCenter(root) == center && !filledCenter(), "Unread dot must not compete with the running ring")
+        store.rows[0].running = false
+        settle(0.15)
+        precondition(ringCenter(root) == nil && filledCenter(), "Unread dot must replace the ring in the same slot")
+        store.markAllRead()
+        settle(0.15)
+        precondition(!filledCenter() && ringCenter(root) == nil)
+        print("Verified one sidebar indicator across running, unread and read states")
     }
 
     @MainActor static func checkLiveProgress() {

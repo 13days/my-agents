@@ -282,6 +282,7 @@ struct LibraryRow: View {
         // the active session here so the old and new rows update together.
         let row = store.rows.first(where: { $0.id == self.row.id }) ?? self.row
         let selected = row.id == store.activeChat.row.id
+        let unread = store.unread.contains(row.id)
         let engine = store.engine(row.engine)
         Button { store.select(row) } label: {
             HStack(alignment: .top, spacing: 8) {
@@ -294,9 +295,11 @@ struct LibraryRow: View {
                             .foregroundStyle(selected ? style.strong : style.ink).lineLimit(1)
                             .conversationTitle(row,store:store)
                         Spacer(minLength: 0)
-                        if row.running { RunningRing() }
-                        if store.unread.contains(row.id) {
+                        if row.running {
+                            RunningRing(label:unread ? "运行中，有未读回复" : "运行中")
+                        } else if unread {
                             Circle().fill(style.accent).frame(width:7,height:7)
+                                .frame(width:14,height:14)
                                 .help("有新回复").accessibilityLabel("有新回复")
                         }
                     }
@@ -333,11 +336,12 @@ struct RunningRing: View {
     @Environment(\.chatStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var tint: Color? = nil
+    var label = "运行中"
 
     var body: some View {
         RingLayer(color: NSColor(tint ?? style.accent), animate: !reduceMotion)
             .frame(width:14,height:14)
-            .accessibilityElement().accessibilityLabel("运行中").help("运行中")
+            .accessibilityElement().accessibilityLabel(label).help(label)
     }
 }
 

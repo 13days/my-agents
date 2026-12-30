@@ -2,6 +2,10 @@
 
 先看页面结构，再改组件。对话页有三层选择，主导航决定当前功能，会话列表决定当前对象，右侧工具栏只操作当前对话。相同信息尽量在离操作最近的位置出现一次。
 
+## 2026-12-30 · Mac 1.8.1 侧栏状态
+
+沿用网页列表的单个状态位。已有未读回复但后台工作尚未结束时，标题右侧只显示运行环，悬停提示和辅助功能标签同时说明有未读回复。空闲时在同一位置显示未读点，查看后清除。未读计数、提问定位和运行状态的判定沿用原逻辑。见[侧栏状态回归](fixes/ui/2026-12-30-macos-session-indicator.md)。
+
 ## 2026-12-30 · Mac 1.8 快捷键与标题改名
 
 [GoLand 的键位设置](https://www.jetbrains.com/help/go/configuring-keyboard-and-mouse-shortcuts.html)支持按操作和按键反查、提示冲突和恢复单项。[Orca 的快捷键设置](https://orca.dev/docs/model/tabs-panes-splits)在本机保存用户改动。另核对了 Orca 的 ShortcutsPane、ShortcutRecorderButton 和 WorktreeTitleInlineRename 实现。Mac 端沿用原生设置窗口，增加“快捷键”标签页，按会话、导航与分屏、查找、消息输入和应用分组。支持搜索、筛选、添加备用键、移除及恢复。冲突时预览被占用的操作，只有明确确认才转移。功能键遇到系统亮度控制时参考 [Apple 功能键说明](https://support.apple.com/zh-cn/102439)。
