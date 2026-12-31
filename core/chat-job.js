@@ -42,6 +42,7 @@ function createChatJob(meta, { journal = null, recovered = false, eventLimit = 5
     }
     else if (event === 'stopped' || event === 'end') { queued.clear(); open.clear(); }
     else if (event === 'done' || event === 'error') {
+      if (data.autonomous && !id) return; // A CLI wakeup has no pending user input to settle.
       // Some engines emit both error and done for one ID. Never consume the
       // next queued input when that terminal event is duplicated.
       const finished = id || open.keys().next().value;

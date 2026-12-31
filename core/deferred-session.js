@@ -46,6 +46,9 @@ function createDeferredSession({ sessionId, open, busy, emit, onClosed, routed =
     respondPermission: (...args) => { if (!inner) throw new Error('尚未开始执行'); return inner.respondPermission(...args); },
     get currentId() { return inner?.currentId || pending[0]?.id || ''; },
     get pendingCount() { return inner?.pendingCount || Math.max(0, pending.length - 1); },
+    get backgroundOnly() { return !closed && !pending.length && inner?.backgroundOnly === true; },
+    get backgroundTaskIds() { return closed ? [] : inner?.backgroundTaskIds || []; },
+    get schedules() { return closed ? [] : inner?.schedules || []; },
     get busy() { return !closed && (!!pending.length || opening && !inner || !!inner?.busy); },
   };
 }

@@ -127,6 +127,7 @@ final class Workspace {
     private struct BackgroundWork: Equatable {
         let ids: Set<String>
         let job: String
+        let schedules: [SessionSchedule]
     }
     private var backgroundWork: [String:[String:BackgroundWork]] = [:]
 
@@ -146,7 +147,9 @@ final class Workspace {
                 let id = entry.string("sessionId")
                 guard known.contains(id), let tasks = entry.fields["ids"] as? [String], !tasks.isEmpty else { continue }
                 let job = only.contains(id) ? entry.string("joinJobId") : ""
-                work[machine,default:[:]][id] = BackgroundWork(ids:Set(tasks),job:job)
+                let ids = Set(tasks)
+                let schedules = SessionSchedule.read(entry.list("schedules"),active:ids)
+                work[machine,default:[:]][id] = BackgroundWork(ids:ids,job:job,schedules:schedules)
             }
         }
         if work != backgroundWork { backgroundWork = work }
@@ -163,6 +166,11 @@ final class Workspace {
     func activeTaskIDs(_ row:SessionRow) -> Set<String> {
         guard row.running, connected else { return [] }
         return backgroundWork[row.machine]?[row.id]?.ids ?? []
+    }
+
+    func activeSchedules(_ row:SessionRow) -> [SessionSchedule] {
+        guard row.running, connected, row.engine == "claude" else { return [] }
+        return backgroundWork[row.machine]?[row.id]?.schedules ?? []
     }
 
     func canAskDuringBackground(_ chat:ThreadState) -> Bool { backgroundJob(chat) != nil }

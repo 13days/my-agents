@@ -436,6 +436,9 @@ final class ThreadState {
             if let last = cursor.split(separator: ":").last, let previous = Int(last), sequence <= previous { return false }
             cursor = event.cursor
         }
+        // The native page will contain the scheduled report. Its packets
+        // never belong to a question queued during that background work.
+        if data.flag("autonomous") && data.string("messageId").isEmpty { return false }
         if receiveWork(event) { return false }
         if event.name == "end" || event.name == "idle" { return true }
         if event.name == "input" {

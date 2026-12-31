@@ -1,5 +1,6 @@
 const os = require('os');
 const { createRelayClient } = require('./relay');
+const { backgroundSnapshot } = require('./execution-runtime');
 const VERSION = require('../package.json').version;
 
 // Node side of the hub ↔ node protocol: serves this machine's engine adapters
@@ -122,7 +123,7 @@ function serveNode({ peer, host, engines, id = os.hostname(), label = id, before
       session = await engine.open({
         host, sessionId, resume, nativeOnly, useAccountModel: useAccountModel === true, cwd: directory, effort, model: model && engine.validModel(model) ? model : '', routeEnv: routeEnv || null,
         emit: (event, data) => notify('session.event', { event, data }),
-        onIdle: () => notify('session.idle'),
+        onIdle: () => notify('session.idle', { background:backgroundSnapshot(session) }),
         onClosed: () => { if (!runtime) sessions.delete(sid); notify('session.closed', stopping.has(session) ? { stopped:true } : {}); },
       });
     } catch (error) { notify('session.failed', { error: error.message }); notify('session.closed'); throw error; }

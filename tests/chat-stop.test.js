@@ -152,6 +152,7 @@ test('an aborted page cache cannot keep a pinned merged conversation green', () 
 test('cluster activity deduplicates controller and executor, with separate proxy signals and offline nodes', async () => {
   const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const ctx = vm.createContext({
+    publicSchedules: require('../engines/claude/schedules').publicSchedules,
     machineId: () => 'hub', runningSessionIds: () => ['a'], executionRuntime:{activity:()=>[]},
     manager:{current:()=>null,recentReplies:()=>[{sessionId:'a',engine:'codex',id:'notice-local',ageMs:120}],preparing:()=>[{requestedId:'resume',conversationId:'unrelated'},{requestedId:'',conversationId:'draft'}]},
     accountRouter:{sessions:()=>({items:[{id:'c',running:true}]})},
@@ -166,6 +167,11 @@ test('cluster activity deduplicates controller and executor, with separate proxy
   });
   vm.runInContext(server.slice(server.indexOf('function localActivity()'), server.indexOf('let sessionTitleRevision')), ctx);
   const result = await ctx.clusterActivity();
+  const sanitized = ctx.activityHandles({running:['b'],backgroundWork:[{sessionId:'b',ids:['cron-c1','cron-c2'],
+    schedules:[{id:'cron-c1',schedule:'*/5 * * * *',recurring:true,prompt:'private',nextFireAt:1234567.5},
+      {id:'cron-c2',schedule:'private',recurring:false},{id:'cron-foreign',recurring:true}]}]});
+  assert.deepEqual(JSON.parse(JSON.stringify(sanitized.backgroundWork[0].schedules)),[
+    {id:'cron-c1',schedule:'*/5 * * * *',recurring:true,nextFireAt:1234567},{id:'cron-c2',recurring:false}]);
   assert.deepEqual(JSON.parse(JSON.stringify(result)), {running:['a','b'],sources:[
     {id:'hub',running:['a'],requests:['c','d'],preparing:['resume'],replies:[{sessionId:'a',engine:'codex',id:'notice-local',ageMs:120}],executors:[]},
     {id:'remote',running:['a','b'],requests:[],backgroundOnly:['b'],preparing:['remote-resume'],replies:[{sessionId:'b',engine:'claude',id:'notice-remote',ageMs:28}]},

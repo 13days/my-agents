@@ -40,6 +40,13 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
     console.log(JSON.stringify({type:'system',subtype:'task_started',task_id:'fixture-monitor'}));
     console.log(JSON.stringify({type:'result',subtype:'success',result:'ready'}));
   }
+  if (msg.type === 'user' && msg.uuid === 'schedule-demo') {
+    const toolId='run-at-interval';
+    console.log(JSON.stringify({type:'assistant',message:{content:[{type:'tool_use',name:'CronCreate',id:toolId,input:{cron:'*/5 * * * *',prompt:'private schedule'}}]}}));
+    console.log(JSON.stringify({type:'user',message:{content:[{type:'tool_result',tool_use_id:toolId,content:'ok'}]},
+      tool_use_result:{id:'job1',recurring:true,nextFireAt:2000000000000,durable:false}}));
+    console.log(JSON.stringify({type:'result',subtype:'success',result:'scheduled'}));
+  }
   if (msg.type === 'user') require('node:fs').appendFileSync(process.env.MY_AGENTS_HOME + '/fixture-inputs', process.pid + ':' + msg.uuid + '\\n');
 });
 `, {mode:0o755});
@@ -473,5 +480,25 @@ if (prompt!=='active') output({type:'turn.completed'});
  assert.deepEqual(Object.keys(await (await post(1,'chat/status')).json()),['running']);
  await post(2,'chat/'+bgId+'/stop',{jobId:bg.meta.jobId});
  await bg.reader.cancel();
+ const cron=await open(await post(2,'chat',{engine:'claude',cwd:project,machineId:ids[1],prompt:'start',messageId:'schedule-demo'}));
+ const cronId=cron.meta.sessionId;
+ await cron.reader.cancel();
+ let schedule;
+ for(let i=0;i<40;i++){
+   const status=await (await post(2,'chat/status?cluster=1')).json();
+   const machine=status.sources.find(s=>s.id===ids[1]);
+   assert.doesNotMatch(JSON.stringify(machine),/private schedule/);
+   if(machine?.backgroundOnly?.includes(cronId)){
+     schedule=machine.backgroundWork?.find(s=>s.sessionId===cronId);
+     break;
+   }
+   await sleep(50);
+ }
+ assert.deepEqual(schedule,{sessionId:cronId,ids:['cron-job1'],joinJobId:cron.meta.jobId,
+   schedules:[{id:'cron-job1',schedule:'*/5 * * * *',recurring:true,nextFireAt:2000000000000}]});
+ const again=await open(await post(2,'chat',{...follow,sessionId:cronId,jobId:schedule.joinJobId,messageId:'ask-during-cron'}));
+ assert.equal(again.meta.jobId,cron.meta.jobId);
+ await again.reader.cancel();
+ await post(2,'chat/'+cronId+'/stop',{jobId:cron.meta.jobId});
 
 });

@@ -13,6 +13,7 @@ import Foundation
         testShortcuts()
         testUnread()
         testBackgroundActivity()
+        testSessionSchedules()
         testReplyWork()
         testMarkdownBlocks()
         testTableBoundaries()
@@ -35,7 +36,7 @@ import Foundation
         testReplyDraft()
         testForkPoint()
         testScrollIntent()
-        print("33 client checks passed")
+        print("34 client checks passed")
         if let argument = CommandLine.arguments.dropFirst().first, let port = Int(argument) {
             let workspace = Workspace(panel: Panel(endpoint: Endpoint(port: port)))
             await checkObservedProgress(workspace.panel)
@@ -517,6 +518,40 @@ import Foundation
         assert(chat.history.last?.work.last?.detail == "ok")
         push("subtask_finished",["taskId":"agent-1","isError":true])
         assert(chat.history.last?.work.last?.state == .completed)
+    }
+
+    @MainActor static func testSessionSchedules() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let row = SessionRow(Record(["key":"schedule-session","machineId":"node","engine":"claude","running":true]))
+        let chat = ThreadState(row)
+        store.connected = true
+        let next = 2_000_000_000_000
+        let jobs:[[String:Any]] = [
+            ["id":"cron-first","schedule":"*/5 * * * *","recurring":true,"nextFireAt":next,"prompt":"hidden"],
+            ["id":"cron-first","recurring":true],
+            ["id":"cron-later","schedule":"30 12 * * *","recurring":false,"nextFireAt":next+60000,"firing":true],
+            ["id":"cron-old","recurring":true], ["id":"shell","recurring":true]
+        ]
+        let source = Record(["id":"node","running":[row.id],"backgroundOnly":[row.id],
+            "backgroundWork":[["sessionId":row.id,"ids":["cron-later","cron-first","shell"],"joinJobId":"same-job","schedules":jobs]]])
+        store.noteBackground([source],running:[row.id])
+        let timers = store.activeSchedules(row)
+        assert(timers.map(\.id) == ["cron-later","cron-first"],"show a running check ahead of future work")
+        assert(timers.last?.frequency == "每 5 分钟" && timers.first?.frequency == "单次")
+        assert(timers.last?.next == Date(timeIntervalSince1970:2_000_000_000))
+        assert(store.canAskDuringBackground(chat))
+        var other = row
+        other.machine = "local"
+        assert(store.activeSchedules(other).isEmpty)
+        store.connected = false
+        assert(store.activeSchedules(row).isEmpty && !store.canAskDuringBackground(chat))
+        store.connected = true
+        store.noteBackground([],running:[])
+        assert(store.activeSchedules(row).isEmpty)
+        chat.begin("new-input")
+        assert(!chat.consume(Event(name:"text",data:Record(["autonomous":true,"text":"scheduled"]),cursor:"")))
+        assert(!chat.consume(Event(name:"done",data:Record(["autonomous":true,"scheduled":true,"finalText":"automatic"]),cursor:"")))
+        assert(chat.history.last?.text.isEmpty == true && !chat.finished)
     }
 
     @MainActor static func testBackgroundActivity() {

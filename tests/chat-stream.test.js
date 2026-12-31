@@ -300,6 +300,224 @@ test('a written supplement acknowledged after a result starts the next turn with
   assert.deepEqual(h.events().filter(e => e.type === 'text').map(e => e.data.messageId), ['first','second']);
 });
 
+function cronTool(h, name, receipt, { input = {}, error = false, id = name } = {}) {
+  h.send({type:'assistant',message:{content:[{type:'tool_use',id,name,input}]}});
+  h.send({type:'user',message:{content:[{type:'tool_result',tool_use_id:id,content:'fixture',is_error:error}]},tool_use_result:receipt});
+}
+function stopSnapshot(h, list, extra = {}) {
+  const init=h.child.writes.find(e=>e.request?.subtype==='initialize');
+  const key=init.request.hooks.Stop?.[0]?.hookCallbackIds?.[0];
+  assert.ok(key, 'The SDK stop hook should observe session_crons without modifying the result');
+  const request_id='callback-'+h.child.writes.length;
+  h.send({type:'control_request',request_id,request:{subtype:'hook_callback',callback_id:key,input:{
+    hook_event_name:'Stop',session_id:'test-session',session_crons:list,...extra }}});
+  assert.deepEqual(h.child.writes.at(-1),{type:'control_response',response:{subtype:'success',request_id,response:{}}});
+}
+
+test('a confirmed session cron keeps a settled CLI usable until the last delete, independently of other background tasks',async t=>{
+  const h=streamHarness();
+  t.after(()=>h.child.emit('close',0));
+  h.session.submit('foreground',{prompt:'start'});
+  const input={cron:'*/5 * * * *',prompt:'not in activity',recurring:true};
+  const next=Date.now()+300000;
+  cronTool(h,'CronCreate',{id:'first',recurring:true,durable:false,nextFireAt:next+0.75,maxAgeMs:2592000000},{input});
+  h.send({type:'result',subtype:'success',result:'started'});
+  await Promise.resolve();
+  assert.equal(h.events().filter(e=>e.type==='done').length,1);
+  assert.equal(h.session.currentId,'');
+  assert.equal(h.session.busy,true);
+  assert.equal(h.session.backgroundOnly,true);
+  assert.deepEqual(h.session.backgroundTaskIds,['cron-first']);
+  assert.deepEqual(h.session.schedules,[{id:'cron-first',schedule:input.cron,recurring:true,nextFireAt:next}]);
+  h.session.submit('next-input',{prompt:'still here'});
+  assert.equal(h.session.currentId,'next-input');
+  assert.equal(h.session.backgroundOnly,false);
+  cronTool(h,'CronDelete',{id:'first'},{error:true});
+  cronTool(h,'CronList',{jobs:[{id:'first',...input},{id:'second',cron:'0 7 * * *',recurring:false}]});
+  assert.deepEqual(h.session.backgroundTaskIds,['cron-first','cron-second']);
+  cronTool(h,'CronDelete',{id:'first'},{id:'remove-1'});
+  h.send({type:'system',subtype:'task_started',task_id:'monitor'});
+  h.send({type:'result',subtype:'success'});
+  assert.deepEqual(h.session.backgroundTaskIds,['monitor','cron-second']);
+  h.session.submit('last-turn',{prompt:'cancel'});
+  cronTool(h,'CronDelete',{id:'second'},{id:'remove-2'});
+  h.send({type:'result',subtype:'success'});
+  assert.deepEqual(h.session.backgroundTaskIds,['monitor']);
+  h.send({type:'system',subtype:'task_notification',task_id:'monitor',status:'completed'});
+  assert.equal(h.session.busy,false);
+});
+
+test('Stop snapshots restore and retire schedules, skip malformed or foreign hook data and never echo private prompts',async t=>{
+  const h=streamHarness(null,{resume:true});
+  t.after(()=>h.child.emit('close',0));
+  h.session.submit('resume',{prompt:'continue'});
+  const next=Date.now()+60000;
+  const cron={id:'one',schedule:'5 * * * *',recurring:false,next_fire_at:next,prompt:'sensitive-task'};
+  stopSnapshot(h,[cron]);
+  stopSnapshot(h,[],{session_id:'different'});
+  stopSnapshot(h,[],{agent_id:'nested'});
+  stopSnapshot(h,undefined);
+  stopSnapshot(h,[null]);
+  h.send({type:'result',subtype:'success',result:'restored',num_turns:1});
+  await Promise.resolve();
+  assert.equal(h.session.backgroundOnly,true);
+  assert.deepEqual(h.session.schedules,[{id:'cron-one',schedule:cron.schedule,recurring:false,nextFireAt:next}]);
+  assert.doesNotMatch(JSON.stringify([h.session.schedules,h.child.writes,h.events()]),/sensitive-task/);
+  h.send({type:'system',subtype:'init',session_id:'test-session'});
+  stopSnapshot(h,[]);
+  assert.equal(h.session.busy,true,'retain the CLI through the wakeup result');
+  h.send({type:'result',subtype:'success',result:'wakeup complete'});
+  await Promise.resolve();
+  assert.equal(h.session.busy,false);
+  assert.equal(h.session.backgroundOnly,false);
+  assert.equal(h.events().filter(e=>e.type==='done').at(-1).data.autonomous,true);
+});
+
+test('failed calls, replayed or nested receipts and a textual promise are never a timer',t=>{
+  const h=streamHarness();
+  t.after(()=>h.child.emit('close',0));
+  h.session.submit('initial-question',{prompt:'check'});
+  cronTool(h,'CronCreate',{id:'ghost',recurring:true},{error:true});
+  cronTool(h,'OtherTool',{id:'ghost',recurring:true});
+  h.send({type:'assistant',message:{content:[{type:'tool_use',name:'CronCreate',id:'partial',input:{}}]}});
+  for(const flags of [{isReplay:true},{parent_tool_use_id:'parent'},{isSidechain:true}]) {
+    h.send({type:'user',...flags,message:{content:[{type:'tool_result',tool_use_id:'partial',content:'ok'}]},tool_use_result:{id:'ghost',recurring:true}});
+  }
+  h.send({type:'result',subtype:'success',result:'Scheduled recurring job ghost'});
+  assert.equal(h.session.busy,false);
+  assert.deepEqual(h.session.backgroundTaskIds,[]);
+});
+
+test('legacy one-shot wakeup is consumed without waiting for JSONL, and typed text cannot consume it',async t=>{
+  const h=streamHarness();
+  t.after(()=>h.child.emit('close',0));
+  const prompt='one-time example';
+  const submit=()=>{
+    const key=h.child.writes[0].request.hooks.UserPromptSubmit?.[0].hookCallbackIds[0];
+    assert.ok(key);
+    h.send({type:'control_request',request_id:'submit-hook',request:{subtype:'hook_callback',callback_id:key,
+      input:{hook_event_name:'UserPromptSubmit',prompt,session_id:'test-session'}}});
+    assert.deepEqual(h.child.writes.at(-1).response.response,{});
+  };
+  h.session.submit('first-question',{prompt:'create'});
+  cronTool(h,'CronCreate',{id:'once',recurring:false,durable:false},{input:{cron:'0 7 * * *',prompt}});
+  h.send({type:'result',subtype:'success',result:'created'});
+  await Promise.resolve();
+  h.session.submit('regular-input',{prompt});
+  submit();
+  h.send({type:'result',subtype:'success',result:'regular answer'});
+  await Promise.resolve();
+  assert.equal(h.session.backgroundOnly,true);
+  submit();
+  assert.equal(h.session.busy,true);
+  assert.equal(h.session.backgroundOnly,true,'a one-shot is still a background run until its answer arrives');
+  assert.equal(h.session.schedules[0].firing,true);
+  h.send({type:'result',subtype:'success',result:'alarm'});
+  await Promise.resolve();
+  assert.equal(h.session.busy,false);
+  assert.equal(h.events().filter(e=>e.type==='done').at(-1).data.scheduled,true);
+});
+
+test('matching prompts cannot retire an arbitrary one-shot when the CLI supplies no fired task ID',()=>{
+  const s=require('../engines/claude/schedules').createSessionSchedules(()=>{});
+  const entries=['early','late'].map(id=>({id,recurring:false,prompt:'same text'}));
+  s.replace(entries);
+  assert.equal(s.fired('same text'),true);
+  assert.ok(s.rows.every(r=>!r.firing),'do not guess which one fired');
+  s.finish();
+  assert.deepEqual(s.ids,['cron-early','cron-late']);
+  s.replace(entries.slice(1));
+  assert.deepEqual(s.ids,['cron-late']);
+  s.close();
+});
+
+test('a confirmed native lifetime releases the idle guard and stop cancels pending expiry callbacks',async t=>{
+  const h=streamHarness();
+  t.after(()=>h.child.emit('close',0));
+  h.session.submit('short-session',{prompt:'start'});
+  cronTool(h,'CronCreate',{id:'temporary',recurring:true,maxAgeMs:20});
+  h.send({type:'result',subtype:'success'});
+  await Promise.resolve();
+  assert.ok(h.session.busy);
+  const idle = h.idle;
+  await new Promise(resolve=>setTimeout(resolve,45));
+  assert.equal(h.session.busy,false);
+  assert.equal(h.idle,idle+1);
+  h.session.submit('next-question',{prompt:'another'});
+  cronTool(h,'CronCreate',{id:'long',recurring:true,maxAgeMs:2592000000});
+  h.send({type:'result',subtype:'success'});
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(h.session.busy,'a 30 day timer must not overflow to 1 ms');
+  h.session.stop();
+  assert.deepEqual(h.session.backgroundTaskIds,[]);
+  assert.deepEqual(h.session.schedules,[]);
+});
+
+test('a new query during a scheduled check cannot take the autonomous result',async t=>{
+  const h=streamHarness();
+  t.after(()=>h.child.emit('close',0));
+  h.session.submit('first-request',{prompt:'start'});
+  cronTool(h,'CronCreate',{id:'cycle',recurring:true,durable:false});
+  h.send({type:'result',subtype:'success',result:'ready'});
+  await Promise.resolve();
+  h.send({type:'system',subtype:'init',session_id:'test-session'});
+  h.session.submit('next-request',{prompt:'another'},false,undefined,true);
+  assert.equal(h.session.pendingCount,1);
+  assert.equal(h.child.writes.filter(v=>v.type==='user').length,1);
+  h.send({type:'assistant',message:{content:[{type:'text',text:'scheduled result'}]}});
+  h.send({type:'result',subtype:'success',result:'scheduled result'});
+  await Promise.resolve();
+  const auto=h.events().filter(e=>e.type==='done').at(-1).data;
+  assert.equal(auto.autonomous,true);
+  assert.equal(auto.messageId,undefined);
+  assert.equal(h.session.currentId,'next-request');
+  assert.deepEqual(h.child.writes.filter(v=>v.type==='user').map(v=>v.uuid),['first-request','next-request']);
+  cronTool(h,'CronList',{jobs:[]});
+  h.send({type:'result',subtype:'success',result:'my answer'});
+  assert.equal(h.events().filter(e=>e.type==='done').at(-1).data.messageId,'next-request');
+  assert.equal(h.session.busy,false);
+});
+
+test('manager idle cleanup leaves a confirmed cron alive and closes the original CLI after the last wakeup',async t=>{
+  const { createRegistry }=require('../core/registry');
+  const { createSessionManager }=require('../core/session-manager');
+  const registry=createRegistry({defaultEngine:'claude'});
+  registry.addNode({id:'local',host:require('../hosts/local').createLocalHost()});
+  let h,opens=0;
+  registry.register({
+    id:'claude',meta:{label:'Claude'},capabilities:{sessionId:'assigned',liveInput:true},
+    owns:()=>false, validModel:()=>true,
+    open(options) {
+      opens++;
+      const {sessionId,emit,onClosed,onIdle}=options;
+      h=streamHarness(null,{sessionId,emit,onClosed,onIdle});
+      return h.session;
+    },
+  });
+  const manager=createSessionManager({registry,idleMs:25,history:{ownerOf:()=>null,messages:()=>null,touch(){}}});
+  t.after(()=>{h?.child.emit('close',0);manager.shutdown()});
+  const {sessionId,run}=await manager.start({messageId:'original-input',prompt:'first',cwd:require('node:os').tmpdir()});
+  cronTool(h,'CronCreate',{id:'tick',recurring:true,nextFireAt:Date.now()+300000},{input:{cron:'*/5 * * * *'}});
+  h.send({type:'result',subtype:'success',result:'ready'});
+  await new Promise(resolve=>setTimeout(resolve,60));
+  assert.equal(h.child.stdin.writableEnded,false);
+  assert.ok(manager.running({sessionIds:true}).includes(sessionId));
+  assert.deepEqual(run.job.openTurns(),[]);
+  const resumed=await manager.joinRunning({sessionId,jobId:run.job.meta.jobId,messageId:'followup-input',prompt:'next'});
+  assert.equal(resumed,run);
+  assert.equal(opens,1);
+  h.send({type:'result',subtype:'success',result:'next answer'});
+  await Promise.resolve();
+  h.partial({type:'message_start'});
+  cronTool(h,'CronDelete',{id:'tick'});
+  h.send({type:'result',subtype:'success',result:'final report'});
+  await new Promise(resolve=>setTimeout(resolve,60));
+  assert.equal(h.child.stdin.writableEnded,true);
+  assert.equal(h.child.kills.length,0);
+  assert.equal(manager.busy(sessionId),false);
+  assert.deepEqual(run.job.events.filter(e=>e.event==='done').map(e=>e.data.messageId),['original-input','followup-input',undefined]);
+});
+
 test('only a settled foreground with outstanding Claude tasks is background-only', async () => {
   const h = streamHarness();
   h.session.submit('first-message', { prompt:'work' });

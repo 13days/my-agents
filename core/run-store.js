@@ -64,6 +64,7 @@ function journalIndex(file) {
       data = data?.data;
     }
     const id = data?.messageId || data?.id || currentId;
+    if (data?.autonomous && !data.messageId && !data.id && (event === 'done' || event === 'error')) return;
     if (event === 'input' || event === 'turn') { if (id) open.add(id); }
     else if (event === 'done' || event === 'error') open.delete(id || open.values().next().value);
     else if (event === 'stopped' || event === 'end' || event === 'session.failed') open.clear();

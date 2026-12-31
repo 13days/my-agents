@@ -184,7 +184,11 @@ my-agents remote sessions media SESSION_ID --path "./成果/制作包.zip" > out
 
 在同一个集群运行状态响应中，`sources[].backgroundOnly` 可列出该执行机确认仅剩后台工作的会话 ID，所有这些会话仍属于该来源的 `running`。执行器明细可带 `backgroundOnly: true`。只用与会话所在机器匹配且在线的来源。前台仍在处理、有新输入排队、状态未知或节点版本较旧时，按普通运行中展示。不要用该标记判断可以停止任务、重启服务或切换执行节点。
 
-同一来源的 `backgroundWork` 只提供运行会话 `sessionId`、当前后台任务 `ids` 和可选的 `joinJobId`。执行机确认托管 Claude 会话仍可接续后，使用原 `sessionId`、`machineId`、`jobId=joinJobId`、`joinRunning=true` 和新 `messageId` 提问。不得把已结束的消息当作停止目标。不要在投递结果不明时重发。任务详情沿用消息历史的读取权限。
+同一来源的 `backgroundWork` 提供运行会话 `sessionId`、当前后台任务 `ids` 和可选的 `joinJobId`。执行机确认托管 Claude 会话仍可接续后，使用原 `sessionId`、`machineId`、`jobId=joinJobId`、`joinRunning=true` 和新 `messageId` 提问。不得把已结束的消息当作停止目标。不要在投递结果不明时重发。任务详情沿用消息历史的读取权限。
+
+托管 Claude Code 的 `backgroundWork[].schedules` 可列出会话内的原生定时任务。每项包含与 `ids` 对应的 `id` 和 `recurring`，可选有五段表达式 `schedule`、预计下一次执行时间 `nextFireAt`（Unix 毫秒）或正在执行的 `firing:true`。省略时不推断。用原会话继续提问或请 Claude 取消任务。面板自己的 `remote schedules` 不管理这些原生任务。
+
+定时复查成功返回正文时，`sources[].replies` 也会有一条无正文的通知。读取原会话可看到完整答复。事件游标仍按原任务推进，自动回报的 `autonomous:true` 没有用户消息 ID，确认来自定时任务的结束事件带 `scheduled:true`。这类事件不能充当新输入的完成回执。
 
 网页「设置 → 回复完成通知」仅保存在当前浏览器的当前站点，默认关闭。选择「仅后台」或「每次完成」后，在浏览器中允许系统通知，可点「发送测试通知」检查。仅后台模式会略过当前正查看的会话。点击正式通知打开 `/sessions/<id>?view=detail`。需保持面板页面打开，后台节流可能导致提醒延迟。系统通知需要支持通知的桌面浏览器和本机地址或 HTTPS，首次授权必须由用户操作。无法使用时回退到页面右上角卡片。CLI 不代替浏览器授权。
 

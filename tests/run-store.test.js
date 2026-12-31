@@ -3,6 +3,20 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const { createRunStore } = require('../core/run-store');
 const { createChatJob } = require('../core/chat-job');
 function fixture(t) { const dir=fs.mkdtempSync(path.join(os.tmpdir(),'run-journal-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));return dir; }
+test('a scheduled result cannot acknowledge an accepted foreground input in memory or after a restart', t => {
+ const dir=fixture(t), store=createRunStore({dir});
+ const row=store.begin({conversationId:'cron-case'},{messageId:'real-input',prompt:'next'});
+ store.update(row.id,{sessionId:'native-thread'});
+ const job=createChatJob({sessionId:'native-thread'},{journal:store.journal(row.id)});
+ job.publish('input',{id:'real-input',prompt:'next'});
+ job.publish('error',{autonomous:true,error:'wake failed'});
+ job.publish('done',{autonomous:true,scheduled:true,finalText:'earlier report'});
+ assert.deepEqual(job.openTurns(),['real-input']);
+ assert.equal(store.byId(row.id).state,'running');
+ const fresh=createRunStore({dir});fresh.recover();
+ assert.equal(fresh.byId(row.id).state,'unknown');
+});
+
 test('task journal restores complete output and replays only events after the acknowledged sequence', t => {
  const dir=fixture(t),store=createRunStore({dir}),row=store.begin({conversationId:'conversation-one'},{messageId:'message-one',prompt:'hello'});
  store.update(row.id,{sessionId:'native-thread'});const job=createChatJob({sessionId:'native-thread'},{journal:store.journal(row.id)});

@@ -1,4 +1,14 @@
 const { createRelayClient } = require('./relay');
+const { publicSchedules } = require('../engines/claude/schedules');
+
+// Only attach this to idle and reconnect frames, never to every streamed token.
+function backgroundSnapshot(session) {
+  if (!session?.backgroundOnly || !session.busy || session.currentId || session.pendingCount) return;
+  const active = session.backgroundTaskIds;
+  if (!Array.isArray(active)) return;
+  const ids = active.filter(id => typeof id === 'string' && /^[\w-]{1,128}$/.test(id)).slice(-128);
+  if (ids.length) return { ids, schedules:publicSchedules(session.schedules,ids) };
+}
 // A node owns its sessions independently of an individual control connection.
 // Rebinding a controller replays events; it never launches the CLI a second time.
 function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 * 1024, maxSessions = 200, dir = null, handoffTimeoutMs = 6000 } = {}) {
@@ -215,7 +225,7 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
         record.attached = true;
       } finally { record.replaying--; }
       const session = entry.sessions.get(sid);
-      return { sid, sessionId: record.sessionId, closed: record.closed, proxyMode: session?.proxyMode, routed: !!session?.routed, nativeAttached: !!session?.nativeAttached, state: { currentId: session?.currentId || '', pendingCount: session?.pendingCount || 0, busy: !!session?.busy } };
+      return { sid, sessionId: record.sessionId, closed: record.closed, proxyMode: session?.proxyMode, routed: !!session?.routed, nativeAttached: !!session?.nativeAttached, background:backgroundSnapshot(session), state: { currentId: session?.currentId || '', pendingCount: session?.pendingCount || 0, busy: !!session?.busy } };
     },
     record: (id, sid) => owner(id).records.get(sid),
     activeWorktreePaths() {
@@ -254,4 +264,4 @@ function createExecutionRuntime({ eventLimit = 10000, maxEventBytes = 8 * 1024 *
     shutdown() { clearInterval(sweepTimer); for (const entry of owners.values()) for (const session of entry.sessions.values()) { try { session.stop(); } catch {} } },
   };
 }
-module.exports = { createExecutionRuntime };
+module.exports = { createExecutionRuntime, backgroundSnapshot };

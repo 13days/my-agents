@@ -52,6 +52,7 @@ const { monitorState, monitorAtTime, consumeMonitorRow } = require('./core/claud
 const { atomicWriteFile, atomicWriteJson } = require('./core/safe-fs');
 const { noResponseMarker, claudeTextBoundary } = require('./engines/claude/result');
 const { createClaudeTurnUsage } = require('./engines/claude/turn-usage');
+const { publicSchedules } = require('./engines/claude/schedules');
 const { priceRevision } = require('./core/model-pricing');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
@@ -2101,13 +2102,13 @@ function localActivity() {
     // stopped using the already completed foreground message.
     const joinJobId = only && run.engine === 'claude' && !run.session.nativeAttached &&
       !run.job.meta.nativeAttached && run.job.meta.jobId;
-    backgroundWork.push({ sessionId, ids, ...(joinJobId && {joinJobId}) });
+    backgroundWork.push({ sessionId, ids, schedules:run.session.schedules, ...(joinJobId && {joinJobId}) });
   }
   return { running, ...(backgroundOnly.length && { backgroundOnly }), ...activityHandles({running,backgroundOnly,backgroundWork}),
     ...(preparing.length && { preparing }), requests,
     ...(replies.length && { replies }), executors };
 }
-// Only send bounded identifiers here. Task text belongs to the transcript.
+// Share only bounded handles and timing. Never forward native hook payloads.
 function activityHandles(data) {
   if (!Array.isArray(data.backgroundWork)) return {};
   const backgroundWork = [];
@@ -2117,7 +2118,8 @@ function activityHandles(data) {
     if (!ids.length) continue;
     const join = Array.isArray(data.backgroundOnly) && data.backgroundOnly.includes(row.sessionId) &&
       typeof row.joinJobId === 'string' && /^[\w-]{8,100}$/.test(row.joinJobId);
-    backgroundWork.push({ sessionId:row.sessionId, ids, ...(join && {joinJobId:row.joinJobId}) });
+    const schedules = Array.isArray(row.schedules) ? publicSchedules(row.schedules,ids) : [];
+    backgroundWork.push({ sessionId:row.sessionId, ids, ...(schedules.length && {schedules}), ...(join && {joinJobId:row.joinJobId}) });
   }
   return backgroundWork.length ? {backgroundWork} : {};
 }

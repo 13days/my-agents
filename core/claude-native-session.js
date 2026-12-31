@@ -429,6 +429,7 @@ function createClaudeNativeSessions({ home, transcriptPath, pollMs = 400, sendTi
       },
       get currentId() { return fallbackSession ? fallbackSession.currentId : (active?.ownerId || inFlight[0]?.id || outbox[0]?.id || deferred[0]?.id || ''); },
       get pendingCount() { if (fallbackSession) return fallbackSession.pendingCount; const n = allQueued().length; return active ? n : Math.max(0, n - 1); },
+      get schedules() { return fallbackSession?.schedules || []; },
       get backgroundTaskIds() {
         if (fallbackSession) return fallbackSession.backgroundTaskIds || [];
         return active && !closed ? [...active.background.keys()] : [];

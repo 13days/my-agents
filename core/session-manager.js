@@ -312,8 +312,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
           if (observed?.model && (observed.modelSource === 'response' || payload.modelSource !== 'response')) Object.assign(payload, observed);
         }
         // Publishing a terminal event removes its input from the open set.
-        const notify = event === 'done' && run.job.turnStartedAt(payload.messageId) != null &&
-          !run.stopping && !payload.stopped && !payload.continued && !payload.autonomous &&
+        const scheduledReply = run.engine === 'claude' && payload.autonomous && payload.scheduled &&
+          !payload.messageId && typeof payload.finalText === 'string' && !!payload.finalText.trim();
+        const notify = event === 'done' && (scheduledReply || (!payload.autonomous && run.job.turnStartedAt(payload.messageId) != null)) &&
+          !run.stopping && !payload.stopped && !payload.continued &&
           !payload.notStarted && !payload.notDelivered && !payload.noResponse && turnOutcome(payload).state === 'completed';
         run.job.publish(event, payload);
         if (notify) {

@@ -1416,6 +1416,16 @@ test('Claude: managed tool progress shows the latest safe description, then rest
   assert.deepEqual(errors,[]);
 });
 
+test('Claude: an automatic cron response never finishes a user question waiting for the CLI', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
+  const {page,errors,send}=await openLiveTurn(t,'claude');
+  await send('text',{messageId:'',autonomous:true,text:'prior scheduled check'});
+  await send('done',{messageId:'',autonomous:true,scheduled:true,finalText:'prior scheduled check'});
+  await send('text',{text:'own answer'});
+  await send('done',{durationMs:400});
+  assert.equal(await visibleAnswer(page),'own answer');
+  assert.deepEqual(errors,[]);
+});
+
 test('Claude: completed replies show a single footer with usage, timing and actions below the answer', {skip:!process.env.CHAT_WINDOW_CHROME},async t=>{
   const {page,errors,send}=await openLiveTurn(t,'claude');
   const selector='article.assistant .chat-message-body ~ .ca-reply-actions';

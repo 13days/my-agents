@@ -115,7 +115,10 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
     if (proxy.closedSnapshot && !proxy.gaps) proxy.closed();
   });
   route('session.event', (proxy, { event, data }) => proxy.options.emit(event, data));
-  route('session.idle', proxy => proxy.options.onIdle());
+  route('session.idle', (proxy, {background}) => {
+    proxy.background = background;
+    proxy.options.onIdle();
+  });
   route('session.ready', (proxy, { id: realId }) => proxy.resolveReady(realId));
   route('session.failed', (proxy, { error, code, status, delivery }) => proxy.rejectReady(Object.assign(new Error(error), { code, status, delivery })));
   route('session.accepted', (proxy, { turnId }) => { const accept = proxy.accepts.get(turnId); proxy.accepts.delete(turnId); accept?.(); });
@@ -163,6 +166,7 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
           options, state: { currentId: '', pendingCount: 0, busy: false }, accepts: new Map(), resolveReady, rejectReady,
           clearGap() { clearTimeout(proxy.gapTimer); proxy.gaps = null; },
           applySnapshot(snapshot) {
+            proxy.background = snapshot.background;
             if (snapshot.sessionId) resolveReady(snapshot.sessionId);
             if (snapshot.state) Object.assign(proxy.state, snapshot.state);
             if (!snapshot.closed) return;
@@ -261,6 +265,12 @@ async function attachRemoteNode({ peer, registry, transport = 'ws', recoverRead 
           respondPermission: (requestId, behavior) => send('session.permission', { requestId, behavior }),
           get currentId() { return proxy.state.currentId; },
           get pendingCount() { return proxy.state.pendingCount; },
+          get backgroundOnly() {
+            return !done && !connection.peer.closed && !!proxy.state.busy && !proxy.state.currentId &&
+              !proxy.state.pendingCount && Array.isArray(proxy.background?.ids) && proxy.background.ids.length > 0;
+          },
+          get backgroundTaskIds() { return this.backgroundOnly ? proxy.background.ids : []; },
+          get schedules() { return this.backgroundOnly ? proxy.background.schedules : []; },
           get busy() { return proxy.state.busy; },
         };
       },

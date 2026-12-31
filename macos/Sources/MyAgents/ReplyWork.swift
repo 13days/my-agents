@@ -1,5 +1,43 @@
 import Foundation
 
+/// Read only the execution node's current handles. A historical CronCreate
+/// receipt alone says nothing about whether its CLI is still running.
+struct SessionSchedule: Identifiable, Equatable {
+    let id: String
+    let expression: String
+    let recurring: Bool
+    let next: Date?
+    let firing: Bool
+
+    var taskID:String { String(id.dropFirst("cron-".count)) }
+    var frequency:String {
+        guard recurring else { return "单次" }
+        if expression == "* * * * *" { return "每分钟" }
+        let fields = expression.split(separator:" ")
+        if fields.count == 5, fields.dropFirst().allSatisfy({ $0 == "*" }),
+           fields[0].hasPrefix("*/"), let minutes = Int(fields[0].dropFirst(2)),
+           minutes > 0, minutes < 60, 60 % minutes == 0 {
+            return minutes == 1 ? "每分钟" : "每 \(minutes) 分钟"
+        }
+        return expression.isEmpty ? "循环" : expression
+    }
+
+    static func read(_ entries:[Record], active:Set<String>) -> [Self] {
+        var remaining = active
+        return entries.compactMap { entry -> Self? in
+            let id = entry.string("id")
+            guard id.hasPrefix("cron-"), id.count > 5, let recurring = entry.fields["recurring"] as? Bool,
+                  remaining.remove(id) != nil else { return nil }
+            let timestamp = entry.integer("nextFireAt")
+            let date = timestamp > 0 ? Date(timeIntervalSince1970:Double(timestamp)/1000) : nil
+            return Self(id:id,expression:entry.string("schedule"),recurring:recurring,next:date,firing:entry.flag("firing"))
+        }.sorted {
+            if $0.firing != $1.firing { return $0.firing }
+            return ($0.next ?? .distantFuture, $0.id) < ($1.next ?? .distantFuture, $1.id)
+        }
+    }
+}
+
 /// A launch receipt, a running process and a completed command are different
 /// observations. Keep each task on the answer that launched it.
 struct ReplyWork: Identifiable, Equatable {

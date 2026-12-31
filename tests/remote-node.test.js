@@ -69,6 +69,30 @@ test('a remote node registers proxy adapters and runs sessions through the same 
   assert.ok(run.job.events.some(e => e.event === 'input' && e.data.prompt === 'again'), 'accepted queued input is published');
 });
 
+test('an attached executor returns its own scheduled handles at idle without forwarding hook input', async t => {
+  const engine=echoEngine(), open=engine.open;
+  let alive=true;
+  engine.open=async options=>{
+    const session=await open(options);
+    return Object.create(session,{
+      busy:{get:()=>alive||session.busy}, backgroundOnly:{get:()=>alive&&!session.currentId},
+      backgroundTaskIds:{get:()=>alive?['cron-localtimer']:[]},
+      schedules:{get:()=>[{id:'cron-localtimer',recurring:true,schedule:'*/5 * * * *',prompt:'do not send'}]},
+    });
+  };
+  const {manager,hubPeer}=await connected(engine);
+  t.after(()=>{manager.shutdown();hubPeer.close();});
+  const {sessionId,run}=await manager.start({engine:'echo',node:'devbox',cwd:os.tmpdir(),prompt:'hi'});
+  await until(()=>run.job.events.some(e=>e.event==='done') && !run.session.currentId);
+  assert.equal(run.session.backgroundOnly,true);
+  assert.deepEqual(run.session.backgroundTaskIds,['cron-localtimer']);
+  assert.deepEqual(run.session.schedules,[{id:'cron-localtimer',recurring:true,schedule:'*/5 * * * *'}]);
+  alive=false;
+  engine.opened[0].onIdle();
+  await until(()=>!manager.busy(sessionId));
+  assert.deepEqual(run.session.schedules,[]);
+});
+
 test('remote errors keep their status; unknown nodes are user errors', async () => {
   const { manager } = await connected();
   await assert.rejects(manager.start({ engine: 'echo', node: 'devbox', prompt: 'x', cwd: '/definitely/missing/dir' }), { status: 400, message: /工作目录不存在.*项目文件夹/ });

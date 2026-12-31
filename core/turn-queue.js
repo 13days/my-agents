@@ -5,11 +5,11 @@
 function inputClosed() {
   return Object.assign(new Error('会话连接已结束，请重新发送'), { code: 'INPUT_CLOSED', status: 410 });
 }
-function createTurnQueue({ start, forward, interrupt, canInterrupt = () => true, isOpen = () => true, onIdle, limit = 20 }) {
+function createTurnQueue({ start, forward, interrupt, canStart = () => true, canInterrupt = () => true, isOpen = () => true, onIdle, limit = 20 }) {
   const pending = [], seen = new Set();
   let current = null, stopped = false;
   const pump = () => {
-    if (stopped || current || !pending.length) return;
+    if (stopped || current || !pending.length || !canStart()) return;
     current = pending.shift();
     start(current);
   };

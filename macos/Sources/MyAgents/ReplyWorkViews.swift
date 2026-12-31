@@ -140,6 +140,26 @@ struct ReplyWorkView: View {
     }
 }
 
+private struct ScheduleDetail: View {
+    let timer: SessionSchedule
+    @Environment(\.chatStyle) private var style
+    var body: some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack {
+                Label("定时任务 · " + timer.frequency,systemImage:"clock").fontWeight(.medium)
+                Spacer(minLength:4)
+                Text(verbatim:timer.taskID).font(.system(.caption,design:.monospaced))
+                    .textSelection(.enabled).foregroundStyle(style.faint)
+            }
+            if timer.firing {
+                Text("正在执行").foregroundStyle(style.accent)
+            } else if let next = timer.next {
+                Text("预计触发 " + next.workTime).monospacedDigit().foregroundStyle(style.muted)
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+}
+
 /// A live handle remains visible when its launching reply is above the
 /// viewport. A receipt without an active handle never creates this banner.
 struct BackgroundWorkBar: View {
@@ -152,19 +172,32 @@ struct BackgroundWorkBar: View {
         let active = store.activeTaskIDs(chat.row)
         if !active.isEmpty || store.isBackgroundOnly(chat.row) {
             let tasks = chat.activeWork(active)
+            let schedules = store.activeSchedules(chat.row)
+            let onlyTimers = !schedules.isEmpty && schedules.count == active.count
             let newest = tasks.max { ($0.updatedAt ?? .distantPast) < ($1.updatedAt ?? .distantPast) }
-            let label = active.count == 1 && newest?.kind == .monitor ? "监控中" :
+            let label = onlyTimers ? (active.count == 1 ? "定时任务" : "定时任务 \(active.count)") :
+                active.count == 1 && newest?.kind == .monitor ? "监控中" :
                 (active.isEmpty ? "后台运行中" : "后台运行中 \(active.count)")
             Button { open.toggle() } label: {
                 HStack(spacing:7) {
-                    Image(systemName:"bolt.fill").foregroundStyle(style.color(0xF0BD58,0x995900))
+                    Image(systemName:onlyTimers ? "clock" : "bolt.fill").foregroundStyle(style.color(0xF0BD58,0x995900))
                     Text(label).fontWeight(.medium).fixedSize()
-                    let title = newest?.title ?? "等待任务详情"
+                    let title = newest?.title ?? schedules.first?.frequency ?? "等待任务详情"
                     let report = newest?.kind == .monitor ? newest?.detail ?? "" : ""
                     let summary = !report.isEmpty && report != title ? title + " · " + report : title
                     Text(verbatim:summary).foregroundStyle(style.muted).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength:0)
-                    if let task = newest {
+                    if let timer = schedules.first {
+                        ViewThatFits(in:.horizontal) {
+                            if timer.firing {
+                                Text(onlyTimers ? "正在执行" : "定时任务执行中").fixedSize().foregroundStyle(style.accent)
+                            } else if let next = timer.next {
+                                Text((onlyTimers ? "预计触发 " : "定时任务 ") + next.workTime).fixedSize()
+                            }
+                            Text(onlyTimers ? timer.taskID : "定时任务 \(schedules.count)").fixedSize()
+                            EmptyView()
+                        }.monospacedDigit().foregroundStyle(style.faint)
+                    } else if let task = newest {
                         ViewThatFits(in:.horizontal) {
                             if !task.detail.isEmpty, let updated = task.updatedAt {
                                 Text("最近回报 " + updated.workTime).fixedSize()
@@ -183,10 +216,15 @@ struct BackgroundWorkBar: View {
                 .popover(isPresented:$open,arrowEdge:.top) {
                     VStack(alignment:.leading,spacing:10) {
                         Text("后台任务").font(.headline)
-                        if tasks.isEmpty {
+                        if tasks.isEmpty && schedules.isEmpty {
                             Text("执行机确认后台仍有任务，暂未收到对应的详情。")
                         } else {
                             let rows = VStack(alignment:.leading,spacing:12) {
+                                ForEach(schedules) { timer in ScheduleDetail(timer:timer) }
+                                if !schedules.isEmpty {
+                                    Text("Claude Code 会在空闲时执行，结果会回到本会话。可继续提问，或请 Claude 按编号取消任务。")
+                                        .font(.callout).foregroundStyle(style.muted).fixedSize(horizontal:false,vertical:true)
+                                }
                                 ForEach(tasks) { task in
                                     VStack(alignment:.leading,spacing:5) {
                                         Text(task.kind.label + " · " + task.title).fontWeight(.medium)

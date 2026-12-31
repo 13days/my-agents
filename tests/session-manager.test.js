@@ -878,6 +878,23 @@ test('legacy shared conversation IDs cannot light up or cancel the wrong prepara
   assert.deepEqual(manager.running({sessionIds:true}),[]);
 });
 
+test('only a confirmed scheduled Claude reply with visible content adds an autonomous unread notice',async t=>{
+  const {manager,registry,opened}=setup();
+  registry.register(fakeEngine('claude','assigned',opened));
+  t.after(()=>manager.shutdown());
+  const {sessionId}=await manager.start({engine:'claude',messageId:'regular-user',prompt:'question'});
+  await settle();
+  const {emit}=opened[0];
+  const tick={autonomous:true,scheduled:true,finalText:'private update'};
+  for (const extra of [{scheduled:false},{finalText:' '},{isError:true},{noResponse:true},{interrupted:true},{messageId:'stale-turn'}]) {
+    emit('done',{...tick,...extra});
+  }
+  assert.equal(manager.recentReplies().length,1);
+  emit('done',tick);
+  assert.deepEqual(manager.recentReplies().map(r=>r.sessionId),[sessionId,sessionId]);
+  assert.doesNotMatch(JSON.stringify(manager.recentReplies()),/private update/);
+});
+
 test('reply notices identify one successful live turn once without including its payload',async t=>{
   const {manager,opened}=setup();
   t.after(()=>manager.shutdown());

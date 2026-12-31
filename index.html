@@ -6939,6 +6939,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (sequence && sequence <= (run.lastSeq || 0)) return;
     if (sequence) run.lastSeq = sequence;
     const messageId = kind === 'input' || kind === 'turn' ? payload.id : payload.messageId;
+    // A cron wakeup can finish after another question was accepted but
+    // before its turn starts. The native history owns that earlier report.
+    if (payload.autonomous && !messageId && !followUpOwner && run.activeId &&
+        !run.turns.get(run.activeId)?.finished && !['permission','permission_resolved'].includes(kind)) return;
     if (waitForInput && kind !== 'meta') {
       if (messageId === waitForInput) waitForInput = null;
       else if (kind !== 'end' && kind !== 'replay_end') return;
