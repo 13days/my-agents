@@ -49,3 +49,11 @@ node --test --test-concurrency=1 tests/chat*.test.js tests/{reply-tasks,codex,co
 逐版回归时，两个命令按钮已可见，第一次读取按钮 innerText 却为空。原提交仅复测该用例 10 次通过 10 次，未稳定复现。与已有自动跳过屏外内容布局的时序问题相似，未能证明首个空文本由哪次渲染导致。
 
 [进度测试](../../../tests/chat-progress.test.js)先用 textContent 立即核对两条命令名称与顺序，再按已有 visibleText 辅助函数等待非空的首次绘制，仍要求命令正确、已完成命令消失，保留敏感参数不显示等断言。未改运行时代码。修改后单独运行 `node --test --test-name-pattern='Codex work: only active commands get a row' tests/chat-progress.test.js` 通过，需配置 CHAT_WINDOW_CHROME。
+
+## 2026-12-31 · 运行与历史回放检查分别等待过程文字
+
+[首次执行](https://github.com/13days/my-agents/actions/runs/52892618416/job/163748053319)中，两条命令都已可见，整条回复仍未包含第一段说明。在同一提交上重跑时，前一项通过，[历史展开](https://github.com/13days/my-agents/actions/runs/52892618416/job/163751521542)读到空串。两次 Claude 定时任务用例均通过。
+
+检索 `visibleText`、`innerText`、`revealStep` 和[移动端显示验证](2026-12-20-chat-observer-resume.md)。前一次修正只等待了命令按钮，过程文字由另一个绘制回调生成。第一项单独跑 10 次均通过。第二项用相同浏览器在帧内追加历史并展开 8 次，8 次都能立即读到节点原文，可见文本在当前帧为空、到下一帧才完整。
+
+[聊天回归](../../../tests/chat-progress.test.js)先确认实际展开的过程节点与原文，再检查该段可见文字和整行文字。继续验证命令数量、顺序、状态、折叠、原文保留及敏感参数隐藏。未延长测试超时，没有修改网页、客户端、服务端或模型请求的运行逻辑。撤销测试改动会恢复原有的读取时序。

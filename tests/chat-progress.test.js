@@ -631,6 +631,8 @@ test('Codex work: only active commands get a row, then one disclosure precedes t
   assert.match(await rows.last().textContent(),/node --test/);
   assert.match(await visibleText(page,'.assistant .codex-command:first-child'),/git diff/);
   assert.match(await visibleText(page,'.assistant .codex-command:last-child'),/node --test/);
+  // The commentary is painted on its own frame, independently of the buttons.
+  assert.equal(await visibleText(page,'.assistant .codex-work[open] .codex-step'),'检查第一项');
   assert.match(await reply.innerText(),/检查第一项/);
   assert.doesNotMatch(await reply.innerText(),/检查依据|hidden|secret|private|zsh|bash/);
   assert.equal(await reply.locator('.chat-activity:visible').count(),1);
@@ -692,7 +694,8 @@ test('Codex work: restored messages use source boundaries, preserve raw text and
   assert.deepEqual(await bodies.allTextContents(),['firstlast','notefirstlast','notefirstlast']);
   assert.equal(await bodies.first().evaluate(e=>e.timing.text),'note\n\nfirst\n\nlast');
   assert.equal(await replies.locator('.codex-work').count(),1);
-  assert.equal(await replies.first().evaluate(e=>ChatInsights.revealStep(e,'note',0)?.innerText),'note');
+  assert.equal(await replies.first().evaluate(e=>ChatInsights.revealStep(e,'note',0)?.textContent),'note');
+  assert.equal(await visibleText(page,'.assistant .codex-work[open] .codex-step'),'note');
   assert.match(await replies.first().innerText(),/note/);
   assert.deepEqual(errors,[]);
 });
