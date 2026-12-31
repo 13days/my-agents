@@ -154,7 +154,10 @@ test('browser: live progress survives text and parallel tools', {skip:!process.e
   const taskStatus=(id,state)=>send('status',{kind:'background_task',id:'task-'+id,state});
   await taskStatus('e','failed');
   assert.equal(await page.locator('.reply-commands:visible').count(),0);
-  assert.match(await page.locator('[data-tool-id=c] > summary').innerText(),/检查部署.*后台执行中/s);
+  const command = '[data-tool-id=c] > summary';
+  const running = /检查部署.*后台执行中/s;
+  assert.match(await page.locator(command).textContent(),running);
+  assert.match(await visibleText(page,command),running);
   await send('done',{finalText:'最终答复'});
   await row.waitFor({state:'detached'});
   assert.equal(await visibleAnswer(page),'最终答复');
