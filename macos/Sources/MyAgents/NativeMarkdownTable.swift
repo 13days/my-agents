@@ -41,10 +41,7 @@ struct NativeMarkdownTable: NSViewRepresentable, Equatable {
         // another TextKit table block.
         let text = raw.contains("<") ? raw.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\u{2028}", options: .regularExpression) : raw
         let format = MarkdownFormat(style:style, pointSize:style.tableSize, header:header, table:true, files:files)
-        guard let parsed = MarkdownFormat.parse(text) else {
-            return NSMutableAttributedString(string:text, attributes:format.basic)
-        }
-        return format.render(parsed)
+        return format.render(text)
     }
 
     func document(files: MarkdownFiles? = nil) -> NSAttributedString {

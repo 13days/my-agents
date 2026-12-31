@@ -19,6 +19,41 @@ struct MarkdownProse: NSViewRepresentable, Equatable {
     final class Reader: MarkdownReader {
         var rendered: MarkdownProse?
         var offsets: [Int] = []
+        var actions: [MarkdownWebButton] = []
+
+        override func layout() {
+            super.layout()
+            guard !actions.isEmpty, let layout = layoutManager, let container = textContainer else { return }
+            layout.ensureLayout(for:container)
+            for button in actions where button.index < (textStorage?.length ?? 0) {
+                let glyph = layout.glyphIndexForCharacter(at:button.index)
+                let line = layout.lineFragmentUsedRect(forGlyphAt:glyph,effectiveRange:nil)
+                let x = ceil(textContainerOrigin.x + line.maxX) + 6
+                button.setFrameOrigin(NSPoint(x:x,y:round(textContainerOrigin.y + line.midY - button.frame.height/2)))
+                button.isHidden = button.frame.maxX > bounds.width
+            }
+        }
+
+        func addActions(_ output:NSMutableAttributedString, range:NSRange, marker:String, style:ChatStyle) {
+            let text = output.string as NSString
+            output.enumerateAttribute(MarkdownWebLinks.bare,in:range) { value, match, _ in
+                guard let url = value as? URL else { return }
+                let line = text.paragraphRange(for:match)
+                let before = text.substring(with:NSRange(location:line.location,length:match.location-line.location)).trimmed
+                let after = text.substring(with:NSRange(location:NSMaxRange(match),length:NSMaxRange(line)-NSMaxRange(match))).trimmed
+                guard before.count <= 40, !before.contains("://"),
+                      before.isEmpty || before == marker || before.hasSuffix(":") || before.hasSuffix("："),
+                      after.isEmpty || ["。",".","！","!"].contains(after),
+                      let paragraph = (output.attribute(.paragraphStyle,at:match.location,effectiveRange:nil) as? NSParagraphStyle)?
+                        .mutableCopy() as? NSMutableParagraphStyle else { return }
+                let button = MarkdownWebButton(url:url,index:NSMaxRange(match)-1,style:style)
+                paragraph.tailIndent = -button.frame.width - 9
+                paragraph.minimumLineHeight = button.frame.height
+                output.addAttribute(.paragraphStyle,value:paragraph,range:line)
+                addSubview(button)
+                actions.append(button)
+            }
+        }
     }
 
     func makeNSView(context: Context) -> Reader {
@@ -44,6 +79,9 @@ struct MarkdownProse: NSViewRepresentable, Equatable {
         }
         let start = keep == view.offsets.count ? storage.length : view.offsets[keep]
         view.offsets.removeLast(view.offsets.count-keep)
+        while let last = view.actions.last, last.index >= start {
+            view.actions.removeLast().removeFromSuperview()
+        }
         view.rendered = self
         let selection = view.selectedRange()
         let selected = selection.length > 0 && NSMaxRange(selection) > start ?
@@ -56,8 +94,12 @@ struct MarkdownProse: NSViewRepresentable, Equatable {
         for paragraph in paragraphs.dropFirst(keep) {
             view.offsets.append(storage.length)
             append(paragraph,to:storage,files:view.files)
+            if !paragraph.literal && paragraph.text.contains("://"), let offset = view.offsets.last {
+                view.addActions(storage,range:NSRange(location:offset,length:storage.length-offset),marker:paragraph.marker,style:style)
+            }
         }
         storage.endEditing()
+        if !view.actions.isEmpty { view.needsLayout = true }
         if let selected, NSMaxRange(selection) <= storage.length,
            (storage.string as NSString).substring(with:selection) == selected {
             view.setSelectedRange(selection)
@@ -108,10 +150,8 @@ struct MarkdownProse: NSViewRepresentable, Equatable {
         if item.literal {
             let font = NSFont.monospacedSystemFont(ofSize:style.size-1,weight:.regular)
             output.append(NSAttributedString(string:item.text,attributes:[.font:font,.foregroundColor:NSColor(style.ink)]))
-        } else if let parsed = MarkdownFormat.parse(item.text) {
-            output.append(format.render(parsed))
         } else {
-            output.append(NSAttributedString(string:item.text,attributes:format.basic))
+            output.append(format.render(item.text))
         }
         let range = NSRange(location:start,length:output.length-start)
         output.addAttribute(.paragraphStyle,value:paragraph,range:range)

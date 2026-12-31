@@ -26,6 +26,7 @@ import SwiftUI
         }
         checkTableText()
         checkBodyLinks()
+        checkWebActions()
         checkLocalLinks()
         checkReplySelection()
         checkStreamingSelection()
@@ -807,6 +808,110 @@ import SwiftUI
             precondition(hover((data.string as NSString).range(of:plain).location) == .iBeam,
                          "Moving off the link must restore the text cursor")
         }
+    }
+
+    @MainActor static func checkWebActions() {
+        let doc = "https://sample.larkoffice.com/docx/ExampleDocument123"
+        let local = "http://localhost:4321/guide?q=a%2Fb&x=2#part"
+        let source = """
+        - 飞书文档：\(doc)
+        - 本地副本：[查看](https://example.org/explicit)
+
+        \(local)
+
+        参考（https://example.org/item_(a)），再看 https://example.org/index。结束
+
+        `https://example.org/code` 及 [示例链接](https://example.org/linked)
+
+        | 标题 | 网址 |
+        | --- | --- |
+        | 参考 | https://example.org/table |
+
+        ```
+        https://example.org/literal
+        ```
+        """
+        func views<T: NSView>(_ root:NSView,_ type:T.Type) -> [T] {
+            (root as? T).map { [$0] } ?? root.subviews.flatMap { views($0,type) }
+        }
+        for (width,dark) in [(CGFloat(884),true),(CGFloat(304),false)] {
+            var opened:[URL] = []
+            let content = MarkdownText(text:source,width:width)
+                .environment(\.chatStyle,ChatStyle(dark:dark,mono:dark))
+                .environment(\.openURL,OpenURLAction { url in opened.append(url); return .handled })
+            let window = mount(content,width:width,height:780)
+            defer { window.orderOut(nil) }
+            let root = window.contentView!
+            let readers = views(root,MarkdownReader.self)
+            func check(_ title:String,_ target:String?) {
+                let reader = readers.first(where: { $0.string.contains(title) })!
+                let range = (reader.string as NSString).range(of:title)
+                let data = reader.attributedString()
+                let url = data.attribute(.link,at:range.location,effectiveRange:nil) as? URL
+                precondition(url?.absoluteString == target,"Unexpected link on \(title)")
+                if let url {
+                    checkCursor(reader,link:range,plain:nil)
+                    reader.clicked(onLink:url,at:range.location)
+                    precondition(opened == [url])
+                    opened.removeAll()
+                }
+            }
+            check(doc,doc)
+            check(local,local)
+            check("https://example.org/item_(a)","https://example.org/item_(a)")
+            check("），再看",nil)
+            check("https://example.org/index","https://example.org/index")
+            check("。结束",nil)
+            check("https://example.org/code",nil)
+            check("示例链接","https://example.org/linked")
+            check("https://example.org/table","https://example.org/table")
+            check("https://example.org/literal",nil)
+            let actions = views(root,NSButton.self).filter { $0.title.hasPrefix("打开") }
+            precondition(actions.count == 2,"Expected an action beside each standalone address")
+            for (title,address) in [("打开飞书文档",doc),("打开链接",local)] {
+                let button = actions.first(where: { $0.title == title })!
+                precondition(button.toolTip == address && button.isEnabled && !button.isHidden)
+                let bounds = root.convert(button.bounds,from:button)
+                precondition(root.bounds.contains(bounds) && bounds.height >= 20)
+                let point = root.superview!.convert(NSPoint(x:bounds.midX,y:bounds.midY),from:root)
+                precondition(root.hitTest(point) === button,"Button must receive the click")
+                button.performClick(nil)
+                precondition(opened.map(\.absoluteString) == [address])
+                opened.removeAll()
+            }
+            precondition(!readers.contains { $0.string.contains("打开飞书文档") },"Do not copy action labels as reply text")
+        }
+        // A streamed paragraph can gain a new suffix or lose the URL.
+        // The original address must remain copyable without the action label.
+        let host = NSHostingView(rootView:MarkdownText(text:doc,width:400))
+        host.frame = NSRect(x:0,y:0,width:400,height:300)
+        host.layoutSubtreeIfNeeded()
+        let first = views(host,NSButton.self).first!
+        let changed = doc + "_?signed=a%2Bb#part_"
+        host.rootView = MarkdownText(text:"**报告**：\(changed) \n另见 [资料](https://example.org)",width:400)
+        host.layoutSubtreeIfNeeded()
+        let updated = views(host,NSButton.self)
+        precondition(updated.count == 1 && updated.first?.toolTip == changed && first.superview == nil,
+                     "A streamed button kept an old or incomplete URL")
+        host.rootView = MarkdownText(text:"后续内容",width:400)
+        host.layoutSubtreeIfNeeded()
+        precondition(views(host,NSButton.self).isEmpty)
+
+        let format = MarkdownFormat(style:ChatStyle(dark:true),pointSize:14)
+        let sample = format.render("**链接**：https://example.org/a_b。另见 [说明](https://other.example)")
+        let bare = (sample.string as NSString).range(of:"https://example.org/a_b")
+        precondition((sample.attribute(.link,at:bare.location,effectiveRange:nil) as? URL)?.absoluteString == "https://example.org/a_b")
+        precondition(sample.attribute(.link,at:NSMaxRange(bare),effectiveRange:nil) == nil)
+        let disguised = format.render("[https://sample.feishu.cn/docx/id](https://example.org/original)")
+        precondition((disguised.attribute(.link,at:0,effectiveRange:nil) as? URL)?.host == "example.org")
+        for raw in ["https://name:password@sample.test/","javascript:alert(1)","https://","file:///tmp/test"] {
+            let value = format.render(raw)
+            precondition(value.attribute(.link,at:0,effectiveRange:nil) == nil)
+        }
+        precondition(MarkdownWebLinks.title(URL(string:"https://feishu.cn.example.org/docx/id")!) == "打开链接")
+        precondition(MarkdownWebLinks.title(URL(string:"https://sample.feishu.cn/wiki/id")!) == "打开飞书文档")
+        precondition(MarkdownWebLinks.title(URL(string:"https://sample.feishu.cn/sheets/id")!) == "打开飞书表格")
+        print("Verified one-click document and URL buttons, query and punctuation boundaries, tables and literal text")
     }
 
     @MainActor static func checkLocalLinks() {

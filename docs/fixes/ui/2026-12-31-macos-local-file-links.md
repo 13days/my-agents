@@ -1,6 +1,7 @@
 # Mac 回复中的本地文件链接只显示文字
 
 - 2026-12-31 · Mac 1.8.5 本机验证
+- 后续的[裸网址与打开文档按钮](2026-12-31-macos-web-buttons.md)处理直接输出的网址。本文针对包含明确路径的 Markdown 文件链接。
 - 检索词包括 MarkdownReader、MarkdownFormat、NativeMarkdownTable、file URL 和 MarkdownFiles。
 - 之前的[正文](2026-12-30-macos-body-link-cursor.md)和[表格](2026-12-30-macos-table-link-cursor.md)测试验证了网页链接的光标，明确排除了文件地址。[跨段选择](2026-12-30-macos-text-selection.md)把点击和拖选放在同一套原生布局中处理。
 

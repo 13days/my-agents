@@ -246,7 +246,7 @@ class MarkdownReader: NSTextView {
     }
 
     static func allowed(_ url: URL) -> Bool {
-        ["https","http"].contains(url.scheme?.lowercased() ?? "")
+        MarkdownWebLinks.valid(url)
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {
@@ -288,9 +288,16 @@ struct MarkdownFormat {
         [.font:font(), .foregroundColor:NSColor(header ? style.strong : quote ? style.muted : style.ink)]
     }
 
-    @MainActor func render(_ parsed: AttributedString) -> NSMutableAttributedString {
+    @MainActor func render(_ source: String) -> NSMutableAttributedString {
+        guard let parsed = Self.parse(source) else {
+            let plain = NSMutableAttributedString(string:source,attributes:basic)
+            MarkdownWebLinks.mark(plain)
+            return plain
+        }
         let result = NSMutableAttributedString()
         let base = basic
+        var protected = IndexSet()
+        let hasWebURL = source.contains("://")
         for run in parsed.runs {
             var attributes = base
             let intent = run.inlinePresentationIntent ?? []
@@ -302,15 +309,26 @@ struct MarkdownFormat {
             if strong { attributes[.foregroundColor] = NSColor(style.strong) }
             if code && !table { attributes[.backgroundColor] = NSColor(style.chip) }
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            if let url = run.link {
+            let value = String(parsed[run.range].characters)
+            // Foundation may split a bare URL across runs or include the next
+            // sentence. Re-detect those on the whole rendered text. Keep explicit
+            // Markdown destinations (including labels that look like URLs) intact.
+            let automatic = hasWebURL && run.link != nil && value.contains("://") &&
+                !source.contains("[\(value)]") && run.link == URL(string:value)
+            if !automatic, let url = run.link {
                 if MarkdownReader.allowed(url) { attributes[.link] = url }
                 else if let file = files?.target(url) {
                     attributes[.link] = file
                     attributes[.toolTip] = file.pathExtension.lowercased() == "zip" ? "在访达中显示 \(file.path)" : file.path
                 }
             }
-            result.append(NSAttributedString(string:String(parsed[run.range].characters),attributes:attributes))
+            let offset = result.length
+            result.append(NSAttributedString(string:value,attributes:attributes))
+            if hasWebURL && (code || (run.link != nil && !automatic)) {
+                protected.insert(integersIn:offset..<result.length)
+            }
         }
+        if hasWebURL { MarkdownWebLinks.mark(result,excluding:protected) }
         return result
     }
 }
