@@ -384,6 +384,26 @@ test('complete encrypted and gateway refusals advance once per eligible account 
   assert.equal((await send(encryptedInput,{'x-my-agents-default-model':'*'})).status,200);
   assert.deepEqual(calls.map(c=>c.body.model),['a','b','c']);assert.deepEqual(cooled,[]);
   calls.length=0;
+  const imageTurn={type:'message',role:'user',content:[{type:'input_image',image_url:'data:image/png;base64,AA=='}]};
+  const followUp={type:'message',role:'user',content:[{type:'input_text',text:'continue'}]};
+  failure=gatewayRejection;
+  for(const input of [[imageTurn],[imageTurn,followUp]]){
+    assert.equal((await send(input)).status,200);
+    assert.deepEqual(calls.map(c=>c.id),['a','b','c']);
+    for(const c of calls)assert.deepEqual(c.body,{model:'requested',input});
+    calls.length=0;
+  }
+  assert.equal((await send([followUp])).status,400);
+  assert.equal((await send([imageTurn],{'x-openai-subagent':'review'})).status,400);
+  routes[0].explicit=true;
+  assert.equal((await send([imageTurn])).status,400);
+  routes[0].explicit=false;
+  for(const code of ['invalid_image','invalid_request_error','invalid_encrypted_content']){
+    failure={code};assert.equal((await send([imageTurn])).status,400);
+  }
+  assert.deepEqual(calls.map(c=>c.id),Array(6).fill('a'));
+  assert.deepEqual(cooled,[]);
+  calls.length=0;
   for(const error of [{code:'invalid_request_error'},{...gatewayRejection,upstream_code:'other'}, {code:'invalid_image'}, {code:'context_length_exceeded'}]) {
     failure=error;assert.equal((await send()).status,400);
   }

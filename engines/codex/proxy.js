@@ -271,6 +271,11 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
       const started = Date.now();
       const encryptedHistory = historyEligible && Array.isArray(payload?.input) && payload.input.some(item =>
         item?.type === 'reasoning' && typeof item.encrypted_content === 'string' && item.encrypted_content.length > 0);
+      // A follow-up can retain the initial screenshot even before any reasoning
+      // was produced. Never infer permission to switch from a generic 400.
+      const imageInput = historyEligible && Array.isArray(payload?.input) && payload.input.some(item =>
+        item?.role === 'user' && Array.isArray(item.content) && item.content.some(part =>
+          part?.type === 'input_image' && typeof part.image_url === 'string' && part.image_url.startsWith('data:image/')));
       if (deferSelection) {
         const previous = encryptedHistory ? relay.lastCodexAccount(sessionId) : undefined;
         await selectAccount(previous);
@@ -328,7 +333,7 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
         if (status === 'model' || status === 'history') {
           if (selectedAccount.mode !== 'failover' || selectedAccount.explicit) return false;
           if (status === 'history') {
-            if (!encryptedHistory || !selectedAccount.accountId) return false;
+            if ((!encryptedHistory && !imageInput) || !selectedAccount.accountId) return false;
             refusedAccounts.add(selectedAccount.accountId);
           }
         } else relay.rejected?.(selectedAccount, status, retryAfter);
@@ -470,8 +475,9 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
           if (checkModel) {
             const reason = rejectionBody && rejection.classify(rejectionBody, {fromHarness:selectedAccount.harness});
             if (reason === 'model_unavailable' && await switchAccount('model')) return send();
-            const historyRefusal = reason === 'invalid_encrypted_content' || reason === 'gateway_invalid_request';
-            if (code === 400 && encryptedHistory && historyRefusal && await switchAccount('history')) return send();
+            const historyRefusal = (encryptedHistory && reason === 'invalid_encrypted_content') ||
+              ((encryptedHistory || imageInput) && reason === 'gateway_invalid_request');
+            if (code === 400 && historyRefusal && await switchAccount('history')) return send();
             if (res.destroyed) return;
             if (reason === 'gateway_invalid_request') return rejection.reject(res, 'provider_rejected', code);
             if (reason) return rejection.reject(res, reason, code);
