@@ -1,6 +1,7 @@
 # Mac 正文链接有下划线，悬停仍是文本光标
 
 - 2026-12-30 · Mac 1.7.2 本机验证。
+- 2026-12-31 · Mac 1.8.5 为本机会话单独处理[本地文件链接](2026-12-31-macos-local-file-links.md)，网页协议限制保持不变。
 - 范围包括 `MarkdownText`、`inlineText`、`LinkedParagraph`、`cursorUpdate` 和 `OpenURLAction`。
 - [表格链接](2026-12-30-macos-table-link-cursor.md)只覆盖了表格的文本视图。正文、标题、列表和引用使用另一条渲染路径。
 

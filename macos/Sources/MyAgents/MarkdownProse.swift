@@ -28,8 +28,7 @@ struct MarkdownProse: NSViewRepresentable, Equatable {
     }
 
     func updateNSView(_ view: Reader, context: Context) {
-        view.openLink = context.environment.openURL
-        view.group = context.environment.markdownSelection
+        if view.updateLinks(context.environment) { view.rendered = nil }
         guard let storage = view.textStorage else { return }
 
         // A streamed delta usually changes only the last paragraph. Keep
@@ -56,7 +55,7 @@ struct MarkdownProse: NSViewRepresentable, Equatable {
         }
         for paragraph in paragraphs.dropFirst(keep) {
             view.offsets.append(storage.length)
-            append(paragraph,to:storage)
+            append(paragraph,to:storage,files:view.files)
         }
         storage.endEditing()
         if let selected, NSMaxRange(selection) <= storage.length,
@@ -79,10 +78,10 @@ struct MarkdownProse: NSViewRepresentable, Equatable {
         return NSSize(width:code ? ceil(used.width) : width,height:ceil(used.height))
     }
 
-    private func append(_ item:Paragraph, to output:NSMutableAttributedString) {
+    private func append(_ item:Paragraph, to output:NSMutableAttributedString, files:MarkdownFiles?) {
         let level = item.level
         let size = style.size + (level == 0 ? 0 : level == 1 ? 4 : level == 2 ? 2 : 1)
-        let format = MarkdownFormat(style:style, pointSize:size, header:level > 0, quote:item.quote)
+        let format = MarkdownFormat(style:style, pointSize:size, header:level > 0, quote:item.quote, files:files)
         let paragraph = NSMutableParagraphStyle()
         paragraph.headerLevel = level
         paragraph.lineSpacing = level == 0 ? style.lineSpacing : 0

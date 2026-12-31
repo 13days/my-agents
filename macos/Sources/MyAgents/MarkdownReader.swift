@@ -95,7 +95,17 @@ private final class MarkdownLayout: NSLayoutManager {
 
 /// Keep the cursor, selection and click target on the same TextKit glyphs.
 class MarkdownReader: NSTextView {
-    var openLink: OpenURLAction?
+    private var openLink: OpenURLAction?
+    private(set) var files: MarkdownFiles?
+
+    // A cached paragraph or table may now belong to another host or directory.
+    func updateLinks(_ environment: EnvironmentValues) -> Bool {
+        let changed = files?.directory != environment.markdownFiles?.directory
+        files = environment.markdownFiles
+        openLink = environment.openURL
+        group = environment.markdownSelection
+        return changed
+    }
 
     weak var group: MarkdownSelection? {
         didSet {
@@ -240,7 +250,12 @@ class MarkdownReader: NSTextView {
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {
-        if let url = link as? URL, Self.allowed(url) { openLink?(url) }
+        guard let url = link as? URL, let openLink else { return }
+        if Self.allowed(url) { openLink(url); return }
+        guard let files, url.isFileURL, files.target(url) == url,
+              let storage = textStorage, (0..<storage.length).contains(charIndex),
+              storage.attribute(.link,at:charIndex,effectiveRange:nil) as? URL == url else { return }
+        files.open(url,using:openLink)
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -249,12 +264,13 @@ class MarkdownReader: NSTextView {
     }
 }
 
-struct MarkdownFormat: Equatable {
+struct MarkdownFormat {
     let style: ChatStyle
     let pointSize: CGFloat
     var header = false
     var quote = false
     var table = false
+    var files: MarkdownFiles?
 
     static func parse(_ text:String) -> AttributedString? {
         guard text.contains(where: { "*_~`[]<>!\\&".contains($0) }) else { return nil }
@@ -286,7 +302,13 @@ struct MarkdownFormat: Equatable {
             if strong { attributes[.foregroundColor] = NSColor(style.strong) }
             if code && !table { attributes[.backgroundColor] = NSColor(style.chip) }
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            if let url = run.link, MarkdownReader.allowed(url) { attributes[.link] = url }
+            if let url = run.link {
+                if MarkdownReader.allowed(url) { attributes[.link] = url }
+                else if let file = files?.target(url) {
+                    attributes[.link] = file
+                    attributes[.toolTip] = file.pathExtension.lowercased() == "zip" ? "在访达中显示 \(file.path)" : file.path
+                }
+            }
             result.append(NSAttributedString(string:String(parsed[run.range].characters),attributes:attributes))
         }
         return result

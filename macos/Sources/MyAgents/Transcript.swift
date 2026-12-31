@@ -462,6 +462,7 @@ struct MessageView: View {
     @Environment(\.chatStyle) private var style
     @State private var fetching = false
     @State private var preview: Picture?
+    @State private var fileError = ""
     @State private var hovering = false
     @State private var hoverTask: Task<Void, Never>?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -559,6 +560,10 @@ struct MessageView: View {
             } else { hovering = over }
         }
         .onDisappear { hoverTask?.cancel() }
+        .environment(\.markdownFiles,chat.row.machine == "local" ? MarkdownFiles(directory:chat.row.cwd) { fileError = $0 } : nil)
+        .alert("无法打开文件",isPresented:Binding(get:{ !fileError.isEmpty },set:{ if !$0 { fileError = "" } })) {
+            Button("关闭",role:.cancel) {}
+        } message: { Text(verbatim:fileError) }
         .sheet(item:$preview) { PicturePreview(image:$0) }
     }
 

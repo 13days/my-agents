@@ -19,13 +19,12 @@ struct NativeMarkdownTable: NSViewRepresentable, Equatable {
     }
 
     func updateNSView(_ view: Reader, context: Context) {
-        view.openLink = context.environment.openURL
-        view.group = context.environment.markdownSelection
+        if view.updateLinks(context.environment) { view.rendered = nil }
         guard self != view.rendered, let container = view.textContainer, let layout = view.layoutManager else { return }
         view.rendered = self
         view.applyLinkStyle(style)
         container.containerSize = NSSize(width: widths.reduce(0, +), height: CGFloat.greatestFiniteMagnitude)
-        view.textStorage?.setAttributedString(document())
+        view.textStorage?.setAttributedString(document(files:view.files))
         layout.ensureLayout(for: container)
         // Each cell needs a terminating paragraph, including an empty last
         // cell. The editor's trailing caret line is outside the table.
@@ -37,18 +36,18 @@ struct NativeMarkdownTable: NSViewRepresentable, Equatable {
         NSSize(width: widths.reduce(0, +), height: view.measured)
     }
 
-    private func cellText(_ raw: String, header: Bool) -> NSMutableAttributedString {
+    private func cellText(_ raw: String, header: Bool, files: MarkdownFiles?) -> NSMutableAttributedString {
         // A line separator stays inside the cell. A paragraph break can start
         // another TextKit table block.
         let text = raw.contains("<") ? raw.replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\u{2028}", options: .regularExpression) : raw
-        let format = MarkdownFormat(style:style, pointSize:style.tableSize, header:header, table:true)
+        let format = MarkdownFormat(style:style, pointSize:style.tableSize, header:header, table:true, files:files)
         guard let parsed = MarkdownFormat.parse(text) else {
             return NSMutableAttributedString(string:text, attributes:format.basic)
         }
         return format.render(parsed)
     }
 
-    func document() -> NSAttributedString {
+    func document(files: MarkdownFiles? = nil) -> NSAttributedString {
         let output = NSMutableAttributedString()
         let grid = NSTextTable()
         grid.numberOfColumns = widths.count
@@ -76,7 +75,7 @@ struct NativeMarkdownTable: NSViewRepresentable, Equatable {
                 case .right: paragraph.alignment = .right
                 case .center: paragraph.alignment = .center
                 }
-                let value = cellText(cells.indices.contains(col) ? cells[col] : "", header: r == 0)
+                let value = cellText(cells.indices.contains(col) ? cells[col] : "", header: r == 0, files:files)
                 value.append(newline)
                 value.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: value.length))
                 output.append(value)

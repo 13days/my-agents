@@ -26,6 +26,7 @@ import SwiftUI
         }
         checkTableText()
         checkBodyLinks()
+        checkLocalLinks()
         checkReplySelection()
         checkStreamingSelection()
         checkEdgeDrag()
@@ -807,6 +808,93 @@ import SwiftUI
                          "Moving off the link must restore the text cursor")
         }
     }
+
+    @MainActor static func checkLocalLinks() {
+        let store = Workspace(panel:Panel(endpoint:Endpoint(port:1)))
+        let chat = store.selected
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try! FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        chat.row.cwd = dir.path
+        let targets = ["合辑 (样片).mp4","页面.html","片段一.mp4","片段二.mp4","片段三.mp4","剧本 #1.md","素材.zip"]
+            .map { dir.appendingPathComponent($0) }
+        for target in targets { try! Data("fixture".utf8).write(to:target) }
+        let source = """
+        ## 🎬 [观看合辑](<\(targets[0].path)>)
+
+        查看[交互页面](<\(targets[1].path)>)和[官网](https://example.com/)
+
+        | 序号 | 名称 |
+        | --- | --- |
+        | 一 | [开场](<\(targets[2].path)>) |
+        | 二 | [转折](\(targets[3].absoluteString)) |
+        | 三 | [结尾](./片段三.mp4) |
+
+        [台本](剧本%20%231.md) 和 [打包](<\(targets[6].path)>)
+
+        [远程](file://example.com/x.mp4) [命令](./run.command) [越界](../outside.mp4) [协议](javascript:alert)
+        """
+        let titles = ["观看合辑","交互页面","开场","转折","结尾","台本","打包"]
+        for dark in [true,false] {
+            var opened: [URL] = []
+            let content = MessageView(store:store,chat:chat,item:ChatMessage(user:false,text:source),
+                                      live:false,viewport:TranscriptViewport(),contentWidth:400,scrollToStart:{})
+                .environment(\.chatStyle, ChatStyle(dark:dark,mono:dark))
+                .environment(\.openURL, OpenURLAction { url in opened.append(url); return .handled })
+            let window = mount(content,width:400,height:600)
+            defer { window.orderOut(nil) }
+            func reader(_ view:NSView,_ title:String) -> MarkdownReader? {
+                if let text = view as? MarkdownReader, text.string.contains(title) { return text }
+                return view.subviews.lazy.compactMap { reader($0,title) }.first
+            }
+            func link(_ title:String,expected:URL?) {
+                let view = reader(window.contentView!,title)!
+                let range = (view.string as NSString).range(of:title)
+                let value = view.attributedString().attribute(.link,at:range.location,effectiveRange:nil) as? URL
+                precondition(value == expected, "Incorrect Markdown destination for \(title): \(String(describing:value))")
+                guard let value else { return }
+                checkCursor(view,link:range,plain:nil)
+                if value.isFileURL {
+                    let tip = view.attributedString().attribute(.toolTip,at:range.location,effectiveRange:nil) as? String
+                    precondition(tip?.hasSuffix(value.path) == true)
+                }
+                if value.pathExtension == "zip" {
+                    precondition(MarkdownFiles.action(for:value,directory:dir.path) == .reveal(value))
+                    return
+                }
+                view.clicked(onLink:value,at:range.location)
+                for _ in 0..<40 where opened.isEmpty { settle(0.025) }
+                precondition(opened == [value], "One click must open the original document once")
+                opened.removeAll()
+            }
+            for (title,target) in zip(titles,targets) { link(title,expected:target) }
+            for title in ["远程","命令","越界","协议"] { link(title,expected:nil) }
+            chat.row.machine = "other"
+            settle(0.15)
+            for title in titles { link(title,expected:nil) }
+            link("官网",expected:URL(string:"https://example.com/"))
+            chat.row.machine = "local"
+        }
+
+        let files = MarkdownFiles(directory:dir.path) { _ in preconditionFailure() }
+        for unsafe in ["%2e%2e/escape.md","private%2Ffile.md","other%00file.md","//share/output.md",
+                       "file://host/file.md","file:relative.md","file:///tmp","data:text/plain,file.md",
+                       "file:///etc/config.json",".private/key.txt","open.app","run.sh","run.command"] {
+            precondition(files.target(URL(string:unsafe)!) == nil, "Unexpected link to \(unsafe)")
+        }
+        precondition(files.target(URL(string:"~/output/demo.mp4")!)?.path == NSHomeDirectory()+"/output/demo.mp4")
+        let missing = dir.appendingPathComponent("missing.md")
+        precondition(MarkdownFiles.action(for:missing,directory:dir.path) == .unavailable)
+        try! FileManager.default.setAttributes([.posixPermissions:0o755],ofItemAtPath:targets[0].path)
+        precondition(MarkdownFiles.action(for:targets[0],directory:dir.path) == .unavailable)
+        let outside = dir.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+".md")
+        try! Data().write(to:outside)
+        defer { try? FileManager.default.removeItem(at:outside) }
+        try! FileManager.default.createSymbolicLink(at:missing,withDestinationURL:outside)
+        precondition(MarkdownFiles.action(for:missing,directory:dir.path) == .unavailable)
+        print("Verified local Markdown documents and archive links, table clicks, host changes and unsafe targets")
+    }
+
 
     @MainActor static func checkBodyLinks() {
         let source = """
