@@ -66,8 +66,8 @@ test('latest transcript prompt scans backwards past large replies, tools and int
     ];
     fs.writeFileSync(file, lines.map(JSON.stringify).join('\n') + '\n');
     const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-    const start = source.indexOf('function transcriptUserText('), end = source.indexOf('function sessionMessages(', start);
-    const context = vm.createContext({ ...require('../core/incremental-jsonl'), visiblePromptText: require('../conversation-state').visiblePromptText, codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, Buffer, normalizeTitle, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage });
+    const start = source.indexOf('const transcriptTitleCache ='), end = source.indexOf('function sessionMessages(', start);
+    const context = vm.createContext({ ...require('../core/incremental-jsonl'), ...require('../engines/claude/transcript'), codexSessions: { list: () => [], pathFor: () => '', messages: () => null }, isCodexPath: () => false, isCodexSession: () => false, fs, Buffer, normalizeTitle, claudeRelayMessage: require('../core/claude-relay-message').claudeRelayMessage });
     vm.runInContext(source.slice(start, end), context);
     context.file = file;
     let bytes = 0;

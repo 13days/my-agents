@@ -167,6 +167,38 @@ test('Codex resume pages before cloning old image payloads under a bounded worke
   assert.equal((await read({before:58,limit:1})).messages[0].images[0].data.length,1024*1024);
 });
 
+test('the first Claude read after a fork sees the exact merged reply even with a warm directory cache',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fork-cache-'));
+  const project=path.join(dir,'projects','demo'), sourceId='11111111-1111-4111-8111-111111111111';
+  fs.mkdirSync(project,{recursive:true});
+  const sourcePath=path.join(project,sourceId+'.jsonl');
+  const worker=createHistoryWorker(path.join(__dirname,'../server.js'),{env:{
+    ...process.env,CLAUDE_DIR:dir,MY_AGENTS_HOME:dir,CODEX_HOME:path.join(dir,'codex'),MY_AGENTS_NO_PROXY_SETUP:'1'
+  }});
+  t.after(async()=>{await worker.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const row=(type,text,extra={})=>({type,sessionId:sourceId,message:{role:type,content:[{type:'text',text}]},...extra});
+  const rows=[
+    row('user','one'),row('assistant','first'),
+    {type:'attachment',attachment:{type:'queued_command',commandMode:'prompt',prompt:'two'}},
+    row('assistant','progress'),row('user','internal',{isCompactSummary:true}),
+    row('user','<task-notification>done</task-notification>'),
+    row('assistant','report',{timestamp:'2026-12-01T09:12:34.000Z'}),
+    row('user','three'),row('assistant','later')
+  ];
+  fs.writeFileSync(sourcePath,rows.map(r=>JSON.stringify(r)).join('\n')+'\n');
+  const read=id=>worker.read('messages',{id,page:{chatView:'chat',limit:6}},{cache:false});
+  const page=await read(sourceId);
+  assert.deepEqual(page.messages.map(m=>m.text),['one','first','two','progress\n\nreport','three','later']);
+  const {cloneClaudeTranscriptFile}=require('../core/session-clone');
+  for(let i=0;i<2;i++){
+    const copy=await cloneClaudeTranscriptFile({sourceId,sourcePath,forkAt:page.messages[3]});
+    await worker.read('invalidate',{sessionId:copy.sessionId},{cache:false});
+    const first=await read(copy.sessionId);
+    assert.deepEqual(first?.messages.map(m=>m.text),page.messages.slice(0,4).map(m=>m.text));
+    assert.equal(first.messages[3].timestamp,page.messages[3].timestamp);
+  }
+});
+
 test('Claude transcript activity distinguishes an outstanding command and a pending model call from the end of a turn',async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ma-claude-progress-')),project=path.join(dir,'projects','demo');
   const id='11111111-1111-4111-8111-111111111111',fp=path.join(project,id+'.jsonl');

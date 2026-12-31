@@ -57,7 +57,8 @@ const { priceRevision } = require('./core/model-pricing');
 const { claudeRelayMessage } = require('./core/claude-relay-message');
 const crypto = require('crypto');
 const { chooseFolder } = require('./folder-picker');
-const { turnOutcome, manualTitleOf, visiblePromptText } = require('./conversation-state');
+const { turnOutcome, manualTitleOf } = require('./conversation-state');
+const { transcriptUserText, claudeHistoryInputs } = require('./engines/claude/transcript');
 const { createSessionStore, normalizeTitle, isManualTitle, autoTitlePatch, originalTask, taskTitle } = require('./session-store');
 const { createCaptureStore } = require('./capture-store');
 const { createReplyProxies } = require('./core/reply-proxies');
@@ -717,15 +718,6 @@ function transcriptHead(fp, known) {
   if (transcriptHeadCache.size > 1000) transcriptHeadCache.delete(transcriptHeadCache.keys().next().value);
   return head;
 }
-// 用户消息里真正由人输入的文本（排除工具返回、命令回显等系统注入内容）
-function transcriptUserText(content) {
-  const text = typeof content === 'string' ? content
-    : Array.isArray(content) ? content.filter(b => b?.type === 'text').map(b => visiblePromptText(b.text)).filter(Boolean).join('\n') : '';
-  const t = visiblePromptText(text);
-  if (/^\[Request interrupted by user(?: for tool use)?\]$/i.test(t)) return '';
-  if (!t || /^<(command-|local-command|system-reminder|bash-|task-notification)/.test(t) || t.startsWith('Caveat:')) return '';
-  return t;
-}
 const transcriptTitleCache = new Map();
 function latestTranscriptPrompt(fp, known) {
   try {
@@ -863,8 +855,8 @@ function createClaudeHistory(id) {
   function consume(d, prior) {
     consumeMonitorRow(monitors, d);
     tasks.claude(d);
-    const relay = claudeRelayMessage(d);
-    if (d.isSidechain || d.isCompactSummary || (d.isMeta && !relay)) return;
+    const inputs = claudeHistoryInputs(d, dropped);
+    if (!inputs) return;
     const timestamp = messageTimestamp(d.timestamp);
     if (d.type === 'api-request') progress('thinking',timestamp);
     if (d.type === 'call-started') progress('tools',timestamp);
@@ -874,45 +866,31 @@ function createClaudeHistory(id) {
       const last = messages.at(-1); const duration = d.durationMs ?? d.duration_ms;
       if (last?.role === 'assistant' && typeof duration === 'number' && duration >= 0) last.durationMs = duration;
     }
-    if (relay && d.type === 'attachment') {
-      beginTurn(timestamp);
-      messages.push({ role: 'user', text: relay.text, images: [], source: relay.source, relayMessageId: relay.relayMessageId, ...(timestamp ? { timestamp } : {}) });
-      return;
-    }
-    if (!d.message) return;
-    if (d.type === 'user') {
-      for (const block of Array.isArray(d.message.content) ? d.message.content : []) {
-        const tool = block.type === 'tool_result' && toolsById.get(block.tool_use_id);
+    if (d.type === 'user' && Array.isArray(d.message.content)) {
+      for (const block of d.message.content) {
+        const tool = block?.type === 'tool_result' && toolsById.get(block.tool_use_id);
         if (tool) {
           tool.output = clipToolOutput(block.content); tool.state = block.is_error ? 'error' : 'done';
           tasks.result(tool, timestamp, d.toolUseResult || d.tool_use_result);
           progress('waiting',timestamp);
         }
       }
-      const t = relay?.text || transcriptUserText(d.message.content);
-      // Preserve the searchable original. Only mark a separate handoff block,
-      // never guess where a multi-line human prompt starts.
-      const first = !relay && Array.isArray(d.message.content) && d.message.content[0];
-      const handoffBlock = first?.type === 'text' && /^执行位置已从 [^\n]+ 切换到 [^\n]+。(这是新的原生 Agent 会话。|已导入原生会话副本。|未原生接续（)/.test(first.text)
-        ? transcriptUserText([first]) : '';
-      const handoffLength = handoffBlock && t.startsWith(handoffBlock + '\n') ? handoffBlock.length : 0;
-      const images = (Array.isArray(d.message.content) ? d.message.content : []).filter(b => b?.type === 'image' && b.source?.type === 'base64' && ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(b.source.media_type)).map(b => ({ mimeType: b.source.media_type, data: b.source.data }));
-      // Claude can replace a prompt with an interrupt marker before persisting its text.
-      // Keep its exact position, even when several prompts were dropped together.
-      if (Array.isArray(d.droppedPromptUuids)) {
-        if (d.droppedPromptUuids.length) finishUsage();
-        for (const id of d.droppedPromptUuids) {
-          if (typeof id !== 'string' || dropped.has(id)) continue;
-          dropped.add(id);
+    }
+    if (d.type === 'user' && Array.isArray(d.droppedPromptUuids) && d.droppedPromptUuids.length) finishUsage();
+    if (inputs.length) {
+      for (const input of inputs) {
+        if (input.interrupted) {
           previousInterrupted ||= new Map((prior || [])
             .filter(m => m.interrupted && (m.text || m.images?.length)).map(m => [m.id, m]));
-          messages.push(previousInterrupted.get(id) || { role: 'user', id, text: '', interrupted: true, timestamp });
+          messages.push(previousInterrupted.get(input.id) || { ...input, timestamp });
+        } else {
+          beginTurn(timestamp);
+          if (d.type === 'user' && d.uuid) nativeUsers.add(d.uuid);
+          if (timestamp) input.timestamp = timestamp;
+          messages.push(input);
         }
       }
-      if (t || images.length) beginTurn(timestamp);
-      if ((t || images.length) && d.uuid) nativeUsers.add(d.uuid);
-      if (t || images.length) messages.push({ role: 'user', text: t, images, ...(handoffLength && { handoffLength }), ...(relay ? { source: relay.source, relayMessageId: relay.relayMessageId } : {}), ...(timestamp ? { timestamp } : {}) });
-    } else if (d.type === 'assistant' && Array.isArray(d.message.content)) {
+    } else if (d.type === 'assistant' && Array.isArray(d.message?.content)) {
       if (noResponseMarker(d.message)) {
         progress('finished',timestamp);
         const last = messages.at(-1);
@@ -1291,7 +1269,7 @@ function sessionDetail(id, lang) {
 }
 
 const { createClaudeStats, costOf, localDay, shortModel } = require('./engines/claude/stats');
-const { transcriptFiles, parsedFor, pruneUsageCache, usageCounts, wrappedStats, readStats, liveUsage } =
+const { transcriptFiles, invalidateTranscriptFiles, parsedFor, pruneUsageCache, usageCounts, wrappedStats, readStats, liveUsage } =
   createClaudeStats({ home: CLAUDE_DIR, readHistory });
 const fmtK = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
 
@@ -2190,12 +2168,7 @@ if (HISTORY_WORKER) {
           const active = new Set(running);
           return collectSessionRows(id => active.has(id), new Set(proxyRuns));
         },
-        invalidate: () => {
-          transcriptPaths.clear();
-          transcriptPathsAt = 0;
-          codexSessions.invalidate();
-          return true;
-        },
+        invalidate: invalidateTranscriptIndexes,
         monitors: () => {
           const metadata = sessionStore.read();
           return monitorIndex(transcriptFiles(1).sessionFiles).filter(item => !metadata[item.sessionId]?.deleted);
@@ -3129,12 +3102,18 @@ async function prepareSessionMerge({ targetId, sourceId, note = '', maxChars, fu
   const built = buildMergePayload({ source, target, messages: history.messages, links: linkRes?.items || [], note, maxChars, sinceIndex: prev?.mergedCount || 0 });
   return { source, target, ...built };
 }
-async function invalidateSessionCaches() {
+function invalidateTranscriptIndexes() {
   transcriptPaths.clear();
   transcriptPathsAt = 0;
+  invalidateTranscriptFiles();
   codexSessions.invalidate();
+  return true;
+}
+async function invalidateSessionCaches(sessionId) {
+  invalidateTranscriptIndexes();
   sessionTitleRevision++;
-  await historyWorker?.read('invalidate', {}, { cache: false }).catch(() => {});
+  // Do not coalesce a second clone with an earlier in-flight invalidation.
+  await historyWorker?.read('invalidate', {sessionId}, { cache: false }).catch(() => {});
 }
 async function registerClonedSessionMetadata({ sessionId, engine, cwd, title, workspaceId }) {
   const copyTitle = (String(title || '').trim() || sessionId.slice(0, 8)).slice(0, 80);
@@ -3150,7 +3129,7 @@ async function registerClonedSessionMetadata({ sessionId, engine, cwd, title, wo
   };
   sessionStore.update(sessionId, entry);
   if (conversations.get(sessionId)) conversations.put(sessionId, entry);
-  await invalidateSessionCaches();
+  await invalidateSessionCaches(sessionId);
   return { title: copyTitle, titleUpdatedAt: now };
 }
 const sessionFork = require('./core/session-clone').createSessionFork({

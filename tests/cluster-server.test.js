@@ -501,4 +501,40 @@ if (prompt!=='active') output({type:'turn.completed'});
  await again.reader.cancel();
  await post(2,'chat/'+cronId+'/stop',{jobId:cron.meta.jobId});
 
+ // C can fork B's completed reply after the original ingress exited.
+ // The visible page ignores native compaction and background reports.
+ const original=path.join(project,sid+'.jsonl');
+ const endTime='2026-12-30T10:00:03.000Z';
+ const textRow=(type,text,extra={})=>({type,sessionId:sid,cwd:project,
+   message:{role:type,content:[{type:'text',text}]},...extra});
+ fs.appendFileSync(original,[
+   textRow('assistant','initial result'),
+   textRow('user','compact summary',{isCompactSummary:true}),
+   textRow('user','<task-notification>progress</task-notification>',{turnOrigin:'task_notification'}),
+   textRow('assistant','completed check',{timestamp:endTime}),
+   {type:'attachment',attachment:{type:'queued_command',commandMode:'prompt',prompt:'later question'}},
+   textRow('assistant','later result'),
+ ].map(row=>JSON.stringify(row)).join('\n')+'\n');
+ const originalData=fs.readFileSync(original),beforeInputs=fs.readFileSync(inputs,'utf8');
+ const readBranch=async key=>(await post(2,'sessions/'+key+'/messages?source=transcript&view=chat&limit=6')).json();
+ const forkSource=await readBranch(sid);
+ const index=forkSource.messages.findIndex(item=>item.timestamp===endTime);
+ assert.equal(index,1);
+ const selected=forkSource.messages[index];
+ assert.equal(selected.text,'initial result\n\ncompleted check');
+ const digest=require('node:crypto').createHash('sha256').update(selected.text).digest('hex');
+ const forkAt={index:forkSource.historyBefore+index,timestamp:endTime,digest};
+ const forkPath='sessions/'+sid+'/fork';
+ assert.equal((await request(2,forkPath,{forkAt},token)).status,403);
+ assert.equal((await request(2,forkPath,{forkAt:{...forkAt,digest:'0'.repeat(64)}})).status,409);
+ const fork=await (await post(2,forkPath,{forkAt})).json();
+ assert.equal(fork.started,false);
+ assert.equal(fork.machineId,ids[1]);
+ const branch=await readBranch(fork.sessionId);
+ assert.equal(branch.messageCount,2);
+ assert.equal(branch.messages[1].text,selected.text);
+ assert.equal(branch.messages[1].timestamp,endTime);
+ assert.equal(fs.readFileSync(inputs,'utf8'),beforeInputs);
+ assert.deepEqual(fs.readFileSync(original),originalData);
+
 });

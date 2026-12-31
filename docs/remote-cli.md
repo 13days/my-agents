@@ -435,6 +435,8 @@ Claude Code 和 DeepSeek Harness 会话可通过 `remote proxy pin <id> --engine
 
 `sessions.fork`（`POST /api/sessions/:id/fork`）限具备原文权限的 owner，普通配对角色不可调用。请求示例：`{"forkAt":{"index":7},"title":"验证另一种方案"}`。索引从 0 开始，按该阶段全量消息计算；可加回复 `timestamp` 和正文 UTF-8 的 SHA-256 `digest`。只接受可精确定位的已完成 Claude/Codex 回复，成功返回新 `sessionId` 和 `started:false`，不发送问题。超时先检查会话列表，不自动重试。
 
+Claude 分叉使用聊天历史中的实际提问边界。后台通知、内部摘要和工具回执不单独计为提问，原生中途追加输入仍会开启新一轮。正文摘要应基于历史接口返回的完整 `text` 计算。托管进程仍打开时，只有确认本轮成功且已空闲，才能从末条回复分叉。遇到 409 先重新读取目标回复，核对位置、时间和原文。不要改用整份会话复制。
+
 Mac 客户端的“从此分叉”与 `/fork` 只调用已有分叉操作并回读新历史。旁支提问（`/btw` 或 `/side`）带有问题时，在确认新分支和所选回复后才单独向该分支提交。两条会话共用工作目录。上述斜杠命令由客户端处理，CLI 调用仍按分叉和提交两步执行。
 
 `chat.start` 和 `chat.send` 在支持图片的引擎上都能传入 `images` 数组。每项包含 `mimeType` 和纯 Base64 字符串 `data`，支持 PNG、JPEG、WebP、GIF。每条消息最多 20 张，解码后每张最多 5 MB，合计最多 20 MB。远程调用前请自行压缩或分批发送。

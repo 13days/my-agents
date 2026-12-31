@@ -29,6 +29,63 @@ test('Claude fork preserves tool context through the selected merged reply only'
   assert.match(content,/tool_result/); assert.match(content,/回答/); assert.doesNotMatch(content,/later|original-session/);
   assert.equal(fs.readFileSync(source.sourcePath,'utf8'),before);
 });
+test('Claude fork keeps a single reply across compaction, background notifications and resumed work', async t => {
+  const notices = [
+    {...user('summary'),isCompactSummary:true},
+    {...user('<task-notification>first</task-notification>'),turnOrigin:'task_notification'},
+    user([{type:'text',text:'<task-notification>second</task-notification>'}]),
+    user('[Request interrupted by user for tool use]'),user('<system-reminder>internal</system-reminder>'),
+    user('<local-command-stdout>ok</local-command-stdout>'),user('Caveat: command echo'),
+    {...user('scheduled'),isMeta:true,turnOrigin:'scheduled'},
+    {type:'attachment',attachment:{type:'queued_command',commandMode:'prompt',origin:{kind:'peer'},prompt:'progress'}},
+    {...assistant('hidden'),isCompactSummary:true},
+  ];
+  const parts=['start',...notices.map((_,i)=>'update '+i)];
+  const rows=[user('request'),assistant(parts[0])];
+  for(const [i,notice] of notices.entries()) rows.push(notice,{...assistant(parts[i+1]),timestamp});
+  const end=rows.length;
+  rows.push(user('later'),assistant('not part of the branch'));
+  const src=fixture(t,rows);
+  await assert.rejects(cloneClaudeTranscriptFile({...src,forkAt:{timestamp,text:parts.at(-1)}}),{status:409});
+  const copy=await cloneClaudeTranscriptFile({...src,forkAt:{timestamp,text:parts.join('\n\n')}});
+  const copied=fs.readFileSync(copy.path,'utf8').trimEnd().split('\n').map(JSON.parse);
+  assert.equal(copied.length,end);
+  assert.equal(copied.at(-1).message.content[0].text,parts.at(-1));
+  assert.deepEqual(copied,rows.slice(0,end).map(r=>r.sessionId ? {...r,sessionId:newId} : r));
+});
+test('Claude fork stops at real follow-ups, including queued, bridged, image-only and dropped input',async t=>{
+  const queued=prompt=>({type:'attachment',attachment:{type:'queued_command',commandMode:'prompt',prompt}});
+  for (const follow of [
+    queued('another question'),queued([{type:'text',text:'queued question'}]),
+    {...queued('[来自my-agents · my-agents-im:test]\nnext'),isMeta:true},
+    {...user('Another Claude session sent a message:\n[来自飞书 · my-agents-im:test]\nnext\n\nThis came from another Claude session'),isMeta:true},
+    user([{type:'image',source:{type:'base64',media_type:'image/png',data:'aW1n'}}]),
+    {...user('[Request interrupted by user]'),droppedPromptUuids:['replaced-prompt']},
+    user('Explain <task-notification> in the documentation'),
+  ]) {
+    const src=fixture(t,[user('start'),{...assistant('first'),timestamp},follow,{...assistant('second'),timestamp}]);
+    await assert.rejects(cloneClaudeTranscriptFile({...src,forkAt:{timestamp,text:'first\n\nsecond'}}),{status:409});
+    const copy=await cloneClaudeTranscriptFile({...src,forkAt:{text:'first',timestamp}});
+    assert.equal(copy.lineCount,2);
+    assert.equal(fs.readdirSync(src.sessionsDir).length,2);
+  }
+});
+test('replayed tool records do not move a Claude fork past its completed text',async t=>{
+  const tool={type:'assistant',message:{content:[{type:'tool_use',id:'lookup'}]}};
+  const src=fixture(t,[user('start'),tool,{...assistant('completed'),timestamp},tool]);
+  const copy=await cloneClaudeTranscriptFile({...src,forkAt:{timestamp,text:'completed'}});
+  assert.equal(copy.lineCount,3);
+});
+test('a real trailing call or an API error cannot be forked as the completed answer',async t=>{
+  const tool={type:'assistant',message:{content:[{type:'tool_use',id:'still-running'}]}};
+  const unknown={type:'assistant',message:{content:[{type:'tool_use'}]}};
+  for(const rows of [[{...assistant('answer'),timestamp},tool],[{...assistant('answer'),timestamp,isApiErrorMessage:true}],
+    [unknown,{...assistant('answer'),timestamp},unknown]]){
+    const src=fixture(t,[user('start'),...rows]);
+    await assert.rejects(cloneClaudeTranscriptFile({...src,forkAt:{timestamp,text:'answer'}}),{status:409});
+    assert.equal(fs.readdirSync(src.sessionsDir).length,1);
+  }
+});
 test('ambiguous legacy replies, changed text, malformed boundaries fail closed without a copy', async t => {
   const source = fixture(t,[user('one'),assistant('same'),user('two'),assistant('same')]);
   for (const forkAt of [{ text:'same' },{ text:'other' },null,{}, { text:'same', timestamp }]) {
@@ -76,6 +133,28 @@ test('fork request validates the absolute index and text, never submits a prompt
   assert.equal(calls.length,1); assert.deepEqual(calls[0].forkAt,{ text:'reply',timestamp });
   await assert.rejects(fork(async () => ({ native:true,sessionId:newId,started:false,sourceId }),sourceId,3,{text:'a'}));
 });
+test('a settled reply can be forked while the managed CLI waits for idle cleanup', async () => {
+  const run={id:sourceId,session:{busy:false,currentId:'',pendingCount:0},job:{closed:false,openTurns:()=>[],canComplete:()=>true,
+    events:[{event:'done',data:{messageId:'answer-id'}},{event:'idle',data:{}}]}};
+  let copies=0;
+  const make=state=>service({manager:{current:()=>state},cloneLocalSession:async()=>{
+    copies++;return {native:true,forked:true,sessionId:newId,machineId:'node'};
+  }});
+  const input={forkAt:{index:3,timestamp,digest:createHash('sha256').update('reply').digest('hex')}};
+  for(const state of [
+    {...run,stopping:true},{...run,id:'different-session'},
+    {...run,job:{...run.job,openTurns:()=>['new-input']}},{...run,job:{...run.job,canComplete:()=>false}},
+    {...run,job:{...run.job,events:[]}}, {...run,job:{...run.job,events:[{event:'error',data:{}}]}},
+    ...['interrupted','notDelivered','notStarted','continued','stopped','noResponse','terminalTakeover']
+      .map(flag=>({...run,job:{...run.job,events:[{event:'done',data:{[flag]:true}}]}})),
+    ...[{busy:true},{pendingCount:1},{currentId:'in-progress'},{nativeAttached:true},{busy:undefined}]
+      .map(change=>({...run,session:{...run.session,...change}})),
+  ]) await assert.rejects(make(state).execute(sourceId,input),{status:409});
+  assert.equal(copies,0);
+  assert.equal((await make(run).execute(sourceId,input)).sessionId,newId);
+  assert.equal(copies,1);
+});
+
 test('an old remote owner cannot turn a fork into a full duplicate or retry locally', async () => {
   const calls = [];
   const instance = service({ sessionHistoryLocation:async () => ({owner:'peer'}),call:async (owner,method) => {

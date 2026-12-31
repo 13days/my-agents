@@ -200,7 +200,7 @@ group('sessions', [
   ['media','GET','sessions/:id/media','从执行机器读取最终回复链接的媒体、文档（含 SQL）或 ZIP，以及 Codex 主对话进度消息中链接的视频，支持工作区相对路径、会话交付目录中的 sandbox 文档和 Range，忽略 Markdown 链接目标两端的空白','?path, download=1','owner'],
   ['merge-preview','GET','sessions/:id/merge-preview','预览将源会话合入目标会话的轮数、字数和窗口压缩方式（支持增量去重）','?source, maxChars?, full?','read'],
   ['merge','POST','sessions/:id/merge','将源会话的新增上下文增量合入目标会话（不重复）','sourceId, note?, messageId?, maxChars?, full?'],
-  ['fork','POST','sessions/:id/fork','在源机器从已完成回复创建原生分支（零基消息索引，不自动发送，无法精确定位时拒绝）','forkAt:{index,timestamp?,digest?}, title?','owner'],
+  ['fork','POST','sessions/:id/fork','在源机器从已完成回复创建原生分支（零基消息索引，按完整原文核对。末条回复须已结束，不自动发送，无法精确定位时拒绝）','forkAt:{index,timestamp?,digest?}, title?','owner'],
   ['duplicate-preview','GET','sessions/:id/duplicate-preview','预览基于当前会话创建独立副本的拷贝方式（Claude/Codex 优先原生工程拷贝，跨引擎降级摘要迁移）与历史规模','?engine?, machineId?, maxChars?','read'],
   ['duplicate','POST','sessions/:id/duplicate','创建独立会话副本：Claude/Codex 在原机可复制大型会话（保留历史、复制不调用模型），Claude 跨机器迁移上限 32 MB，填写 note 时可在副本内直接接续首条指令','title?, note?, engine?, machineId?, cwd?, model?, maxChars?, messageId?'],
   ['replay','GET','sessions/:id/replay','从执行机器读取逐轮执行轨迹、系统提示词原文、按原始消息归组的 Codex 指令内容块（含块名与技能清单）、系统提醒（SR）、技能正文、模型输出、工具调用、返回及跨机器的 Inspector 抓包索引，网页支持折叠轮次和按轮号跳转'],

@@ -23,6 +23,19 @@ function row(output, model='claude-sonnet-4') {
   }}) + '\n';
 }
 
+test('invalidating Claude file lists after a clone refreshes both depths without discarding parsed usage', t => {
+  const {root,file,stats}=fixture(t);
+  fs.writeFileSync(file,row(4));
+  const parsed=stats.parsedFor(file);
+  assert.equal(stats.transcriptFiles(1).files.length,1);
+  assert.equal(stats.transcriptFiles().files.length,1);
+  fs.copyFileSync(file,path.join(root,'branch.jsonl'));
+  stats.invalidateTranscriptFiles();
+  assert.equal(stats.transcriptFiles(1).files.length,2);
+  assert.equal(stats.transcriptFiles().files.length,2);
+  assert.equal(stats.parsedFor(file),parsed);
+});
+
 test('live usage sees recently written files on cold start and after edits', t => {
   const {file, stats} = fixture(t);
   fs.writeFileSync(file, row(4));

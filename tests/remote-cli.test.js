@@ -205,6 +205,12 @@ test('installed client pairs, submits once, resumes a journal and loses access a
     assert.equal((await owner.getSession(fork.sessionId)).id,fork.sessionId);
     const page=await call('GET','sessions/'+fork.sessionId+'/messages');
     assert.deepEqual(page.data.messages.map(m=>m.text),['fixture 0','fixture 1']);
+    // A completed CLI is intentionally retained for a short idle window.
+    // It cannot block a fork at the last settled reply.
+    const latest=await owner.forkSession(sessionId,{forkAt:{index:3,timestamp:rows[3].timestamp}});
+    assert.equal(latest.started,false);
+    const fresh=await call('GET','sessions/'+latest.sessionId+'/messages?source=transcript&view=chat');
+    assert.deepEqual(fresh.data.messages.map(m=>m.text),['fixture 0','fixture 1','fixture 2','fixture 3']);
   });
 
   assert.equal((await call('DELETE','agent-access/'+issued.id)).status,200);

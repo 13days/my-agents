@@ -92,6 +92,9 @@ function createClaudeStats({ home, readHistory }) {
 
   // 递归收集全部 .jsonl（会话目录下还有 subagent 子目录，ccusage 也会统计它们）
   const _transcriptFilesCache = new Map();
+  // A just-created branch must be discoverable before the next directory
+  // poll. Usage for existing files is still valid.
+  function invalidateTranscriptFiles() { _transcriptFilesCache.clear(); }
   function transcriptFiles(maxDepth = 4) {
     const cached = _transcriptFilesCache.get(maxDepth);
     if (cached && Date.now() - cached.at < 2000) return cached.value;
@@ -312,7 +315,7 @@ function createClaudeStats({ home, readHistory }) {
     };
   }
 
-  return { transcriptFiles, parsedFor, pruneUsageCache, usageCounts, wrappedStats, readStats, liveUsage };
+  return { transcriptFiles, invalidateTranscriptFiles, parsedFor, pruneUsageCache, usageCounts, wrappedStats, readStats, liveUsage };
 }
 
 module.exports = { createClaudeStats, costOf, localDay, shortModel };

@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { claudeHistoryInputs } = require('../engines/claude/transcript');
+const { turnOutcome } = require('../conversation-state');
 
 // Cross-machine exports still travel as one RPC value. Local copies only
 // need to bound the largest individual JSON record.
@@ -34,6 +36,7 @@ async function replyBoundary(lines, engine, forkAt) {
   const { codexRecord, codexAssistantText, codexUserText } = require('../engines/codex/sessions');
   const { noResponseMarker } = require('../engines/claude/result');
   if (!forkAt?.text?.trim()) throw forkError();
+  const dropped = new Set(), seenTools = new Set();
   let i = 0;
   let match = -1, matchedChars = 0, end = -1, stamp, complete = false;
   function addText(text) {
@@ -54,15 +57,29 @@ async function replyBoundary(lines, engine, forkAt) {
     let row;
     try { row = JSON.parse(line); } catch { throw forkError(); }
     if (engine === 'claude') {
-      if (row.isSidechain || row.isMeta) continue;
+      if (!row || typeof row !== 'object' || Array.isArray(row)) throw forkError();
+      const inputs = claudeHistoryInputs(row, dropped);
+      if (!inputs) continue;
+      if (inputs.length) finish();
       const content = row.message?.content;
-      if (row.type === 'user' && (typeof content === 'string' || content?.some(b => ['text','image'].includes(b.type)))) finish();
       if (row.type !== 'assistant' || !Array.isArray(content) || noResponseMarker(row.message)) continue;
-      const text = content.filter(b => b.type === 'text' && b.text).map(b => b.text).join('\n\n');
-      const tool = content.some(b => b.type === 'tool_use');
+      let text = false, tool = false;
+      for (const block of content) {
+        if (block?.type === 'text' && block.text) {
+          if (typeof block.text !== 'string') throw forkError();
+          addText(block.text);
+          text = true;
+        } else if (block?.type === 'tool_use') {
+          // A missing ID cannot establish that a later call is a replay.
+          if (typeof block.id === 'string' && block.id) {
+            if (seenTools.has(block.id)) continue;
+            seenTools.add(block.id);
+          }
+          tool = true;
+        }
+      }
       if (!text && !tool) continue;
-      if (text) addText(text);
-      complete = !!text && !tool && !row.isApiErrorMessage && row.message.stop_reason !== 'tool_use';
+      complete = text && !tool && !row.isApiErrorMessage && row.message.stop_reason !== 'tool_use';
       stamp = messageTimestamp(row.timestamp) || stamp;
       end = i;
     } else {
@@ -91,6 +108,18 @@ async function replyBoundary(lines, engine, forkAt) {
   return match;
 }
 
+// A managed CLI stays open briefly after a successful result. Only a positive
+// idle state and a confirmed completion can release its last reply for a fork.
+function settledForFork(run, sourceId) {
+  const { job, session } = run;
+  if (run.id !== sourceId || run.stopping || run.localStop || job.meta?.nativeAttached ||
+      session?.nativeAttached || session?.busy !== false || session.currentId !== '' ||
+      session.pendingCount !== 0 || job.openTurns?.()?.length !== 0 || job.canComplete?.() !== true) return false;
+  const last = job.events?.findLast(e => ['input','turn','done','error','stopped'].includes(e.event));
+  return last?.event === 'done' && !!last.data && !last.data.continued && !last.data.stopped &&
+    !last.data.noResponse && !last.data.notStarted && !last.data.notDelivered && turnOutcome(last.data).state === 'completed';
+}
+
 function createSessionFork({ validLinkSession, sessionHistoryLocation, sessionMessages, sessionEngine,
   manager, cloneLocalSession, machineId, sessionStore, sessionDirectory, call }) {
   function validate(id, at) {
@@ -106,11 +135,12 @@ function createSessionFork({ validLinkSession, sessionHistoryLocation, sessionMe
     const engine = sessionEngine?.(sourceId) || page?.engine || sessionStore.read()[sourceId]?.engine || 'claude';
     if (!['claude','codex'].includes(engine)) throw forkError('此引擎不支持原生分叉', 400);
     const reply = page?.messages?.[0];
-    if (page?.historyBefore !== forkAt.index || reply?.role !== 'assistant' || !reply.text?.trim() ||
+    if (page?.historyBefore !== forkAt.index || reply?.role !== 'assistant' || reply.interrupted || !reply.text?.trim() ||
         (forkAt.timestamp && reply.timestamp !== forkAt.timestamp) ||
         (forkAt.digest && crypto.createHash('sha256').update(reply.text).digest('hex') !== forkAt.digest)) throw forkError();
     const run = manager?.current(sourceId);
-    if (run && !run.stopped && !run.job.closed && page.messageCount === forkAt.index + 1) throw forkError();
+    if (run && !run.stopped && !run.job.closed && page.messageCount === forkAt.index + 1 &&
+        !settledForFork(run, sourceId)) throw forkError('尚未确认这条回复已完成，请等本轮工作结束后再分叉');
     const cloned = await cloneLocalSession({ sourceId, engine, title, workspaceId,
       forkAt: { text: reply.text, timestamp: reply.timestamp } });
     if (!cloned.forked || !cloned.native || !cloned.sessionId || cloned.sessionId === sourceId) throw forkError();
