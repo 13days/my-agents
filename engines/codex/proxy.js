@@ -20,6 +20,18 @@ const ROUTES = [
 ];
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer', 'host', 'content-length', 'accept-encoding']);
 
+function hasUserInput(input) {
+  const hasText = value => typeof value === 'string' && /\S/.test(value);
+  if (hasText(input)) return true;
+  return Array.isArray(input) && input.some(item => {
+    if (item?.role !== 'user') return false;
+    if (hasText(item.content)) return true;
+    return Array.isArray(item.content) && item.content.some(part =>
+      (part?.type === 'input_text' && hasText(part.text)) ||
+      (part?.type === 'input_image' && typeof part.image_url === 'string' && part.image_url.startsWith('data:image/')));
+  });
+}
+
 function routeFor(url) { return ROUTES.find(r => String(url || '').startsWith(r.prefix)) || null; }
 function isCodexPath(url) { return !!routeFor(url); }
 
@@ -271,11 +283,8 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
       const started = Date.now();
       const encryptedHistory = historyEligible && Array.isArray(payload?.input) && payload.input.some(item =>
         item?.type === 'reasoning' && typeof item.encrypted_content === 'string' && item.encrypted_content.length > 0);
-      // A follow-up can retain the initial screenshot even before any reasoning
-      // was produced. Never infer permission to switch from a generic 400.
-      const imageInput = historyEligible && Array.isArray(payload?.input) && payload.input.some(item =>
-        item?.role === 'user' && Array.isArray(item.content) && item.content.some(part =>
-          part?.type === 'input_image' && typeof part.image_url === 'string' && part.image_url.startsWith('data:image/')));
+      // The same structured gateway refusal occurs on text-only first turns.
+      const gatewayEligible = encryptedHistory || (historyEligible && hasUserInput(payload?.input));
       if (deferSelection) {
         const previous = encryptedHistory ? relay.lastCodexAccount(sessionId) : undefined;
         await selectAccount(previous);
@@ -333,7 +342,7 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
         if (status === 'model' || status === 'history') {
           if (selectedAccount.mode !== 'failover' || selectedAccount.explicit) return false;
           if (status === 'history') {
-            if ((!encryptedHistory && !imageInput) || !selectedAccount.accountId) return false;
+            if (!gatewayEligible || !selectedAccount.accountId) return false;
             refusedAccounts.add(selectedAccount.accountId);
           }
         } else relay.rejected?.(selectedAccount, status, retryAfter);
@@ -476,7 +485,7 @@ function createCodexProxy({ now = Date.now, bindProgress, bindCompaction, liveEf
             const reason = rejectionBody && rejection.classify(rejectionBody, {fromHarness:selectedAccount.harness});
             if (reason === 'model_unavailable' && await switchAccount('model')) return send();
             const historyRefusal = (encryptedHistory && reason === 'invalid_encrypted_content') ||
-              ((encryptedHistory || imageInput) && reason === 'gateway_invalid_request');
+              (gatewayEligible && reason === 'gateway_invalid_request');
             if (code === 400 && historyRefusal && await switchAccount('history')) return send();
             if (res.destroyed) return;
             if (reason === 'gateway_invalid_request') return rejection.reject(res, 'provider_rejected', code);

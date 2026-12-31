@@ -387,19 +387,29 @@ test('complete encrypted and gateway refusals advance once per eligible account 
   const imageTurn={type:'message',role:'user',content:[{type:'input_image',image_url:'data:image/png;base64,AA=='}]};
   const followUp={type:'message',role:'user',content:[{type:'input_text',text:'continue'}]};
   failure=gatewayRejection;
-  for(const input of [[imageTurn],[imageTurn,followUp]]){
+  for(const input of [[imageTurn],[imageTurn,followUp],[followUp],'continue',[{role:'user',content:'continue'}]]){
     assert.equal((await send(input)).status,200);
     assert.deepEqual(calls.map(c=>c.id),['a','b','c']);
     for(const c of calls)assert.deepEqual(c.body,{model:'requested',input});
     calls.length=0;
   }
-  assert.equal((await send([followUp])).status,400);
+  assert.equal((await send([followUp],{'x-my-agents-default-model':'*'})).status,200);
+  assert.deepEqual(calls.map(c=>c.body.model),['a','b','c']);
+  calls.length=0;
+  for(const input of [' ',[{role:'user',content:[]}],[{role:'developer',content:'instructions'}],[{type:'function_call_output',output:'done'}]]){
+    assert.equal((await send(input)).status,400);
+  }
+  assert.equal((await send([followUp],{'x-openai-subagent':'review'})).status,400);
   assert.equal((await send([imageTurn],{'x-openai-subagent':'review'})).status,400);
   routes[0].explicit=true;
   assert.equal((await send([imageTurn])).status,400);
+  assert.equal((await send([followUp])).status,400);
+  assert.deepEqual(calls.map(c=>c.id),Array(8).fill('a'));
+  calls.length=0;
   routes[0].explicit=false;
   for(const code of ['invalid_image','invalid_request_error','invalid_encrypted_content']){
     failure={code};assert.equal((await send([imageTurn])).status,400);
+    assert.equal((await send([followUp])).status,400);
   }
   assert.deepEqual(calls.map(c=>c.id),Array(6).fill('a'));
   assert.deepEqual(cooled,[]);
