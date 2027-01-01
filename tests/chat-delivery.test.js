@@ -100,7 +100,70 @@ test('not_sent preserves explicit failure and restores an untouched draft withou
   assert.match(b.turns[0].reason,/未投递|未发送/);
 });
 
-for (const [lang,notice] of [['zh',/待核对|待确认/],['en',/unconfirmed|unknown/i],['ja',/未確認|確認が必要/]]) {
+test('a rejected startup recovered from a lost POST restores the draft only on an exact not_sent receipt',async()=>{
+  for(const followup of [false,true]) {
+    const b=browser((req,n)=>n===1 ? failed('unknown') : accepted({delivery:'not_sent',...(n===2?{machineId:'wrong'}:{})}));
+    const run=followup && following(b);
+    await b.ctx.sendChat();if(run) await run.inputChain;
+    assert.equal(b.requests.length,3); assert.equal(b.writes().length,1);
+    assert.equal(b.prompt.value,'restored');assert.match(b.turns[0].reason,/未投递|未发送/);
+  }
+});
+
+test('a late receipt after the short checks resumes the original stream, not a frozen warning',async()=>{
+  const b=browser((req,n)=>n===1 ? failed('unknown') : n<=6 ? Response.json({delivery:'unknown'}) : n===7 ? accepted() : reply());
+  await b.ctx.sendChat();
+  assert.equal(b.requests.length,6);
+  assert.doesNotMatch(b.status.textContent,/待核对|请勿重复发送/);
+  assert.equal(b.turns[0].finished,undefined);
+  await b.ctx.resumeChatReceipt(b.v,b.turns[0]);await b.v.run?.finished;
+  assert.equal(b.turns[0].answer.text,'answer');assert.equal(b.writes().length,1);
+  assert.equal(b.requests.at(-1).query.jobId,meta.jobId);assert.equal(b.prompt.value,'');
+});
+
+test('late not_sent restores an untouched draft but never overwrites a newer one',async()=>{
+  for (const typed of ['', 'next question']) {
+    const b=browser((req,n)=>n===1 ? failed('unknown') : n<=6 ? Response.json({delivery:'unknown'}) : accepted({delivery:'not_sent'}));
+    b.v.autoDraft.take=()=>()=>{if(!b.prompt.value)b.prompt.value='restored';};
+    await b.ctx.sendChat();b.prompt.value=typed;
+    await b.ctx.resumeChatReceipt(b.v,b.turns[0]);
+    assert.equal(b.prompt.value,typed||'restored');assert.equal(b.writes().length,1);
+    assert.match(b.turns[0].reason,/未投递|未发送/);
+  }
+});
+
+test('a late draft receipt adopts only its native ID and a stale lookup never starts a reader',async()=>{
+  for (const stale of [false,true]) {
+    let resolve;
+    const b=browser((req,n)=>n===1?failed('unknown'):n<=6?Response.json({delivery:'unknown'}):n===7?new Promise(r=>{resolve=r;}):reply(),{draft:true});
+    await b.ctx.sendChat();
+    const read=b.ctx.resumeChatReceipt(b.v,b.turns[0]);
+    if(stale) b.v.historyPendingTurn={id:'new-message'};
+    resolve(accepted());await read;await b.v.run?.finished;
+    assert.equal(b.writes().length,1);
+    assert.equal(b.v.sessionId,stale?'draft-local':meta.sessionId);
+    assert.equal(b.requests.filter(r=>r.path.endsWith('/events')).length,stale?0:1);
+  }
+});
+
+test('an unsupported receipt lookup never loops or appends a reconnect notice to the transcript',async()=>{
+  const b=browser((req,n)=>n===1?failed('unknown'):failed(undefined,404));
+  await b.ctx.sendChat();
+  assert.equal(b.requests.length,2);
+  assert.match(b.status.textContent,/无法读取发送状态/);
+  assert.equal(b.turns[0].answer.text,'');
+  assert.equal(b.prompt.value,'');
+});
+
+test('a late refusal can settle an append even while the previous job is still open',async()=>{
+  const b=browser((req,n)=>n===1?failed('unknown'):n<=6?Response.json({delivery:'unknown'}):accepted({delivery:'not_sent'}));
+  const run=following(b);await b.ctx.sendChat();await run.inputChain;
+  await b.ctx.resumeChatReceipt(b.v,b.turns[0]);
+  assert.equal(b.prompt.value,'restored');assert.equal(b.writes().length,1);
+  assert.equal(b.v.run,run);assert.equal(b.turns[0].finished,true);
+});
+
+for (const [lang,notice] of [['zh',/恢复连接/],['en',/reconnect/i],['ja',/再接続/]]) {
   test(`ambiguous write in ${lang}: another message, session or machine is not confirmation`,async()=>{
     const b = browser((req,n)=>{
       if (n === 1) throw new TypeError('Failed to fetch');
@@ -111,8 +174,9 @@ for (const [lang,notice] of [['zh',/待核对|待确认/],['en',/unconfirmed|unk
     assert.ok(b.requests.length>1 && b.requests.length<12);
     assert.ok(b.requests.slice(1).every(req=>req.path==='/api/chat/receipt' && req.query.messageId===mid));
     assert.equal(b.prompt.value,'');
-    assert.match(b.turns[0].reason,notice);
-    assert.doesNotMatch(b.turns[0].reason,/503|重试|retry|再試行/i);
+    assert.match(b.turns[0].label.textContent,notice);
+    assert.doesNotMatch(b.turns[0].label.textContent,/503|重试|retry|再試行|核对|重复发送/i);
+    assert.equal(b.turns[0].answer.text,'');
     assert.match(b.status.textContent,notice);
   });
 }
@@ -164,7 +228,7 @@ test('an unknown input is checked by its own message and old job, never retried 
   assert.equal(b.requests[1].query.jobId,meta.jobId);
   assert.equal(b.requests[1].query.messageId,mid);
   assert.ok(b.requests.slice(1).every(req=>req.path==='/api/chat/receipt'));
-  assert.match(b.turns[0].reason || b.turns[0].label.textContent,/待确认|待核对/);
+  assert.match(b.turns[0].label.textContent,/恢复连接/);
   assert.equal(b.prompt.value,'');
 });
 
@@ -186,7 +250,7 @@ test('receipt checks exhausted: neither an identical prompt in history nor a liv
   assert.equal(b.ctx.chatHistoryCaughtUp(b.v,[{role:'user',text:'question',messageId:'other'}]),false);
   await b.ctx.refreshOpenChat();
   assert.equal(b.requests.length,count);
-  assert.match(b.status.textContent,/待核对/);
+  assert.match(b.status.textContent,/恢复连接/);
 });
 
 test('only explicit non-delivery can fall back from native insert to queue',async()=>{
@@ -209,6 +273,15 @@ test('an unrelated 202 receipt cannot move the current subscription, even with a
   assert.equal(b.turns[0].delivery,'accepted');
 });
 
+test('a live unknown ending without confirmation keeps its exact receipt target, never another POST',async()=>{
+  const b=browser((req,n)=>n===1 ? new Response(frame('meta',meta)+frame('error',{messageId:mid,delivery:'unknown'},1)+frame('end',{state:'unknown'},2)) : n===2?accepted():reply());
+  await b.ctx.sendChat();
+  assert.ok(b.turns[0].receiptAfter);assert.equal(b.turns[0].answer.text,'');
+  await b.ctx.resumeChatReceipt(b.v,b.turns[0]);await b.v.run?.finished;
+  assert.equal(b.requests[1].query.jobId,meta.jobId);assert.equal(b.turns[0].answer.text,'answer');
+  assert.equal(b.writes().length,1);
+});
+
 test('SSE unknown does not finalize a turn before its late acknowledgement and answer', async()=>{
   const b = browser(()=>reply(meta,mid,frame('error',{messageId:mid,delivery:'unknown',error:'节点连接已断开'},1)));
   await b.ctx.sendChat();
@@ -221,7 +294,7 @@ test('SSE 404 after meta is not a completion or permission to look up another ge
   const b = browser((req,n)=>n===1 ? new Response(frame('meta',meta)) : failed('not_sent',404));
   await b.ctx.sendChat();
   assert.equal(b.requests.length,2);
-  assert.match(b.status.textContent,/结果待核对/);
+  assert.match(b.status.textContent,/无法获取执行结果/);
   assert.equal(b.turns[0].finished,true);
   assert.equal(b.prompt.value,'');
 });
@@ -250,8 +323,9 @@ test('the old stream ending during an unknown input cannot mark it done',async()
   await b.ctx.sendChat(); await new Promise(setImmediate);
   end(); await finished; reject(); await run.inputChain;
   assert.equal(b.writes().length,1);
-  assert.match(b.turns[0].reason,/待核对/);
-  assert.match(b.status.textContent,/待核对/);
+  assert.match(b.turns[0].label.textContent,/恢复连接/);
+  assert.equal(b.turns[0].answer.text,'');
+  assert.match(b.status.textContent,/恢复连接/);
   assert.equal(b.prompt.value,'');
 });
 

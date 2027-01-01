@@ -57,6 +57,14 @@ import Foundation
             try await checkBackgroundInput(workspace.panel)
             try await checkQueueControls(workspace.panel)
             try await checkFollowupGap(workspace.panel)
+            let rejected = Workspace(panel:workspace.panel)
+            rejected.ready = true; rejected.connected = true
+            let pending = rejected.selected
+            pending.row.cwd = NSTemporaryDirectory(); pending.draft = "startup rejected"
+            rejected.send(pending)
+            for _ in 0..<300 where pending.sending { try await Task.sleep(for:.milliseconds(20)) }
+            assert(!pending.awaitingReceipt && !pending.sending && pending.history.isEmpty && pending.draft == "startup rejected")
+            assert(pending.error.contains("未发送") && !pending.error.contains("待核对"))
             let entries = try await workspace.panel.questions(session: "outline")
             assert(entries.map(\.id) == [0,2,160,164])
             assert(entries[1].text == entries[3].text && entries[2].text == "图片消息")
@@ -82,6 +90,8 @@ import Foundation
             assert(chat.finished && !chat.sending && chat.error.isEmpty)
             assert(chat.history.last?.text == "part one plus two")
             assert(chat.history.last?.timestamp == ChatMessage.date("2026-01-02T03:04:05.123Z"))
+            assert(abs((chat.history.last?.timestamp?.timeIntervalSince1970 ?? 0) - 1767323045.123) < 0.000001)
+            assert(chat.history.last?.timestamp == ChatMessage.date("2026-01-02T11:04:05.123+08:00"))
             assert(chat.history.last?.usage == "90 tokens" && chat.history.last?.apiEstimate == "API 估算 $1.23")
             await testForkActions(panel: workspace.panel)
             await checkRecentSessions(workspace.panel)

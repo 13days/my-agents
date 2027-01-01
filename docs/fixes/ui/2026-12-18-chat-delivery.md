@@ -34,6 +34,6 @@ node --test --test-reporter=spec tests/cluster-peer.test.js tests/remote-node.te
 
 ## 后续处置（发生时按日期追加）
 
-暂无上线或回滚记录。
+- 2027-01-01 · [启动拒绝和迟到回执](../execution/2027-01-01-codex-startup-receipt.md)替代上文五次后固定提示的行为。可见页面低频只读恢复；不再将等待状态写入回答，无法判断时仍不重发。
 
 - 2026-12-20 · 原消息已收到，但切回会话时排队项带有虚假耗时，或接入运行中任务只显示等待处理，见[观察中断和排队状态](2026-12-20-chat-observer-resume.md)。无需补发消息。

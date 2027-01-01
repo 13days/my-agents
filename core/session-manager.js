@@ -154,8 +154,10 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
       return await startActual(input, turn, record, preparation, { resumeFrom, authorizeLocation, beforeSubmit,
         nativeHandoff:agentRequest || authorizeLocation ? null : nativeHandoff });
     } catch (error) {
+      // Once submit has been entered even a synchronous exception may have lost an acknowledgement.
+      if (!preparation.submitting) error.delivery ??= 'not_sent';
       if (record) runStore.update(record.id, { state: preparation.controller.signal.aborted ? 'cancelled' : error.delivery === 'unknown' ? 'unknown' : 'failed',
-        error: error.message, ...(error.delivery && {delivery:error.delivery}) });
+        error: error.message, ...(error.delivery && {delivery:error.delivery}), ...(resumeFrom && {resumedFrom:resumeFrom}) });
       throw error;
     }
     finally { preparations.delete(preparingId); }
@@ -283,6 +285,16 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
     const nativeOnly = !handoff && known && !!await engine.nativeSessionAvailable?.(sessionId);
     try { return await launch(nativeOnly); }
     catch (error) {
+      // Codex exited while loading configuration, before creating a thread.
+      // Retry startup once in this reservation, with the same turn and fresh guards.
+      if (engineId === 'codex' && !nativeOnly && error.code === 'CODEX_CONFIG_TIMEOUT' && error.delivery === 'not_sent') {
+        preparation.submitting = false;
+        cancelled();
+        if (authorizeLocation) await authorizeLocation(location, owner, requested, engineId);
+        cancelled();
+        admitWork();
+        return launch(false);
+      }
       // A terminal may load the thread between the initial probe and CLI resume.
       // Only a proven non-delivery can switch to that same thread's native queue.
       if (engineId !== 'codex' || !known || handoff || nativeOnly ||
@@ -380,6 +392,7 @@ function createSessionManager({ registry, history, stallMs = 90 * 1000, idleMs =
           effort = session.retainedEffort || '';
           if ((requestedModel || effortChanged) && !nativeOnly) emit('warning', { messageId: turn.messageId, kind: 'retained_model', warning: '已接续正在执行的任务，本次追加沿用原模型和推理强度。任务空闲后可切换。' });
         }
+        preparation.submitting = true;
         session.submit(turn.messageId, turn, false);
         realId = await Promise.race([session.ready, new Promise((_, reject) => { readyTimer = setTimeout(() => reject(httpError(503, `${engine.meta.label} 启动超时（${Math.round(readyTimeoutMs / 1000)} 秒内未创建会话）`)), readyTimeoutMs); readyTimer.unref?.(); })]);
       } catch (e) {

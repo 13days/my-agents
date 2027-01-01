@@ -39,6 +39,42 @@ async function launch(t) {
   return {page,errors};
 }
 
+test('mobile: late receipt recovers the draft session and original answer with one POST', {skip:!process.env.CHAT_WINDOW_CHROME}, async t=>{
+  const {page,errors}=await launch(t);
+  await page.evaluate(()=>{
+    const fetchOriginal=window.fetch, later=window.setTimeout;
+    const meta={sessionId:'saved-0',machineId:'mac',jobId:'late-job',engine:'claude'};
+    window.receipts=0;window.writes=0;window.reads=0;
+    window.setTimeout=(fn,ms,...args)=>later(fn, [1000,2000,4000,8000].includes(ms)?5:ms,...args);
+    window.fetch=async(path,options)=>{
+      if(path==='/api/chat') {
+        window.writes++;window.sentId=JSON.parse(options.body).messageId;
+        return Response.json({delivery:'unknown'},{status:503});
+      }
+      if(path.startsWith('/api/chat/receipt?')) {
+        if(new URL(path,location.href).searchParams.get('messageId')!==sentId) throw Error('wrong id');
+        return Response.json(++window.receipts<=5 ? {delivery:'unknown'} : {...meta,delivery:'accepted',messageId:sentId});
+      }
+      if(path.startsWith('/api/chat/saved-0/events?')) {
+        window.reads++;
+        const events=[['meta',meta],['input',{id:sentId}],['turn',{id:sentId}],['text',{messageId:sentId,text:'recovered answer'}],['done',{messageId:sentId}],['end',{}]];
+        return new Response(events.map(([name,data])=>`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(''));
+      }
+      return fetchOriginal(path,options);
+    };
+  });
+  await page.locator('#chat-prompt').fill('original draft');
+  await page.locator('#chat-send').click();
+  await page.waitForFunction(()=>chatView.historyPendingTurn?.receiptAfter && !chatView.run);
+  assert.doesNotMatch(await page.locator('#chat-messages').innerText(),/待核对|重复发送/);
+  await page.locator('#chat-prompt').fill('new draft');
+  await page.evaluate(()=>{chatView.historyPendingTurn.receiptAfter=Date.now()-1;});
+  await page.waitForFunction(()=>document.querySelector('#chat-messages').innerText.includes('recovered answer'));
+  assert.deepEqual(await page.evaluate(()=>[writes,reads,receipts,chatView.sessionId]),[1,1,6,'saved-0']);
+  assert.equal(await page.locator('#chat-prompt').inputValue(),'new draft');
+  assert.deepEqual(errors,[]);
+});
+
 async function openLiveTurn(t,engine) {
   const {page,errors}=await launch(t);
   await page.evaluate(engine=>{
@@ -1022,7 +1058,7 @@ test('Codex queued controls follow the active turn across replay, competing taps
   let calls=0;
   await page.route(url=>url.pathname.endsWith('/steer-queued'),route=>{calls++;return route.fulfill({status:503,json:{error:'offline',delivery:'unknown'}});});
   await buttons.last().press('Enter');
-  await page.waitForFunction(()=>document.querySelector('.assistant:last-of-type')?.innerText.includes('待核对'));
+  await page.waitForFunction(()=>document.querySelector('.assistant:last-of-type')?.innerText.includes('同步打断状态'));
   assert.equal(await page.locator('.chat-steer-queued:enabled').count(),0);
   await page.evaluate(()=>{
     pushData('status',{kind:'queued_steer',messageId:'b',activeMessageId:'first'},5);

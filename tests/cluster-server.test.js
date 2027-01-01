@@ -56,6 +56,10 @@ if (process.argv.includes('--version')) {console.log('codex-cli 0.177.4');proces
 const output=x=>console.log(JSON.stringify(x));
 const write=x=>require('node:fs').appendFileSync(process.env.MY_AGENTS_HOME+'/codex-turns',x+'\\n');
 const prompt=require('node:fs').readFileSync(0,'utf8').trim();
+if (prompt==='cloud-timeout') {
+ require('node:fs').appendFileSync(process.env.MY_AGENTS_HOME+'/preflight','x');
+ console.error('Error: timed out waiting for cloud config bundle after 20s'); process.exit(1);
+}
 write(prompt);
 if (prompt==='active') {
  process.on('SIGINT',()=>{write('interrupt');process.exit(0)});
@@ -424,6 +428,19 @@ if (prompt!=='active') output({type:'turn.completed'});
  assert.match(snapshot.text,/queued_steer/);
  assert.equal((snapshot.text.match(/event: input/g)||[]).length,3);
  await snapshot.reader.cancel();
+
+ // The first ingress is gone. A new launch rejected twice before CLI startup is
+ // a definite non-delivery on both the live POST and the original receipt.
+ const cloudId='cloud-start-failed';
+ const rejectedStart=await request(2,'chat',{engine:'codex',model:'gpt-5',cwd:project,machineId:ids[1],prompt:'cloud-timeout',messageId:cloudId});
+ assert.equal(rejectedStart.status,409);
+ assert.equal((await rejectedStart.json()).delivery,'not_sent');
+ assert.equal(fs.readFileSync(path.join(dir,ids[1],'preflight'),'utf8'),'xx');
+ for(const i of [1,2]) {
+   const check=await post(i,'chat/receipt?machineId='+ids[1]+'&messageId='+cloudId);
+   assert.equal((await check.json()).delivery,'not_sent');
+ }
+ assert.doesNotMatch(fs.readFileSync(output,'utf8'),/cloud-timeout/);
 
  // IM allocates an ID before the first turn, even when no native transcript exists.
  const provisional = require('node:crypto').randomUUID();

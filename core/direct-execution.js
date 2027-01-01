@@ -67,8 +67,13 @@ function createDirectExecution({ self, members, node, peer, manager, store, loca
     if (target) remember(sessions,sessionId,target);
     return target;
   }
+  // These are read-only routing probes, never evidence about a subsequent write RPC.
+  function preflightFailure(error) {
+    error.delivery ??= 'not_sent';
+    throw error;
+  }
   async function control(sessionId, jobId, probe) {
-    const target = await targetOf(sessionId,jobId,probe);
+    const target = await targetOf(sessionId,jobId,probe).catch(preflightFailure);
     if (!target || !member(target)) return null;
     if (!peer(target) || !node(target)) throw fail(503,'原执行机未连接，未改道或重发');
     return capable(target) ? target : null;
@@ -93,7 +98,7 @@ function createDirectExecution({ self, members, node, peer, manager, store, loca
     return execution;
   }
   async function start(input, channel, grantId = '') {
-    const execution = await route(input);
+    const execution = await route(input).catch(preflightFailure);
     if (!execution) return null;
     const {target} = execution;
     // A draft may be stopped while the worker is still preparing the workspace.

@@ -189,7 +189,7 @@ struct ChatMessage: Identifiable {
     }
 
     static func date(_ raw: String) -> Date? {
-        (try? Date(raw, strategy: .iso8601.time(includingFractionalSeconds: true))) ??
+        (try? Date(raw, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ??
         (try? Date(raw, strategy: .iso8601))
     }
 
@@ -334,6 +334,8 @@ final class ThreadState {
     var sending = false
     var monitors: [String:ReplyWork] = [:]
     var awaitingReceipt = false
+    var nextReceiptCheck = Date.distantPast
+    var pendingStartup: (id:String, draft:String, reply:ReplyQuote?)?
     var followups: [Followup] = []
     var submittingFollowup = false
     var recoveryID: String? {

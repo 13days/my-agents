@@ -196,7 +196,7 @@ private struct ChatPane: View {
                     Transcript(store: store, chat: chat, column: column).id(ObjectIdentifier(chat))
                 }
                 if !chat.error.isEmpty {
-                    Notice(text: chat.error, button: chat.awaitingReceipt ? "核对回执" : "关闭") {
+                    Notice(text: chat.error, button: chat.awaitingReceipt ? "重新连接" : "关闭") {
                         if chat.awaitingReceipt { Task { await store.checkReceipt(chat) } }
                         else { chat.error = "" }
                     }

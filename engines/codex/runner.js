@@ -81,7 +81,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     try { proc = spawnImpl(cli, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (e) { for (const file of files) fs.rm(file, { force: true }, () => {}); finish({ error: `无法启动 Codex：${e.message}` }); return; }
     child = proc;
-    let buffer = '', completed = false, failed = '', started = false;
+    let buffer = '', completed = false, failed = '', started = false, sawOutput = false;
     const tools = new Set(), summaries = new Map();
     const prefix = `${entry.id.slice(0, 8)}-`;
     const warn = message => {
@@ -132,6 +132,7 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
     };
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', chunk => {
+      sawOutput = true;
       buffer += chunk;
       let cut; while ((cut = buffer.indexOf('\n')) >= 0) { line(buffer.slice(0, cut)); buffer = buffer.slice(cut + 1); }
     });
@@ -145,6 +146,14 @@ function createCodexRunner({ cli, cwd, threadId = '', model = '', config = [], e
       if (timer) { clearInterval(timer); observe(threadId); entry.codexUsage = observe.usage(); }
       for (const file of files) fs.rm(file, { force: true }, () => {});
       child = null;
+      // A generic timeout (or even a partial stdout frame) is not proof of non-delivery.
+      if (!threadId && !sawOutput && !stopped && !entry.interrupted && !signal && code === 1 &&
+          stderr.trim() === 'Error: timed out waiting for cloud config bundle after 20s') {
+        const error = Object.assign(Error('Codex 启动时加载云端配置超时，请检查网络后重试。'),
+          {status:409, code:'CODEX_CONFIG_TIMEOUT', delivery:'not_sent'});
+        rejectReady(error);
+        return finish({error:error.message});
+      }
       // Only an explicit rejection for this exact thread, before any turn activity,
       // proves that it is safe to submit to the original daemon instead.
       if (!threadId && resumeId && !started && !stopped && !entry.interrupted && !signal && code > 0 &&

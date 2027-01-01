@@ -56,6 +56,47 @@ test('legacy progress preferences are never forwarded to engines', async t => {
   }
 });
 
+test('pre-submit failures are not_sent but post-submit exceptions remain ambiguous', async t=>{
+  const {registry}=setup();
+  for (const after of [false,true]) {
+    let submits=0;
+    const manager=createSessionManager({registry,history:{ownerOf:()=>null},resolveLocation:()=>{
+      if(!after) throw Object.assign(Error('offline'),{status:503});
+      return {node:'local',machineId:'worker',cwd:os.tmpdir()};
+    }});
+    t.after(()=>manager.shutdown());
+    registry.adapter('assigned','local').open=async()=>({submit(){submits++;throw Error('lost');},stop(){}});
+    await assert.rejects(manager.start({engine:'assigned',prompt:'test'}),error=>after ? error.delivery!=='not_sent' : error.delivery==='not_sent');
+    assert.equal(submits,after?1:0);
+  }
+});
+
+test('Codex only retries proven cloud configuration refusals once, with the same id and fresh admission', async t=>{
+  for (const result of ['success','persistent','unknown','revoked','scope-expired']) {
+    let scopeChecks=0;
+    const {registry}=setup(), attempts=[],events=[];
+    const engine=fakeEngine('codex','discovered',[]);
+    engine.open=async options=>{
+      const rejected=attempts.length===0 || result==='persistent';
+      const ready=rejected?Promise.reject(Object.assign(Error('cloud config timeout'),{status:409,code:'CODEX_CONFIG_TIMEOUT',delivery:result==='unknown'?'unknown':'not_sent'})):Promise.resolve('existing-thread');
+      ready.catch(()=>{});
+      return {ready,submit(id){attempts.push(id);options.emit('turn',{id});},stop(){options.onClosed();},close(){options.onClosed();}};
+    };
+    registry.register(engine);
+    const manager=createSessionManager({registry,history:{ownerOf:()=>null,messages:()=>null,touch() {},record:(sid,kind)=>events.push(kind)}});
+    t.after(()=>manager.shutdown());
+    const request=manager.start({engine:'codex',sessionId:'existing-thread',messageId:'original-input',prompt:'hello'}, {authorizeLocation(){
+      if(++scopeChecks>1 && result==='scope-expired') throw Object.assign(Error('revoked'),{status:403});
+    },beforeSubmit(){
+      if(result==='revoked' && attempts.length) throw Object.assign(Error('revoked'),{status:403,delivery:'not_sent'});
+    }});
+    if(result==='success') {await request;assert.equal(events.filter(kind=>kind==='turn').length,1);}
+    else if(result==='revoked' || result==='scope-expired') await assert.rejects(request,{message:'revoked',delivery:'not_sent'});
+    else await assert.rejects(request,{delivery:result==='unknown'?'unknown':'not_sent'});
+    assert.deepEqual(attempts,Array(['unknown','revoked','scope-expired'].includes(result)?1:2).fill('original-input'));
+  }
+});
+
 test('a rejected execution proxy plan is not_sent before the CLI is opened', async t => {
   const {registry,opened} = setup();
   const location = {node:'local', machineId:'worker', cwd:os.tmpdir()};

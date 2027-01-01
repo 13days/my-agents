@@ -6061,6 +6061,11 @@ function startChatHistoryFollow(v) {
   async function tick() {
     if (stopped || !visible()) return;
     try {
+      const pending = v.run ? [...v.run.turns.values()].find(turn => turn.receiptAfter <= Date.now()) : v.historyPendingTurn;
+      if (pending?.receiptAfter <= Date.now() && !v.deliveryRun && !document.hidden && (!splitFrame || parent.splitWorkspaceView.visible())) {
+        await resumeChatReceipt(v,pending);
+        return;
+      }
       // Do not disturb text being selected, expanded content, or a streamed
       // panel reply. The next idle poll reconciles against the native history.
       const selection = getSelection();
@@ -6724,8 +6729,9 @@ function chatRefusal(error) {
   return error.delivery === 'not_sent' && error.code !== 'CODEX_WRITER_BUSY'
     ? rt('消息未投递：','Message not sent: ','メッセージは未送信です：') + error.message : error.message;
 }
-const chatDeliveryPending = ['投递待核对，请勿重复发送', 'Delivery unconfirmed. Do not resend.', '送信結果は未確認です。再送しないでください'];
-const chatOutcomePending = ['执行结果待核对；未自动重跑', 'Execution outcome needs review; not replayed automatically', '実行結果の確認が必要です。自動再実行はしていません'];
+const chatDeliveryPending = ['正在恢复连接…', 'Reconnecting…', '再接続中…'];
+const chatReceiptUnavailable = ['连接中断，暂时无法读取发送状态', 'Connection interrupted. Send status unavailable.', '接続が切れたため、送信状況を取得できません'];
+const chatOutcomePending = ['连接中断，暂时无法获取执行结果', 'Connection interrupted. Result unavailable.', '接続が切れたため、実行結果を取得できません'];
 function chatDeliveryPhase(turn, copy) {
   turn.phaseCopy = copy;
   turn.label.textContent = turn.phase;
@@ -6734,31 +6740,85 @@ function finishChatPending(v, turn, copy) {
   turn.unverified = true;
   if (turn.answer) turn.answer.workPending=true;
   v.historyPendingTurn = turn;
+  if (turn.delivery === 'unknown') {
+    // This is connection state, not an assistant reply or a completed turn.
+    chatDeliveryPhase(turn, copy);
+    if (turn.receiptTarget && !turn.receiptBlocked) turn.receiptAfter = Date.now() + 15000;
+    return;
+  }
   turn.finish(rt(...copy));
 }
-async function checkChatReceipt({ machineId, sessionId, jobId }, turn) {
-  delete turn.restoreDraft;
-  turn.delivery = 'unknown';
-  chatDeliveryPhase(turn, ['正在恢复连接…', 'Reconnecting…', '再接続中…']);
-  const query = new URLSearchParams({ messageId:turn.id });
+async function readChatReceipt(turn) {
+  const {machineId, sessionId, jobId} = turn.receiptTarget;
+  const query = new URLSearchParams({messageId:turn.id});
   if (machineId) query.set('machineId',machineId);
   if (sessionId) query.set('sessionId',sessionId);
   if (jobId) query.set('jobId',jobId);
+  let result;
+  try { result = await api('GET', 'chat/receipt?' + query, null, {signal:AbortSignal.timeout(6000)}); }
+  catch (err) { if ([401,403,404,405].includes(err.status)) turn.receiptBlocked = true; return; }
+  if (!['accepted','not_sent'].includes(result?.delivery) || result.messageId !== turn.id || !result.jobId ||
+      (result.delivery === 'accepted' && !result.sessionId) || (machineId && machineId !== 'local' && result.machineId !== machineId) ||
+      (sessionId && result.sessionId !== sessionId) || (jobId && result.jobId !== jobId && result.resumedFrom !== jobId)) return;
+  return result;
+}
+function chatStartupRefusal() {
+  return Object.assign(new Error(rt('执行机未能启动此次请求。','The worker could not start this request.','実行先でこのリクエストを開始できませんでした。')), {friendly:true, delivery:'not_sent'});
+}
+async function checkChatReceipt(target, turn) {
+  turn.delivery = 'unknown';
+  turn.receiptTarget = target;
+  chatDeliveryPhase(turn, ['正在恢复连接…', 'Reconnecting…', '再接続中…']);
   for (const delay of [0, 1000, 2000, 4000, 8000]) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-    if (turn.delivery === 'accepted' || turn.finished) return;
-    let result;
-    try { result = await api('GET', 'chat/receipt?' + query, null, { signal:AbortSignal.timeout(6000) }); }
-    catch (err) { if ([401,403,404,405].includes(err.status)) break; continue; }
-    if (turn.delivery === 'accepted' || turn.finished) return;
-    if (result?.delivery !== 'accepted' || result.messageId !== turn.id || !result.jobId || !result.sessionId ||
-        (machineId && machineId !== 'local' && result.machineId !== machineId) || (sessionId && result.sessionId !== sessionId) ||
-        (jobId && result.jobId !== jobId && result.resumedFrom !== jobId)) continue;
-    turn.delivery = 'accepted';
+    if (turn.delivery !== 'unknown' || turn.finished) return;
+    const result = await readChatReceipt(turn);
+    if (turn.delivery !== 'unknown' || turn.finished) return;
+    if (turn.receiptBlocked) break;
+    if (!result) continue;
+    turn.delivery = result.delivery;
+    delete turn.receiptTarget;
+    if (result.delivery === 'not_sent') throw chatStartupRefusal();
     chatDeliveryPhase(turn, ['已投递，正在同步', 'Delivered. Syncing…', '送信済み・同期中']);
     return result;
   }
-  chatDeliveryPhase(turn, chatDeliveryPending);
+  if (!turn.receiptBlocked) turn.receiptAfter = Date.now() + 15000;
+  chatDeliveryPhase(turn, turn.receiptBlocked ? chatReceiptUnavailable : chatDeliveryPending);
+}
+// Called by the existing visible-page follower, never a second write or a session-wide replay.
+async function resumeChatReceipt(v, turn) {
+  const run = v.run;
+  const current = () => chatView === v && state.type === 'sessions' && !v.deliveryRun && !v.stopRequest &&
+    v.run === run && turn.delivery === 'unknown' && !turn.finished &&
+    (run ? !run.ended && run.turns.get(turn.id) === turn : v.historyPendingTurn === turn && turn.unverified);
+  if (!current() || turn.receiptBlocked || !turn.receiptTarget || turn.readingReceipt) return;
+  turn.readingReceipt = true;
+  turn.receiptAfter = Date.now() + 30000;
+  let result;
+  try { result = await readChatReceipt(turn); } finally { delete turn.readingReceipt; }
+  if (!current()) return;
+  if (turn.receiptBlocked) {
+    delete turn.receiptAfter;
+    chatDeliveryPhase(turn,chatReceiptUnavailable);
+    if (!run) { const status = $('#chat-status'); status.finalCopy = chatReceiptUnavailable; status.textContent = rt(...chatReceiptUnavailable); }
+    return;
+  }
+  if (!result) return;
+  // Don't detach an active stream for another generation while it may still publish events.
+  if (run && result.delivery === 'accepted' && result.jobId !== run.jobId) return;
+  turn.delivery = result.delivery;
+  delete turn.receiptAfter; delete turn.receiptTarget; delete turn.unverified; delete turn.answer.workPending;
+  if (result.delivery === 'not_sent') {
+    turn.restoreDraft?.(); delete turn.restoreDraft;
+    const reason = chatRefusal(chatStartupRefusal());
+    turn.finish('⚠ ' + reason);
+    if (!run) { const status = $('#chat-status'); status.finalCopy = [reason]; status.textContent = reason; }
+    updateChatSendState(v);
+    return;
+  }
+  delete turn.restoreDraft;
+  if (run) { chatDeliveryPhase(turn, ['已投递，正在同步', 'Delivered. Syncing…', '送信済み・同期中']); return; }
+  streamChat(v, {turn, reconnect:true, jobId:result.jobId, machineId:result.machineId, receiptSession:result.sessionId});
 }
 // Claude can wake after idle without another user input. Only associate a
 // closed, explicitly autonomous suffix with the preceding successful turn.
@@ -6787,7 +6847,7 @@ function associateClaudeFollowUps(packets) {
     }
   }
 }
-async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), effort = v.effort || '', reconnect = false, paintHistory, jobId, machineId = v.machineId, paused }) {
+async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v), effort = v.effort || '', reconnect = false, paintHistory, jobId, machineId = v.machineId, receiptSession, paused }) {
   const abort = new AbortController();
   let resolveReady, rejectReady;
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; }); ready.catch(() => {});
@@ -6824,7 +6884,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       }
     }
   }
-  let sessionId = v.sessionId, resume = reconnect, attempt = 0, failure = null;
+  let sessionId = receiptSession || v.sessionId, resume = reconnect, attempt = 0, failure = null;
   // A resumed POST normally skips the existing journal. An exact GET starts at zero instead.
   let waitForInput = reconnect && turn?.id;
   let replay = paintHistory ? [] : null;
@@ -6868,7 +6928,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     } catch (error) {
       if (!pending()) return;
       if (chatDeliveryUnknown(error)) {
-        chatDeliveryPhase(item,['打断结果待核对，请勿重发','Interrupt unconfirmed. Do not resend.','中断結果は未確認です。再送しないでください']);
+        chatDeliveryPhase(item,['正在同步打断状态…','Syncing interrupt status…','中断状態を同期中…']);
       } else {
         run.promoting = null;
         if (visible()) toast(error.message,false);
@@ -6952,6 +7012,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
       if (submitted && !submitted.finished) {
         delete submitted.restoreDraft;
         submitted.delivery = 'unknown';
+        if (jobId && sessionId && !submitted.nativeConfirmed && !submitted.answer.text && !submitted.answer.tools.length) {
+          submitted.receiptTarget = {machineId,sessionId,jobId};
+          submitted.receiptAfter = Date.now() + 15000;
+        }
         chatDeliveryPhase(submitted, chatDeliveryPending);
         updateStatus();
       }
@@ -6960,6 +7024,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     if (submitted && ['input','turn','done'].includes(kind)) {
       if (submitted.delivery === 'unknown') chatDeliveryPhase(submitted, ['已投递', 'Delivered', '送信済み']);
       submitted.delivery = 'accepted';
+      delete submitted.receiptAfter; delete submitted.receiptTarget;
       delete submitted.restoreDraft;
     }
     if (v.engine === 'codex' && (kind === 'error' || kind === 'done') && payload.error) payload.error = ConversationState.codexLoginHint(payload.error, run.codexLogin);
@@ -7351,7 +7416,7 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
     clearInterval(timer);
     run.subscriptionClosed = true; refreshLiveTasks();
     if (turn && failure && !resume && !run.metaSeen && turn.delivery !== 'unknown') turn.restoreDraft?.();
-    if (turn) delete turn.restoreDraft;
+    if (turn && turn.delivery !== 'unknown') delete turn.restoreDraft;
     resolveFinished();
     if (failure && run.statusCopy !== chatDeliveryPending && run.statusCopy !== chatOutcomePending) {
       run.statusCopy = failure.code === 'CODEX_WRITER_BUSY'
@@ -7368,7 +7433,10 @@ async function streamChat(v, { turn, prompt, images, model = chatModelChoice(v),
         if (run.metaSeen && !abort.signal.aborted) run.statusCopy = chatDeliveryPending;
         continue; // The input response, not this stream's end, decides its delivery.
       }
-      if (item.delivery === 'unknown') { run.statusCopy = chatDeliveryPending; finishChatPending(v,item,run.statusCopy); }
+      if (item.delivery === 'unknown') {
+        run.statusCopy = item.receiptBlocked || !item.receiptTarget ? chatReceiptUnavailable : chatDeliveryPending;
+        finishChatPending(v,item,run.statusCopy);
+      }
       else if (abort.signal.aborted && !run.ended) {
         // Losing an observer says nothing about the execution or its elapsed time.
         if (item.nativeConfirmed || item.phaseCopy?.[0] === '等待处理') item.showProgress?.(rt('正在同步进度', 'Syncing progress', '進捗を同期中'));

@@ -103,7 +103,7 @@ struct Composer: View {
                                 Text(verbatim:item.prompt.or("图片消息")).lineLimit(1).foregroundStyle(style.muted)
                                 Spacer()
                                 if item.unknown {
-                                    Button("核对回执") { Task { await store.verifyFollowup(chat,id:item.id,job:chat.job) } }
+                                    Button("刷新状态") { Task { await store.verifyFollowup(chat,id:item.id,job:chat.job) } }
                                 } else if item.mode == "queue", item.accepted, chat.canSteer,
                                           let target = chat.stop, item.activeID == target.message, !chat.finished,
                                           !chat.followups.contains(where:\.promoted) {

@@ -308,6 +308,13 @@ final class Workspace {
             } else {
                 await activity()
             }
+            // Resume only the visible chat's existing read. Never replay the original POST.
+            if connected && NSApp.isActive {
+                for chat in [selected,side].compactMap({$0}) where chat.awaitingReceipt && !chat.sending && chat.nextReceiptCheck <= Date() {
+                    chat.nextReceiptCheck = Date().addingTimeInterval(30)
+                    Task { if self.isOpen(chat) { await self.checkReceipt(chat) } }
+                }
+            }
         }
     }
 
@@ -598,7 +605,7 @@ final class Workspace {
     }
 
     func load(_ thread: ThreadState, earlier: Bool = false) async {
-        guard !thread.isNew, !thread.loading, (earlier ? thread.before > 0 : !thread.sending) else { return }
+        guard !thread.isNew, !thread.loading, !thread.awaitingReceipt, (earlier ? thread.before > 0 : !thread.sending) else { return }
         let generation = thread.requestGeneration
         // Keep a poll from re-projecting every tool result during momentum.
         // Pagination, opening an empty thread and incoming SSE stay independent.
@@ -744,23 +751,14 @@ extension Workspace {
             content["jobId"] = background
             content["mode"] = "insert"
         }
-        let draft = chat.draft
-        let reply = chat.reply
+        chat.pendingStartup = (id, chat.draft, chat.reply)
         chat.begin(id)
         Task {
             do {
                 try await panel.events("chat", body: content) { try self.receive($0, chat) }
                 if chat.recoveryID != nil { await self.recover(chat) }
             } catch let error as PanelError where error.rejected {
-                chat.error = error.message
-                if chat.history.count >= 2 {
-                    let pending = chat.history[chat.history.count - 2]
-                    if chat.draft.isEmpty { chat.draft = draft }
-                    else if !draft.isEmpty { chat.draft = draft + "\n\n" + chat.draft }
-                    if chat.reply == nil { chat.reply = reply }
-                    chat.pictures = pending.images
-                    chat.history.removeLast(2)
-                }
+                self.rejectStartup(chat, id:id, reason:error.message)
             } catch {
                 chat.error = error.localizedDescription
                 await self.recover(chat)
@@ -769,9 +767,27 @@ extension Workspace {
         }
     }
 
+    private func rejectStartup(_ chat:ThreadState, id:String, reason:String) {
+        guard let pending = chat.pendingStartup, pending.id == id, chat.messageID == id, chat.job.isEmpty else { return }
+        chat.pendingStartup = nil
+        chat.awaitingReceipt = false
+        chat.error = reason
+        guard chat.history.count >= 2, chat.history.last?.turnID == id else { return }
+        // Never replace a new draft or attachments while recovering a lost rejection.
+        guard chat.draft.isEmpty, chat.pictures.isEmpty, chat.reply == nil, !chat.importingPictures else {
+            chat.history[chat.history.count - 1].text = reason
+            return
+        }
+        chat.draft = pending.draft
+        chat.reply = pending.reply
+        chat.pictures = chat.history[chat.history.count - 2].images
+        chat.history.removeLast(2)
+    }
+
     private func receive(_ event: Event, _ chat: ThreadState) throws -> Bool {
         if event.name == "meta" {
             try chat.bind(event.data)
+            chat.pendingStartup = nil
             chats[chat.row.id] = chat
             if let index = rows.firstIndex(where: { $0.id == chat.row.id }) { rows[index] = chat.row }
             else { rows.insert(chat.row, at: 0) }
@@ -782,7 +798,7 @@ extension Workspace {
 
     private func complete(_ chat: ThreadState) async {
         if !chat.followups.isEmpty && !chat.awaitingReceipt {
-            chat.error = "追加消息尚未确认完成，请核对会话记录。未自动重发。"
+            chat.error = "连接已结束，暂时无法获取追加消息的结果。"
             chat.followups.removeAll()
         }
         chat.sending = false
@@ -807,7 +823,7 @@ extension Workspace {
     // Only the initial action may POST. Loss of a response never proves rejection.
     private func recover(_ chat: ThreadState) async {
         chat.awaitingReceipt = true
-        chat.stage = "核对投递状态"
+        chat.stage = "正在恢复连接…"
         for delay in [1, 3] {
             do {
                 try await Task.sleep(for: .seconds(delay))
@@ -816,8 +832,17 @@ extension Workspace {
                 if !chat.isNew { query["sessionId"] = chat.row.id }
                 if !chat.job.isEmpty { query["jobId"] = chat.job }
                 let receipt = try await panel.json("chat/receipt", query)
-                guard receipt.string("delivery") == "accepted", receipt.string("messageId") == id else { continue }
+                guard chat.recoveryID == id, receipt.string("messageId") == id,
+                      !receipt.string("jobId").isEmpty,
+                      chat.row.machine == "local" || receipt.string("machineId") == chat.row.machine,
+                      chat.isNew || receipt.string("sessionId") == chat.row.id else { continue }
+                if receipt.string("delivery") == "not_sent", chat.job.isEmpty, chat.pendingStartup?.id == id {
+                    rejectStartup(chat, id:id, reason:"消息未发送：执行机未能启动此次请求。")
+                    return
+                }
+                guard receipt.string("delivery") == "accepted" else { continue }
                 try chat.bind(receipt)
+                chat.pendingStartup = nil
                 chat.acceptFollowup(id)
                 chats[chat.row.id] = chat
                 chat.error = ""
@@ -833,7 +858,7 @@ extension Workspace {
             } catch { continue }
         }
         if chat.awaitingReceipt {
-            chat.error = chat.error.components(separatedBy: "。投递状态待核对")[0].or("未收到回执") + "。投递状态待核对，未自动重发。"
+            chat.error = "连接中断，等待恢复发送状态。"
         } else {
             chat.error = "任务已接收，实时连接中断。可刷新查看执行记录。"
         }

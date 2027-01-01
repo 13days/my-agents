@@ -227,6 +227,11 @@ async function run() {
         send('done',{messageId},2);
         return res.end();
       }
+      if (prompt === 'startup rejected') {
+        assert.ok(!followups.has('startup rejected'));
+        followups.set('startup rejected',messageId);
+        return res.writeHead(503,{'Content-Type':'application/json'}).end(JSON.stringify({delivery:'unknown'}));
+      }
       if (prompt === 'test gap') {
         res.writeHead(200,{'content-type':'text/event-stream'});
         send('meta',{...meta,sessionId:'gap'});
@@ -356,6 +361,9 @@ async function run() {
         {role:'assistant',text:'回复',proxyName:'Demo Two',claudeUsage:{model:'sample',reported:true}},{role:'user',text:'继续'}]});
     case '/api/health': return json({ready:true});
     case '/api/chat/receipt':
+      if (url.searchParams.get('messageId') === followups.get('startup rejected')) {
+        return json({messageId:followups.get('startup rejected'),delivery:'not_sent',machineId:url.searchParams.get('machineId'),jobId:'failed-job'});
+      }
       assert.equal(url.searchParams.get('messageId'),writes[0]);
       receipts++;
       return json({...meta,delivery:'accepted',messageId:writes[0]});

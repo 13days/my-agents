@@ -10,7 +10,7 @@ struct Followup: Identifiable {
     var promoted = false
     var activeID = ""
     var label: String {
-        if unknown { return "待核对" }
+        if unknown { return "正在同步" }
         if promoted { return "已请求优先" }
         if !accepted { return "发送中" }
         switch mode {
@@ -109,9 +109,10 @@ extension Workspace {
     }
 
     func verifyFollowup(_ chat:ThreadState,id:String,job:String) async {
-        let query = ["sessionId":chat.row.id,"machineId":chat.row.machine,"messageId":id]
-        guard let receipt = try? await panel.json("chat/receipt",query),
+        let query = ["sessionId":chat.row.id,"machineId":chat.row.machine,"messageId":id,"jobId":job]
+        guard let receipt = try? await panel.json("chat/receipt",query), chat.job == job,
               receipt.string("delivery") == "accepted", receipt.string("messageId") == id,
+              chat.row.machine == "local" || receipt.string("machineId") == chat.row.machine,
               receipt.string("jobId") == job, receipt.string("sessionId") == chat.row.id else { return }
         chat.acceptFollowup(id)
     }

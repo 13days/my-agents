@@ -25,6 +25,18 @@ function fixture(t) {
   return {store,read,make};
 }
 
+test('ingress route and ownership probe errors are not_sent, a lost start RPC is still unknown',async()=>{
+  const {createDirectExecution}=require('../core/direct-execution');
+  const network={call:async()=>{throw Object.assign(Error('timeout'),{status:503});}};
+  const worker={info:{directExecution:true},peer:network};
+  const direct=createDirectExecution({self:()=> 'local',members:()=>[{id:machineId}],node:()=>worker,peer:()=>network,
+    manager:{current:()=>null},locate:()=>null,ownerOf:async()=>{throw Object.assign(Error('preflight'),{status:503});},
+    resolve:()=>({machineId}),plan:()=>null});
+  await assert.rejects(direct.start({sessionId,machineId,engine:'codex'}),{delivery:'not_sent',message:'preflight'});
+  await assert.rejects(direct.control(sessionId),{delivery:'not_sent',message:'timeout'});
+  await assert.rejects(direct.start({machineId,engine:'codex'}),{delivery:'unknown',message:'timeout'});
+});
+
 test('receipts distinguish reservations and uncertain deliveries, pin the worker and verify authorization', t => {
   const {read,make} = fixture(t);
   const {jobId,journal} = make(messageId);
@@ -39,6 +51,24 @@ test('receipts distinguish reservations and uncertain deliveries, pin the worker
   for (const key of Object.keys(request)) assert.deepEqual(read.receipt({...request,[key]:'wrong-id'}),unknown);
   assert.throws(() => read.receipt({...request,grantId:'denied'}),{status:403});
   assert.equal(read.receipt({messageId,sessionId:'draft-session'}).sessionId,sessionId);
+});
+
+test('a lost startup rejection is recoverable only with unique evidence on the executor',t=>{
+  const {store,read}=fixture(t);
+  const {id}=store.begin({node:'local',machineId,engine:'test',requestedId:sessionId},{messageId});
+  const request={machineId,messageId,sessionId};
+  const unknown={delivery:'unknown'};
+  store.update(id,{state:'failed',error:'private diagnostic'});
+  assert.deepEqual(read.receipt(request),unknown);
+  store.update(id,{delivery:'not_sent'});
+  assert.deepEqual(read.receipt(request),{...request,jobId:id,delivery:'not_sent'});
+  for (const patch of [{machineId:'other'},{sessionId:'other'},{jobId:'other'},{messageId:'other'}])
+    assert.deepEqual(read.receipt({...request,...patch}),unknown);
+  assert.throws(()=>read.receipt({...request,grantId:'denied'}),{status:403});
+  store.update(id,{resumedFrom:'old-job'});
+  assert.equal(read.receipt({...request,jobId:'old-job'}).delivery,'not_sent');
+  store.update(id,{uncertainIds:[messageId]});assert.deepEqual(read.receipt(request),unknown);
+  store.update(id,{uncertainIds:[],messageIds:[messageId]});assert.deepEqual(read.receipt(request),unknown);
 });
 
 test('IM replay binds one accepted turn to its original job, even after replacement; only receipts follow resumedFrom', async t => {

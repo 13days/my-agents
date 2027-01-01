@@ -486,7 +486,7 @@ my-agents remote chat watch SESSION_ID --machine-id WORKER --job-id JOB_ID --aft
 
 托管 Codex 可以在正式文字到达前报告 `status` 事件，`kind=model_progress`。标准格式为 `step_update`，`step.type=status`，`step.name=model_progress`。`characters` 为 0 表示已收到模型响应，正数表示当前模型请求已观察到的文字字符数。新请求可重新计数。此值只供展示，不计入正文或费用。手动停止的 Codex 轮次报告 CANCELED，插入新指令打断报告 INTERRUPTED。
 
-`GET /api/chat/receipt` 只要求 `messageId`，建议指定 `machineId`，省略时只按已知归属或本机查询，不广播。已知会话可传 `sessionId`，追加输入可带原 `jobId`，只匹配该代或直接续接代。`accepted` 表示执行机已接收，不表示完成；以返回的实际 `sessionId`、`jobId` 恢复，换代时从头读。`unknown`、服务未升级、断线都不能当成未投递。查询与 `chat watch` 一样需要可读完整会话和工具事件的管理权限；仍受机器、引擎及操作分组限制。
+`GET /api/chat/receipt` 只要求 `messageId`，建议指定 `machineId`，省略时只按已知归属或本机查询，不广播。已知会话可传 `sessionId`，追加输入可带原 `jobId`，只匹配该代或直接续接代。`accepted` 表示执行机已接收，不表示完成；以返回的实际 `sessionId`、`jobId` 恢复，换代时从头读。`not_sent` 表示原执行机有唯一的明确拒绝记录；不会返回失败正文。`unknown`、服务未升级、断线都不能当成未投递。网页在可见时只读查询迟到的回执，不重复提交。Codex 在创建会话前明确因加载云端配置超时退出时，执行机会在同一消息下重试启动一次。若仍明确超时则返回 `409/not_sent`，客户端可恢复未改写的草稿。查询与 `chat watch` 一样需要可读完整会话和工具事件的管理权限；仍受机器、引擎及操作分组限制。
 
 `GET /api/chat/:id/events` 指定 `jobId` 可读已结束的任务，不会跟随同会话的新任务。首次读取省略游标；重连用 `after=JOB_ID:SEQ` 或 `Last-Event-ID: JOB_ID:SEQ`（请求头优先）。完整游标能独立指定任务，与显式 `jobId` 冲突返回 409。旧式纯数字游标不能独立区分代次。只重试读取，不重发 POST。回答 `chat.permission` 时，在请求体里同时提交当前 `jobId`、审批请求 `id` 和 `behavior`（`allow` 或 `deny`）。切换入口不改变执行代次。执行机本身重启仍须等空闲。
 

@@ -27,7 +27,20 @@ function createExecutionRead({ store, manager, self, authorize }) {
 
   function receipt(request) {
     const meta = accepted(request, false);
-    if (!meta) return {delivery:'unknown'};
+    if (!meta) {
+      // A failed reservation is not evidence by itself. Only the executor's
+      // explicit pre-delivery refusal may release an untouched draft.
+      const {messageId, machineId, sessionId, jobId} = request;
+      const row = messageId && store.byDelivery(messageId);
+      if (!row || row.delivery !== 'not_sent' || row.state !== 'failed' || row.messageId !== messageId ||
+          row.jobMeta || row.messageIds?.length || row.uncertainIds?.length || row.node !== 'local' ||
+          row.machineId !== self() || (machineId && machineId !== self()) ||
+          (sessionId && sessionId !== row.requestedId) || (jobId && jobId !== row.id && jobId !== row.resumedFrom) ||
+          store.uniqueDelivery(messageId)?.id !== row.id) return {delivery:'unknown'};
+      authorize(request, 'chat.receipt', {...row,sessionId:row.requestedId,jobId:row.id});
+      return {delivery:'not_sent', machineId:self(), messageId, jobId:row.id,
+        ...(row.requestedId && {sessionId:row.requestedId}), ...(row.resumedFrom && {resumedFrom:row.resumedFrom})};
+    }
     authorize(request, 'chat.receipt', meta);
     const { machineId, sessionId, jobId, resumedFrom } = meta;
     return { delivery:'accepted', machineId, sessionId, jobId, messageId:request.messageId, ...(resumedFrom && {resumedFrom}) };

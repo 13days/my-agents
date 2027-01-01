@@ -144,6 +144,25 @@ test('steering interrupts the running Codex turn and continues with the new inpu
   assert.equal(events.find(([event]) => event === 'text')[1].text, 'steered');
 });
 
+test('Codex cloud config timeout is not_sent only on an exact pre-start exit', async () => {
+  const timeout='Error: timed out waiting for cloud config bundle after 20s';
+  for (const [stdout,stderr,signal,refused] of [
+    ['',timeout,null,true],['',timeout,'SIGTERM',false],['','other '+timeout,null,false],
+    ['{"type":"turn.started"}\n',timeout,null,false],['partial',timeout,null,false],
+    ['', 'Error: timed out waiting for model response after 20s',null,false],
+  ]) {
+    const {spawnImpl,spawned}=fakeSpawn(({child})=>{
+      if(stdout) child.stdout.write(stdout);
+      child.stderr.write(stderr+'\n');child.emit('close',signal?null:1,signal);
+    });
+    const runner=createCodexRunner({cli:'codex',cwd:'/work',threadId:'original',spawnImpl,emit(){}});
+    runner.submit('launch-1',{prompt:'test'});
+    if (refused) await assert.rejects(runner.ready,{status:409,delivery:'not_sent',code:'CODEX_CONFIG_TIMEOUT',message:/云端配置/});
+    else await assert.rejects(runner.ready,e=>!e.delivery && !e.code);
+    assert.equal(spawned.length,1);
+  }
+});
+
 test('an occupied Codex thread is never silently forked or replayed', async () => {
   const { spawnImpl, spawned } = fakeSpawn(({ child }) => {
     child.stderr.write('ERROR thread-store conflict: thread busy-1 already has an active writer\n');
